@@ -271,7 +271,15 @@ void App::draw_fps(bool own_page) {
     char text[16];
     std::snprintf(text, sizeof text, "%d FPS", int(std::lround(fps_shown_)));
     const float w = std::ceil(Ui::text_width(text)) + 8, h = Ui::kChar + 4;
-    const float x = own_page ? float(pw) / k - 2 - w : 2, y = own_page ? float(ph) / k - 2 - h : 2;
+    // The area it keeps to (UI units): the whole output, or on phones and tablets the part clear of the cutout and rounded corners.
+    float x0 = 0, y0 = 0, x1 = float(pw) / k, y1 = float(ph) / k;
+    int ww = 0, wh = 0;
+    if (gt3r::platform::is_mobile() && SDL_GetWindowSize(window_, &ww, &wh) && ww > 0 && wh > 0) {
+        const SDL_FRect sa = safe_area_window();
+        const float sx = float(pw) / float(ww) / k, sy = float(ph) / float(wh) / k; // window units to UI units
+        x0 = sa.x * sx, y0 = sa.y * sy, x1 = (sa.x + sa.w) * sx, y1 = (sa.y + sa.h) * sy;
+    }
+    const float x = own_page ? x1 - 2 - w : x0 + 2, y = own_page ? y1 - 2 - h : y0 + 2;
     SDL_SetRenderScale(renderer_, k, k);
     ui_->fill_round(x, y, w, h, 3, Color{0, 0, 0, 150});
     ui_->text(x + 4, y + 2, text);

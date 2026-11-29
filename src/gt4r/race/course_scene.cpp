@@ -238,6 +238,9 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     }
     LOG_INFO("Course %s: %zu scenery models, %zu triangles, %zu textures; far %.0f m, fog %.0f / %.2f, color scale %.2f", name.c_str(),
              stats_.models, stats_.triangles, stats_.textures, env_.far_clip, env_.fog_a, env_.fog_b, color_scale_);
+    if (env_.has_env && env_.grade)
+        LOG_INFO("Course %s: its own grade, gammas %.3f %.3f %.3f, black %.3f, white %.3f, saturation %.3f", name.c_str(), env_.grade_g[0],
+                 env_.grade_g[1], env_.grade_g[2], env_.grade_black, env_.grade_white, env_.saturation);
 }
 
 CourseScene::~CourseScene() = default;

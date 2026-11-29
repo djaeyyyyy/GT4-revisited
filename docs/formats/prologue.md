@@ -94,6 +94,15 @@ Gran Turismo 3's courses. On every Prologue course slot 28 is the road (`GTRW`),
 lines, 37 .. 40 the driver sets, as on Gran Turismo 3's: Gran Turismo 4's lamp glow meshes and
 effect pictures (its slots 37 .. 40) are not there.
 
+**The picture as drawn.** Prologue's race puts no correction on its finished picture: the program has no screen
+settings (no `race_color_correction` record, no Screen Settings page), no reader of `Env0`'s own grade (+0x980 ..
++0x994, which Gran Turismo 4 reads at 0x33F70C with its most of 235), no correction tables (Gran Turismo 4's 0x4A8CB8
+and its 1 / 255 step), and no glow filter (none of `Env0` +0x1754, +0x175C, +0x1764 is read; no 781.22, the picture's
+diagonal). The files still carry them: `ss_nanzenji`'s grade (gammas 0.5, black 0, white 0.85) and `ss_sanmarco`'s glow.
+Ours (`screen_race.cpp` `render`, `RaceWorld`): on Prologue's disc neither the screen settings, a course's grade nor
+its glow filter. ✔ Against the original's Tsukuba grid shot (14-prologue): the road's and the sky's levels closer to
+ours without a correction (road 49 against 62; with the +3 of a new Gran Turismo 4 game 77).
+
 **The road** reads with the shared engine's `GTRW` reader and is presented as a `Runway`
 (`runway_from_gtrw`): the segments' vertices and triangles in one list (at most 60,135
 vertices and 55,147 triangles, Laguna Seca and the Nürburgring), the material as the

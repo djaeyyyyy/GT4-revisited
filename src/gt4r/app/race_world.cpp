@@ -254,7 +254,8 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
     }
     start_cars(gpu, jobs, 0); // (the first cars while the course is read)
     course_ = std::make_unique<race::CourseScene>(gpu, *course, setup.course, setup.section);
-    glow_ = race::GlowFilter::from_env(course_->section(course::kSlotEnv)); // (the course's glow filter, Env0 +0x1750)
+    // The course's glow filter (Env0 +0x1750); Prologue's program reads none of it.
+    if (!(app.db() && app.db()->prologue())) glow_ = race::GlowFilter::from_env(course_->section(course::kSlotEnv));
     if (glow_) LOG_INFO("Course: glow filter a %.2f, radius %.4f of the diagonal, %d x %d points, sum %.3f, gain %.3f", glow_->threshold, glow_->radius, glow_->samples, glow_->samples, glow_->sum, glow_->gain);
     if (course_->road().checkpoints.size() < 3) throw FormatError("This place has no lap to drive.");
     for (const auto& [entry, key] : entries) {

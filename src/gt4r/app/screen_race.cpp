@@ -389,6 +389,22 @@ void load_test(App& app, Setup& setup, const std::string& code) {
     }
 }
 
+// Whether a license test races other cars: one of Prologue's with a grid of its own (26 .. 35; `grid` its number of cars), or
+// one behind a pace car (the Training conductor's). Every other test runs the player's car alone.
+bool test_with_cars(App& app, const Setup& setup, int& grid) {
+    grid = 0;
+    if (!is_license(setup.sequence)) return false;
+    if (db::SpecDb* sdb = app.db(); sdb && sdb->prologue()) {
+        gt3r::Vfs* vfs = app.vfs();
+        const std::optional<db::RaceEvent> e = db::RaceEvents(*sdb, [vfs](const std::string& path) { return vfs->read(path); }).event(setup.race);
+        if (e && e->grid > 1) {
+            grid = e->grid;
+            return true;
+        }
+    }
+    return race::conductor_for(setup.sequence, setup.race) == race::Conductor::Training;
+}
+
 // The event's grid (the opponents drawn from its pool, the player last), each opponent with its pool's
 // parts, settings and paint (docs/specs/ai.md "Who races"), and the drivers' pace.
 void draw_grid(App& app, Setup& setup, const menu::RaceRequest& q) {
@@ -2337,10 +2353,15 @@ public:
         }
         // The racing views' screen settings; the replays' and the B-spec race's their own.
         const bool dive = diving() && tv_valid_;
-        // (0x33F680: the camera manager's own colors, else the course's (Env0 bit 7, at most 235), else the screen settings.)
-        auto grade = picture_settings(replaying_ || watched_).grade();
-        if (const gt3r::race::SunParams& env = world_->course().env(); env.has_env && env.grade)
-            grade = race::correction_grade(env.grade_g.data(), env.grade_black, env.grade_white, env.saturation, 235), grade.on = true;
+        // (0x33F680: the camera manager's own colors, else the course's (Env0 bit 7, at most 235), else the screen settings.
+        // Prologue's program has none of these: no screen settings, no reader of Env0 +0x980, no correction tables; its
+        // picture is shown as drawn.)
+        gt3r::render::DrawOptions::PostGrade grade;
+        if (!(db_ && db_->prologue())) {
+            grade = picture_settings(replaying_ || watched_).grade();
+            if (const gt3r::race::SunParams& env = world_->course().env(); env.has_env && env.grade)
+                grade = race::correction_grade(env.grade_g.data(), env.grade_black, env.grade_white, env.saturation, 235), grade.on = true;
+        }
         world_->set_grade(dive ? dive_.grade(grade) : grade);
         world_->set_trail(dive && effect_settings_.trail ? std::min(dive_.trail(), 0.8f) : 0.0f);
         race::ViewPose pose = current_pose(shown(), look_back);
@@ -3321,15 +3342,10 @@ public:
         }
         // The sequences that run the player's car alone (RaceFreeRun, the tests); the free run's race
         // code is "freerun" (0x116E20).
-        bool prologue_test = false; // (a test of Prologue's with other cars: 26 .. 35)
-        if (db::SpecDb* sdb = app.db(); sdb && sdb->prologue() && is_license(setup_.sequence)) {
-            gt3r::Vfs* vfs = app.vfs();
-            const std::optional<db::RaceEvent> e = db::RaceEvents(*sdb, [vfs](const std::string& path) { return vfs->read(path); }).event(setup_.race);
-            if (e && e->grid > 1) prologue_test = true, setup_.cars = e->grid;
-        }
-        // (a license's pace car tests run with the event's pace car)
-        if (setup_.sequence == "time_trial" || setup_.sequence == "freerun" ||
-            (is_license(setup_.sequence) && !prologue_test && race::conductor_for(setup_.sequence, setup_.race) != race::Conductor::Training) || setup_.sequence == "machinetest" ||
+        int test_grid = 0;
+        const bool test_cars = test_with_cars(app, setup_, test_grid);
+        if (test_grid > 1) setup_.cars = test_grid;
+        if (setup_.sequence == "time_trial" || setup_.sequence == "freerun" || (is_license(setup_.sequence) && !test_cars) || setup_.sequence == "machinetest" ||
             setup_.sequence == "photo_drive")
             setup_.cars = 1, setup_.opponents.clear();
         if (setup_.sequence == "freerun" && setup_.race.empty()) setup_.race = "freerun";
@@ -5277,11 +5293,21 @@ private:
             return false;
         }
         g.race = q;
-        // The race again on the new course (a test: with its own car), the entrants kept.
+        // The race again on the new course: a championship's with the same entrants, a test with its own car and field.
         report();
         setup_.course = q.course, setup_.race = q.race;
         if (q.laps > 0) setup_.laps = std::clamp(q.laps, 1, 99);
-        if (sequence_ == "license") setup_.car = q.car, setup_.paint = u32(std::max(0, q.paint)), setup_.player_equipment.reset(), setup_.player_condition.reset(), test_car(app, setup_, q);
+        if (sequence_ == "license") {
+            setup_.car = q.car, setup_.paint = u32(std::max(0, q.paint)), setup_.player_equipment.reset(), setup_.player_condition.reset(), test_car(app, setup_, q);
+            // The next test's own field, not the last test's: a pace car test's cars from its pool, else the player's car alone.
+            setup_.opponents.clear(), setup_.opponent_equipment.clear(), setup_.paints.clear(), setup_.grid_slots.clear();
+            setup_.cars = 1;
+            int grid = 0;
+            if (test_with_cars(app, setup_, grid)) {
+                if (grid > 1) setup_.cars = grid;
+                draw_grid(app, setup_, q);
+            }
+        }
         if (sequence_ == "championship") { // the start places from the second race on (0x3EE9F8); the entries keep their numbers
             std::vector<std::pair<std::string, std::optional<sim::Equipment>>> entries{{setup_.car, setup_.player_equipment}};
             for (size_t i = 0; i < setup_.opponents.size(); ++i)
