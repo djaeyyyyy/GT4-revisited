@@ -119,4 +119,12 @@ int license_fail_mode(const LicenseRules& r, LicenseFail fail, bool japan) {
     return r.opponents == 0 && m == 3 ? 1 : m;
 }
 
+std::vector<std::string> license_results_paths(const std::string& chosen, const std::string& disc_language, bool prologue) {
+    std::vector<std::string> paths;
+    for (const std::string& l : {chosen, disc_language, std::string("US")})
+        if (const std::string p = "menu/" + l + "/result_license.strb"; !l.empty() && std::find(paths.begin(), paths.end(), p) == paths.end()) paths.push_back(p);
+    if (prologue) paths.push_back("menu/result_license.strb");
+    return paths;
+}
+
 } // namespace gt4r::race

@@ -163,11 +163,37 @@ tune shops' parts, every event's regulations) on every car: no script error on t
 the interpreter counts the places where an operator or a test meets kinds a native of ours giving another kind than the
 program's would explain (an int times a fraction, an int against a text, a test of a float or an object).
 
-❓ **A float as text.** The program's sprintf (0x57DA20, its own vsprintf 0x57DD28) prints a float made a double
-(0x57FB50) one place low where the host's rounds: in the interpreter `%f` of 0.5 is "0.499999", `%.2f` of 1.25 "1.24",
-`%.1f` of 0.75 "0.7", `%g` of 100 "1e+02" (`gt4r_diff <disc> script`, "float texts"). Ours prints the host's (`toString`,
-`STRING_PUSH`, a text's `+`, `format`). The discs' scripts have one float format, `"%.2f"` (option's `setupSliderFloat`
-of the Pane's Zoom and Aspect sliders); not checked against the original's screen.
+**A float as text** (`script/float_text.*`). `toString`, `STRING_PUSH`, a text's `+` (`%f`) and `format` (`%f %e %E %g
+%G`) print the float made a double (0x57FB50: exact; exponent 0 is 0, exponent 255 an ordinary one) through the program's
+own sprintf (0x57DA20; the formatter 0x57DE48), which does not round:
+
+- *Its powers of ten* (0x6CCBD8): 633 doubles, 10^-324 to 10^308. 10^k (k > 0) is 10^(k-1) times 10, 10^-k is
+  10^-(k-1) divided by 10, each rounded to the nearest, so most negative powers are a step or more above the nearest
+  double to the power (10^-6 is ...8E, not ...8D; 300 of the 324 are off, and 240 of the 308 positive ones).
+- *The first digit's power*: the table's largest entry not above the value, by halving (low 0, high 633, starting at
+  316; the doubles' bits compared as whole numbers; equal stops). Zero is 10^0.
+- *The digits*, from that power down, one per power: the value and each power as 53-bit whole numbers with their binary
+  exponents; what is left is shifted to the power's exponent (none when its exponent is the smaller: the digit is 0), the
+  digit is the times the power goes out of it, and the rest is shifted back up to 53 bits. Exact, and cut: 0.5 is 4 x 0.1
+  and 0.0999... left, so `%f` of 0.5 is "0.499999", `%.2f` of 1.25 "1.24", `%.1f` of 0.75 "0.7"; 0.1f (0.100000001...) is
+  "0.100000".
+- *How many*: `%f` the whole part's digits (one when below 1) and the precision (6 when none given, 0 for a point alone);
+  `%e` one and the precision. Never past 10^-323.
+- *%g*: the precision is 1 when none or 0 is given. With the first digit's power below -4 or not below the precision it is
+  `%e` (`%G`: `%E`) without the zeros at the end (and without the point when nothing is left after it, unless `#`);
+  otherwise `%f` with that precision as its number of decimals: `%g` of 100 is "1e+02", of 22 "2.2e+01", of 1.5 "1.4",
+  of 0.005 "0.0".
+- *After the digits*, zeros to the full length: `%f` the whole digits, the point and the precision, plus one more when
+  the precision is 0 (`%.0f` of 5 is "50"; `%#.0f` adds the byte left in the digits' buffer where the point would be, from
+  whatever the program printed before: here a point); `%e` likewise, one digit, the point, the precision (`%.0e` of 5 is "50e+00").
+- *The exponent*: the letter, its sign, and two digits (three from 100).
+- *The sign*: `-` for a negative (also -0), else `+` with the flag `+`, else a space with the flag ` `. A width pads with
+  spaces before, or after with `-`; with `0` zeros after the sign (`0` wins over `-`).
+
+`gt4r_diff <disc> script` runs the program's conversion and sprintf on 449 floats (exponent 255 and the smallest among
+them) in 24 conversions against ours ("float texts": 10,776 of 10,776 equal) and its table against ours ("powers of
+ten"). The discs' scripts have one float format, `"%.2f"` (option's `setupSliderFloat` of the Pane's Zoom and Aspect
+sliders).
 
 A compiled statement can leave a value behind on the stack (an expression whose result is not
 used and not popped), so the stack is the call's own and is dropped with it.

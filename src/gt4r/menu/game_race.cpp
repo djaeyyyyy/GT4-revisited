@@ -527,7 +527,7 @@ s64 Runtime::race_finished(const RaceResult& r) {
             prize = prize_of(p);
             if (p < 6) ++s.rank_counts[size_t(p) + 1];
             if (!r.watched && r.score >= 0) unit_score(w, r.score);
-            if (!last && !r.watched && unit >= 0) unit_result(w, 2, u32(p));
+            if (!last && unit >= 0) unit_result(w, 2, u32(p)); // (driven or watched: only the score is the driver's)
             day.b1 = u8(p), day.word = r.time_ms;
             fill_rows(false);
             work.set("playerGridNumber", s32(p));
@@ -563,9 +563,9 @@ s64 Runtime::race_finished(const RaceResult& r) {
             work.set("GrandPrize", s32(grand));
             work.set("SeriesRank", s32(rank));
         }
+        // (The race's prize and the grand prize are paid apart: the scripts pay `prize` and `GrandPrize` each.)
         s.total_prize_money += prize + grand;
         work.set("prize", s32(prize));
-        prize += grand;
         break;
     }
     case RaceResult::Kind::Mission: {

@@ -351,15 +351,24 @@ s64 row_time_limit_ms(std::span<const u8> row) {
     return s64(u32(row[0x18]) | u32(row[0x19]) << 8) * 60000;
 }
 
-void ResultBoard::begin(size_t cars, size_t player, std::string lap_word, std::string laps_word, bool time_limit) {
+void ResultBoard::begin(size_t cars, size_t player, Words words, bool time_limit) {
     time_limit_ = time_limit;
-    rows_.assign(cars, Row{});
+    words_ = std::move(words);
+    // Every row starts as a running car's: no car yet, the running word for its time, marked for the page (0x3E0530).
+    Row first;
+    first.time = words_.running, first.changed = true;
+    rows_.assign(cars, first);
     recorded_.assign(cars, false);
     player_ = player;
     player_row_ = 0;
     all_fixed_ = false;
     leader_ms_ = 0, leader_laps_ = 0;
-    lap_word_ = std::move(lap_word), laps_word_ = std::move(laps_word);
+}
+
+void ResultBoard::set_words(Words words) {
+    words_ = std::move(words);
+    for (Row& r : rows_)
+        if (!r.fixed) r.time = words_.running, r.changed = true;
 }
 
 void ResultBoard::set_player_row(int row) {
@@ -393,7 +402,7 @@ void ResultBoard::finished(const RaceFlow& flow, std::span<const size_t> cars) {
         const RaceFlow::CarRecord& c = flow.car(car);
         const s64 ms = flow.run_ms(car);
         if (row == 0) leader_ms_ = ms, leader_laps_ = c.laps_done;
-        auto laps = [&](int n, char sign) { return std::string(1, sign) + std::to_string(n) + (n < 2 ? lap_word_ : laps_word_); };
+        auto laps = [&](int n, char sign) { return std::string(1, sign) + std::to_string(n) + (n < 2 ? words_.lap : words_.laps); };
         if (time_limit_) {
             r.time = row != 0 && c.laps_done == leader_laps_ ? result_time(ms - leader_ms_, true) : laps(c.laps_done, ' ');
         } else if (c.laps_done == leader_laps_) {

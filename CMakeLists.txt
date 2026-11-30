@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(GT4Revisited VERSION 0.1.1 LANGUAGES C CXX)
+project(GT4Revisited VERSION 0.1.2 LANGUAGES C CXX)
 
 # GT4 Revisited: a reimplementation of the Gran Turismo 4 engine on GT3 Revisited's engine.
 # No game data is part of this project; everything is read at runtime from the user's own
@@ -120,9 +120,10 @@ add_custom_command(OUTPUT ${GT4R_APP_ICON_SRC}
   VERBATIM)
 add_library(gt4r_app_icon STATIC ${GT4R_APP_ICON_SRC})
 # Its UI toolkit (src/app there is the GT3 game's executable; these files are the
-# game-independent part).
+# game-independent part), and the online lobby without a game (its side is app/screen_online.cpp).
 set(GT3R_UI_SOURCES ${GT3R_DIR}/src/app/ui.cpp ${GT3R_DIR}/src/app/ui_font.cpp ${GT3R_DIR}/src/app/button_prompts.cpp ${GT3R_DIR}/src/app/text_keyboard.cpp
-    ${GT3R_DIR}/src/app/screen_touch_overlay.cpp) # (and the on-screen controls of phones and tablets)
+    ${GT3R_DIR}/src/app/screen_touch_overlay.cpp # (and the on-screen controls of phones and tablets)
+    ${GT3R_DIR}/src/app/menu_widgets.cpp ${GT3R_DIR}/src/app/online_lobby.cpp)
 
 # ---------------------------------------------------------------------------
 # GT4 Revisited: everything under src/gt4r except the executable (src/gt4r/app).

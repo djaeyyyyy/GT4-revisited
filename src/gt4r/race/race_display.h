@@ -146,6 +146,10 @@ std::string format_lap_time(s64 milliseconds);
 // is where the bar's red segments begin.
 float rev_bar_fraction(float rpm, float red_line);
 
+// The odometer's figure in the driver's views (RaceDisplay::vf2 0x39E234 into RaceOdometer, six digits): the car's odometer in
+// meters as tenths of a mile (160 m each) or of a kilometer (100 m), at most 999,999,999 (0x3434C8), over 10, at most 999,999.
+int odometer_figure(u32 meters, bool miles);
+
 // A GS color 0xAABBGGRR with 0x80 as full, as 8-bit RGBA (a tint: 0x80 leaves a picture as it is).
 struct Rgba8 {
     u8 r = 255, g = 255, b = 255, a = 255;

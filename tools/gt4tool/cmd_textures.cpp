@@ -2,8 +2,11 @@
 //
 //   gt4tool textures <disc> <outdir> [prefix]    saved as PNG pictures, the files under `prefix` only ("car/menu/ka")
 //   gt4tool textures <disc> - [prefix]           only counted
+//   gt4tool pcsx2-pack <disc> <pack> <mod dir>    a PCSX2 texture pack (its textures/<serial> folder) made into a mod
+//                                                 (src/gt4r/settings/pcsx2_pack.h)
 
 #include "gt4r/disc/disc.h"
+#include "gt4r/settings/pcsx2_pack.h"
 #include "gt4r/settings/texture_files.h"
 
 #include "formats/texture_pack.h"
@@ -46,6 +49,28 @@ int cmd_textures(Disc& disc, const std::vector<std::string>& args) {
     if (out == "-") std::printf("%zu textures, %.1f million pixels\n", keys.size(), double(texels) / 1e6);
     else std::printf("%zu textures saved in %s\n", dump.saved(), out.c_str()), dump.finish();
     return 0;
+}
+
+int cmd_pcsx2_pack(Disc& disc, const std::vector<std::string>& args) {
+    if (args.size() < 2) {
+        std::printf("gt4tool pcsx2-pack <disc> <PCSX2 textures/<serial> folder> <mod dir>\n");
+        return 1;
+    }
+    const std::string pack = settings::pcsx2_pack_folder(args[0], disc.info().key);
+    if (pack.empty()) {
+        std::printf("%s: no replacements folder (in it, or in its %s folder)\n", args[0].c_str(), disc.info().key.c_str());
+        return 1;
+    }
+    const settings::FileReader read = [&disc](const std::string& path) -> std::optional<Bytes> {
+        if (const auto* e = disc.volume().find(path)) return disc.volume().read(*e);
+        return std::nullopt;
+    };
+    std::vector<std::string> paths;
+    for (const ImageFile& f : disc.files())
+        if (settings::has_pack_textures(f.path)) paths.push_back(f.path);
+    const settings::Pcsx2Conversion r = settings::convert_pcsx2_pack(paths, read, pack, args[1], "PCSX2 texture pack (" + pack.substr(pack.find_last_of("/\\") + 1) + ")");
+    std::printf("%s\n", r.message.c_str());
+    return r.ok ? 0 : 1;
 }
 
 } // namespace gt4r::tool

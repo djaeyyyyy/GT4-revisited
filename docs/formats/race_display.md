@@ -164,7 +164,7 @@ leftover: the `DC_*`, `FC_16` and `FC_20` names are not in the program either.
 | `hb_24` | 0x20-0x17F | 30, 19 | A-spec points lines (`hb_24#1`, `hb_24#1*130,130`) |
 | `hm_16` | 0x20-0x17F | 25, 15 | Race information (`hm_16#1`), the replay plate (`hm_16*80,80#1`) |
 | `GT4meter` | 0x30-0x52 | 18, 13 | Digital speed, gear (`GT4meter#1`) |
-| `GT4oddmeter` | 0x30-0x39 | 10, 8 | The trip meter (`GT4oddmeter#1`) |
+| `GT4oddmeter` | 0x30-0x39 | 10, 8 | The odometer (`GT4oddmeter#1`) |
 | `hc_20` | 0x20-0x17F | 28, 19 | Fuel figures of the hybrid panel (`hc_20*108,108`) |
 
 The text renderer's pen flags (the word at the renderer + 4, used by the formatted draw; the
@@ -309,7 +309,7 @@ C = 320; B = 452 (driver's views) or 464 (chase views).
 | Speedometer (0x6C) | `RaceOnboardSpeedmeter` | `speed_*` | C - 168, B - 100 | 130, 100 | 0, 0 |
 | Rev counter (0xC8) | `RaceOnboardTachometer` | `rev_*` | C + 168, B - 100 | 130, 100 | 1, 0 |
 | Boost gauge (0x964) | `RaceBoostmeter` | `boost` | C + 175 (+8 with a flag ❓), B - 21 | 54, 54 | 0, 1 |
-| Trip meter (0x9C0) | `RaceOdometer` | | C - 103, B - 45 | text | 2, 1 |
+| Odometer (0x9C0) | `RaceOdometer` | | C - 103, B - 45 | text | 2, 1 |
 | Digital speed (0x9E8) | `RaceDigitalSpeedmeter` | | C - 2, B - 41 | text | 2, 1 |
 | Unit (0xC08) | `RaceTexturePanel` | `kmph` or `mph` | C, B - 24 | 28, 9 | 2, 1 |
 | Gear (0xA20) | `RaceShiftPositionDisplay` | `gear_base` | C, B - 64 | 24, 26 | 2, 1 |
@@ -329,20 +329,23 @@ throttle's toward the rev counter; ✔ reference `03-race/incar_frames`); with t
 flag +0x1B the fuel gauge `fuel_a0` 38 x 64 at (x - 22, y + 19) and over it `fuel_a1` lit from the bottom in
 ten steps n = round(fuel / tank x 10) (+0x2C / +0x30): its top at 60 - 5.2 n (4 higher from the sixth),
 red 0x800000C8 under three steps, else light blue; with +0x1C the nitrous gauge (`nos_a0`, `nos_a1`, +0x34 /
-+0x38, red 0x800000F0) the same at the rev counter's (x - 16, y + 19). ✔ Against the original's in-car
++0x38, red 0x800000F0) the same at the rev counter's place less 16, y + 19 (its member 0xC8's x, which with its anchors
+(1, 0) is its right edge, C + 168: the arc 16 inside the plate's right edge and 22 past it, the fuel arc's mirror). ✔ Against the original's in-car
 view (03-race incar frames): the fuel arc left of the speedometer, the throttle's blue arc right of the
 digits. The flag +0x1B is the followed car's tank (F +0x5D0) more than 0 (`RaceDisplay::vf2` 0x39E598 through 0x354E38;
 the chase panel's fuel meter reads the same flag), and the tank is 0 when the race counts no fuel (0x354AF8: the car's tank
 zeroed by the race's flag): no arc at the Ice Arena (✔ the original's `35-ice-arena`). Drawn here (`RaceHud::Impl::draw_bars`,
-with `fuel_on`; the nitrous gauge not drawn: no nitrous part yet). Sign
+with `fuel_on`; the nitrous gauge for the player's car when it has a kit, its share above 0, by what is left of its
+stock, `RaceWorld::nitrous_share`). Sign
 colors: `sign_asm` 0x80E3B896, the other two 0x800000C8. Draw order: plate, the two dials'
-shadows, trip meter, shift lamp, the two dials, boost gauge, gear, suggested gear, digital
+shadows, odometer, shift lamp, the two dials, boost gauge, gear, suggested gear, digital
 speed, tire wear, signs, unit, G meter, bars.
 
-The race display draws the signs, the shift lamp, the G meter and the trip meter at these places
+The race display draws the signs, the shift lamp, the G meter and the odometer at these places
 (`RaceHud::Impl::draw_small_parts`); ❓ judged: the signs stay unlit (a third of their color: the
-simulation does not say when an aid works), the lamp lights past 97 % of the red line, the trip meter counts whole
-miles or kilometres of the race. Not drawn: the boost gauge, the nitrous gauge.
+simulation does not say when an aid works), the lamp lights past 97 % of the red line. The odometer shows the car's
+(`RaceOdometer` in "Other parts"; a run off Gran Turismo 4's rules, whole miles or kilometers of the
+race). Not drawn: the boost gauge.
 
 **The G meter** (`RaceSideGravityMeter`, vf5 0x3AB240): `RaceDisplay::vf2` gives the panel (vf27 0x3A84A4, the meter's
 +0x1C) the car's follower of its lateral acceleration (F +0x560, 0x35DE20: a spring after F +0x554) x -1/9.81 (0x39E1E0),
@@ -380,7 +383,7 @@ The single race's form (the panel's split flag and its reduced flag both clear):
 | Pedals (0x210) | `RaceABMonitor` | `pedals` | L + 26, B | 22, 66 | 4, 1 |
 | Tire wear (0xD0) | `RaceTireWearDisplay` | `tire_wear` | L + 58, B | 40, 68 | 4, 1 |
 | Fuel (0x80) | `RaceFuelMeter` | `fuel_b0`, `fuel_b1` | L + 107, B - 30 | 86, 11 | 4, 1 |
-| Second gauge (0xA8, nitrous 🔎) | `RaceFuelMeter` | | L + 107, B - 42 | 86, 11 | 4, 1 |
+| Second gauge (0xA8, nitrous 🔎) | `RaceFuelMeter` | `fuel_b0`, `fuel_b1` | L + 107, B - 42 | 86, 11 | 4, 1 |
 | Signs (0x2BC, 0x300, 0x344) | `RaceIndicator` | `sign_asm`, `sign_brake`, `sign_oil` | L + 119, L + 147, L + 175; B | 24, 24 | 6, 1 |
 | G meter (0x290) | `RaceSideGravityMeter` | | C, B | 214, 24 | 2, 1 |
 
@@ -519,7 +522,13 @@ its unit not read). Shown when the car has a turbo (a flag from the car set at s
 - `RaceShiftTimingLampDisplay`: `timing_lamp` (8 x 8, a red dot) at its own size, blinking
   while the car's shift-up flag is set. `RaceSuggestedGearDisplay`: a `GT4meter#1` character
   (`"%c"`) that blinks in before corners. `RaceIndicator`: its sign picture tinted with its
-  color, blinking. `RaceOdometer`: `GT4oddmeter#1`, 6 digits (`"%06d"`), color 0x80E3B896.
+  color, blinking. `RaceOdometer`: `GT4oddmeter#1`, 6 digits (`"%06d"`), color 0x80E3B896. Its
+  figure is the shown car's odometer: each frame `RaceDisplay::vf2` (0x39E234) reads the car's
+  condition block (car + 0x6DC, the garage car's odometer as the race started, plus the distance
+  the step adds, 0x35DD00), takes it in tenths of a mile (160 m) or of a kilometer (100 m) by the
+  speed's unit, at most 999,999,999 (0x3434C8, as the garage's `getOdometer`), and gives a tenth
+  of that, at most 999,999, to the panel (`RaceOnboardPanel::vf28` 0x3A95B8, into +0x9D8). A used
+  car's meter starts at its odometer; a car with no block (Arcade's, a test's) at 0.
   ❓ Their timing constants are in the classes' set-up code (0x3A6B70-0x3A73F4), not listed.
 
 ## The course map (`GTCM`)
@@ -749,9 +758,14 @@ whatever the option says; on a wider one a half's display keeps to the screen's 
 The original's B-1 (reference `05-gtmode/37_license_test_b1_driving.png`): the laps "1/1", the map,
 the lap's time and the best lap as the single race's, no place, and in place of the last lap the
 test's three target times (its RACE row's gold, silver and bronze) each by its trophy (`mark_1st`,
-`mark_2nd`, `mark_3rd`; RaceLicenseDisplay::vf9 names them and `pylon`). ❓ Drawn here at the
-picture's places: trophies centred at x 485, y 100 / 128 / 156, the times ending at x 608 on
-baselines 8 below.
+`mark_2nd`, `mark_3rd`; RaceLicenseDisplay::vf9 names them and `pylon`). Each is a `RaceTimeDisplay` (members 0x3F30,
+0x3FA0, 0x4010; set up by vf9 0x3BD150: its picture the trophy, +0x44 / +0x45 = -15, 8; `hn_20R`) placed by vf34 (0x3BD808,
+which also hides the last lap, its word and the refuel bar): x 608, y 110 / 138 / 166, own size, anchors 13 and 0. So the
+time ends at x 608 tied to the screen's right side (704 on a 16:9 picture, under "Best Lap"), on baselines 110, 138 and 166,
+and the trophy's right bottom corner is 15 units left of the time and 8 below its baseline. ✔ The original's B-1 at 4:3.
+vf34 also places a second set (members 0x4080 + 0x94 k: the trophy with the words `Rank1st` .. `Rank3rd` in `hn_20R`, x 584,
+anchors 14 and 0, the same baselines); vf25 (0x3BD030) draws the times while the display's +0x4380 is set (from 0x3BD5A8),
+else that set. ❓ When +0x4380 is clear not read; ours draws the times.
 
 A test that counts cones (the coffee breaks with 100 or 50: RaceLicenseDisplay set up at 0x3BD974 .. 0x3BD9D8, shown by vf2
 0x3BCE70 while the conductor's cone count 0x35DF00 is over 0, on the display's fader) shows the cones knocked down of the

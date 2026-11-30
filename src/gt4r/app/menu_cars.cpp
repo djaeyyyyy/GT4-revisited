@@ -66,9 +66,10 @@ MenuCars::MenuCars(App& app) : app_(app) {
     // The car list and the database tables a car's model needs, read while the menus load: on
     // the first car page they would hold up its first picture (about 16 ms).
     if (db::SpecDb* db = app_.db(); db && view_) {
-        for (const db::CarEntry& e : db->cars()) models_[e.label] = e.model;
-        if (!db->cars().empty()) {
-            const std::string& code = db->cars().front().label;
+        const auto cars = db->cars();
+        for (const db::CarEntry& e : cars) models_[e.label] = e.model;
+        if (!cars.empty()) {
+            const std::string& code = cars.front().label;
             (void)race::read_car_spec(*db, code), (void)race::car_paints(*db, code), (void)race::mod_car_body(*db, code, true, 0, 0);
         }
     }
@@ -102,8 +103,8 @@ void MenuCars::end_frame() {
         else ++it;
 }
 
-MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::string& wing) {
-    const std::string key = code + "#" + std::to_string(color) + "#" + wing;
+MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::string& wing, const std::string& wheel) {
+    const std::string key = code + "#" + std::to_string(color) + "#" + wing + "#" + wheel;
     std::unique_ptr<Car>& c = cars_[key];
     if (c) {
         if (c->failed) return nullptr;
@@ -156,13 +157,18 @@ MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::stri
         // A fitted wing: its showroom model set (wing/menu/<label>).
         std::optional<Bytes> wing_file = wing.empty() || !car::CarFile::is_car(*file) ? std::nullopt : app_.vfs()->read("wing/menu/" + wing);
         if (!wing.empty() && !wing_file) LOG_WARN("Menu car %s: no wing model wing/menu/%s", code.c_str(), wing.c_str());
+        // A fitted wheel: its showroom model set (wheel/menu/<label>).
+        std::optional<Bytes> wheel_file = wheel.empty() || !car::CarFile::is_car(*file) ? std::nullopt : app_.vfs()->read("wheel/menu/" + wheel);
+        if (!wheel.empty() && !wheel_file) LOG_WARN("Menu car %s: no wheel model wheel/menu/%s", code.c_str(), wheel.c_str());
         render::GpuContext* gpu = app_.gpu();
         c->loading = std::async(std::launch::async, [gpu, f = std::move(*file), p = pat ? std::move(*pat) : Bytes{}, w = wing_file ? std::move(*wing_file) : Bytes{},
-                                                     spec = c->spec, o, code]() mutable {
+                                                     wh = wheel_file ? std::move(*wheel_file) : Bytes{}, spec = c->spec, o, code]() mutable {
             o.wing = w;
+            o.wheel = wh;
             return race::CarVisual::make_unuploaded(*gpu, f, p, spec, o, code);
         });
-        LOG_INFO("Menu car %s%s%s asked for (%.1f ms on the drawing thread)", code.c_str(), wing.empty() ? "" : ", wing ", wing.c_str(),
+        LOG_INFO("Menu car %s%s%s%s%s asked for (%.1f ms on the drawing thread)", code.c_str(), wing.empty() ? "" : ", wing ", wing.c_str(),
+                 wheel.empty() ? "" : ", wheel ", wheel.c_str(),
                  double(SDL_GetTicksNS() - c->asked) / 1e6);
     } catch (const std::exception& e) {
         LOG_WARN("Menu car %s: %s", code.c_str(), e.what());
@@ -644,7 +650,13 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         if (const s64 part = menu::car_face_wing(face); part != db::kNoPart && db::part_table(part) == u32(db::PartTable::Wing) && app_.db())
             if (const db::Labels* l = app_.db()->labels("WING"))
                 if (const std::string* name = l->label(db::part_row_id(part))) wing = *name;
-    Car* c = car(s.car_code, s.car_color, wing);
+    // The wheels: the ones the wheel shop tries on, else the ones fitted to the face's garage car (its WHEEL row's label).
+    std::string wheel = s.wheel && *s.wheel != "default" ? *s.wheel : std::string();
+    if (!s.wheel)
+        if (const s64 part = menu::car_face_wheel(face); part != db::kNoPart && db::part_table(part) == u32(db::PartTable::Wheel) && app_.db())
+            if (const db::Labels* l = app_.db()->labels("WHEEL"))
+                if (const std::string* name = l->label(db::part_row_id(part))) wheel = *name;
+    Car* c = car(s.car_code, s.car_color, wing, wheel);
     if (!c) {
         // (The stage stands there while a car loads.)
         Mat4 view, proj;
@@ -664,7 +676,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         live.extras["car_model"] = std::make_shared<script::Variable>(menu::object_value(model));
     }
     Face& f = faces_[&face];
-    const std::string key = s.car_code + "#" + std::to_string(s.car_color) + "#" + wing;
+    const std::string key = s.car_code + "#" + std::to_string(s.car_color) + "#" + wing + "#" + wheel;
     if (model->m.placed_car != s.car_code) {
         // A car set on the face (by its code): placed where the layout says and faded in.
         model->m.set_car(s.trans, s.rotate);

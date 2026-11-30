@@ -82,7 +82,7 @@ Triangle and Square go back). In races, unless you change it:
 | Reverse | L1 | R | Triangle |
 | Change view | Triangle (Y), Select | C, Tab | Select |
 | Look back | right stick pressed | X | the direction buttons' Down |
-| Nitrous | R1, direction buttons' Down | F | R2 button (Controls: *Nitrous*) |
+| Nitrous | R1, direction buttons' Down | F | R2 button (Controls: *Nitrous*); a touch screen's NOS |
 | Pause | Start | Escape, P | Start |
 
 Menus on a keyboard: arrows move, Enter (or W) is Cross, Escape and Backspace Triangle, Space Circle, S Square,
@@ -101,7 +101,9 @@ gearbox for Gran Turismo mode's races, license tests and missions; Arcade asks o
 **The home screen's Controls** (Select on the title, then Controls; player 2's in Settings > Controls; also the Options'
 controller pages' **Controller Settings**) has
 what a computer's devices need: which device drives; the race controls, Modern (the table above), Gran Turismo 4
-original (always the console's pad: its keys listed as your saved game has them, with *Restore the game's layout*) or
+original (the race reads the menu buttons, each doing what it does on the console's pad in a new game; the race controls
+show which inputs drive what, and changing one makes Custom from it plus the change, asking first when that replaces a kept
+Custom set) or
 your own bindings (Custom, once there are any); the steering's dead zone and response; the rumble, Off (the game's own
 vibration option), Modern (Automatic is Modern too: hits, rough ground, kerbs, slides, on both motors) or Gran
 Turismo 4 original (the console's one level on the large motor, as the game sends it); *Steering (the game's own
@@ -147,11 +149,11 @@ Every change is applied at once and kept in `config.ini`; the 3D renderer is tak
 - *Disc & saves*: the disc in use, whether its files are a tested release's own and whether the image is complete; the
   disc images opened before (Cross opens one, Square takes it off the list); the folder the games, replays and photos
   are kept in (a new one gets a copy of what it does not have; nothing is written over); the server of the races over the
-  internet (none until you choose one); what opens at the start; the data
+  internet (`gt3r.gameversions.com` until you choose another, or none); what opens at the start; the data
   folder; the log of this session and of the one before (`gt4r.log`, `gt4r.prev.log` in the data folder: an uncaught error or
   a crash is its last line; your name is taken out of the paths); the version. *Updates*: *Check for updates* at startup
-  (the default) or only when asked; at startup it asks only the internet server you chose, and *Check now* asks that one or
-  else `gt3r.gameversions.com`. When a newer release exists, or online races need a newer one, a window over the home
+  (the default) or only when asked; at startup it asks the internet server (none when you chose none), and *Check now* asks that
+  one or else `gt3r.gameversions.com`. When a newer release exists, or online races need a newer one, a window over the home
   screen or the title says so once per release, with *Download update*, *Later* and *Release notes*; playing on this
   machine and over the local network is never blocked.
 - *Mods*: below.
@@ -204,6 +206,17 @@ the texture they replace: *Save the game's textures* writes every car's, course'
 (`gt4tool textures <disc> <folder> car/lod/fdeu0006` a few of them). Packs change what is loaded from then on. They replace
 the textures of the 3D models; the menus' pictures, the fonts and the race display are not replaced. Mods' cars are
 below; their events and liveries are not read.
+
+**PCSX2 texture packs**: *Convert a PCSX2 texture pack* (on computers) makes a pack made for PCSX2's texture replacement
+into a mod. Choose the pack's folder in PCSX2's `textures` folder (named after the disc's serial, `SCUS-97328`), or that
+`textures` folder itself. Beside the pack's `replacements/` it needs PCSX2's `dumps/` of the same pictures: PCSX2 names a
+picture after the console's video memory, so each is recognized by its original in `dumps/` (if a pack comes without
+them, turn on texture dumping in PCSX2 and play the parts of the game the pack covers). The pictures become the mod
+`pcsx2_<folder>`, turned on, whose `pcsx2-import.txt` lists the pictures left out: the menus' pictures, the fonts and the
+race display (not replaced by packs), images the game composes while it runs, another release's textures where they differ
+from the disc in use, DDS pictures (PNG only) and mipmap levels (`-mip1`...). PCSX2's alpha (128 = opaque) is converted,
+and a picture of part of a texture is placed into a picture of the whole at the same scale. From the command line:
+`gt4tool pcsx2-pack <disc> <PCSX2 textures/<serial> folder> <mod folder>`.
 
 **Mod cars** are text files, `mods/<name>/cars/<label>.ini`, each naming a car of the disc it is made from (its donor)
 and what is different; the file format is GT3 Revisited's (its MODDING.md, "Adding cars"), with this game's limits:
@@ -315,43 +328,46 @@ A race pauses when its window loses the focus (unless the controller is set to k
 the pad or wheel is unplugged. Rumble, triggers and force feedback are sent only while you drive: they
 stop on a pause, a replay, the menus and the end of a run.
 
-## Racing others (Multi-LAN Race)
+## Racing others (Online battle)
 
-Arcade's *Multi-LAN Race* races other copies of the game, up to six players, each with his own car, with the game's own
-pages. Both need the same disc (a modified copy meets only the same modified copy), and Gran Turismo 4: Prologue has no such
-race.
+*Online battle* on the home screen, or Arcade's *Multi-LAN Race*, opens the online lobby: up to six copies of the game
+race each other, each player with their own car. Every copy needs the same disc (a modified copy meets only the same modified
+copy), and Gran Turismo 4: Prologue has no such race. Leaving the lobby goes back to where it was opened.
 
-1. Arcade, *Multi-LAN Race*, or *Online battle* on the home screen, which opens the same page at once (your saved game's
-   garage and favorites with it); leaving that page, or the lobby, goes back to the home screen. The page that opens connects: a lobby found on the local network is listed (Cross joins it);
-   *Open a lobby* makes one; *Join by address* takes the address the host's panel shows (UDP port 47634). *Open a lobby with a
-   code* and *Join with a code* go through a server, for players who are not on one network: the first time it asks which
-   server to use, and nothing is sent to any before that. Your own server can be typed.
-2. The host chooses: how many players the menus wait for, laps, tire wear and boost (the 2 Player Battle's options), a power
-   limit, garage cars or cars as sold, every car or the favorites alone (as the original), and above which round trip two
-   cars do not touch.
-3. *Waiting for connection*: a panel lists the players with their links and the rules, and for a lobby with a code the code
-   to pass on. The host's Start begins with those who are there. Select opens the panel on the pages after it: the host
-   removes a player with Square, and Start leaves the lobby.
-4. The course: whoever takes one first takes it for all. Then everyone's car: the makers, the garages of the memory cards
-   (1 and 2), the favorites; its color, gearbox, aids and tires. The race starts when everyone is through. A car the host does
-   not let race is told there; a car that is different on another machine's disc is named on the panel and the race does not
-   start with it.
+1. The first page connects. *Create a session* and *Join with a code* go through a relay server, for players who are not
+   on one network: the first time, the server's name is offered to confirm or change, and nothing is sent to any server
+   before that. *Host by address* opens a lobby on the local network (UDP port 47634, or one of the next three); *Join by
+   address* takes the host's address. Lobbies found on the local network are listed below the relay server: Cross joins one.
+2. The lobby: the grid of players with their cars, whether they are ready and their round trip; the race rules; your car;
+   and the session. The host chooses the course (every course of the disc, whatever your saved game has open), the laps,
+   above which round trip two cars drive through each other, tire wear, the boost for the cars behind, and the car rules: a
+   power limit, garage cars or not, and every car or each player's favorites alone. Everyone else sees them.
+3. Your car: Cross on *Change car* opens the car picker; Left and Right step through your saved game's garage cars, which
+   race with their parts, settings and condition. Then its color, the transmission and the aids. A car the host's rules do
+   not allow is marked, and you cannot ready up with it.
+4. Each guest readies up; the host's *Start race* begins once everyone is ready and every car races on every copy (a car
+   another copy's disc builds differently is named). *Remove a player* is the host's.
 5. The race goes on for nobody's pause: Start opens a window to leave it. The names stand over the cars, the map has the
    players' letters, the list at the right the order. A player whose connection goes leaves the race; the others race on.
-6. After the results the host takes everyone back to the course page for another race.
+6. After the results everyone is back in the lobby for another race.
 
-Copies of two versions of the game may not meet: the page says which must be updated. The server is kept in `config.ini`,
-with the rules a host chose:
+Copies of two versions of the game may not meet: the page says which must be updated. The lobby's choices are kept in
+`config.ini`:
 
 ```
 [online]
-server =                 ; none until you choose one (Settings > Disc & saves, or the page that asks)
+server =                 ; gt3r.gameversions.com while unset; empty: none (Settings > Disc & saves, or the lobby's first page)
 port = 47634             ; the local network's (the next three are tried too)
-players = 2              ; 2 .. 6: how many the menus wait for
+name = Player1           ; what the others see
+course = tsukuba         ; the host's
+laps = 2
+ghost_ms = 150           ; contact up to this round trip; 0: always
+tire_wear = 0
+boost = 0                ; 0 none, 1 weak, 2 strong
 max_power = 0            ; PS; 0: no limit
 garage_cars = 1          ; 1 | 0: cars as sold alone
-any_car = 1              ; 1 | 0: the favorites alone
-ghost_ms = 150           ; contact up to this round trip; 0: always
+any_car = 1              ; 1 | 0: each player's favorites alone
+car = ...                ; your car, its paint, gearbox (at | mt), asm, tcs
 ```
 
 ## What works
@@ -415,7 +431,7 @@ cameras to the race's views. On a pad whose right stick does nothing else it loo
 
 The ones a player meets first:
 
-- Discs: Gran Turismo 4 US (SCUS-97328, v1.01), Europe (SCES-51719, v1.00), Japan (SCPS-17001, v1.05) and Gran
+- Discs: Gran Turismo 4 US (SCUS-97328, v1.01 and v2.00), Europe (SCES-51719, v1.00), Japan (SCPS-17001, v1.05) and Gran
   Turismo 4 Prologue (Japan, SCPS-15055) are the tested releases. Another release opens with "not a tested release" on
   the home screen, and parts of it may not work. The Japanese release races on the US release's driving, computer-driver
   and race rules for now. The European release races at 60 frames a second like the others, with its own rules.
@@ -582,7 +598,9 @@ GT4R_DATA_DIR=<a scratch folder> GT4R_RACE="course=nurburgring,car=ford_gt_05,ca
   the save folder's documents and the user data folder in the Files app are the shared engine's Java, compiled from the
   submodule; the app is ours (`GT4Activity`, the manifest, `org.gt4revisited.gt4r`). The on-screen touch controls are the
   shared engine's (`input/touch_controls`, `app/screen_touch_overlay`): its D-pad and buttons over the game's menus and pauses,
-  its driving controls while the player drives (`Screen::touch_layout`); the title's hint is a button there. Ours: Select and
+  its driving controls while the player drives (`Screen::touch_layout`); the title's hint is a button there. Ours: NOS above
+  shift down while the player's own car has nitrous (its meter shown), held the nitrous (`Screen::touch_nitrous`, the engine's
+  extra button for kNitrousControl, `[touch] drive.extra`; always shown in the layout editor); Select and
   Start under L1 and R1 at the screen's sides over the menus, the four in one row at the top's middle over a race's display
   (`Screen::touch_top_row`: its pause, replays; clear of the place and the lap times at the corners); the race display's lower corner parts (meters, signs, fuel) moved
   sideways just clear of the controls (`race::set_touch_shift`; the upper blocks stay); the race's pause, PIT STOP menu and

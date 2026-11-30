@@ -37,7 +37,7 @@ int cmd_cardb(Disc& disc, const std::vector<std::string>& a) {
     if (a[0] == "list") {
         for (const menu::CarDatabase::Car& c : cdb.cars())
             std::printf("%-28s %-16s %-44s %4d %5d %s %5d kg %-3s %s%s\n", c.label.c_str(), c.maker.c_str(), c.name.c_str(), c.year, c.power, cdb.power_unit().c_str(), c.weight,
-                        c.drivetrain.c_str(), menu::CarDatabase::credits(c.price).c_str(), c.for_sale ? "" : " (not for sale)");
+                        c.drivetrain.c_str(), cdb.credits(c.price).c_str(), c.for_sale ? "" : " (not for sale)");
         return 0;
     }
     const std::string& label = a[0];
@@ -60,7 +60,7 @@ int cmd_cardb(Disc& disc, const std::vector<std::string>& a) {
     if (what.empty() || what == "parts")
         for (const menu::CarDatabase::PartKind& k : cdb.upgrades(label)) {
             std::printf("-- %s: %s\n", k.group.c_str(), k.name.c_str());
-            for (const menu::CarDatabase::Part& p : k.parts) std::printf("   %-40s %s%s\n", p.name.c_str(), menu::CarDatabase::credits(p.price).c_str(), p.stock ? "  (as sold)" : "");
+            for (const menu::CarDatabase::Part& p : k.parts) std::printf("   %-40s %s%s\n", p.name.c_str(), cdb.credits(p.price).c_str(), p.stock ? "  (as sold)" : "");
         }
     if (what.empty() || what == "events") {
         int allowed = 0, n = 0;

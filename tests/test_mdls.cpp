@@ -439,6 +439,56 @@ TEST(disc_brake_lamps_by_script) {
     if (!ran) SKIP("no Gran Turismo 4 US disc");
 }
 
+// The bodies whose lenses the script lights (`brake` read, 27 race bodies): with the brake off only blended shapes are left
+// out; every shape drawn without blending shows as it does with the brake on (the AC 427's plate, drawn after its lens under
+// the same zero-alpha colour scale: issue #46).
+TEST(disc_brake_lamps_by_script_keep_opaque) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        size_t bodies = 0;
+        for (const gt3r::Volume::Entry& e : disc->volume().entries()) {
+            if (e.path.compare(0, 8, "car/lod/") != 0 || e.path.find('.') != std::string::npos) continue;
+            const Bytes f = disc->volume().read(e);
+            const std::vector<size_t> sets = mdls::find_model_sets(f);
+            if (sets.empty()) continue;
+            const ByteSpan body = ByteSpan(f).subspan(sets[0]);
+            if (!mdls::read_header(body).script) continue;
+            mdls::Script script;
+            try {
+                script = mdls::Script::parse(body);
+            } catch (const std::exception&) {
+                continue;
+            }
+            if (script.host_cell("brake") < 0) continue;
+            struct Count {
+                size_t opaque = 0, blended = 0;
+            };
+            auto count = [&](float brake) {
+                mdls::Options o;
+                o.model = 0, o.textures = false;
+                const std::pair<std::string, float> hosts[] = {{"brake", brake}};
+                o.scene.registers = mdls::still_registers(script, hosts);
+                Count c;
+                for (const auto& m : mdls::build_model(body, o).meshes)
+                    for (const auto& p : m.primitives) ((p.flags & gt3r::scene::kAlphaBlend) ? c.blended : c.opaque) += p.index_count / 3;
+                return c;
+            };
+            const Count off = count(0), on = count(1);
+            if (off.opaque != on.opaque || off.blended > on.blended)
+                std::printf("  %s: brake off %zu opaque, %zu blended; on %zu, %zu\n", e.path.c_str(), off.opaque, off.blended, on.opaque, on.blended);
+            CHECK(off.opaque == on.opaque && off.blended <= on.blended);
+            if (e.path == "car/lod/ac__0014") CHECK(off.blended < on.blended); // (its lenses: lit only with the brake on)
+            ++bodies;
+        }
+        std::printf("  %zu bodies light their lenses by script\n", bodies);
+        CHECK(bodies >= 27);
+        ran = true;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 US disc");
+}
+
 // The cars' moving parts (docs/formats/model.md "What a car's script reads"): the 1886 Benz's three turns by register (0x48)
 // with the program's matrix there, their shapes split off by Scene::turned; the pace car's blend weight (0x4C) by register.
 TEST(disc_car_moving_parts) {

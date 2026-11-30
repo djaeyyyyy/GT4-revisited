@@ -49,10 +49,6 @@ public:
     void set_power_assist(int player, bool on);
     int force_strength(int player);
     void set_force_strength(int player, int v);
-    // The button configurations: every device's keys as its first preset has them (the options' reset, 0x4363A0); the vibration
-    // and the forces stay.
-    void restore_keys(int player);
-    bool keys_changed(int player);
 };
 
 // The running game's.

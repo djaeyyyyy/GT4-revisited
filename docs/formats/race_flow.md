@@ -141,7 +141,7 @@ of its number (`DynamicsConductor::vf28` 0x34D490: position and heading from the
 ## The results
 
 `ResultArcade` (0x3DEEA0..; base `RaceResultBase`): a row per place, filled as each car finishes
-(`ResultArcade::vf6` 0x3DFCC8). A row's time by the result's kind +0x50 (ResultArcade::vf9 0x3DFEB0, its table 0x6A3790): kind 0
+(`ResultArcade::vf6` 0x3DFCC8); until then a row's time is the race text's `Running` (0x3E0530). A row's time by the result's kind +0x50 (ResultArcade::vf9 0x3DFEB0, its table 0x6A3790): kind 0
 (0x3E0030) the winner's whole time, the others on its laps their gap (`+M'SS.mmm`), the others `+N` and the word for laps short;
 kind 1, a race with a time limit (set by vf2 0x3DF0A4 when 0x34C140 is not 0; 0x3E00B0), the winner's laps (`" %d"` and
 `WordOfLap` / `WordOfLaps`, 0x3E0348), the others on its laps their gap, the rest their own laps the same way. A car's laps
@@ -656,7 +656,7 @@ engine's Gran Turismo 3 code). The player notices them roughly in this order.
 | The race display: places, numbers, meters | `race_display.*`, `race_hud.*` | GT4 tables (RaceDisplay); the speedometer's face by the car's top speed estimate (P +0xFD8); how some parts move their pictures judged | the meters' drawing routines |
 | The driver's view's fuel arc and pedal bars | `race_hud.cpp` `draw_bars` | GT4 (0x3A8968: places, steps, colours); the fuel gauge's flag +0x1B judged (always) | |
 | The suggested gear | `race_hud.cpp` `draw_suggested_gear`, `RaceWorld::suggested_gear` | GT4 (the driver's suggestion 0x469E58, `ai-drivers`; the gear 0x36BF68, the session's); its drawing judged | the display's vf5 0x3A7108 |
-| The license display's trophy times | `race_hud.cpp` | places judged | RaceLicenseDisplay::vf9 |
+| The license display's trophy times | `race_hud.cpp` `draw_targets` | GT4 (RaceLicenseDisplay::vf9 0x3BD150, vf34 0x3BD808: tied to the right side) | the second set (`Rank1st` ..) vf25 draws when +0x4380 is clear |
 | B-spec's display and commands | `race_hud.cpp`, `screen_race.cpp` `update_panel` | display mode 1 GT4; the commands' panel the Race Monitor's movie at its second frame (0x3D92B0, `PACEPANEL` 0x3DB520), down while the car is in the pits (0x3D9998, 0x35BBD8); the help strip GT4 (RaceTooltipDisplay 0x3AE138); the speed plate's place judged; Select Car: the display shows the followed car (RaceDisplay +0x2E, race_display.md "B-spec") GT4, its order ❓ | the plate's place; the gap's car picture |
 | B-spec's driver record and skill | `race_world.cpp` | GT4 (the book's record 0x468710, `gt-mode-2`; the skill 0x468C50 and the experience, `ai-drivers`); the skill's course flag (cond + 0xCBE7) taken as the course's marks being known ❓ | the flag's writer |
 | Watching a replay: the keys, the car followed, the car's cameras, the zoom, the mode's plate, the pause | `replay_view.*`, `screen_race.cpp` `step_view`, `race_hud.cpp` | GT4 (camera.md "Watching a replay"); the display's numbers in a replay the meters alone, of the car followed | the photo drive, the x 4 sound |

@@ -49,6 +49,9 @@ struct ViewPose {
     float near = kScreenNear; // the projection's near plane, metres (lens_near for the cameras other than the on-board ones)
     bool on_board = false;    // one of a car's places (the on-board camera, DriveCamera): the screen's near plane as it is
     bool body_hidden = false; // the camera's own car is not drawn (the in-car view)
+    // The car is heard as from inside it (its sound's in-car view): every place of the car's but the chase view's, 1 and 20
+    // (CameraOnBoard::vf21 0x37BA90), so the roof and bumper views too.
+    bool heard_in_car = false;
     // What the camera asks of the picture (its +0xEC bits), its focus (+8, metres) and its aperture (an f-number, +0x150 / 100):
     // the views the player does not drive in take them (race/replay_effects.h).
     bool haze = false, depth_of_field = false;

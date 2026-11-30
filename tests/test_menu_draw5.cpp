@@ -189,4 +189,39 @@ TEST(disc_menu_equalized_line_spread) {
     CHECK(std::fabs(right(last, 1e9f) - natural) < 0.5f);
 }
 
+// The widths of a text's beginnings from one walk are those of each beginning laid out by itself (a
+// long text's line breaks are found from them: the Driving Missions' descriptions).
+TEST(disc_menu_text_beginning_widths) {
+    Disc* gt4 = nullptr;
+    for (const auto& disc : test::reference_discs())
+        if (disc->info().game == Game::GT4) gt4 = disc;
+    if (!gt4) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    gt3r::Vfs vfs(&gt4->volume());
+    const std::optional<Bytes> fnt = vfs.read("font/system.fnt");
+    CHECK(fnt.has_value());
+    if (!fnt) return;
+    const gt3r::text::FontFile fonts = menu::read_fonts(*fnt);
+    const std::map<std::string, menu::FontSpacing> spacing = menu::read_font_spacing(*fnt);
+    const gt3r::text::LatinFont* hn = nullptr;
+    for (const auto& f : fonts.fonts)
+        if (f.name == "hn_14") hn = &f;
+    CHECK(hn && spacing.count("hn_14"));
+    if (!hn || !spacing.count("hn_14")) return;
+    for (const bool one_line : {false, true}) {
+        menu::TextStyle st;
+        st.font = hn, st.spacing = spacing.at("hn_14"), st.scale_x = 0.85f, st.one_line = one_line;
+        const std::string text = "AVATAR Wave, To ya. 100%% %C f00red%Cfff \xC3\xA9t\xC3\xA9 %Bc pad\nA longer second line\vand a third, Tokyo";
+        const std::vector<std::pair<size_t, float>> widths = menu::menu_text_widths(text, st);
+        CHECK(!widths.empty() && widths.back().first == text.size());
+        size_t steps = 0;
+        for (const auto& [end, width] : widths) {
+            const float alone = menu::layout_menu_text(std::string_view(text).substr(0, end), st, 0, 0).width;
+            if (width != alone) std::printf("  at %zu: %.3f, by itself %.3f\n", end, double(width), double(alone));
+            CHECK(width == alone);
+            ++steps;
+        }
+        CHECK(steps > 60);
+    }
+}
+
 } // namespace menu_draw5_test

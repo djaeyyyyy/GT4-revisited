@@ -1,8 +1,7 @@
 #pragma once
 
-// Online races in the app: the connection's page (in place of the disc's `network` project, which sets a console's network
-// adaptor up), the players' panel over the LAN Battle's pages, and the way from the pages to the race and back
-// (docs/specs/net.md). The pages themselves are the game's (menu/game_network.h), the race netcore's (net/net_race.h).
+// Online races in the app: the lobby (in place of the disc's `network` project and the LAN Battle's pages) and the way to
+// the race and back (docs/specs/net.md "The app's lobby"); the race is netcore's (net/net_race.h).
 
 #include "gt4r/app/app.h"
 #include "gt4r/net/discovery.h"
@@ -11,14 +10,21 @@
 #include <memory>
 #include <string>
 
+namespace gt3r {
+class IniDocument;
+}
+
 namespace gt4r {
 
 namespace menu {
 class Runtime;
+struct GameState;
 }
 
-// The relay server's name offered (the player approves it before it is ever contacted).
+// The relay server used until the player chooses another (or none) in Settings or on the lobby's first page.
 inline constexpr const char* kOfferedServer = "gt3r.gameversions.com";
+// The relay server of `config.ini` [online] `server`: kOfferedServer while the key is absent, "" when the player chose none.
+std::string online_server(const gt3r::IniDocument& cfg);
 
 // The disc's side of the lobby (cars built, digests made): set up for the open disc; the lobby's session named for it.
 // False when this disc has no online races (Prologue, a program whose tables are not mapped).
@@ -27,41 +33,25 @@ bool online_setup(App& app);
 // this disc lacks fetched, checked and installed as a mod.
 void online_mod_cars(App& app, net::Lobby& lobby);
 
-// The lobby while the menus run.
+// The menus' way to the lobby: Arcade's Multi-LAN Race (and the home screen's Online battle, menu::ask_for_lan_battle) asks
+// for the `network` project; the lobby's screen answers it, and Arcade's pages follow when it closes.
 class OnlineMenus {
 public:
     OnlineMenus(App& app, menu::Runtime& rt);
-    ~OnlineMenus();
-
     // This disc has online races (online_setup).
-    bool available() const;
-    // Opened by the home screen's Online battle: a lobby that ends leaves for the home screen (what its window says).
-    bool from_home = false;
-
-    // Each frame, the menus running. True when the panel has the pad this frame (the pages get no key).
-    bool frame(App& app, const MenuInput& m);
-    // The menus ended (Runtime::finished) asking for something of ours: the `network` project's connection, or the LAN race.
-    // True while it is ours to answer.
+    bool available() const { return available_; }
+    // The menus ended asking for the network: the lobby opened (true), or, back from it, Arcade's pages asked for (false).
     bool finished(App& app);
-    void render(App& app, Ui& ui, float x, float scale);
 
 private:
-    void panel(App& app, Ui& ui, float x, float y, float w, float h, bool compact);
-    void leave();
-    void offer_car_picker(App& app);
-    bool picker_offered_ = false; // on this showing of the makers' page
     menu::Runtime& rt_;
-    net::Discovery discovery_;
-    bool connecting_ = false, racing_ = false, open_ = false;
-    int sel_ = 0, confirm_ = -1;
-    std::string notice_; // what ended the lobby, until read
-    bool code_written_ = false; // GT4R_LOBBY_CODEFILE written
-    int shown_ = 0;
+    bool available_ = false, lobby_open_ = false;
 };
 
-// The connection: host or join, on the local network, by address or through the relay server; the host's rules. Leaves with
-// the lobby active (its player's name in the game's options) or not.
-std::unique_ptr<Screen> make_connect_screen(App& app, menu::Runtime& rt);
+// The online lobby (screen_online_lobby.cpp): the shared engine's (app/online_lobby.h) with this game's side.
+std::unique_ptr<Screen> make_online_lobby_screen(App& app, menu::Runtime& rt);
+// The player's unit of power (the game's option) for what the lobby says of the cars' power.
+void online_power_unit(const menu::GameState& g);
 
 // A scripted online race (GT4R_ONLINE, the top of screen_online.cpp) without the menus, for tests and pictures.
 std::unique_ptr<Screen> make_online_script_screen(App& app);

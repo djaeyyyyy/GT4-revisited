@@ -71,6 +71,13 @@ its page) x 0x800. Names keep their case (`projects/arcade/US/CarRoot.gpb`).
 A disc's fingerprint (`DiscInfo::digest`) is SHA-256 over the packed `CORE.GT4` and each
 volume's index bytes (Prologue: its table of contents).
 
+The US disc has two releases, v1.01 and v2.00 (`SYSTEM.CNF` `VER`). They share the boot
+program, `CORE.GT4` and every file but 9: in `crs/` 20r60r, grandcanyon, hongkong, lasvegas,
+newyork and the reverse layouts r_20r60r, r_grandcanyon, r_hongkong and r_newyork. Each of the 9
+keeps its size and section table; only pictures in the race view's scenery (slot 1) differ, a
+parked ambulance's side, front and back, which v2.00 leaves blank white. Everything the program
+reads from v1.01 it reads from v2.00 the same, and both keep their saves in `BASCUS-97328`.
+
 ## What is on the disc
 
 `gt4tool survey` prints this from a disc. Gran Turismo 4, by folder:

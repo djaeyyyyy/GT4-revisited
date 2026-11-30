@@ -286,7 +286,7 @@ void car_setup(ex::Car& c, Extra& x, const WheelLayout& l, const StartTables& t,
     x.aids.start_count = 0;                                           // 0x35FC48
     x.phases.penalty_marked = 0, x.aids.pit_limit = 0, x.phases.incidents = 0, x.phases.incident_flags = 0, x.phases.hit_steps = 0;
     start_fuel(c, x, a.fuel_rule, t);
-    x.drive.fuel.nitrous_left = k0 < x.drive.fuel.nitrous_share ? x.start.nitrous_full : k0;
+    x.drive.fuel.nitrous_left = k0 < x.drive.fuel.nitrous_share ? x.drive.fuel.nitrous_stock : k0;
     x.drive.fuel.nitrous_steps = 0, x.start.x4dc = 0;
     x.start.x6c4 = 0;                                                  // 0x3F3360
     if (x.aids.mark_mode == 3) x.phases.special.fill(0);               // 0x355840: a category 3 car's words cleared

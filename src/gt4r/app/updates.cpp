@@ -51,7 +51,7 @@ void Updates::set_enabled(App& app, bool on) {
 }
 
 std::string Updates::server(App& app) {
-    const std::string s = std::string(gt3r::trim(app.config().get("online", "server").value_or("")));
+    const std::string s = online_server(app.config());
     return s.empty() ? std::string(kOfferedServer) : s;
 }
 
@@ -64,8 +64,8 @@ void Updates::startup(App& app, bool network) {
     if (!web_url(url_)) url_.clear();
     checked_ = cfg.get("online", "update_checked").value_or("");
     update_due(); // the answer kept may already call for the prompt
-    // Only a server the player has chosen is asked at startup (the online page's promise: none is contacted before).
-    const std::string chosen = std::string(gt3r::trim(cfg.get("online", "server").value_or("")));
+    // The online races' server is asked at startup (none when the player chose none).
+    const std::string chosen = online_server(cfg);
     if (network && enabled(app) && !chosen.empty()) start(app, chosen);
 }
 

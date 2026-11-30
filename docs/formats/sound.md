@@ -487,7 +487,11 @@ sides' crossfaded levels).
 
 - **The view** (the race's virtual +0x108, the camera's kind): below 0 → 4; 0 and 1 (in-car)
   → 0 for the camera's car (the race's virtual +0x168), 1 for the others; 2 (chase) → 2 / 3;
-  anything else → 4.
+  anything else → 4. The camera manager's kind (CameraManager virtual +0x108, 0x373AA0) is the
+  current camera's (its virtual +0xA8), 3 without one. A car's place (CameraOnBoard, 0x37BA90)
+  gives 2 for the chase places 1 and 20, 0 for the in-car places 0 and 25, and 0 or 1 (its byte
+  +0x26C) for every other: the roof view (6) and the bumper (5) are heard as the in-car view
+  (the engine ahead of the camera, the cabin's rush and nitrous) (`ViewPose::heard_in_car`).
 - **The gains** of a view: s16 hundredths, 5 rows of 24 at 0x622330 (US 1.01; loaded by
   0x3F3AB8 to 0x845A10; columns 16..23 hold 100 in every row, which is how `race_tables.cpp`
   finds the table). Columns: 0 engine, 1 exhaust, 2 turbine (the spool), 3 b_off,

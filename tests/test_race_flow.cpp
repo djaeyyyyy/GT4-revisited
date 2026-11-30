@@ -162,8 +162,9 @@ TEST(race_result_board) {
     s.start = race::StartType::None, s.laps = 1, s.lap_length = kLap;
     race::RaceFlow flow(s, f.cars);
     race::ResultBoard board;
-    board.begin(3, 0, "Lap", "Laps");
-    CHECK(board.rows().size() == 3 && board.rows()[0].car == -1);
+    board.begin(3, 0, {"Lap", "Laps", "Running..."});
+    // Every row starts as a running car's: no car, the running word, marked for the page.
+    CHECK(board.rows().size() == 3 && board.rows()[0].car == -1 && board.rows()[2].time == "Running..." && board.take_changed(2));
     bool page = false;
     for (int i = 0; i < 2000 && !flow.everyone_finished(); ++i) {
         f.step();
@@ -171,9 +172,9 @@ TEST(race_result_board) {
         if (!ev.finished.empty()) board.finished(flow, ev.finished), page = true;
         if (page) {
             board.follow(flow);
-            // While car 2 and 0 run, their rows follow the order with no time.
+            // While car 2 and 0 run, their rows follow the order with the running word for a time.
             if (!flow.car(2).finished) {
-                CHECK(board.rows()[1].car == 2 && board.rows()[1].time.empty() && !board.rows()[1].fixed);
+                CHECK(board.rows()[1].car == 2 && board.rows()[1].time == "Running..." && !board.rows()[1].fixed);
                 CHECK(board.rows()[2].car == 0 && board.player_row() == 2);
             }
         }
@@ -193,12 +194,19 @@ TEST(race_result_board) {
     s.laps = 3;
     race::RaceFlow f2(s, g.cars);
     race::ResultBoard b2;
-    b2.begin(2, 0, "Lap", "Laps");
+    b2.begin(2, 0);
     for (int i = 0; i < 5000 && !f2.everyone_finished(); ++i) {
         g.step();
         const auto ev = f2.step(g.cars);
         if (!ev.finished.empty()) b2.finished(f2, ev.finished);
     }
+    CHECK(b2.rows()[1].time == "+2Laps");
+    // Words given after the rows are made: the running rows take the running word, the finished keep their times.
+    race::ResultBoard b3;
+    b3.begin(2, 0);
+    b3.set_words({"Lap", "Laps", "Running..."});
+    CHECK(b3.rows()[0].time == "Running..." && b3.rows()[1].time == "Running...");
+    b2.set_words({"Lap", "Laps", "Running..."});
     CHECK(b2.rows()[1].time == "+2Laps");
 }
 
@@ -492,6 +500,34 @@ TEST(strobe_result_movie_disc) {
         for (const race::StrobePlayer::Draw& d : p.draw_list())
             if (d.external.rfind("_EXT_CARICON", 0) == 0) ++icons;
         CHECK(icons == 6);
+        // Drawn between frames: while the rows come on, a 60 Hz display shows a new picture more often than the
+        // movie's 12 frames a second, on the same frames as the stepped player.
+        {
+            race::StrobePlayer stepped(movie, host), smooth(movie, host);
+            smooth.smooth(true);
+            stepped.advance(3.3f), smooth.advance(3.3f);
+            auto look = [](const race::StrobePlayer& q) {
+                std::string s;
+                for (const race::StrobePlayer::Draw& d : q.draw_list()) {
+                    char b[160];
+                    std::snprintf(b, sizeof b, "%.2f %.2f %.2f %.2f %.1f %.1f %.3f|", d.m[0], d.m[1], d.m[2], d.m[3], d.m[4], d.m[5], d.mul[3]);
+                    s += b;
+                }
+                return s;
+            };
+            int changes_stepped = 0, changes_smooth = 0;
+            std::string was_stepped = look(stepped), was_smooth = look(smooth);
+            for (int i = 0; i < 60; ++i) {
+                stepped.advance(1.0f / 60), smooth.advance(1.0f / 60);
+                CHECK(stepped.frame() == smooth.frame());
+                const std::string a = look(stepped), b = look(smooth);
+                changes_stepped += a != was_stepped, changes_smooth += b != was_smooth;
+                was_stepped = a, was_smooth = b;
+            }
+            if (std::getenv("GT4R_TEST_VERBOSE")) std::printf("  pictures in 1 s: stepped %d, smooth %d\n", changes_stepped, changes_smooth);
+            CHECK(changes_stepped <= 13);
+            CHECK(changes_smooth > changes_stepped * 2);
+        }
         // Accept leaves the page.
         p.key(0x20);
         for (int i = 0; i < 90 && !exit; ++i) p.advance(1.0f / 30);

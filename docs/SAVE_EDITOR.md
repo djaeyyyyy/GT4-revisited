@@ -11,7 +11,8 @@ save <folder or card image>` (`tools/gt4diff/save_check.*`). The saved game's la
 The first page lists the saved games of the save folder (`save/save_library.h`: each with its player, credits, cars and date)
 and *Another save*: a PlayStation 2 memory card image (`.ps2`, `.mcd`) the game data file of a save, or its folder; a
 card image or game data file dropped on the window is opened too. A save opens on its pages; up and down choose a row, left and right change it, Cross (Enter) opens it or
-types its value, L1 and R1 (Q and E) turn the page, Triangle (Escape) goes back, Start (P) saves. The mouse clicks rows, their
+types its value, L1 and R1 (Q and E) turn the page, Triangle (Escape) goes back, Start (P) saves. Adding a car asks its maker,
+the car, then its paint; Triangle there goes back one list, on the one chosen in it. The mouse clicks rows, their
 arrows, the tabs and Save; the wheel scrolls; letters typed in a list go to the first name that has them. A car's
 picture is the disc's own (`piece/car_pict/<label>.img`, in the paint the disc has it in; a few cars have none).
 

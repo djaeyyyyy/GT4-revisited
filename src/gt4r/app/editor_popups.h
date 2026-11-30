@@ -42,10 +42,12 @@ struct ChoicePopup {
     std::vector<Item> items;
     int sel = 0, top = 0;
     std::function<void(int)> done;
+    std::function<void()> back; // the list before this one, opened again on cancel (set after open; none: cancel closes)
     std::string typed;
 
     void open(std::string t, std::vector<Item> list, int now, std::function<void(int)> f) {
         title = std::move(t), items = std::move(list), sel = std::clamp(now, 0, std::max(0, int(items.size()) - 1)), done = std::move(f), active = !items.empty();
+        back = nullptr;
         top = sel - kRows / 2, typed.clear();
         clamp_top();
     }
@@ -57,19 +59,29 @@ struct ChoicePopup {
     }
     void choose(int i) {
         active = false;
+        back = nullptr;
         if (const auto f = std::move(done); f && i >= 0 && i < int(items.size())) f(i);
     }
+    // Triangle: back to the list before, or closed when there is none.
+    void cancel() {
+        active = false;
+        const auto f = std::move(back);
+        back = nullptr;
+        if (f) f();
+    }
+    // Closed, whatever list came before.
+    void close() { active = false, back = nullptr; }
     void move(int d) { sel = std::clamp(sel + d, 0, int(items.size()) - 1), show(); }
     void update(const MenuInput& m) {
         if (const int v = m.vertical()) move(v), typed.clear();
         if (m.pressed(PadButton::L1) || (m.horizontal() < 0)) move(-kRows);
         if (m.pressed(PadButton::R1) || (m.horizontal() > 0)) move(kRows);
-        if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) active = false;
+        if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) cancel();
         else if (m.pressed(PadButton::Cross)) choose(sel);
     }
     // Letters typed go to the first item that has them.
     void key(const SDL_KeyboardEvent& k) {
-        if (k.scancode == SDL_SCANCODE_ESCAPE) active = false;
+        if (k.scancode == SDL_SCANCODE_ESCAPE) cancel();
         else if (k.scancode == SDL_SCANCODE_RETURN || k.scancode == SDL_SCANCODE_KP_ENTER) choose(sel);
         else if (k.scancode == SDL_SCANCODE_UP) move(-1);
         else if (k.scancode == SDL_SCANCODE_DOWN) move(1);

@@ -4,6 +4,9 @@
 // car. tests/menu_run_flow.h runs the menus and the race sequence's part around a race.
 
 #include "menu_run_flow.h"
+#include "gt4r/audio/race_playlist.h"
+
+#include "gt4r/menu/game_internal.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -220,12 +223,18 @@ TEST(disc_gt_mode_loop_championship) {
         CHECK(q.menus({menu::Key::Accept}) == "COMMAND_START");
         menu::RaceResult r = q.result(k == 2 ? 1 : 0);
         r.kind = menu::RaceResult::Kind::Championship, r.series = "jp_mazda_roadster_0500";
+        r.watched = k == 3; // (race 3 in B-spec: its record kept all the same, 0x119CB8)
         const s64 paid = q.ran(r);
+        if (k == 3) {
+            const int unit = menu::natives_of(*f.rt)->db().race_unit(q.request.race);
+            CHECK(unit >= 0 && (g.race_units[size_t(unit)] & 0xFFF) == 2); // "event", first as the best and the last
+        }
         // Points 10, 6, 4, 3, 2, 1 by place: the player second in the second race.
         CHECK(g.series.label == "jp_mazda_roadster_0500" && g.series.races_run == k && g.series.race_count == 5 && g.series.entrants.size() == 6);
         if (g.series.entrants.size() >= 2)
             CHECK(g.series.entrants[0].points == (k >= 2 ? 10 * k - 4 : 10) && g.series.entrants[1].points == (k >= 2 ? 6 * (k - 1) + 10 : 6));
-        CHECK(paid > 0 && q.work().get("prize") > 0 && q.work().get("GrandPrize") == (k == 5 ? q.work().get("GrandPrize") : 0));
+        // The race's own prize, also on the last race: the grand prize is paid apart (`GrandPrize`).
+        CHECK(paid > 0 && q.work().get("prize") == paid && q.work().get("GrandPrize") == (k == 5 ? q.work().get("GrandPrize") : 0));
         if (k == 5) {
             grand = q.work().get("GrandPrize");
             CHECK(grand > 0 && q.work().get("SeriesRank") == 0);
@@ -260,7 +269,7 @@ TEST(disc_gt_mode_loop_championship) {
         }
     }
     std::printf("  five races: %lld credits with a grand prize of %lld\n", static_cast<long long>(total), static_cast<long long>(grand));
-    CHECK(g.money == money + total);
+    CHECK(g.money == money + total + grand);
     // The championship's own record: won.
     script::Vm& vm = f.rt->vm();
     const Value label[1] = {Value::string("jp_mazda_roadster_0500")};
@@ -455,6 +464,28 @@ TEST(disc_gt_mode_loop_championship_left) {
     if (again) std::printf("  asked again: %s %s, %d of %d races run\n", again->sequence.c_str(), again->race.c_str(), g.series.races_run, g.series.race_count);
     print_stubs(f);
     CHECK(f.clean());
+}
+
+// A game saved while the scripts still named a course's page (as after its Free Run) and loaded later, when the menu stack
+// that page reads is empty: Gran Turismo mode opens on the map. The game's own pages to save on, the map and home, are kept.
+TEST(disc_gt_mode_loaded_on_a_course_page) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    for (const char* page : {"CourseEntryRoot", "EventCourseRoot", "DealerRoot", "TopRoot", "HomeRoot"}) {
+        Flow f(*disc);
+        CHECK(f.gt_mode_with_a_car());
+        if (f.page() != "TopRoot") return;
+        menu::GameState& g = f.rt->game();
+        g.major_menu_project = "gtmode", g.major_menu_page = page, g.menu_stack.clear();
+        menu::restore_saved_page(g);
+        const bool kept = std::string(page) == "TopRoot" || std::string(page) == "HomeRoot";
+        CHECK(g.major_menu_page == (kept ? page : ""));
+        f.rt->start_project("gtmode");
+        f.rt->settle();
+        std::printf("  saved on %s: opens %s\n", page, f.page().c_str());
+        CHECK(f.page() == (kept ? page : "TopRoot"));
+        CHECK(f.clean());
+    }
 }
 
 // The garage's change of the car driven: to a car never driven its record is made as sold and
@@ -659,4 +690,67 @@ TEST(disc_gt_mode_photo_travel) {
     CHECK(r && r->sequence == "photo_shoot" && !r->course.empty() && r->car == f.rt->game().garage[0].car);
     if (r) std::printf("  photo travel asks for %s at %s with %s\n", r->sequence.c_str(), r->course.c_str(), r->car.c_str());
     CHECK(f.clean());
+}
+
+// The races' play list on every release: the configuration's rows give places to pieces and the
+// list plays them (the Japanese disc's rows are three values, [played, enabled, place]: 22 pieces,
+// the first row 18; the US and European discs' four).
+TEST(disc_menu_race_playlist_every_release) {
+    int runs = 0;
+    for (const auto& d : test::discs()) {
+        if (d->info().game != Game::GT4) continue;
+        Flow f(*d);
+        f.rt->boot();
+        const menu::GameState::PlayList& list = f.rt->game().bgm_playlist;
+        audio::RacePlaylist p(list.rows);
+        int enabled = 0;
+        for (u32 i = 0; i < list.rows; ++i) {
+            p.rows()[i].enabled = list.row[i].enabled != 0, p.rows()[i].played = list.row[i].played != 0, p.rows()[i].order = list.row[i].order;
+            enabled += list.row[i].enabled;
+        }
+        p.set_position(list.position);
+        const int first = p.next();
+        std::printf("  %s: %u rows, %d enabled, the first piece %d\n", d->info().product.c_str(), list.rows, enabled, first);
+        CHECK(enabled > 0 && first >= 0 && list.row[size_t(first)].order == 0 && !list.none);
+        if (d->info().region == "jp") CHECK(enabled == 22 && first == 18);
+        ++runs;
+    }
+    if (!runs) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+}
+
+// Music Theater's library (the slide project's MusicRoot): every row shows its piece's title and
+// artist (the list box's visible_callback, set by the script to its function of that name), and
+// Cross on a row selects it without a script error (drag_index -1: not dragging).
+TEST(disc_menu_jukebox_library) {
+    int runs = 0;
+    for (const auto& d : test::discs()) {
+        if (d->info().game != Game::GT4) continue;
+        Flow f(*d);
+        f.rt->game().next_menu_arg = "MusicRoot";
+        f.rt->boot();
+        f.rt->start_project("slide");
+        f.rt->settle();
+        for (int i = 0; i < 30; ++i) f.rt->update();
+        CHECK(f.page() == "MusicRoot");
+        std::function<menu::LiveWidget*(menu::LiveWidget&)> find = [&](menu::LiveWidget& w) -> menu::LiveWidget* {
+            if (w.name == "list_box" && w.is("ListBox")) return &w;
+            for (const auto& c : w.children)
+                if (menu::LiveWidget* l = find(*c)) return l;
+            return nullptr;
+        };
+        menu::LiveWidget* list = f.rt->current_page() ? find(*f.rt->current_page()) : nullptr;
+        CHECK(list && !list->list_items.empty());
+        if (!list || list->list_items.empty()) continue;
+        int titled = 0;
+        for (int i = list->list_first; i <= list->list_last; ++i)
+            if (const auto& w = list->list_items[size_t(i)].widget; w && w->child("title") && w->child("title")->data.text("text").find(" / ") != std::string::npos) ++titled;
+        std::printf("  %s: %zu rows, %d of rows %d..%d titled\n", d->info().product.c_str(), list->list_items.size(), titled, list->list_first, list->list_last);
+        CHECK(list->list_last >= 0 && titled == list->list_last - list->list_first + 1);
+        f.press({menu::Key::Right});
+        CHECK(f.focus() == "list_box");
+        f.press({menu::Key::Accept, menu::Key::Down, menu::Key::Accept});
+        CHECK(f.clean() && list->list_drag == -1);
+        ++runs;
+    }
+    if (!runs) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
 }

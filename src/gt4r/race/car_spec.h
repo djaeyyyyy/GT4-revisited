@@ -35,6 +35,15 @@ std::array<u32, 4> paint_chip(db::SpecDb& db, const std::string& car_label, u32 
 // The body's box (VARIATION +0x10, metres): height above the model's y = 0, width, length ahead of and behind its origin.
 std::optional<std::array<float, 4>> car_box(db::SpecDb& db, const std::string& car_label);
 
+// The car's open-top kind (GENERIC_CAR +0x14, 0x448968): 0 a closed car, 1 a convertible with a closed and an open body, 2
+// an open car; 0 when the car has no row.
+int open_top_kind(db::SpecDb& db, const std::string& car_label);
+// Whether a race draws a car's open body (car/open/<model>) in place of its closed one (car/lod/<model>), as RaceBase::vf38
+// (0x3882F8) decides it for each car: kind 2 always; kind 1 in a race of at most two cars on a course that is not dirt (the
+// COURSE row's +0x10 not 2), unless it is the split-screen battle (RaceSplitBattleBase::vf25). Arcade's open-top option is
+// this rule: choosing the open top cuts the field to two cars.
+bool open_body(int open_top_kind, size_t cars, bool dirt_course, bool split_screen);
+
 // The stand-in simulation's car of those sizes.
 RailCar rail_car(const CarSpec& spec);
 

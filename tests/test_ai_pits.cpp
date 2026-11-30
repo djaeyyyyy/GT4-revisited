@@ -167,3 +167,24 @@ TEST(ai_pits_bspec_stop_as_the_reference) {
     CHECK((served & 0xC0) == 0xC0);
     CHECK(out);
 }
+
+TEST(ai_pits_online_boxes) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    // Two machines of an online race at Tsukuba: each its own car 0, the other car 1. By their number both own cars would
+    // take one box; by their places on the race's grid each machine gives each car the same box, and the two differ.
+    const std::vector<std::string> labels{"s500_63", "ka_01"};
+    auto session = sim::Session::open(*disc, "tsukuba", labels);
+    std::vector<size_t> computer{0, 1};
+    auto field = sim::ai::Field::open(*disc, "tsukuba", *session, computer);
+    const sim::Program program = sim::Program::load(*disc);
+    sim::ai::PitStops by_number(*field, program, 2);
+    sim::ai::PitRace first, second;
+    first.box_places = {0, 1}, second.box_places = {1, 0}; // (the pole's machine, the second's)
+    sim::ai::PitStops pole(*field, program, 2, {}, first), behind(*field, program, 2, {}, second);
+    std::printf("  boxes by number %d / %d; the pole's machine %d / %d, the second's %d / %d\n", int(by_number.car(0).box), int(by_number.car(1).box),
+                int(pole.car(0).box), int(pole.car(1).box), int(behind.car(0).box), int(behind.car(1).box));
+    CHECK(by_number.car(0).box == 8 && by_number.car(1).box == 7);
+    CHECK(pole.car(0).box == behind.car(1).box && pole.car(1).box == behind.car(0).box);
+    CHECK(pole.car(0).box != behind.car(0).box);
+}

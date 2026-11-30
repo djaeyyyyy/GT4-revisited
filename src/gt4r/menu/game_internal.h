@@ -99,8 +99,13 @@ script::Value fixed_for(const std::string& format, float value);
 // `format.format(args...)` as the scripts' strings do.
 script::Value format_with(script::Vm& vm, const script::Value& format, std::vector<script::Value> args);
 
-// The program's money text (0x42E6B8): "--" for nothing, else the number with commas.
-std::string money_text(s64 v);
+// The program's money text (0x42E6B8): "--" for nothing, else the number times `magnification` with commas.
+std::string money_text(s64 v, s64 magnification = 1);
+// The factor the program's money text multiplies every sum by (0x42E440, MUtility.GetPriceMagnification): 100 when the
+// program's region is "jp" (the Japanese disc: its 10,000 credits are shown as 1,000,000), else 1. Only the money text
+// applies it (MGame's `money` and getTotalPrizeMoney, MUtility.GetMoneyString); the money kept, and every other number a
+// page writes (a "%d" of a script's format, the score), is the disc's own.
+s64 price_magnification(const std::string& region);
 // A time in ms as the program writes it (0x42E478): 359,999,999 is the dashes.
 std::string time_text(u32 ms);
 
@@ -236,6 +241,10 @@ void reset_controllers(GameState& s, const std::array<std::string, 2>& before);
 
 // The place of a course's record in the game's course records for the B-spec driver's marks (0x468690, 0x433C10).
 std::optional<size_t> bspec_course_unit(Database& d, const GameState& s, std::string label);
+
+// The page Gran Turismo mode opens on for a game just loaded: the saved one when it is one the game's own saves name, else the
+// map (see game_natives.cpp).
+void restore_saved_page(GameState& s);
 
 struct TransferState; // earlier_saves.cpp
 

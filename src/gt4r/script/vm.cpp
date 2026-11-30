@@ -1,5 +1,7 @@
 #include "gt4r/script/vm.h"
 
+#include "gt4r/script/float_text.h"
+
 #include "base/ee_float.h"
 
 #include <algorithm>
@@ -178,13 +180,11 @@ const std::string& Value::as_string() const {
 std::vector<Value>* Value::items() const { return kind == Kind::Array ? &static_cast<Array*>(p.get())->items : nullptr; }
 
 std::string Value::to_string() const {
-    char b[48];
     switch (kind) {
     case Kind::Nil: return "nil";
     case Kind::Int: return std::to_string(i);
-    case Kind::Float: // hFloat's toString (0x2F90B0): "%f"
-        std::snprintf(b, sizeof b, "%f", ee::F::raw(ee::fast::bits(f)).value());
-        return b;
+    case Kind::Float: // hFloat's toString (0x2F90B0): "%f" of the float made a double, as the program prints it
+        return print_double("%", 'f', ee::F::raw(ee::fast::bits(f)).value());
     default: return p ? p->describe() : "nil";
     }
 }
@@ -338,8 +338,7 @@ std::string format(const std::string& f, Args args) {
             std::snprintf(b, sizeof b, (spec + c).c_str(), v.kind == Kind::Float ? s32(v.f) : v.i);
             out += b, ++next;
         } else if (std::strchr("feEgG", c)) {
-            std::snprintf(b, sizeof b, (spec + c).c_str(), double(v.as_float()));
-            out += b, ++next;
+            out += print_double(spec, c, ee::F::raw(ee::fast::bits(v.as_float())).value()), ++next;
         } else if (c == 't') {
             const size_t dot = spec.find('.');
             const int places = dot == std::string::npos ? 0 : std::atoi(spec.c_str() + dot + 1);

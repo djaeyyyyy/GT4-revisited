@@ -83,9 +83,16 @@ std::shared_ptr<script::Module> make_class(script::Module& into, const std::stri
 
 void static_fn(script::Module& cls, const std::string& name, Fn fn) { cls.define(name, Vm::native(cls.name + "::" + name, std::move(fn))); }
 
-std::string money_text(s64 v) {
+s64 price_magnification(const std::string& region) { return region == "jp" ? 100 : 1; }
+
+namespace {
+// The money text's factor on this runtime's program (Prologue's keeps no money and has no money text: 1).
+s64 money_factor(Runtime& r) { return r.is_prologue() ? 1 : price_magnification(r.region()); }
+} // namespace
+
+std::string money_text(s64 v, s64 magnification) {
     if (v <= 0) return "--";
-    const std::string digits = std::to_string(v);
+    const std::string digits = std::to_string(v * magnification);
     std::string out;
     for (size_t i = 0; i < digits.size(); ++i) {
         if (i && (digits.size() - i) % 3 == 0) out += ',';
@@ -492,7 +499,8 @@ for (const char* nothing : {"applyRaceDisplayMode", "applyMenuDisplayMode"})
     install_controllers(s, *option);
     // The music and slide-show play lists (GameState::PlayList): `play_data` is a row a piece of
     // the streamed `racing` group, each [place in the order, played, enabled, the place's copy]
-    // (the configuration's init_raceplaylist writes them: places for the region's pieces, -1 and
+    // ([played, enabled, place] on the Japanese disc, whose scripts write and read rows of three:
+    // Runtime::play_row_fields) (the configuration's init_raceplaylist writes them: places for the region's pieces, -1 and
     // disabled for the others). A list not filled yet has the group's count of rows (the disc's
     // bgm/<region>/ads.inf, its third group; ❓ the slide show's list as long, as a saved game
     // has it). ❓ initShuffle is taken as the program's making of the order again: position 0,
@@ -513,22 +521,29 @@ for (const char* nothing : {"applyRaceDisplayMode", "applyMenuDisplayMode"})
             }
             return std::min<u32>(l->rows, 128);
         };
-        p->property("play_data", [s, l, rows] {
+        p->property("play_data", [s, l, rows, r] {
             std::vector<Value> out;
             for (u32 i = 0; i < rows(); ++i) {
                 const GameState::PlayList::Row& row = l->row[i];
-                out.push_back(Value::array({number(row.order), number(row.played), number(row.enabled), number(row.order2)}));
+                if (r->play_row_fields == 3) out.push_back(Value::array({number(row.played), number(row.enabled), number(row.order)}));
+                else out.push_back(Value::array({number(row.order), number(row.played), number(row.enabled), number(row.order2)}));
             }
             return Value::array(std::move(out));
-        }, [s, l, rows](const Value& v) {
+        }, [s, l, rows, r](const Value& v) {
             const std::vector<Value>* items = v.items();
             if (!items) return;
             const u32 n = std::min<u32>(rows(), u32(items->size()));
             for (u32 i = 0; i < n; ++i) {
                 const std::vector<Value>* d = (*items)[i].items();
-                if (!d || d->size() < 4) continue;
+                if (!d || d->size() < 3) continue;
                 GameState::PlayList::Row& row = l->row[i];
-                row.order = gt3r::s8((*d)[0].as_float()), row.played = u8((*d)[1].as_float() != 0), row.enabled = u8((*d)[2].as_float() != 0), row.order2 = gt3r::s8((*d)[3].as_float());
+                if (d->size() == 3) {
+                    r->play_row_fields = 3;
+                    row.played = u8((*d)[0].as_float() != 0), row.enabled = u8((*d)[1].as_float() != 0), row.order = row.order2 = gt3r::s8((*d)[2].as_float());
+                } else {
+                    r->play_row_fields = 4;
+                    row.order = gt3r::s8((*d)[0].as_float()), row.played = u8((*d)[1].as_float() != 0), row.enabled = u8((*d)[2].as_float() != 0), row.order2 = gt3r::s8((*d)[3].as_float());
+                }
             }
             // ❓ "none" follows the rows given (a saved game after the configuration's list has 0).
             l->none = 1;
@@ -882,8 +897,8 @@ g.method("menuRef", [s](Vm&, const Value&, Args a) {
         return number(1);
     });
     // Credits: kept as a number, given to the scripts as the money text ("10,000"; "--" for
-    // none, 0x42E6B8). No cap: the scripts keep their own.
-    g.property("money", [s] { return text(money_text(s->money)); }, [s](const Value& v) { s->money = v.kind == Kind::Int ? s64(v.i) : s64(v.as_float()); });
+    // none, 0x42E6B8; Japan's: 100 times, "1,000,000"). No cap: the scripts keep their own.
+    g.property("money", [s, r] { return text(money_text(s->money, money_factor(*r))); }, [s](const Value& v) { s->money = v.kind == Kind::Int ? s64(v.i) : s64(v.as_float()); });
     g.method("incMoney", [s](Vm&, const Value&, Args a) {
         s->money += a.empty() ? 0 : a[0].kind == Kind::Int ? s64(a[0].i) : s64(a[0].as_float());
         return Value{};
@@ -893,7 +908,7 @@ g.method("menuRef", [s](Vm&, const Value&, Args a) {
         return Value{};
     });
     g.method("isEnoughMoney", [s](Vm&, const Value&, Args a) { return number(s->money >= s64(arg_number(a, 0))); });
-    g.method("getTotalPrizeMoney", [s](Vm&, const Value&, Args) { return text(money_text(s->total_prize_money)); });
+    g.method("getTotalPrizeMoney", [s, r](Vm&, const Value&, Args) { return text(money_text(s->total_prize_money, money_factor(*r))); });
     g.method("incTotalPrizeMoney", [s](Vm&, const Value&, Args a) {
         s->total_prize_money += s64(arg_number(a, 0));
         return Value{};
@@ -1133,11 +1148,24 @@ save::Result GameNatives::write_game(const std::string& title) {
     return r;
 }
 
+void restore_saved_page(GameState& s) {
+    // Gran Turismo mode's onLoad opens the page major_menu_page names (the map when there is none). The game's own saves name
+    // the map (TopRoot's checkAutoSave) or home (HomeRoot's Save), as saveAuto sets the page before saving. Every other page
+    // there is one the menus come back to from another project (a course's page before its Free Run or Practice, an event's,
+    // a dealer's) and reads where the menus came from (menuRef) when it opens: after a load the menu stack is empty, and
+    // CourseEntryRoot, EventCourseRoot and others stop on it. The app's own saves are made on any page and keep whichever page
+    // the scripts named last, so a game loaded from one opens on the map. (A championship left unfinished is offered again
+    // there.)
+    if (s.major_menu_project == "gtmode" && s.major_menu_page != "TopRoot" && s.major_menu_page != "HomeRoot") s.major_menu_page.clear();
+}
+
 save::Result GameNatives::load_game() {
     GameState& s = state();
     const save::Result r = card().load(s);
-    if (r == save::Result::Ok) s.card.has_game_data = true, s.valid_game_data = true, saved_print = 0, prologue_from_state(*this), rt.options_changed();
-    else unreadable = true;
+    if (r == save::Result::Ok) {
+        restore_saved_page(s);
+        s.card.has_game_data = true, s.valid_game_data = true, saved_print = 0, prologue_from_state(*this), rt.options_changed();
+    } else unreadable = true;
     return r;
 }
 
@@ -1216,8 +1244,10 @@ Value GameNatives::make_card_manager(Args a) {
         if (!s->card.connected) return text("DEVICE_ERROR");
         if (!there()) return text(s->card.has_game_data ? "OK" : "FILE_NOT_FOUND");
         const save::Result r = self->card().load(*s);
-        if (r == save::Result::Ok) s->card.has_game_data = true, self->saved_print = 0, prologue_from_state(*self), self->rt.options_changed();
-        else if (!console) self->unreadable = true;
+        if (r == save::Result::Ok) {
+            restore_saved_page(*s);
+            s->card.has_game_data = true, self->saved_print = 0, prologue_from_state(*self), self->rt.options_changed();
+        } else if (!console) self->unreadable = true;
         return text(r == save::Result::Ok || r == save::Result::DeviceError || r == save::Result::InvalidFile ? save::result_name(r) : "");
     });
     // loadInstance(manager): [result, game] of the card's game beside the one played, a game object with its garage (Arcade's
@@ -1445,7 +1475,10 @@ void complete_race_request(Runtime& rt, RaceRequest& r) {
         return;
     }
     if (s.riding_car >= 0 && size_t(s.riding_car) < s.garage.size() && s.garage[size_t(s.riding_car)].used) {
-        const GarageEntry& e = s.garage[size_t(s.riding_car)];
+        GarageEntry& e = s.garage[size_t(s.riding_car)];
+        // The riding car always has its record (0x435388 makes one for a car never driven: as sold, with its odometer), so
+        // the race starts from its condition block and gives it back.
+        if (!e.record) e.record = car_from_entry(d, s, s.riding_car, false)->own;
         r.car = e.car, r.garage_slot = s.riding_car;
         r.paint = e.record ? s8(e.record->active()[0x18]) : e.paint;
     }
@@ -1697,15 +1730,15 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
     {
         auto cls = make_class(menu, "MUtility");
         // The money: "--" for nothing, else with commas (0x42E6B8); a time in ms (0x42E478).
-        static_fn(*cls, "GetMoneyString", [](Vm&, const Value&, Args a) {
-            return text(money_text(a.empty() ? 0 : a[0].kind == Kind::Int ? s64(a[0].i) : s64(a[0].as_float())));
+        static_fn(*cls, "GetMoneyString", [r](Vm&, const Value&, Args a) {
+            return text(money_text(a.empty() ? 0 : a[0].kind == Kind::Int ? s64(a[0].i) : s64(a[0].as_float()), money_factor(*r)));
         });
         static_fn(*cls, "GetTimeString", [](Vm&, const Value&, Args a) { return text(time_text(u32(arg_int(a, 0, s32(kNoTime))))); });
         static_fn(*cls, "GetFormatString", [](Vm& vm, const Value&, Args a) {
             if (a.empty()) return text("");
             return vm.call(vm.attribute(a[0], "format"), a.subspan(1));
         });
-        static_fn(*cls, "GetPriceMagnification", [r](Vm&, const Value&, Args) { return number(r->region() == "jp" ? 100 : 1); });
+        static_fn(*cls, "GetPriceMagnification", [r](Vm&, const Value&, Args) { return number(s32(money_factor(*r))); });
     }
     {
         // MRandom (0x2CB888): GetValue(lo, hi) from the program's generator (its state starts at

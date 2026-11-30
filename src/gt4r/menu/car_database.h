@@ -82,8 +82,9 @@ public:
     std::vector<PartKind> upgrades(const std::string& label);
     // Whether the app's font draws every letter of a text (the Japanese discs' texts are in kana).
     static bool drawable(const std::string& s);
-    // The tune shops' price unit: "Cr." (the program's money text).
-    static std::string credits(s64 v);
+    // A price as the program's money text writes it, "Cr." before it: on the Japanese disc 100 times the database's
+    // (price_magnification), as its dealers and tune shops show it.
+    std::string credits(s64 v) const;
 
     // Gran Turismo mode's events (the event halls' lists, EventData::AllEvents) with whether the car as sold may enter each
     // (the scripts' getViolatedRegulatoin on its first race), and the regulations as the event's page lists them.
@@ -105,6 +106,7 @@ private:
     std::vector<Car> cars_;
     std::string power_unit_, torque_unit_;
     float power_factor_ = 1, torque_factor_ = 1;
+    s64 money_factor_ = 1;
     std::unique_ptr<SaveEditor> editor_;     // Gran Turismo 4: the mode's scripts and text
     std::unique_ptr<Database> own_;          // Prologue: the database and the program alone
     Database& db();

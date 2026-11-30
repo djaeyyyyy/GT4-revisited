@@ -129,6 +129,9 @@ struct RaceHud::Impl {
     std::map<std::string, menu::FontSpacing> spacing; // the fonts' GT4 spacing (FT01 +0x14, +0x15) by name
     gt3r::text::FontFile menu_fonts; // the movies' (font/menu.fnt)
     gt3r::text::FontFile race_fonts; // the movies' on Prologue's disc (font/race.fnt: FC_16 .. FC_48, DC_12)
+    // Prologue's disc: its movies' fonts and their wide-picture rule. (Every Gran Turismo 4 disc carries font/race.fnt and
+    // Prologue's movies too, which its program does not use: the disc decides, not the files.)
+    bool prologue = false;
     std::map<std::pair<const race::StrobeMovie*, size_t>, SDL_Texture*> movie_textures;
     std::map<std::pair<const race::StrobeMovie*, size_t>, SDL_Texture*> gradient_textures; // (a gradient's ramp, 256 x 1)
     Bytes pack_file;
@@ -310,6 +313,7 @@ struct RaceHud::Impl {
     void draw_small_parts(const HudState& s, bool driver);
     void draw_bspec(const HudState& s, const std::string& help);
     void draw_fuel(const HudState& s, const DisplayPlace& place);
+    void draw_level(const DisplayPlace& place, float level, u32 tint, float opacity);
     void draw_tooltip(const std::string& words, float opacity);
     // Text in GT4's menu layout with the pad's buttons ("%Bc"), from (x, baseline y).
     void draw_menu_text(const char* font_name, int variant, float x, float y, gt3r::text::HAlign align, u32 color, float opacity, const std::string& s,
@@ -339,7 +343,8 @@ RaceHud::RaceHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>()) {
             for (const auto& [name, sp] : menu::read_font_spacing(*file)) m.spacing.emplace(name, sp);
         }
         for (const gt3r::text::LatinFont& f : m.menu_fonts.fonts) m.font_by_name.emplace(f.name, &f);
-        if (const std::optional<Bytes> file = app.vfs()->read("font/race.fnt")) {
+        m.prologue = app.disc()->info().game == Game::Prologue;
+        if (const std::optional<Bytes> file = m.prologue ? app.vfs()->read("font/race.fnt") : std::nullopt) {
             m.race_fonts = menu::read_fonts(*file);
             for (const auto& [name, sp] : menu::read_font_spacing(*file)) m.spacing.emplace(name, sp);
         }
@@ -442,6 +447,11 @@ bool RaceHud::point_movie(const App& app, race::StrobePlayer& player) {
         if (player.point((a.x - c.x) * 640.0f / c.w, (a.y - c.y) * 480.0f / c.h, tap) && tap) tapped = true;
     }
     return tapped;
+}
+
+bool RaceHud::movie_button_at(const race::StrobePlayer& player, float x, float y) {
+    const SDL_FRect c = canvas();
+    return c.w > 0 && c.h > 0 && player.button_under((x - c.x) * 640.0f / c.w, (y - c.y) * 480.0f / c.h);
 }
 
 bool RaceHud::event_line_at(const HudState& s, float& x, float& y) const {
@@ -558,7 +568,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             // (Prologue's movies: a shape across the whole 640 covers a wide picture too, as its 4:3 one.)
             // (And on a picture wider than 16:9 a shape across all of a 16:9 one.)
             const float side = game_area::side();
-            const bool prologue = !m.race_fonts.fonts.empty(), wider = side > 107.0f;
+            const bool prologue = m.prologue, wider = side > 107.0f;
             const float from = prologue ? 0.5f : -106.0f, to = 640.0f - from;
             bool across = prologue || wider;
             if (across) {
@@ -692,19 +702,21 @@ std::string RaceHud::word(const std::string& key) const {
     return key;
 }
 
-// A license test's three target times, each by its trophy (mark_1st .. 3rd): ❓ the places judged
-// from the original's B-1 (RaceLicenseDisplay::vf9 draws them; its places are not read). They stay
-// over the results page (the original's pass page shows them over the live scene).
+// A license test's three target times, each with its trophy (mark_1st .. 3rd): RaceLicenseDisplay's
+// RaceTimeDisplays (members 0x3F30 + 0x70 k, set up by vf9 0x3BD150, placed by vf34 0x3BD808): the time
+// ending at x 608, tied to the screen's right side (anchors 13, 0), baselines 110, 138, 166; the trophy
+// at its own size, its right bottom corner 15 units left of the time and 8 below the baseline (+0x44 / +0x45:
+// -15, 8). They stay over the results page (the original's pass page shows them over the live scene).
 void RaceHud::Impl::draw_targets(const HudState& s) {
     const float o = s.opacity;
     const FontSpec times = font("hn_20R");
     static const char* const kMarks[3] = {"mark_1st", "mark_2nd", "mark_3rd"};
     for (int k = 0; k < 3; ++k) {
         if (s.targets[k] <= 0) continue;
-        const float y = 100.0f + 28.0f * float(k);
+        const DisplayPlace at{0, 608, 110 + 28 * k, 0, 0, 13, 0};
+        const float left = draw_text(times, race::place_x(at, true), float(at.y), kEndsAtPen | kPlain, kTextGray, o, race::format_lap_time(s.targets[k]));
         const Picture& mark = picture(kMarks[k]);
-        draw_picture(mark, {485 - mark.w / 2, y - mark.h / 2, mark.w, mark.h}, kNeutral, o);
-        draw_text(times, 608, y + 8, kEndsAtPen | kPlain, kTextGray, o, race::format_lap_time(s.targets[k]));
+        draw_picture(mark, {left - 15 - mark.w, float(at.y) + 8 - mark.h, mark.w, mark.h}, kNeutral, o);
     }
 }
 
@@ -963,7 +975,7 @@ void RaceHud::Impl::draw_chase_panel(const HudState& s) {
 
 // The panels' smaller parts at the places the panels give them (docs/formats/race_display.md
 // "Driver's views", "Chase views"): the warning signs, the shift lamp, the sideways G meter, and in
-// the driver's views the trip meter, in the chase views the pedals, the tire wear and the fuel.
+// the driver's views the odometer, in the chase views the pedals, the tire wear and the fuel.
 // ❓ How each part's value moves its picture is judged (their drawing routines are not read) but for the G meter's
 // (below): a sign unlit at a third (the aids'
 // work is not given by the simulation), the shift lamp lit past 97 % of the red line, the bars
@@ -1031,9 +1043,10 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
         }
     }
     if (driver) {
-        // The trip meter: whole miles or kilometres of this race, six digits.
+        // The odometer, six digits: the car's (race::odometer_figure); without one, the miles or kilometers of this race.
         char buf[16];
-        std::snprintf(buf, sizeof buf, "%06d", std::clamp(int(s.trip_m / (mph ? 1609.344f : 1000.0f)), 0, 999999));
+        const int whole = s.odometer_m ? race::odometer_figure(*s.odometer_m, mph) : int(s.trip_m / (mph ? 1609.344f : 1000.0f));
+        std::snprintf(buf, sizeof buf, "%06d", std::clamp(whole, 0, 999999));
         draw_text(font("GT4meter", 60, 1), float(C - 103), float(B - 45), kCentered, kMeterBlue, o, buf);
         return;
     }
@@ -1057,6 +1070,7 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
     draw_tires(s, {0, L + at_tires, B, 40, 68, left, 1});
     // The fuel gauge: the empty bar, the full one over it by what is left.
     draw_fuel(s, {0, L + at_fuel, B - 30, 86, 11, left, 1});
+    if (s.nitrous) draw_level({0, L + at_fuel, B - 42, 86, 11, left, 1}, *s.nitrous, 0x800000F0u, s.opacity);
 }
 
 // A round meter: the red zone behind the face (from `red_from` in the value's units; past the
@@ -1149,15 +1163,17 @@ void RaceHud::Impl::draw_bars(const HudState& s, float x, float y) {
     lit(bar, x + 195, bottom - std::clamp(s.throttle, 0.0f, 1.0f) * 58, bottom, 20, 0x80E3B896u, true); // (its u from the picture's right edge to its left: the arc mirrored to the tachometer's side)
     // The fuel gauge with the panel's flag +0x1B: the followed car's tank more than 0 (RaceDisplay::vf2 0x39E598, 0x354E38),
     // 0 when the race counts no fuel (0x354AF8): as the chase views' gauge (`fuel_on`). (✔ the original's Ice Arena: none.)
-    if (!s.fuel_on) return;
-    const DisplayRect at{x - 22, y + 19, 38, 64};
-    draw_picture(picture("fuel_a0"), at, kNeutral, o);
-    const int n = int(std::clamp(s.fuel, 0.0f, 1.0f) * 10 + 0.5f);
-    if (n > 0) {
-        float top = 60 - float(n) * 52 * 0.1f;
-        if (n >= 6) top -= 4;
-        lit(picture("fuel_a1"), at.x, at.y + top, at.y + 64, 38, n < 3 ? 0x800000C8u : 0x80E3B896u);
-    }
+    auto draw_arc = [&](float x0, const char* empty, const char* filled, float level, u32 tint, u32 low_tint) {
+        const DisplayRect at{x0, y + 19, 38, 64};
+        draw_picture(picture(empty), at, kNeutral, o);
+        const int n = int(std::clamp(level, 0.0f, 1.0f) * 10 + 0.5f);
+        if (n == 0) return;
+        const float top = 60 - float(n) * 5.2f - (n >= 6 ? 4 : 0);
+        lit(picture(filled), at.x, at.y + top, at.y + 64, 38, n < 3 ? low_tint : tint);
+    };
+    if (s.fuel_on) draw_arc(x - 22, "fuel_a0", "fuel_a1", s.fuel, kMeterBlue, 0x800000C8u);
+    // The NOS arc starts 16 pixels in from the tachometer's right edge (x + 336).
+    if (s.nitrous) draw_arc(x + 336 - 16, "nos_a0", "nos_a1", *s.nitrous, 0x800000F0u, 0x800000F0u);
 }
 
 void RaceHud::draw(Ui& ui, const HudState& s) {
@@ -1373,12 +1389,15 @@ void RaceHud::draw_strip(const std::string& words) { impl_->draw_tooltip(words, 
 // RaceFuelMeter::vf6 (0x3A57A8): the empty bar, the full one over it in ten steps of the fuel left (5.2 wide each, from 15, the
 // second half 4 further).
 void RaceHud::Impl::draw_fuel(const HudState& s, const DisplayPlace& place) {
-    if (!s.fuel_on) return;
-    draw_at("fuel_b0", place, kNeutral, s.opacity);
-    const int n = int(std::clamp(s.fuel, 0.0f, 1.0f) * 10 + 0.5f);
+    if (s.fuel_on) draw_level(place, s.fuel, kMeterBlue, s.opacity);
+}
+
+void RaceHud::Impl::draw_level(const DisplayPlace& place, float level, u32 tint, float opacity) {
+    draw_at("fuel_b0", place, kNeutral, opacity);
+    const int n = int(std::clamp(level, 0.0f, 1.0f) * 10 + 0.5f);
     // (The lit bar is white where lit and the program's tint brightens past 0x80: the tint itself is the color, as the original shows.)
     const Picture& lit = picture("fuel_b1");
-    draw_picture(lit, race::place_rect(place, lit.w, lit.h, true), kMeterBlue, s.opacity, (float(n) * 5.2f + 15 + (n >= 6 ? 4 : 0)) / 86, true);
+    draw_picture(lit, race::place_rect(place, lit.w, lit.h, true), tint, opacity, (float(n) * 5.2f + 15 + (n >= 6 ? 4 : 0)) / 86, true);
 }
 
 // RaceTooltipDisplay::vf5 (0x3AE138): a black strip 640 x 42 at the bottom, the line centered 22 down it, squeezed into 15/16 of

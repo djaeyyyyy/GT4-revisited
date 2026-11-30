@@ -79,6 +79,12 @@ public:
     // The on-screen controls fade out 3 s after the last touch while this screen only shows something watched (a replay, a
     // demonstration); a touch then brings them back and presses nothing (TouchControls::set_fade).
     virtual bool touch_fades() const { return false; }
+    // The driving layout shows NOS, held the nitrous (input/player_controls.h kNitrousControl): while the player's own car,
+    // driven, has nitrous to fire.
+    virtual bool touch_nitrous() const { return false; }
+    // A finger that goes down at (x, y), UI units, on something of this screen's own drawn over the on-screen controls (the pit
+    // stop menu's items over the driving controls): this screen gets it, the controls do not.
+    virtual bool takes_touch(float /*x*/, float /*y*/) const { return false; }
     // Android's back button here: Start (a race the player drives pauses), else Triangle (back). Either is pressed for one frame
     // only, so what it closes does not see it held after (App::event).
     virtual bool back_is_start() const { return false; }
@@ -176,6 +182,11 @@ public:
     }
     // The page's "< Back" (page_header) as drawn this frame, UI units: a click or tap on it is Triangle on the next.
     void set_back_button(const gt3r::UiRect& r) { back_button_ = r; }
+    // Whether a point is on that "< Back" (the header's height, a little past its sides: a finger's reach).
+    bool on_back_button(float x, float y) const {
+        const gt3r::UiRect& b = back_button_;
+        return b.w > 0 && x >= b.x - 4 && x < b.right() + 4 && y >= 0 && y < 22;
+    }
     // The on-screen controls' overlay: a screen's own button moved clear of them (clear_above) or drawn in the window's bars
     // beside the game area (draw_whole_window).
     const gt3r::TouchOverlay& touch_overlay() const { return touch_; }
@@ -217,6 +228,7 @@ public:
     gt3r::IniDocument& config() { return config_; }
     void save_config();
     const MenuInput& menu() const { return menu_; }
+    MenuInput& menu() { return menu_; } // (a page that types text suppresses the keys typed)
     // The pad the menus read this frame, its sticks too.
     const gt3r::PadState& menu_pad() const { return menu_pad_; }
     SDL_Renderer* renderer() { return renderer_; }
@@ -259,6 +271,9 @@ private:
     void layout_ui(bool game, bool view = false);
     void load_settings();
     void apply_frame_limit();
+    // A finger going down (SDL's own event or the mouse it makes of it) that the top screen takes over the on-screen controls
+    // (Screen::takes_touch).
+    bool screen_takes_touch(const SDL_Event& local) const;
     void reset_dynamic_scale();
     void apply_sound();
     void begin_gamma_frame();
@@ -401,8 +416,8 @@ std::unique_ptr<Screen> make_menu_viewer(App& app);
 // them (screen_menu_viewer.cpp). On the title, Select or the GT4R menu button beside it leaves it.
 // (`new_card`: a new game, to be made in this folder: save/save_library.h.)
 std::unique_ptr<Screen> make_game_screen(App& app, const std::string& new_card = {});
-// The game's menus opened at Arcade's Multi-LAN Race (the home screen's Online battle): the connection's page first; back from it,
-// or the lobby left, the home screen again.
+// The game's menus opened at Arcade's Multi-LAN Race (the home screen's Online battle): the online lobby first; back from it,
+// the home screen again.
 std::unique_ptr<Screen> make_online_game_screen(App& app);
 // A list of models and a 3D view of the selected one; `load` builds the model of an item.
 using ModelLoader = std::function<gt3r::scene::Model(App& app, size_t index)>;

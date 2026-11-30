@@ -734,7 +734,19 @@ bool scroll_window_target(LiveWidget& window, const LiveWidget& inside, float& x
 
 } // namespace
 
-void widget_focus_entered(Runtime& rt, LiveWidget& w) { scale_focus_entered(rt, w); }
+// A focus entry gives the page's tip the focused widget's tool tip, or no text when it has none
+// (0x235CF8, before the widget's onFocusEnter): a text a script put there earlier (the event
+// hall's event descriptions in the shared Common::ToolTip) does not stay. A removed tip is not
+// the page's and keeps its text.
+static void reset_page_tooltips(LiveWidget& w) {
+    if (w.data.type == "ToolTipFace" && w.data.number("detached") == 0 && !w.data.text("value").empty()) w.set_property("value", Value::string({}));
+    for (const W& c : w.children) reset_page_tooltips(*c);
+}
+
+void widget_focus_entered(Runtime& rt, LiveWidget& w) {
+    if (LiveWidget* page = w.page()) reset_page_tooltips(*page);
+    scale_focus_entered(rt, w);
+}
 
 // A select box (MSelectBox, MSelectBar): its rows one after the other along its direction, all
 // the size of the first, the chosen one `magnify_ratio` larger and `active`. The row chosen is
@@ -1653,7 +1665,25 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
         if (n == "setItemActive") return fn([row_of](Vm&, const Value&, Args a) { if (ListItem* it = row_of(a)) it->active = arg_int(a, 1, 1) != 0; return Value{}; });
         if (n == "getItemInsensitive") return fn([row_of](Vm&, const Value&, Args a) { const ListItem* it = row_of(a); return Value::integer(it && it->insensitive); });
         if (n == "setItemInsensitive") return fn([row_of](Vm&, const Value&, Args a) { if (ListItem* it = row_of(a)) it->insensitive = arg_int(a, 1, 1) != 0; return Value{}; });
-        if (n == "enterDragMode" || n == "leaveDragMode") return nothing();
+        // Drag mode: enterDragMode(context, icon) takes the focused row as the one dragged,
+        // leaveDragMode(context) drops it; drag_index is that row, -1 out of drag mode (the music
+        // list's Cross drops the rows when it is 0 or more). ❓ The icon is not drawn.
+        if (n == "enterDragMode")
+            return fn([w](Vm&, const Value&, Args) {
+                w->list_drag = list_focus_index(*w);
+                return Value{};
+            });
+        if (n == "leaveDragMode")
+            return fn([w](Vm&, const Value&, Args) {
+                w->list_drag = -1;
+                return Value{};
+            });
+        if (n == "drag_index") {
+            auto a = std::make_shared<Accessor>();
+            a->read = [w] { return Value::integer(w->list_drag); };
+            a->write = [w](const Value& v) { w->list_drag = v.is_number() ? int(v.as_float()) : -1; };
+            return a;
+        }
     }
 
     if (type == "ScrollWindow" || type == "ScrollBox") {

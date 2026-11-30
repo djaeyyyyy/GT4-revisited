@@ -329,6 +329,11 @@ float rev_bar_fraction(float rpm, float red_line) {
     return std::floor(40.0f * std::clamp(0.7f * rpm / red_line, 0.0f, 1.0f)) / 40.0f;
 }
 
+int odometer_figure(u32 meters, bool miles) {
+    const u32 tenths = std::min<u32>(meters / (miles ? 160u : 100u), 999'999'999);
+    return int(std::min<u32>(tenths / 10, 999'999));
+}
+
 Rgba8 gs_color(u32 c, float opacity) {
     auto ch = [](u32 v) { return u8(std::min(255u, v * 255u / 128u)); };
     Rgba8 o;

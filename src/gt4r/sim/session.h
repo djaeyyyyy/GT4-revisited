@@ -337,6 +337,17 @@ public:
     void set_ghost(size_t car, bool on);
     // A car alone on this course as it stands now: its record, its body and the race's tables (a prediction runs on from it).
     std::unique_ptr<Session> solo(size_t car) const;
+    // What a race gives a car each step besides its controller's frame, which a copy of the car run alone (solo) has no one to
+    // give it: the driving line's heading and mode its driver plans (set_line_heading; the active steering reads them) and
+    // the pit flow's flags (F +0x535 less bit 4, the session's own: bit 0 the line crossed). given() reads them as they stand;
+    // give() sets them for the coming step.
+    struct Given {
+        std::optional<gt3r::ee::F> line_heading;
+        u8 line_mode = 0;
+        u8 pit_flags = 0;
+    };
+    Given given(size_t car) const;
+    void give(size_t car, const Given& g);
     // What phase 14 gave a car as its slipstream (F + 0x59C), and to give a car: a prediction runs alone, its race knows who is
     // ahead of it. And the driving line's heading and mode as the car's caller gave them.
     gt3r::ee::F slipstream(size_t car) const { return car < cars_.size() ? cars_[car].slip_target : gt3r::ee::F(); }

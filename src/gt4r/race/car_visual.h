@@ -38,6 +38,9 @@ public:
         u32 paint = 0;      // Pat0 paint
         int lamp_level = 0; // 0 lights off, 1 on (a night course)
         ByteSpan wing;      // a fitted wing's model set (wing/lod/<label>); empty: none
+        // A fitted wheel's model set (wheel/lod/<label>, wheel/menu/<label>: a WHEEL row's label), drawn in place of the
+        // car file's own wheel set (the same four models and texture sets). Empty: the car's own.
+        ByteSpan wheel;
         // The driver: a character file's set for a car without its own (driver_figure.h
         // character_driver_file). Empty: the car's own set alone / no figure.
         ByteSpan driver_set;

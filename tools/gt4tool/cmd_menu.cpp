@@ -12,6 +12,7 @@
 //     card=none | card=empty | card=saved    the memory card's state (before the project starts)
 //     credits=N                              the player's credits (before the project starts)
 //     all          every car and course available (before the project starts)
+//     arg=NAME     the project's argument, main::game.next_menu_arg (before the project starts)
 
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/db/specdb.h"
@@ -78,6 +79,8 @@ int cmd_menu_run(Disc& disc, const std::vector<std::string>& a) {
     config.console_card = true; // (the original's card dialogs: card=none, card=empty, card=saved)
     config.list = disc_lister(disc);
     config.program = [&disc] { return disc.read_program(); };
+    // The disc's region and product, as the app's menus have them (Prologue keeps the default).
+    if (disc.info().game == Game::GT4) config.region = disc.info().region, config.product = disc.info().product;
     const std::vector<std::string> languages = menu::project_languages(config.list, a[0] == "boot" ? "boot" : a[0]);
     if (!languages.empty()) config.language = languages[0];
     if (const char* dir = std::getenv("GT4R_DATA_DIR")) config.data_dir = dir;
@@ -102,6 +105,7 @@ int cmd_menu_run(Disc& disc, const std::vector<std::string>& a) {
         else if (k == "card=saved") rt.game().card.connected = true, rt.game().card.has_game_data = true;
         else if (k == "all") rt.game().all_available = true;
         else if (k.rfind("credits=", 0) == 0) rt.game().money = std::atoll(k.c_str() + 8);
+        else if (k.rfind("arg=", 0) == 0) rt.game().next_menu_arg = k.substr(4);
         else break;
     }
     rt.boot();

@@ -79,7 +79,7 @@ TEST(endurance_time_limit_finish) {
     s.start = race::StartType::None, s.laps = 0, s.lap_length = kLap, s.limit_ms = 60000;
     race::RaceFlow flow(s, f.cars);
     race::ResultBoard board;
-    board.begin(3, 0, "Lap", "Laps", true);
+    board.begin(3, 0, {}, true);
     std::vector<size_t> order;
     s64 leader_at = -1;
     for (int i = 0; i < 20000 && !flow.everyone_finished(); ++i) {
@@ -102,7 +102,7 @@ TEST(endurance_time_limit_finish) {
     // Two on the winner's laps: the second its gap.
     Field g({2.0f, 1.99f}, 2);
     race::RaceFlow flow2(s, g.cars);
-    board.begin(2, 0, "Lap", "Laps", true);
+    board.begin(2, 0, {}, true);
     for (int i = 0; i < 20000 && !flow2.everyone_finished(); ++i) {
         g.step();
         const race::RaceFlow::Events ev = flow2.step(g.cars);

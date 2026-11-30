@@ -379,14 +379,26 @@ player's row `cb_playerrank()`, else 2), the name (`cb_getname(row)`) and the ti
 (`cb_gettime(row)`); `cb_isvisible(row)` hides the rows past the field. Frame 20 stops with an
 invisible full-screen button whose press asks `cb_EnableExit()`, plays `ok` and plays on; frame
 30 calls `cb_raceexit()` (the run ends). Here the callbacks answer from the race's results
-(`RaceFlow::results`): rows in finishing order, times written `M'SS.mmm`. 🔎 Rows not yet fixed
-show the movie's placeholders ("car name", "00:00"); ❓ whether the program hides them.
+(`RaceFlow::results`): rows in finishing order, times written `M'SS.mmm`. Every row starts as a
+running car's (0x3E0530, from ResultArcade::vf2): no car, its time the race text's `Running`
+("Running..." on the US disc), its changed mark set; a car's finish writes its time over it, so the
+cars still racing show their names and "Running..." (✔ the original's results over a race not yet
+over). The program steps the movie by 1/60 s a tick (ResultArcade::vf4 → 0x475488: its clock += the
+step x the header's 12 frames a second, a movie frame each time it reaches 1), no frame between. GT4 Revisited steps it the same way and draws the page between frames
+(`StrobePlayer::smooth`): each track of a playing clip is drawn part way to its next frame's key
+(place, scale, turn and colour) by the time since the last frame, so on a 60 Hz display the rows
+slide and fade in about 60 pictures a second instead of 12. The frames, their scripts and their
+timing stay the program's.
 
 
-## The license test's results (`menu/US/result_license.strb`)
+## The license test's results (`menu/<language>/result_license.strb`)
 
-`ResultLicense::vf12` (0x3E1BF8) names `result_license.strb` (the US disc has it in `menu/US/`, a
-larger one in `menu/`). 232 root frames: frame 0 asks `PrizeLevel()` (0 gold, 1 silver, 2 bronze, 3
+`ResultLicense::vf12` (0x3E1BF8) names `result_license.strb`, in the menus' language's folder: the US
+disc's in `menu/US/`, the Japanese disc's in `menu/JP/` (its only language folder there; its words in
+Japanese, "失格です" for FAIL, "リトライ" for RETRY), Europe's in `menu/GB/`, `menu/FR/` and the rest.
+Every Gran Turismo 4 disc also has a larger one in `menu/`, byte for byte Prologue's own page
+(Prologue's disc has only that one); the app reads it on Prologue's disc only
+(`race::license_results_paths`). 232 root frames: frame 0 asks `PrizeLevel()` (0 gold, 1 silver, 2 bronze, 3
 failed) and, unless it is 3, plays on at the label `PASSED` (frame 72); frames 1-71 are the FAIL
 page. Its first track is a picture the program supplies (kind 7, no name): **the race's live
 picture**, 300 x 225 at its scale, which starts at 2.13 (the whole frame) and shrinks to (214, 239)

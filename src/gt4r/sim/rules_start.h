@@ -38,14 +38,10 @@ struct StartExtra {
     u16 x4be = 0;
     F fuel_least, x4c4, x4c8;
     u8 x6c4 = 0;              // car + 0x6C4 (0x3F3360) ❓
-    // The parameter block's words the set-up reads that the converter's mirror has no member for (P + 0x104B, P + 0x10D8:
-    // not made by our converter yet, so 0 and without a place).
-    u8 tank = 0;              // P + 0x104B: the fuel tank (liters)
-    F nitrous_full;           // P + 0x10D8: the nitrous a car starts with when its gain (P + 0x10D4) is above 0
 };
 template <class X, class V> void start_fields(X& x, V&& v) {
     using layout::Block;
-    const Block C = Block::Car, P = Block::Params;
+    const Block C = Block::Car;
     const u32 S = layout::kState;
     v("start.mark", -1, C, S + 0x65B, x.start_mark), v("start.line", -1, C, S + 0x4B7, x.line);
     v("start.rolling_steps", -1, C, S + 0x590, x.rolling_steps), v("start.release_count", -1, C, S + 0x633, x.release_count);
@@ -53,7 +49,6 @@ template <class X, class V> void start_fields(X& x, V&& v) {
     v("start.x4b6", -1, C, S + 0x4B6, x.x4b6), v("start.x5c2", -1, C, S + 0x5C2, x.x5c2), v("start.x632", -1, C, S + 0x632, x.x632);
     v("start.x4dc", -1, C, S + 0x4DC, x.x4dc), v("start.x614", -1, C, S + 0x614, x.x614);
     v("start.x6c4", -1, C, 0x6C4, x.x6c4);
-    (void)P; // (the parameter block's tank and nitrous: the converter's, placed when it makes them)
 }
 
 // The program's words the set-up reads (its data segment and globals).

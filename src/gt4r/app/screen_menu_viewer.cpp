@@ -100,6 +100,7 @@ public:
             projects_.push_back({name, language});
         }
         // GT4R_MENU="project=boot,page=LanguageRoot,state=2,full=1,run=1": what a scripted run opens.
+        // "arg=MusicRoot": the project's argument, the page it opens on;
         // "boot=1": the menus run from the game's first project, as from power on; "card=none"
         // (no memory card), "card=saved" (one with a saved game), "credits=N" for that run;
         // "timing=1" logs the frame times and the pages' drawing every 300 frames.
@@ -120,6 +121,7 @@ public:
                 else if (key == "run") start_run_ = value != "0";
                 else if (key == "boot") start_boot_ = value != "0";
                 else if (key == "card") card_ = value;
+                else if (key == "arg") arg_ = value; // the project's argument (main::game.next_menu_arg)
                 else if (key == "credits") credits_ = std::atoll(value.c_str());
                 else if (key == "timing") timing_ = value != "0";
                 else if (key == "photo") start_photo_ = value; // a photo shoot on this course, of `car`
@@ -219,7 +221,10 @@ public:
     void render(App& app, Ui& ui) override {
         if (runtime_) return render_running(ui);
         if (player_) {
+            // Black before the menus start (the frame drawn before the first update) and after they end (before the pop);
+            // the message only when they failed to start.
             ui.fill(0, 0, ui.width(), Ui::kHeight, {0, 0, 0});
+            if (error_.empty()) return;
             float y = Ui::kHeight / 2 - 20;
             for (const std::string& line : Ui::wrap("The game could not start: " + error_, ui.width() - 80)) ui.text_center(y, line, colors::kBad), y += 12;
             ui.footer("{Cross}: back");
@@ -310,6 +315,7 @@ private:
             if (card_ == "none") runtime_->game().card.connected = false;
             else if (card_ == "saved") runtime_->game().card.has_game_data = true, runtime_->game().username = "Player"; // a stand-in for a saved game
             if (credits_ >= 0) runtime_->game().money = credits_;
+            if (!arg_.empty()) runtime_->game().next_menu_arg = arg_, arg_.clear();
             app_ = &app;
             online_ = std::make_unique<OnlineMenus>(app, *runtime_);
             runtime_->stream_playing = [&app] { return app.sound() && app.sound()->menu().is_playing_stream(); };
@@ -372,9 +378,8 @@ private:
             // A new game chosen on the saved games' page: Gran Turismo 4's boot at its name entry (Prologue has no such page).
             if (from_boot && !new_card_.empty() && !runtime_->is_prologue()) runtime_->game().next_menu_arg = "EntryRoot";
             if (from_boot && online_start_ && online_->available()) {
-                // The home screen's Online battle: Arcade's Multi-LAN Race asked for at once (the connection's page next), the saved
-                // game loaded; leaving the connection or the lobby is leaving for the home screen.
-                online_->from_home = true;
+                // The home screen's Online battle: Arcade's Multi-LAN Race asked for at once (the online lobby next), the saved game
+                // loaded; leaving the lobby is leaving for the home screen.
                 menu::ask_for_lan_battle(*runtime_);
             } else {
                 online_start_ = false;
@@ -437,9 +442,8 @@ private:
                 advertise_->step(float(n) / 60.0f);
                 return;
             }
-            // (The loading page takes no keys; nor do the pages while the players' panel has them.)
-            const bool panel = online_ && online_->frame(app, m);
-            const bool keys_on = !panel && (!loading_ || !loading_->active());
+            // (The loading page takes no keys.)
+            const bool keys_on = !loading_ || !loading_->active();
             // Select does the same as the button (where the page's scripts do nothing with it).
             if (player_ && keys_on && m.pressed(PadButton::Select) && select_is_ours()) return use_button(app);
             // A button configuration: its table is hidden (hide_key_table); Cross is the Controller Settings button, Triangle
@@ -476,9 +480,9 @@ private:
             if (timing_) uneven_ += steps != 1;
             if (loading_) loading_->step(float(steps) / 60.0f);
             if (timing_ && double(SDL_GetTicksNS() - u0) / 1e6 > 20) LOG_INFO("Menu timing: the scripts took %.1f ms", double(SDL_GetTicksNS() - u0) / 1e6);
-            // The connection before the LAN Battle's pages, and its race (online.h).
+            // The online lobby in place of the LAN Battle's pages (online.h).
             if (online_ && online_->finished(app)) return;
-            // Opened by the home screen's Online battle: back from the connection, or the lobby left or ended, the home screen.
+            // Opened by the home screen's Online battle: back from the lobby, the home screen.
             if (online_start_ && !net::lobby().active() && runtime_->finished() && !runtime_->race_request() && runtime_->wanted_project() == "arcade")
                 return menu::autosave(*runtime_), stop();
             // Started again from the saved games' page: without the opening movie.
@@ -680,7 +684,6 @@ private:
             }
             if (const float cover = runtime_->fade_cover(); cover > 0) ui.fill(x, 0, 640 * scale, 480 * scale, Color{0, 0, 0, u8(std::clamp(cover, 0.0f, 1.0f) * 255.0f)});
             if (loading_) loading_->draw(x, scale);
-            if (online_) online_->render(*app_, ui, x, scale);
         }
         // What the scripts did, beside the page (the game itself: only what stopped them).
         const std::deque<std::string>& log = runtime_->log();
@@ -955,7 +958,7 @@ private:
     bool full_ = false, start_run_ = false, start_boot_ = false;
     std::string start_photo_, start_car_;
     std::unique_ptr<PhotoFaces> photos_; // a photo's preview (Photo Lab)
-    std::string error_, start_project_, start_page_, card_;
+    std::string error_, start_project_, start_page_, card_, arg_;
     double step_time_ = 0; // display time not yet stepped by the menus
     bool timing_ = false;
     int timed_ = 0, uneven_ = 0; // (uneven_: frames that stepped the menus other than once)

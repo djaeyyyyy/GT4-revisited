@@ -128,5 +128,8 @@ laps are dropped and Replay, Save Best Lap Replay and the Analyzer's run with th
 then has eight icons), `RaceHud::draw_map_on_screen` (the course map face: the course's map from the face's top left at
 its picture's size, ✔ the original's place in PCSX2, with point_target / point_rival at the tracks' places at the middle
 once `display_main_point` is set; ❓ the face's own drawing is not read, its span (`display_span`) is not shown). The laps run again are the race's kept laps' controller
-records (the ghost's, `Race::ghost_best`) on a car of their own (`sim::Session::solo`), not the race's replay; ❓ the two
+records (the ghost's, `Race::ghost_best`) on a car of their own (`sim::Session::solo`), not the race's replay, each step
+given what the race gave the car then (`sim::Session::Given`: its driver's planned line, which the active steering aims
+along while the pad's steering is centered, and the pit flow's flags); a lap loaded from a file keeps no such record, and
+its car has a driver of its own that plans as the player's does (as the original's ghost entry has); ❓ the two
 values at +4 / +6 of a sample are not read by any picture and are not kept.

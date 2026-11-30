@@ -175,6 +175,7 @@ ViewPose DriveCamera::pose(const CarState& car, const Mat4& body, std::span<cons
     const bool far_chase = mount == kFarChase, in_car_view = in_car(mount);
     if (far_chase) mount = kChase;
     if (in_car_view) mount = kInCar;
+    p.heard_in_car = mount != kChase && mount != 20;
     if (mount >= 0 && size_t(mount) < mounts.size() && mounts[size_t(mount)].flags != 0) m = mounts[size_t(mount)];
     else if (mount == kChase) m.pos = {0, 1.7f, 6.0f}, m.flags = 2; // (a car without the record: the place most cars have)
     else m.pos = {0, 1.0f, 0.2f}, m.zoom = 2.0503f, m.flags = 5;

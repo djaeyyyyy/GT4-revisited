@@ -20,10 +20,6 @@
 #include <utility>
 #include <vector>
 
-namespace gt4r::net {
-class Lobby;
-}
-
 namespace gt4r::menu {
 
 class Runtime;
@@ -60,6 +56,7 @@ struct LiveWidget : script::Module {
     std::shared_ptr<LiveWidget> list_template;
     int list_first = 0, list_last = -1, list_was_first = 0, list_was_last = -1; // the rows in range, now and the picture before
     int list_told = -1;                                                       // the focus focus_callback last heard
+    int list_drag = -1;                                                       // the row being dragged (enterDragMode), -1 none
     bool list_redraw = false;                                                 // postRedraw: every row in range enters again
     float scroll = 0, scroll_target = 0; // of a scroll window or list: how far its content is moved
     float item_w = 16, item_h = 16;      // a select box's: the size of its rows (its first row's)
@@ -214,8 +211,9 @@ public:
     // or the race they asked for (`main::game.next_sequence` set to a race's).
     std::optional<RaceRequest> race_request() const;
     // A race run: what the program writes after it (records, the diary's day, the counters),
-    // as GameState holds them. Answers the prize the scripts pay (the quick menus' `prize`;
-    // the money itself is the scripts' incMoney).
+    // as GameState holds them. Answers the race's prize the scripts pay (the quick menus' `prize`;
+    // a championship's grand prize is not in it but in `GrandPrize`; the money itself is the
+    // scripts' incMoney).
     s64 race_finished(const RaceResult& result);
     // Starts the project asked for; false when there is none (a race was asked for, or nothing).
     bool advance();
@@ -247,6 +245,9 @@ public:
     // Whether the music stream the scripts started still plays (MSound.isPlayingStream 0x23EA18, sound.stream.isPlaying
     // 0x2C3700: the stream's state through 0x2C3DF0); none: never.
     std::function<bool()> stream_playing;
+    // The fields of a row of the play lists' play_data (game_natives.cpp): 4 on the US and European discs, [place,
+    // played, enabled, the place's copy]; 3 on the Japanese disc, [played, enabled, place]. The configuration's rows say which.
+    int play_row_fields = 4;
     // The options as the rest of the game reads them (game_settings.h), given each time they may
     // have changed: at the end of the start, when a game is loaded, and when the scripts apply,
     // save or reset them. The app sets the menus' sound volumes from it.
@@ -254,17 +255,21 @@ public:
     // MMovieFace::expandAlpha(on): the movies' pictures carry their alpha beside their colors.
     bool movie_expand_alpha = false;
     void options_changed();
-    // The online lobby the network's natives and the LAN Battle's pages use (game_network.h); null: no network.
-    net::Lobby* network = nullptr;
     // Notes every call the event thread makes and every key it handles in the log.
     bool trace_calls = false;
+    // The app has online races for this disc (app/online.h): the network's natives answer as a console with the Network
+    // Adaptor whose session library is not started, so Arcade's Multi-LAN Race asks for the `network` project, which the
+    // app's lobby answers (game_network.h).
+    bool network_adaptor = false;
     // The colour and how much of it covers the page: the transition the scripts started.
     float fade_cover() const;
 
     // For the program's functions the scripts call (the natives):
     void sound(const std::string& object, const std::string& method, script::Args args);
     void note(std::string line);
-    void open_page(const std::shared_ptr<LiveWidget>& page, bool replace);
+    // then: called once the page's onInitialize has returned (a page opened after it runs its own then).
+    void open_page(const std::shared_ptr<LiveWidget>& page, bool replace, std::function<void()> then = {});
+    void open_pages(std::vector<std::weak_ptr<LiveWidget>> pages, size_t at, bool replace);
     void close_page(const std::shared_ptr<LiveWidget>& page);
     void set_focus(LiveWidget& page, const std::shared_ptr<LiveWidget>& w);
     void finish();
@@ -344,6 +349,7 @@ private:
     void dispatch_key(Key pressed, const std::shared_ptr<LiveWidget>& to = nullptr);
     void dispatch_release(Key k, const std::shared_ptr<LiveWidget>& to = nullptr);
     bool keys_taken();
+    bool held() const;
     Pad pad_, pad_last_;
     void navigate(Key k);
     void unload_project();

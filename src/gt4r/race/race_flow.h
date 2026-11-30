@@ -213,22 +213,31 @@ private:
     int player_finish_steps_ = -1, started_steps_ = -1;
 };
 
+// The race's words the results' rows are written with (the race text's keys).
+struct ResultWords {
+    std::string lap = "Lap", laps = "Laps"; // WordOfLap, WordOfLaps: one lap short and several
+    std::string running;                    // Running: every row's time until its car finishes (0x3E0530, from ResultArcade::vf2)
+};
+
 // The results page's rows as the program keeps them (ResultArcade, docs/formats/race_flow.md "The
 // results"): a row per place; a car's row is written for good when it finishes (its time: the
 // winner's total, the others' gap to it, or the laps short of it), and while the page is up and
-// cars still run, the rows of the running cars follow the race's order (their names, no time).
+// cars still run, the rows of the running cars follow the race's order (their names, and the race's
+// word for a car still running, "Running...", in the time's place).
 // Each row has a "changed" mark the page takes once (CB_STABLE).
 class ResultBoard {
 public:
     struct Row {
         int car = -1;     // the car shown (-1 none yet)
-        std::string time; // " 1'23.456", "+0'01.234", "+1Lap"; empty while the car runs
+        std::string time; // " 1'23.456", "+0'01.234", "+1Lap"; the running word while the car runs
         bool changed = false;
         bool fixed = false; // the car has finished
     };
-    // `lap_word` / `laps_word`: the race's words for one lap and several (WordOfLap, WordOfLaps). `time_limit`: a race with a
-    // time limit (ResultArcade +0x50 = 1, 0x3DF0A4): its rows by laps.
-    void begin(size_t cars, size_t player, std::string lap_word = "Lap", std::string laps_word = "Laps", bool time_limit = false);
+    using Words = ResultWords;
+    // `time_limit`: a race with a time limit (ResultArcade +0x50 = 1, 0x3DF0A4): its rows by laps.
+    void begin(size_t cars, size_t player, Words words = {}, bool time_limit = false);
+    // The race's words, also once the rows are made: the running cars' rows take the new running word.
+    void set_words(Words words);
     // The cars that finished in a step, in that order (RaceFlow::Events::finished).
     void finished(const RaceFlow& flow, std::span<const size_t> cars);
     // While the page is up: the running cars' rows from the race's order now.
@@ -253,7 +262,7 @@ private:
     s64 leader_ms_ = 0;
     int leader_laps_ = 0;
     bool time_limit_ = false;
-    std::string lap_word_, laps_word_;
+    Words words_;
 };
 
 // The results page's time for a row: " M'SS.mmm" for the winner (`plus` false), "+M'SS.mmm" for a gap.

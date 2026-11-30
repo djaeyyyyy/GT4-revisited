@@ -1220,7 +1220,9 @@ void install_car_class(GameNatives& n, script::Module& menu) {
         });
 }
 
-s64 car_face_wing(const LiveWidget& face) {
+namespace {
+// A part on the active sheet of the face's garage car (its `car_data`); -1: none, or no garage car given.
+s64 car_face_part(const LiveWidget& face, u32 at) {
     const std::string code = face.data.text("car_code");
     if (code.empty()) return -1;
     const auto it = face.extras.find("car_data of " + code);
@@ -1228,8 +1230,12 @@ s64 car_face_wing(const LiveWidget& face) {
     const auto cell = std::dynamic_pointer_cast<script::Variable>(it->second);
     const CarHandle* car = cell ? car_handle(cell->value) : nullptr;
     if (!car || car->label != code) return -1;
-    const u64 wing = r64(car->record().active() + 0x100);
-    return wing == kNoCode ? -1 : s64(wing);
+    const u64 part = r64(car->record().active() + at);
+    return part == kNoCode ? -1 : s64(part);
 }
+} // namespace
+
+s64 car_face_wing(const LiveWidget& face) { return car_face_part(face, 0x100); }
+s64 car_face_wheel(const LiveWidget& face) { return car_face_part(face, 0xF0); }
 
 } // namespace gt4r::menu

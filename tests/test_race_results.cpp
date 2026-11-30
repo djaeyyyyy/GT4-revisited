@@ -3,6 +3,7 @@
 #include "test_framework.h"
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/course/runway_gtrw.h"
+#include "gt4r/race/license_rules.h"
 #include "gt4r/race/license_trophy.h"
 #include "gt4r/race/race_display.h"
 #include "gt4r/race/sections.h"
@@ -73,6 +74,36 @@ TEST(strobe_external_pictures_disc) {
         // The live picture (300 x 225 about its origin) and the trophy's panel.
         CHECK(m.externals[0].name == "screen" && std::fabs(m.externals[0].x1 - 150) < 0.1f && std::fabs(m.externals[0].y1 - 112.5f) < 0.1f);
         CHECK(m.externals[1].name == "TropyPanel");
+    }
+}
+
+// The license results page's places: the menus' language, the disc's, the US one, each once; Prologue's own last, on its disc only.
+TEST(license_results_paths) {
+    using Paths = std::vector<std::string>;
+    CHECK((race::license_results_paths("", "JP", false) == Paths{"menu/JP/result_license.strb", "menu/US/result_license.strb"}));
+    CHECK((race::license_results_paths("FR", "GB", false) ==
+           Paths{"menu/FR/result_license.strb", "menu/GB/result_license.strb", "menu/US/result_license.strb"}));
+    CHECK((race::license_results_paths("US", "US", false) == Paths{"menu/US/result_license.strb"}));
+    CHECK(race::license_results_paths("", "JP", true).back() == "menu/result_license.strb");
+}
+
+// Every Gran Turismo 4 disc finds its own language's page (the Japanese disc's in menu/JP/, which has no menu/US/), the page
+// with the live picture and the trophy's panel, never Prologue's menu/result_license.strb that every disc also carries.
+TEST(license_results_page_per_disc) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game == Game::Prologue) continue;
+        std::string found;
+        for (const std::string& p : race::license_results_paths("", disc->info().language, false))
+            if (disc->volume().find(p)) {
+                found = p;
+                break;
+            }
+        std::printf("  %s: %s\n", disc->info().serial.c_str(), found.c_str());
+        CHECK(found == "menu/" + disc->info().language + "/result_license.strb");
+        if (found.empty()) continue;
+        const race::StrobeMovie m = race::StrobeMovie::parse(disc->volume().read(*disc->volume().find(found)));
+        CHECK(m.externals.size() == 2 && m.externals[0].name == "screen" && m.externals[1].name == "TropyPanel");
     }
 }
 

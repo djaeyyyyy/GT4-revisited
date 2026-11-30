@@ -210,12 +210,13 @@ struct RotateActor : Actor {
     }
 };
 
-// MChaseActor(widget) (0x2841C0, update 0x284270): the widget hops in place: from where it was
-// made, up by |sin| of a phase that steps 360 / (period x 60) degrees a picture, the fraction
-// dropped each time (`floating_range_y` up, `floating_range_x` across by sin). `doStart`,
-// `doStop` (back to its place).
+// MChaseActor(widget) (0x283618, 0x2841C0, update 0x284270): the widget hops in place: from where
+// it was made, up by |sin| of a phase that steps 8.5 degrees a picture, the fraction dropped each
+// time, so 8 (`floating_range_y` up, 16; `floating_range_x` across by sin, 0). `period` is that
+// step as seconds a round, 360 / (step x 60) (0x284218), and setting it sets the step (0x284240).
+// `doStart`, `doStop` (back to its place).
 struct ChaseActor : Actor {
-    float base_x = 0, base_y = 0, range_x = 0, range_y = 16, stride = 360.0f / (8.5f * 60.0f), period = 8.5f;
+    float base_x = 0, base_y = 0, range_x = 0, range_y = 16, stride = 8.5f;
     int phase = 0;
     bool stopped = true;
     // Prologue's (its 0x293E40): the widget chases the page's focus, the board's cone. A new focus is told to the widget's
@@ -731,7 +732,7 @@ void install_actor_natives(Runtime& rt, script::Module& menu) {
         if (w) act->attached(*w);
         ChaseActor* p = act.get();
         if (w && w->runtime && w->runtime->is_prologue()) {
-            p->follows = true, p->range_x = 16, p->stride = 6, p->period = 1;
+            p->follows = true, p->range_x = 16, p->stride = 6;
             number_field(*act, "ratio", &p->ratio);
             flag_field(*act, "floating", &p->floating);
             act->property("floating_wait", [p] { return Value::number(p->wait / 60); }, [p](const Value& v) { p->wait = v.as_float() * 60; });
@@ -745,9 +746,8 @@ void install_actor_natives(Runtime& rt, script::Module& menu) {
             p->stopped = true, p->phase = 0;
             return Value{};
         });
-        act->property("period", [p] { return Value::number(p->period); }, [p](const Value& v) {
-            p->period = v.as_float();
-            p->stride = 360.0f / std::max(p->period * 60.0f, 1e-3f);
+        act->property("period", [p] { return Value::number(360.0f / std::max(p->stride * 60.0f, 1e-3f)); }, [p](const Value& v) {
+            p->stride = 360.0f / std::max(v.as_float() * 60.0f, 1e-3f);
         });
         number_field(*act, "floating_range_x", &p->range_x);
         number_field(*act, "floating_range_y", &p->range_y);

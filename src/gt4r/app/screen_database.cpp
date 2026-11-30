@@ -357,7 +357,7 @@ private:
             std::string right;
             switch (sort_) {
             case Sort::Power: right = c.power ? std::to_string(c.power) + cdb_->power_unit() : "--"; break;
-            case Sort::Price: right = c.for_sale ? CarDatabase::credits(c.price) : "not sold"; break;
+            case Sort::Price: right = c.for_sale ? cdb_->credits(c.price) : "not sold"; break;
             case Sort::Year: right = c.year > 0 ? std::to_string(c.year) : "--"; break;
             default: right = !c.maker.empty() ? c.maker : c.power ? std::to_string(c.power) + cdb_->power_unit() : std::string(); break;
             }
@@ -397,7 +397,7 @@ private:
         if (!sub.empty()) ui.text(x, y + 2, Ui::clip(sub, text_w), colors::kDim);
         std::string figures = c.power ? std::to_string(c.power) + cdb_->power_unit() : std::string("--");
         figures += "   " + (c.weight ? std::to_string(c.weight) + "kg" : std::string("--")) + "   " + c.drivetrain;
-        if (!prologue_) figures += "   " + (c.for_sale ? CarDatabase::credits(c.price) : std::string("Not for sale"));
+        if (!prologue_) figures += "   " + (c.for_sale ? cdb_->credits(c.price) : std::string("Not for sale"));
         ui.text(x, y + 16, Ui::clip(figures, text_w), colors::kText);
         // The tabs.
         static const char* const kTabNames[] = {"Specifications", "Power & torque", "Tune shop parts", "Events"};
@@ -523,7 +523,7 @@ private:
             }
             for (const CarDatabase::Part& p : k.parts) {
                 ui.text(x + 6, y, Ui::clip(p.name, right - x - 110), p.stock ? colors::kDim : colors::kText);
-                ui.text_right(right - 4, y, p.stock ? std::string("as sold") : p.price > 0 ? CarDatabase::credits(p.price) : std::string("free"), colors::kDim);
+                ui.text_right(right - 4, y, p.stock ? std::string("as sold") : p.price > 0 ? cdb_->credits(p.price) : std::string("free"), colors::kDim);
                 y += 12;
             }
         }

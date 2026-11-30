@@ -9,6 +9,7 @@
 #include "gt4r/sim/exact_bridge.h"
 #include "gt4r/sim/ground.h"
 #include "gt4r/sim/line_driver.h"
+#include "gt4r/sim/pit_tires.h"
 #include "gt4r/sim/session.h"
 #include "gt4r/sim/ai/run.h"
 
@@ -436,6 +437,56 @@ TEST(sim_disc_acceleration) {
         if (last_quarter > 0) CHECK(r.quarter < last_quarter);
         last_quarter = r.quarter;
     }
+}
+
+TEST(sim_disc_nitrous_boost) {
+    Disc* disc = full_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    db::SpecDb sdb = open_db(*disc);
+    const sim::Program program = sim::Program::load(*disc);
+    const auto road = open_road(*disc, "testcourse_1000m");
+    sim::Entry entry;
+    const bool stocked = sim::stock_car(sdb, program, "nsx_r_02", entry.equipment);
+    CHECK(road && stocked);
+    if (!road || !stocked) return;
+    const auto parts = sim::fitting_parts([&](const std::string& path) -> std::optional<Bytes> {
+        const auto* file = disc->volume().find(path);
+        return file ? std::optional<Bytes>(disc->volume().read(*file)) : std::nullopt;
+    }, sdb, entry.equipment.part(sim::Equipment::Car));
+    const auto kit = sim::fitting_part(parts, u32(db::PartTable::Nos), 1);
+    CHECK(kit != db::kNoPart);
+    if (kit == db::kNoPart) return;
+    entry.equipment.set_part(sim::Equipment::Nos, kit);
+    entry.equipment.set_b(sim::Equipment::NosSetting, 100);
+    sim::Session baseline(sdb, program, road, std::span(&entry, 1));
+    sim::Session boosted(sdb, program, road, std::span(&entry, 1));
+    const auto& fuel = boosted.gt4_record(0).drive.fuel;
+    const float full = fuel.nitrous_stock.host();
+    CHECK(full > 0 && fuel.nitrous_left.host() == full);
+
+    sim::rules::PadFrame frame;
+    frame.kind = 3;
+    frame.flags = 2;
+    frame.throttle = 4096;
+    race::PadRecord pad;
+    race::CarInput input;
+    input.pad = &pad;
+    auto step = [&](sim::Session& session, bool nitrous) {
+        frame.nitrous = nitrous;
+        frame.to_bytes(pad.bytes.data());
+        session.step_once(std::span(&input, 1));
+    };
+    for (int i = 0; i < 300; ++i) {
+        step(baseline, false);
+        step(boosted, false);
+    }
+    for (int i = 0; i < 90; ++i) {
+        step(baseline, false);
+        step(boosted, true);
+    }
+    CHECK(baseline.gt4_record(0).drive.fuel.nitrous_left.host() == full);
+    CHECK(fuel.nitrous_left.host() < full);
+    CHECK(boosted.cars()[0].speed > baseline.cars()[0].speed);
 }
 
 TEST(sim_disc_top_speed) {

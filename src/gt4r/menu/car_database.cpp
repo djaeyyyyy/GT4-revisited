@@ -145,6 +145,7 @@ CarDatabase::CarDatabase(FileReader read, RuntimeConfig config) {
         LOG_WARN("Car database: the program's tables were not read: %s", e.what());
     }
     prologue_ = d.db->prologue();
+    money_factor_ = prologue_ ? 1 : price_magnification(config.region);
     GameState state;
     state.option_defaults(config.region);
     if (!prologue_) {
@@ -172,7 +173,7 @@ std::string CarDatabase::text(const std::string& page, const std::string& group,
     return editor_ ? editor_->text(page, group, key) : key;
 }
 
-std::string CarDatabase::credits(s64 v) { return v > 0 ? "Cr. " + money_text(v) : "Cr. --"; }
+std::string CarDatabase::credits(s64 v) const { return v > 0 ? "Cr. " + money_text(v, money_factor_) : "Cr. --"; }
 
 const CarDatabase::Car* CarDatabase::car(const std::string& label) const {
     for (const Car& c : cars_)

@@ -372,8 +372,9 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
     const int kLevels = far_wheel_face_ ? kWheelLevels : std::clamp(lod_levels_, 1, 3);
     Bytes far_body;
     int far_set = -1;
-    if (c.wheel) {
-        const ByteSpan wheel_set = file.subspan(c.wheel);
+    // The wheel set: a fitted wheel's, else the car file's own.
+    const ByteSpan wheel_set = opt.wheel.empty() && c.wheel ? file.subspan(c.wheel) : opt.wheel;
+    if (!wheel_set.empty()) {
         const mdls::Header wh = mdls::read_header(wheel_set);
         const u32 list = wh.texture_lists ? rd32(wheel_set, wh.texture_table) : 0;
         const u32 last = wh.texture_sets && list + 4 * wh.texture_sets <= wheel_set.size() ? rd32(wheel_set, list + 4 * (wh.texture_sets - 1)) : 0;
@@ -518,8 +519,7 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
     }
     // Wheels and tires, still and turning. Both sets are in units of the rim's radius, modelled
     // as a left wheel with the outer face at x = 0.
-    if (c.wheel) {
-        const ByteSpan wheel_set = file.subspan(c.wheel);
+    if (!wheel_set.empty()) {
         const u32 wheel_models = mdls::read_header(wheel_set).models;
         for (u32 w = 0; w < 4 && w < wheel_models; ++w) {
             const int axle = int(w / 2), side = int(w & 1);

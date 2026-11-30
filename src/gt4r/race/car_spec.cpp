@@ -135,6 +135,21 @@ std::array<u32, 4> paint_chip(db::SpecDb& db, const std::string& car, u32 paint)
     return out;
 }
 
+int open_top_kind(db::SpecDb& db, const std::string& car) {
+    const db::Labels* cars = db.labels("GENERIC_CAR");
+    const db::Table* rows = db.table("GENERIC_CAR");
+    if (!cars || !rows) return 0;
+    const std::optional<u32> id = cars->id(car);
+    if (!id) return 0;
+    const ByteSpan r = rows->row(*id);
+    return r.size() > 0x14 ? r[0x14] : 0;
+}
+
+bool open_body(int kind, size_t cars, bool dirt_course, bool split_screen) {
+    if (kind >= 2) return true;
+    return kind == 1 && cars < 3 && !dirt_course && !split_screen;
+}
+
 RailCar rail_car(const CarSpec& spec) {
     RailCar c;
     c.wheelbase = spec.wheelbase;

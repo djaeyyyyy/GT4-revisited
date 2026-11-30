@@ -2,6 +2,7 @@
 
 #include "test_framework.h"
 
+#include "gt4r/script/float_text.h"
 #include "gt4r/script/vm.h"
 
 #include <bit>
@@ -224,8 +225,8 @@ TEST(vm_mixed_operators_as_the_program) {
     CHECK(i("==", V::number(2.5f), V::integer(2)) == 0 && i("<", V::number(1.5f), V::string("1.75")) == 1);
     CHECK(std::bit_cast<u32>(f("/", V::number(1), V::integer(0))) == 0x7FFFFFFFu); // the EE's divider: +max, no infinity
     CHECK(std::bit_cast<u32>(f("+", V::number(0.1f), V::number(0.2f))) == 0x3E999999u); // chopped (the nearest is ...9A)
-    // A text on the left: the other as text (an int "%d", a float "%f").
-    CHECK(s("+", V::string("Grid"), V::integer(2)) == "Grid2" && s("+", V::string("x="), V::number(1.5f)) == "x=1.500000");
+    // A text on the left: the other as text (an int "%d", a float "%f" as the program prints it).
+    CHECK(s("+", V::string("Grid"), V::integer(2)) == "Grid2" && s("+", V::string("x="), V::number(1.5f)) == "x=1.499999");
     CHECK(i("==", V::string("5"), V::integer(5)) == 1 && i("<", V::string("10"), V::integer(9)) == 1);
     CHECK(s("-", V::string("abcabc"), V::string("b")) == "acabc" && s("-", V::string("abc"), V::string("z")) == "abc");
     // nil: == is both nil.
@@ -368,4 +369,22 @@ TEST(disc_scripts_run) {
         CHECK(std::abs(vm.attribute(akasaka, "length").f - 5116.7f) < 0.01f && vm.attribute(akasaka, "has_reverse").i == 1);
         CHECK(vm.lookup("BootProject::openConfirmDialog").kind == script::Kind::Function);
     }
+}
+
+// A float as text as the program's printf writes it (US v1.01, 0x57DA20; docs/formats/script.md, "A float as text"): the
+// digits cut against its powers of ten, so an exact half comes out one place low; %g's precision is 1 when none is given.
+TEST(vm_float_texts_as_the_program) {
+    using script::print_double;
+    CHECK(print_double("%", 'f', 0.5) == "0.499999" && print_double("%", 'f', 1.0) == "1.000000" && print_double("%", 'f', 0.1f) == "0.100000");
+    CHECK(print_double("%.2", 'f', 1.25) == "1.24" && print_double("%.1", 'f', 0.75) == "0.7" && print_double("%.2", 'f', 1234.5677490234375) == "1234.56");
+    CHECK(print_double("%", 'f', -0.5) == "-0.499999" && print_double("%", 'f', 0.0) == "0.000000" && print_double("%", 'f', 100.0) == "100.000000");
+    CHECK(print_double("%", 'g', 100.0) == "1e+02" && print_double("%", 'g', 22.0) == "2.2e+01" && print_double("%", 'g', 1.5) == "1.4");
+    CHECK(print_double("%", 'g', 0.004999999888241291) == "0.0" && print_double("%", 'g', 0.125) == "0.1");
+    CHECK(print_double("%8.2", 'f', 2.5) == "    2.49" && print_double("%-8.2", 'f', 2.5) == "2.49    " && print_double("%08.2", 'f', -2.5) == "-0002.49");
+    const auto& powers = script::program_powers_of_ten();
+    CHECK(powers[324] == 1.0 && powers[325] == 10.0 && powers[323] == 0.1 && powers[318] != 1e-6); // 1e-6 by five divisions is one step high
+    script::Vm vm;
+    auto call = [&](const script::Value& of, const char* method, std::vector<script::Value> args) { return vm.call(vm.attribute(of, method), args); };
+    CHECK(call(script::Value::number(1.25f), "toString", {}).as_string() == "1.249999");
+    CHECK(call(script::Value::string("%.2f"), "format", {script::Value::number(0.75f)}).as_string() == "0.74");
 }

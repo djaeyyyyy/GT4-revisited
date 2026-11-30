@@ -295,6 +295,7 @@ bool App::init(int argc, char** argv) {
     apply_frame_limit();
 
     input::register_extra_controls(); // (Nitrous: its default goes into the layouts the bindings are made from)
+    input::register_original_race_copy();
     input_ = std::make_unique<gt3r::InputManager>();
     {
         gt3r::IniDocument controls = config_; // (our words for the original's layouts as the engine has them)
@@ -672,6 +673,7 @@ SDL_AppResult App::iterate() {
     if (touch_ui_) { // (player 1's pad from the on-screen controls, under what a script presses)
         const Screen* top = screens_.empty() ? nullptr : screens_.back().get();
         if (const bool row = top && !modal && top->touch_top_row(); row != touch_top_row_) place_touch_top(row);
+        touch_.controls().set_extra_button(!modal && top && top->touch_nitrous() ? int(input::kNitrousControl) : -1, "NOS");
         touch_.update(dt, modal || !top ? gt3r::TouchLayout::None : top->touch_layout(), !modal && top && top->touch_fades(), *input_);
     }
     gt3r::PadState scripted = scripted_keys();
@@ -724,12 +726,10 @@ SDL_AppResult App::iterate() {
         for (size_t b = 0; b < pad.pressure.size(); ++b) pad.pressure[b] = std::max(pad.pressure[b], scripted.pressure[b]);
         if (sticks) pad.set_axis(gt3r::PadAxis::LX, drive_.sticks[0]), pad.set_axis(gt3r::PadAxis::LY, drive_.sticks[1]);
         pad.connected = pad.connected || scripted.buttons != 0 || sticks;
-        // The mouse's right button goes back on the app's own pages, as does a click or a tap on their "< Back" (the header's
-        // height, a little past its sides: a finger's reach).
+        // The mouse's right button goes back on the app's own pages, as does a click or a tap on their "< Back".
         if (top && !top->follows_aspect())
             for (const gt3r::PointerInput::Action& a : pointer_actions_) {
-                const gt3r::UiRect& b = back_button_;
-                const bool on_back = a.kind == gt3r::PointerInput::Action::Kind::Click && b.w > 0 && a.x >= b.x - 4 && a.x < b.right() + 4 && a.y >= 0 && a.y < 22;
+                const bool on_back = a.kind == gt3r::PointerInput::Action::Kind::Click && on_back_button(a.x, a.y);
                 if (a.kind == gt3r::PointerInput::Action::Kind::Back || on_back) pad.buttons |= u16(1u << unsigned(PadButton::Triangle)), pad.connected = true;
             }
         menu_.update(pad, dt);
@@ -862,6 +862,13 @@ void App::place_touch_top(bool row) {
     touch_.controls().configure(tc);
 }
 
+bool App::screen_takes_touch(const SDL_Event& local) const {
+    if (screens_.empty()) return false;
+    if (local.type == SDL_EVENT_FINGER_DOWN && local.tfinger.touchID != SDL_MOUSE_TOUCHID) return screens_.back()->takes_touch(local.tfinger.x, local.tfinger.y);
+    if (local.type == SDL_EVENT_MOUSE_BUTTON_DOWN && local.button.which == SDL_TOUCH_MOUSEID) return screens_.back()->takes_touch(local.button.x, local.button.y);
+    return false;
+}
+
 SDL_AppResult App::event(const SDL_Event& e) {
     if (e.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     // Android's back button: not a key of the controls (where it would be Triangle, a race's reverse too, held as long as the system
@@ -913,7 +920,7 @@ SDL_AppResult App::event(const SDL_Event& e) {
 #if GT3R_XR
     if (xr_) mirror_pointer(local);
 #endif
-    if (touch_ui_ && touch_.event(local)) return SDL_APP_CONTINUE; // a finger on the on-screen controls
+    if (touch_ui_ && !screen_takes_touch(local) && touch_.event(local)) return SDL_APP_CONTINUE; // a finger on the on-screen controls
     if (!scripted_) pointer_.event(local); // (a scripted run's mouse is its script's)
     if (!screens_.empty()) screens_.back()->on_event(*this, local);
     return SDL_APP_CONTINUE;

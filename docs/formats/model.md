@@ -214,8 +214,14 @@ race's driver sets.
 Code: `car_model.*` (the file, a still car), `src/gt4r/race/car_visual.*` (a car in the race
 view), `src/gt4r/race/car_spec.*` (its sizes from the database), `gt4tool race <disc> car <model>`.
 `car/menu/<model>` is a car's showroom model and `car/lod/<model>` its race
-model; `<model>` comes from the database ([database.md](database.md)). Offsets from the file's
-start:
+model; `<model>` comes from the database ([database.md](database.md)). A convertible's open body
+is `car/open/<model>` (77 on the US disc, each with its `.pat`), drawn in the race in place of
+`car/lod/<model>` when the program's rule asks for it (0x4541E0 picks the folder; RaceBase::vf38
+0x3882F8 decides each car, `race::open_body`): a car of open-top kind 2 (GENERIC_CAR +0x14) always,
+kind 1 in a race of at most two cars on a course that is not dirt (the COURSE row's +0x10 not 2)
+unless it is the split-screen battle (RaceSplitBattleBase::vf25 answers 1; RaceBase's and
+RaceLanBattle's 0). Arcade's open-top option is this rule: the race page's script only cuts the field
+to two cars when the open top is chosen. Offsets from the file's start:
 
 ```
 0x00 "CAR4"                      0x08 u32 file size
@@ -265,6 +271,12 @@ start:
   the set loaded (0x454378) and 1. The draw (0x4533A8, before the body) multiplies by
   translate(parts block +0xD0) and scale(+0xDC / 2) and draws the set's model 0. R34: (0, 1.10,
   2.03), 1.6 wide.
+- **Fitted wheels**: the files `wheel/lod/<name>` (race) and `wheel/menu/<name>` (showroom),
+  `<name>` the `WHEEL` row's label (`bbs_001w`, ...; a car's record keeps the part on each sheet
+  at +0xF0, the wheel chosen for the sheet's front tires' category). They have the wheel set's
+  layout (four models, front left .. rear right; the `lod` file 9 texture sets as above, the
+  `menu` file 1) and are drawn in its place: callbacks 36-39 draw the fitted set's models. The
+  wheel shop shows a wheel tried on by setting the car face's `wheel` to its label.
 - **Driver**: +0x34, on 801 of the 807 race cars.
 
 ### Car info (+0x10)
@@ -546,9 +558,15 @@ operand 0x8000 + i.
 - **Brake lamps by script** (27 race bodies, `car/lod`: `ac__0014`, `bmw_0002`, ...; 21 menu bodies, `car/menu`): registers
   `gtalc<n>` and `gtala<n>` per lamp; the script sets `gtalc` to 1 and `gtala` to 1 while `brake` is above 0, else 0, and
   the program draws the lit lens under `0x54 gtalc, gtalc, gtalc, gtala`: a colour scale whose alpha switches the lens on.
-  Here each body is built with the registers its script gives with the brake off and on (`mdls::still_registers`), and a
-  draw under a colour scale whose alpha is 0 is left out (`mdls::to_gtm1`). ✔ The BMW 120i's and the AC 427's lenses lit
-  only while braking (before, `0x54` was a no-op and the lenses were lit all the time).
+  The scale stays in force for the draws after it until the next one (the game keeps it in one place, 0x70002AF0, and
+  sends it with every draw): on 10 of the 27 bodies the program goes on from the lens to shapes drawn without blending
+  under the same scale. The AC 427 draws its rear plate (shape 98, texture set 5) that way, at every level of detail.
+  With the scale's alpha 0 the lens shows nothing, and those shapes show as they do with the brake on: ✔ the original
+  (PCSX2, Tsukuba, chase view) shows the AC 427's "427" plate with the brake off and on, only the lenses changing.
+  Here each body is built with the registers its script gives with the brake off and on (`mdls::still_registers`); a
+  draw under a colour scale whose alpha is 0 is left out when every packet of every shape it draws blends (the packet's
+  GIF tag, PRIM.ABE), and kept otherwise (`mdls::to_gtm1`). ✔ The BMW 120i's and the AC 427's lenses lit only while
+  braking; on all 27 bodies the brake off and on draw the same unblended triangles (`disc_brake_lamps_by_script_keep_opaque`).
 - **The cars with a script** (`gt4tool car-scripts`; 1,691 car files, 8,366 model sets, 57 with a script on 31 models):
   the brake lamps above (reading `brake`); the pace car's band (`niss0088`, `time`); `benz0001` (`engineRPM`, `time` →
   three turns, 0x48); `dmlr0001` (`engineRPM`, the pedals, `time` → two morphs and two turns; its menu body the turns

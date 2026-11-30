@@ -93,21 +93,6 @@ void GameOptions::set_force_strength(int player, int v) {
     input::set_feedback(c.of(input::Device::Cheetah), input::Device::Cheetah, "POWER", v);
     set_port(player, c);
 }
-void GameOptions::restore_keys(int player) {
-    input::PortConfig c = port(player);
-    for (size_t d = 0; d < input::kDeviceCount; ++d) {
-        const std::vector<gt3r::s8> feedback = c.device[d].feedback;
-        c.device[d] = input::default_config(input::Device(d));
-        c.device[d].feedback = feedback;
-    }
-    set_port(player, c);
-}
-bool GameOptions::keys_changed(int player) {
-    const input::PortConfig c = port(player);
-    for (size_t d = 0; d < input::kDeviceCount; ++d)
-        if (input::keys_changed(c.device[d], input::Device(d))) return true;
-    return false;
-}
 
 std::unique_ptr<GameOptions> running_game_options(menu::GameState& game) { return std::make_unique<RunningOptions>(game); }
 

@@ -201,6 +201,8 @@ TEST(disc_car_gets_dirty) {
         sim::Entry e;
         CHECK(sim::stock_car(sdb, program, "impreza_wrc_03", e.equipment));
         e.condition = std::array<u8, 0x20>{}; // a garage car's: no distance, no dirt, wears
+        const u32 start = course[0] == 't' ? 52'345'678u : 0u; // (on Tsukuba a used car's: the race counts on from its odometer)
+        std::memcpy(e.condition->data(), &start, 4);
         auto shared = std::make_shared<const course::Runway>(std::move(*road));
         sim::Session s(sdb, program, shared, std::span<const sim::Entry>(&e, 1), sim::course_row(sdb, course));
         const race::RailLine line(s.ground().road());
@@ -213,7 +215,7 @@ TEST(disc_car_gets_dirty) {
         u32 odometer;
         std::memcpy(&dirt, c.data() + 0xC, 4), std::memcpy(&odometer, c.data(), 4);
         std::printf("  %s: 20 s, odometer %u m, dirt %.4f\n", course, odometer, double(dirt));
-        CHECK(odometer > 100 && dirt >= 0 && dirt <= 0.8f);
+        CHECK(odometer > start + 100 && odometer < start + 3'000 && dirt >= 0 && dirt <= 0.8f);
         if (course[0] == 'g') {
             CHECK(dirt > 0);
             dirt_canyon = dirt, block = c;

@@ -487,7 +487,7 @@ TEST(drive_camera) {
     // The chase view: 6 m behind the origin and 1.7 m above it, level, looking along the car.
     race::ViewPose p = cam.pose(s, body, mounts, race::DriveCamera::kChase, false);
     CHECK(std::fabs(p.eye.x - (body.at(0, 3) + 6)) < 1e-4f && std::fabs(p.eye.y - (body.at(1, 3) + 1.7f)) < 1e-4f && std::fabs(p.eye.z - body.at(2, 3)) < 1e-4f);
-    CHECK(!p.body_hidden);
+    CHECK(!p.body_hidden && !p.heard_in_car);
     gt3r::render::Vec3 ahead = p.view.transform_point({p.eye.x - 10, p.eye.y, p.eye.z}); // a point 10 m ahead of the eye
     CHECK(std::fabs(ahead.x) < 1e-3f && std::fabs(ahead.y) < 1e-3f && std::fabs(ahead.z + 10) < 1e-3f);
     // Looking back: in front of the car, looking at it.
@@ -509,12 +509,24 @@ TEST(drive_camera) {
     }
     CHECK(after_half > 4.5f);                 // (behind the car is +z now)
     CHECK(std::fabs(p.eye.z - (body.at(2, 3) + 6)) < 0.05f && std::fabs(p.eye.x - body.at(0, 3)) < 0.3f);
-    // The in-car view hides the body and rides it; the roof view shows it, from its mount's lens.
+    // The in-car view hides the body and rides it; the roof view shows it, from its mount's lens. Both are heard from inside
+    // the car (its cabin and nitrous play); the chase view is not.
     p = cam.pose(s, body, mounts, race::DriveCamera::kInCar, false);
-    CHECK(p.body_hidden && std::fabs(p.eye.y - (body.at(1, 3) + 1.0f)) < 1e-4f);
+    CHECK(p.body_hidden && p.heard_in_car && std::fabs(p.eye.y - (body.at(1, 3) + 1.0f)) < 1e-4f);
     p = cam.pose(s, body, mounts, race::DriveCamera::kRoof, false);
-    CHECK(!p.body_hidden && std::fabs(p.fov - 2 * std::atan(1 / 2.0503f)) < 1e-5f);
+    CHECK(!p.body_hidden && p.heard_in_car && std::fabs(p.fov - 2 * std::atan(1 / 2.0503f)) < 1e-5f);
+    CHECK(cam.pose(s, body, mounts, race::DriveCamera::kFarChase, false).heard_in_car == false);
     CHECK(std::fabs(p.fovy() - 2 * std::atan(std::tan(p.fov / 2) * 0.75f)) < 1e-6f);
+}
+
+// Which body a race draws (car/open or car/lod): kind 2 always open; kind 1 open in a race of at most two cars on a course
+// that is not dirt, outside the split-screen battle; kind 0 never.
+TEST(race_open_body) {
+    CHECK(race::open_body(2, 6, false, false) && race::open_body(2, 2, true, true));
+    CHECK(race::open_body(1, 2, false, false) && race::open_body(1, 1, false, false));
+    CHECK(!race::open_body(1, 3, false, false) && !race::open_body(1, 6, false, false));
+    CHECK(!race::open_body(1, 2, true, false) && !race::open_body(1, 2, false, true));
+    CHECK(!race::open_body(0, 1, false, false) && !race::open_body(0, 2, false, false));
 }
 
 TEST(car_spec_disc) {
@@ -556,6 +568,14 @@ TEST(car_spec_disc) {
         CHECK(std::fabs(r34.tire_width[0] - 0.245f) < 1e-3f && std::fabs(r34.rim_radius[0] - 0.2286f) < 1e-3f && std::fabs(r34.tire_radius[0] - 0.3266f) < 1e-3f);
         const std::vector<u32> paints = race::car_paints(sdb, label);
         CHECK(paints.size() == 7);
+        // The convertibles: every car of open-top kind 1 or 2 has its open body on the disc, and the R34 has none.
+        size_t open_cars = 0;
+        for (const db::CarEntry& c : sdb.cars())
+            if (race::open_top_kind(sdb, c.label) > 0) {
+                ++open_cars;
+                CHECK(vol->find("car/open/" + c.model) != nullptr);
+            }
+        CHECK(open_cars > 0 && race::open_top_kind(sdb, label) == 0);
         // Its camera places: the chase view 6 m behind and 1.7 m up.
         const std::vector<race::CameraMount> mounts = race::read_camera_mounts(vol->read(*vol->find("car/lod/niss0021")));
         CHECK(mounts.size() == 25);

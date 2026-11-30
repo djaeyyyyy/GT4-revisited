@@ -296,21 +296,23 @@ void Runtime::install_natives() {
     render->method("getUpdateContext", [this](Vm&, const Value&, Args) { return update_context_; });
 
     auto page_arg = [](Args a) { return a.empty() ? nullptr : a[0].as<LiveWidget>(); };
-    // startPage(page): the pages shown close and the page opens. While a transition covers the
-    // page (panOut, panOutIn) the script waits until it is covered.
+    // startPage(page, more...): the pages shown close and the page opens, then each page after it opens over the
+    // one before (Arcade's Single Race and its course list go back to the title with Mode Selection over it:
+    // startPage(TopRoot, GameRoot)). While a transition covers the page (panOut, panOutIn) the script waits until it
+    // is covered.
     render->method("startPage", [this, page_arg](Vm& v, const Value&, Args a) {
-        const std::shared_ptr<LiveWidget> p = page_arg(a);
-        if (!p) return Value{};
+        if (!page_arg(a)) return Value{};
+        std::vector<std::weak_ptr<LiveWidget>> pages;
+        for (const Value& arg : a)
+            if (const auto p = arg.as<LiveWidget>()) pages.push_back(p);
+        auto open = [this, pages]() { open_pages(pages, 0, true); };
         const Value transition = v.attribute(render_context_, "transition");
         if (transition_phase(transition) == 0 && v.can_wait()) {
             // Covered first, then the change.
-            std::weak_ptr<LiveWidget> weak = p;
-            v.wait([transition] { return transition_phase(transition) != 0; }, [this, weak](Vm&) {
-                if (auto page = weak.lock()) open_page(page, true);
-            });
+            v.wait([transition] { return transition_phase(transition) != 0; }, [open](Vm&) { open(); });
             return Value{};
         }
-        open_page(p, true);
+        open();
         return Value{};
     });
     render->method("pushPage", [this, page_arg](Vm&, const Value&, Args a) {
@@ -553,7 +555,6 @@ void Runtime::start_project(const std::string& asked, const std::string& languag
     vm_->instructions = 0, vm_->budget = kCallBudget;
     vm_->require("/projects/" + name + "/" + name);
     answer_photo_destination(*root_widget_);
-    if (name == "arcade" && network) adapt_lan_pages(*this);
     // A new transition and cursor for each project: the scripts set theirs in onLoad.
     if (auto render = render_context_.as<Object>()) render->set("transition", Value{}), render->set("cursor_visible", Value::integer(1));
     // onLoad on every widget that has one, the children before their parent, the project
@@ -987,7 +988,7 @@ LiveWidget* Runtime::focused() {
     return page ? page->focus.lock().get() : nullptr;
 }
 
-void Runtime::open_page(const std::shared_ptr<LiveWidget>& page, bool replace) {
+void Runtime::open_page(const std::shared_ptr<LiveWidget>& page, bool replace, std::function<void()> then) {
     if (replace)
         while (!pages_.empty()) close_page(pages_.back());
     if (std::find(pages_.begin(), pages_.end(), page) != pages_.end()) return;
@@ -1002,12 +1003,13 @@ void Runtime::open_page(const std::shared_ptr<LiveWidget>& page, bool replace) {
     // onInitialize(context), then the focus goes to the page's first widget when the script
     // gave it none. The function is called in the script's own call, so it can wait.
     std::weak_ptr<LiveWidget> weak = page;
-    auto after = [this, weak](Vm&, const Value&) {
+    auto after = [this, weak, then = std::move(then)](Vm&, const Value&) {
         if (auto p = weak.lock())
             if (std::find(pages_.begin(), pages_.end(), p) != pages_.end()) {
                 focus_first(*p);
                 transition_page_opened(vm_->attribute(render_context_, "transition"));
             }
+        if (then) then();
         return Value{};
     };
     const auto it = page->members.find("onInitialize");
@@ -1018,6 +1020,17 @@ void Runtime::open_page(const std::shared_ptr<LiveWidget>& page, bool replace) {
             note("script error in " + page->path() + "::onInitialize: " + e.what());
         }
     } else after(*vm_, {});
+}
+
+// Each page opens once the one before has run its onInitialize (the title's builds its items there), the first in place
+// of the pages shown when `replace`.
+void Runtime::open_pages(std::vector<std::weak_ptr<LiveWidget>> pages, size_t at, bool replace) {
+    while (at < pages.size() && !pages[at].lock()) ++at;
+    if (at >= pages.size()) return;
+    const std::shared_ptr<LiveWidget> page = pages[at].lock();
+    std::function<void()> then;
+    if (at + 1 < pages.size()) then = [this, pages, at] { open_pages(pages, at + 1, false); };
+    open_page(page, replace, std::move(then));
 }
 
 void Runtime::close_page(const std::shared_ptr<LiveWidget>& page) {
@@ -1139,8 +1152,16 @@ bool Runtime::keys_taken() {
     return !mask.is_number() || s32(mask.as_float()) != 0 || mask.as_float() != 0;
 }
 
+// A call waiting outside an event loop (`context.sync`, a page's transition, the tune shop's "now working") holds the
+// event thread: the loop takes no key until the call goes on (docs/formats/menu.md "Scripts wait").
+bool Runtime::held() const {
+    if (running_.empty()) return false;
+    const Running& top = running_.back();
+    return top.task && top.task->state == script::Task::State::Waiting && !top.looping;
+}
+
 void Runtime::key(Key k, bool repeat) {
-    if (!keys_taken()) return;
+    if (!keys_taken() || held()) return;
     Event e;
     e.kind = Event::Kind::Key, e.key = k, e.repeat = repeat;
     events_.push_back(std::move(e));

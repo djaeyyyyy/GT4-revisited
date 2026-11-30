@@ -1248,6 +1248,22 @@ void Session::set_ghost(size_t car, bool on) {
     if (car < cars_.size()) cars_[car].ghost = on ? 1 : 0;
 }
 
+Session::Given Session::given(size_t car) const {
+    Given g;
+    if (car >= cars_.size()) return g;
+    g.line_heading = car < line_heading_.size() ? line_heading_[car] : std::nullopt;
+    g.line_mode = gx_[car].input.driver_32;
+    g.pit_flags = u8(cars_[car].x535 & ~0x10);
+    return g;
+}
+
+void Session::give(size_t car, const Given& g) {
+    if (car >= cars_.size()) return;
+    if (car < line_heading_.size()) line_heading_[car] = g.line_heading;
+    gx_[car].input.driver_32 = g.line_mode;
+    set_pit_flags(car, g.pit_flags);
+}
+
 std::unique_ptr<Session> Session::solo(size_t car) const {
     if (car >= cars_.size() || prologue_) return nullptr;
     std::unique_ptr<Session> s(new Session());
@@ -1276,7 +1292,7 @@ std::unique_ptr<Session> Session::solo(size_t car) const {
     s->tables_ = tables_, s->start_tables_ = start_tables_;
     s->start_counters_ = {start_counters_[car]};
     s->pace_kmh_ = {pace_kmh_[car]};
-    s->gt4_ready_ = gt4_ready_, s->gt4_rules_ = gt4_rules_, s->pit_rule_ = pit_rule_;
+    s->gt4_ready_ = gt4_ready_, s->gt4_rules_ = gt4_rules_, s->japan_ = japan_, s->pit_rule_ = pit_rule_;
     s->specs_ = {specs_[car]}, s->equipment_ = {equipment_[car]}, s->blocks_ = {blocks_[car]};
     s->states_ = {states_[car]};
     s->rng_ = rng_, s->random_state_ = random_state_;

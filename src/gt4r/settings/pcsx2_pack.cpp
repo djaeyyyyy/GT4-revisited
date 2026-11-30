@@ -1,0 +1,97 @@
+#include "gt4r/settings/pcsx2_pack.h"
+
+#include "base/file.h"
+#include "base/log.h"
+#include "formats/pcsx2_textures.h"
+
+#include <cctype>
+
+namespace gt4r::settings {
+
+namespace tp = gt3r::texture_pack;
+
+namespace {
+
+// The file a texture's name is of: "<path>/paint03" is of <path>.
+std::string file_of(const std::string& name) {
+    const size_t slash = name.find_last_of('/');
+    if (slash != std::string::npos && name.size() - slash == 8 && name.compare(slash, 6, "/paint") == 0 && std::isdigit(u8(name[slash + 6])) && std::isdigit(u8(name[slash + 7])))
+        return name.substr(0, slash);
+    return name;
+}
+
+bool write_text(const std::string& path, const std::string& text) { return gt3r::write_host_file(path, gt3r::ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size())); }
+
+} // namespace
+
+void add_to_pcsx2_index(tp::Pcsx2Index& index, const std::string& path, ByteSpan data, const FileReader& read) {
+    for_each_texture(path, data, read, [&](const std::string& name, const tp::FileTexture& t) { index.add_texture(name, t); });
+}
+
+void textures_named(const std::string& name, const FileReader& read, const std::function<void(const tp::FileTexture&)>& each) {
+    const std::string path = file_of(name);
+    const std::optional<Bytes> data = read(path);
+    if (!data) return;
+    for_each_texture(path, *data, read, [&](const std::string& n, const tp::FileTexture& t) {
+        if (n == name) each(t);
+    });
+}
+
+std::string pcsx2_pack_folder(const std::string& picked, const std::string& serial) {
+    std::string at = picked;
+    while (at.size() > 1 && (at.back() == '/' || at.back() == '\\')) at.pop_back();
+    if (gt3r::host_is_directory(at + "/replacements")) return at;
+    if (serial.empty()) return {};
+    for (const std::string& in : {at + "/" + serial, at + "/textures/" + serial})
+        if (gt3r::host_is_directory(in + "/replacements")) return in;
+    return {};
+}
+
+std::string pcsx2_mod_id(const std::string& pack) {
+    const size_t slash = pack.find_last_of("/\\");
+    std::string id = "pcsx2_";
+    for (char c : pack.substr(slash == std::string::npos ? 0 : slash + 1)) id += std::isalnum(u8(c)) ? char(std::tolower(u8(c))) : '_';
+    return id == "pcsx2_" ? "pcsx2_pack" : id;
+}
+
+Pcsx2Conversion convert_pcsx2_pack(const std::vector<std::string>& paths, const FileReader& read, const std::string& pack, const std::string& mod_dir, const std::string& mod_name,
+                                   const std::atomic<bool>* cancel, const std::function<void(float)>& progress) {
+    Pcsx2Conversion out;
+    // The game's textures, each as PCSX2 would dump it (most of the time: every file read).
+    tp::Pcsx2Index index;
+    for (size_t i = 0; i < paths.size(); ++i) {
+        if (cancel && *cancel) return {false, "Stopped converting the pack."};
+        if (progress) progress(0.8f * float(double(i) / double(paths.size())));
+        try {
+            if (const std::optional<Bytes> data = read(paths[i])) add_to_pcsx2_index(index, paths[i], *data, read);
+        } catch (const std::exception& e) {
+            LOG_WARN("PCSX2 pack: %s: %s", paths[i].c_str(), e.what());
+        }
+    }
+    const tp::Pcsx2Import r = tp::import_pcsx2_pack(
+        pack, index, mod_dir + "/textures", [&read](const std::string& name, const std::function<void(const tp::FileTexture&)>& each) { textures_named(name, read, each); },
+        [&progress](size_t done, size_t total) {
+            if (progress) progress(0.8f + 0.2f * float(double(done) / double(total ? total : 1)));
+        });
+    if (!gt3r::host_path_exists(mod_dir + "/mod.ini")) write_text(mod_dir + "/mod.ini", "[mod]\nname = " + mod_name + "\ndescription = Converted from a PCSX2 texture pack.\n");
+    // What was left out and why, for the pack's maker.
+    std::string report = "# PCSX2 texture pack conversion (docs/PLAYING.md, \"PCSX2 texture packs\")\n# from " + pack + "\n";
+    const auto list = [&report](const char* title, const std::vector<std::string>& names) {
+        if (names.empty()) return;
+        report += std::string("\n") + title + "\n";
+        for (const std::string& n : names) report += n + "\n";
+    };
+    list("# Not recognized (pictures the game makes while it runs, like text, the menus' pictures, or another release's):", r.unmatched);
+    list("# No dump of the same name in dumps/:", r.no_dump);
+    list("# Failed:", r.failed);
+    write_text(mod_dir + "/pcsx2-import.txt", report);
+    out.ok = r.converted > 0;
+    out.message = "Converted " + std::to_string(r.converted) + " of " + std::to_string(r.pictures) + " pictures into " + mod_name + ".";
+    if (!r.unmatched.empty()) out.message += " " + std::to_string(r.unmatched.size()) + " were not recognized.";
+    if (!r.no_dump.empty()) out.message += " " + std::to_string(r.no_dump.size()) + " have no dump of the same name.";
+    if (!r.failed.empty()) out.message += " " + std::to_string(r.failed.size()) + " failed.";
+    if (!r.unmatched.empty() || !r.no_dump.empty() || !r.failed.empty()) out.message += " The mod's pcsx2-import.txt lists them.";
+    return out;
+}
+
+} // namespace gt4r::settings

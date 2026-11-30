@@ -98,7 +98,7 @@ EXIT; quick-practice START REPLAY SAVE_REPLAY SETTINGS OPTION EXIT; quick-missio
 | `mission` | 0x11BB60 | finished only by the car's +0x5B6: 0x11C328 (prize whatever the place, record kind 3, score, day), else 0x11C2E0 (the day alone) and the page back with Replay | `race_finished` Mission (✔ 21-gtmode-deep) | ported ✔ |
 | `photo_drive` | 0x11ABE0 | a drive with the photo pause (0x3C3C20), the book, the meters; one day at Exit (0x11B0D8) | a free run, then its replay with the photo pause; a day per run | gap 5; films (13) |
 | `split_battle` | 0x10C0E8 | race_flow.md "2 Player Battle" | `split_battle.*`, `screen_split.cpp` | ported (❓ no capture of the original's race) |
-| `lan_race` | 0x10D080 | RaceLanBattle | `screen_online.cpp`, net.md | ported, on our transport |
+| `lan_race` | 0x10D080 | RaceLanBattle | `screen_online_lobby.cpp`, net.md | ported, on our transport, from the app's lobby (the LAN Battle's pages are not run) |
 | `online_p2p_race`, `online_rally_race`, `online_bspec_race` | 0x10D2E0, 0x10ED60, 0x10D520 | the official service's races; only the project `online` names them and nothing on the US disc starts that project | not offered (our online races are the LAN race over a relay) | ours by design |
 | `autodemo` | 0x10BE20 | gap 14 | the movie, the card's play list's replays, the disc's recordings (`autodemo_step`) | ported ✔ |
 | `load_replay`, `demonstration` | 0x10CA50 (`MODE_LOAD_REPLAY`, `MODE_DEMONSTRATION`) | the Replay Theater's replay (RaceReplayInformation 0x3DD838) | `replay_file.*`, the card's replay files, `load_recorded_race` | ported; our own file by design |
@@ -177,7 +177,7 @@ dealers, the presents): they run as written on our natives. The program's side:
 | Arcade | Quick Tune | 0x111B50, 0x111DC0, 0x112FE8, 0x113248 | `sim/quick_tune.*` | ported ✔ |
 | Arcade | the time trial's Session Record (no time at a new sequence) | 0x112E78 | `game_race.cpp` | ported ✔ (11-license-tt `tt_prerace_menu.png`) |
 | 2 Player Battle | the sequence, the options' rules, handicap, boost, finish, gaps, results, pause, views, picture, sound | race_flow.md | `split_battle.*`, `screen_split.cpp` | ported (❓ no capture) |
-| LAN | the lobby, the barrier, the settings, RaceLanBattle | 0x1E4B20 .., 0x161F28 | `menu/game_network.*`, `net/*` | ported on our transport |
+| LAN | the lobby, the barrier, the settings, RaceLanBattle | 0x1E4B20 .., 0x161F28 | `net/*`, `app/screen_online_lobby.cpp`; `menu/game_network.*` (the natives: no session library) | the race ported on our transport; the LAN Battle's pages not run (the app's lobby, net.md "The app's lobby") |
 | Photo Travel, Photo Lab | the places, camera, lens, picture, card files, the slide show | photo.md | `photo/`, `screen_photo.cpp` | ported ✔; films gap 13; the slide show's music gap (lower list) |
 | Replay Theater | lists, play, rename, delete, the Demo tab (13 recordings), the play list (in order or shuffled) | 0x10CA50, 0x42FC98, 0x4349A8 | `game_replays.cpp`, `save/replay_list.*`, `load_recorded_race` | ported ✔ (the play list by test and app run; no capture of the original's) |
 | Saved replays | a full replay where the page offers SAVE_REPLAY | race_flow.md "Saved replays" | our own `.gt4rrep` for every run; the program's stream for Arcade's single race and the license tests | ours by design |

@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace gt4r::menu {
@@ -83,6 +84,10 @@ inline size_t utf8_before(std::string_view s, size_t at) {
 // "%F<name> " (a font) is skipped; "\r" is a space wide; "\v" is a line broken to fit (justified with
 // `justify_width`).
 TextLayout layout_menu_text(std::string_view utf8, const TextStyle& style, float x, float y);
+// The widths of the text's beginnings in one walk: (end, width) for each place the layout's walk
+// steps from, in order, `width` being layout_menu_text(utf8.substr(0, end), style, ...).width. A
+// place inside a mark ("%Crgb", "%Bx", "%F<name> ") is not among them.
+std::vector<std::pair<size_t, float>> menu_text_widths(std::string_view utf8, const TextStyle& style);
 // The same in a box (x, y, w, h) by a face's `align` 0..8 (rows from the top, columns from the
 // left; 4 the middle): the style's alignment is set from it.
 TextLayout layout_menu_text_in(std::string_view utf8, TextStyle style, float x, float y, float w, float h, int align = 4);

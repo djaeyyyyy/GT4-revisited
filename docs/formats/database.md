@@ -138,7 +138,7 @@ accessors' addresses are the US program's, v1.01). Code: `src/gt4r/menu/game_nat
 | | +0x0E, +0x0F, +0x10 u8 | Country, maker, tuner: numbers of the program's lists (below) |
 | | +0x11 u8 | Category, modulo 100 (0 normal, 1 racing, 2 tuning, 3 concept); 100 and over ❓ |
 | | +0x12 u8 | Flags: bit 0 not for sale, bit 2 not allowed in races, bit 5 a test car |
-| | +0x14 u8 | The kind of open top |
+| | +0x14 u8 | The kind of open top (0x448968): 0 a closed car, 1 a convertible with a closed and an open body, 2 an open car (Arcade refuses it in battles and gives it two cars); which body a race draws: [model.md](model.md) "Cars: `CAR4`" |
 | `ENGINE` (113) | +0x00 to +0x14, six u32 | Texts of `UnistrDB`: displacement, layout, valve gear, aspiration, the engine speeds of the power and of the torque |
 | | +0x1A u16, +0x1C u16 | Power in PS; torque in kgf.m x 100 |
 | `DRIVETRAIN` (21) | +0x10 u8 | 0 FR, 1 FF, 2 4WD, 3 MR, 4 RR |

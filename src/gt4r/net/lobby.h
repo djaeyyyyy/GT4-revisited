@@ -124,6 +124,8 @@ public:
     std::function<void(CarChoice&)> describe_car;
     std::function<bool(const CarChoice&)> wants_package;
     std::function<std::string(const std::string& hash, Bytes blob, const CarChoice&, const std::string& from)> on_package;
+    // Each event of the session the lobby read, after the lobby dealt with it (the app's lobby page shows them).
+    std::function<void(const gt3r::net::Event&)> observe;
     // The race the host loaded, once: every machine's car by its record. The race owns the session from here; end_race
     // after it.
     std::optional<OnlineRace> take_race();

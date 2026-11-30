@@ -153,12 +153,17 @@ public:
     void go_to(int frame);
     // Time passes: a movie frame for every 1/fps seconds.
     void advance(float seconds);
+    // Drawn between frames: a playing clip's tracks are drawn part way to their next frame's place and colour,
+    // by the time passed since the last frame (the program draws whole frames only). Off by default.
+    void smooth(bool on);
     // A key (Flash's codes: 0x25 left, 0x26 up, 0x27 right, 0x28 down, 0x20 accept, 0x1B cancel).
     void key(int code);
     // A mouse or a finger on the canvas (canvas units; not the program's, whose pad drives a virtual pointer):
     // the button whose hit area is under it takes the focus (a hover, or a tap on a button not focused, its
     // focus conditions run), a tap on the focused button presses it as accept does. True when one is under it.
     bool point(float x, float y, bool tap);
+    // Whether a button's hit area is under (x, y) on the canvas (nothing changes).
+    bool button_under(float x, float y) const;
     // A button's hit area on the canvas (x0, y0, x1, y1) by its instance path ("DEFAULT"; empty: the focused
     // one), for tests and tools. False when there is none.
     bool button_box(const std::string& path, float box[4]) const;

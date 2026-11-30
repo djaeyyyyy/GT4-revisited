@@ -169,6 +169,9 @@ TEST(disc_car_database_each_release) {
             if (!menu::CarDatabase::drawable(c.name) || !menu::CarDatabase::drawable(c.maker)) std::printf("  not drawn: %s [%s] [%s]\n", c.label.c_str(), c.name.c_str(), c.maker.c_str());
             CHECK(menu::CarDatabase::drawable(c.name) && menu::CarDatabase::drawable(c.maker));
         }
+        // The prices as the release's money text writes them: the Japanese disc's 100 times the database's (the Ford Ka '01's
+        // 12,920 on every release).
+        if (const menu::CarDatabase::Car* ka = cdb.car("ka_01")) CHECK(cdb.credits(ka->price) == (d->info().region == "jp" ? "Cr. 1,292,000" : "Cr. 12,920"));
         const std::string label = cdb.cars()[size_t(cdb.cars().size() / 2)].label;
         const auto events = cdb.events(label);
         CHECK(events.size() > 100);

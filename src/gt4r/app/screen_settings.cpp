@@ -15,6 +15,7 @@
 #include "gt4r/app/texture_dump.h"
 #include "gt4r/input/player_controls.h"
 #include "gt4r/settings/mod_files.h"
+#include "gt4r/settings/pcsx2_pack.h"
 
 #include "base/file.h"
 #include "base/log.h"
@@ -157,7 +158,7 @@ public:
         hint += (hint.empty() ? "" : "  ") + std::string(on_tabs_ ? "" : "{L1} {R1}: page  ") + (mod_.empty() ? "{Triangle}: back" : "{Triangle}: the list");
         ui.footer(hint);
         if (job_ && (job_->stage() == InstallJob::Stage::Reading || job_->stage() == InstallJob::Stage::Installing)) work(ui, job_->stage() == InstallJob::Stage::Reading ? "Reading the archive" : "Installing", job_->progress());
-        if (dump_.running()) work(ui, "Saving the textures (" + std::to_string(dump_.saved()) + ")", dump_.progress(), "{Triangle}: stop");
+        if (dump_.running()) work(ui, dump_.converting() ? std::string("Converting the PCSX2 texture pack") : "Saving the textures (" + std::to_string(dump_.saved()) + ")", dump_.progress(), "{Triangle}: stop");
         if (question_.open()) question_.render(ui);
     }
 
@@ -556,11 +557,11 @@ private:
         PageRow& saves = rows_.action("Save folder", app.save_dir_chosen() ? app.save_dir() : std::string("the data folder"), "choose another", [this, a] { folder_.open_folder(*a); });
         if (app.save_dir_chosen()) saves.other = [this, a] { use_save_folder(*a, ""); }, saves.other_hint = "the data folder";
         rows_.action("Saved games", "", "open the list", [a] { a->push(make_saves_screen(*a)); });
-        // The server the races over the internet meet through (the Multi-LAN Race's page asks for one the first time, and takes a
-        // name typed): none is contacted before one is chosen.
+        // The server the races over the internet meet through (the offered one until another or none is chosen; the Multi-LAN
+        // Race's page takes a name typed).
         rows_.heading("Online races");
         {
-            const std::string now = app.config().get("online", "server").value_or("");
+            const std::string now = online_server(app.config());
             std::vector<std::pair<std::string, std::string>> servers{{"", "none"}, {kOfferedServer, kOfferedServer}};
             if (!now.empty() && now != kOfferedServer) servers.emplace_back(now, now);
             rows_.pick("Internet server", servers, now, [a](const std::string& v) {
@@ -661,6 +662,11 @@ private:
             question_.ask("Save the game's textures?", {"Every car's, course's and figure's texture as a PNG picture,", "a few minutes and about a gigabyte, into", Ui::elide(dump_dir(*a), 340)}, "Save", "Cancel",
                           [this, a] { dump_.start(*a, dump_dir(*a)); });
         });
+        if (!gt3r::platform::is_mobile()) // (PCSX2's packs are on computers)
+            rows_.action("Convert a PCSX2 texture pack", "into a mod", "choose its folder", [this, a] {
+                question_.ask("Convert a PCSX2 texture pack?", {"Choose the pack's folder in PCSX2's textures folder (" + a->disc()->info().key + "),", "with its replacements and PCSX2's dumps of the same pictures.", "The pictures become a mod; reading the disc takes a few minutes."}, "Choose folder", "Cancel",
+                              [this, a] { pack_.open_folder(*a); });
+            });
         if (!app.vfs() || app.vfs()->mods().empty()) return;
         rows_.heading("The upper one wins where two change the same file");
         for (const settings::ModPlace& place : places(app))
@@ -798,6 +804,15 @@ private:
         job_ = std::make_unique<InstallJob>(path, app.mods_dir(), app.data_dir() + "mods-staging");
     }
 
+    void convert_pack(App& app, const std::string& picked) {
+        if (job_ || dump_.running() || !app.disc()) return;
+        const std::string pack = settings::pcsx2_pack_folder(picked, app.disc()->info().key);
+        if (pack.empty()) return say("That folder has no replacements folder. Choose the game's folder in PCSX2's textures folder.", true);
+        say("");
+        const std::string base = pack.substr(pack.find_last_of("/\\") + 1);
+        dump_.convert(app, pack, app.mods_dir() + "/" + settings::pcsx2_mod_id(pack), "PCSX2 texture pack (" + base + ")");
+    }
+
     static std::string dump_dir(App& app) { return app.data_dir() + "textures/" + app.disc()->info().key; }
 
     void poll(App& app) {
@@ -810,9 +825,21 @@ private:
             if (!error.empty()) say(error, true);
             else if (!path.empty()) use_save_folder(app, path);
         }
+        if (pack_.take(path, error)) {
+            if (!error.empty()) say(error, true);
+            else if (!path.empty()) convert_pack(app, path);
+        }
         if (dump_.finished()) {
-            say(dump_.message(), !dump_.ok());
+            std::string message = dump_.message();
+            const bool ok = dump_.ok();
+            const std::string id = dump_.converted();
             dump_.close(app);
+            if (!id.empty()) { // converting = wanting it
+                app.rescan_mods();
+                app.set_mod_enabled(id, true);
+                if (!app.video().texture_packs) message += " Choose the mods' textures above to see it.";
+            }
+            say(message, !ok);
         }
         if (!job_) return;
         switch (job_->stage()) {
@@ -864,7 +891,7 @@ private:
     UiRect tabs_[kPages];
     PageQuestion question_;
     std::vector<Known> discs_;
-    FileWindow archive_, folder_;
+    FileWindow archive_, folder_, pack_;
     std::unique_ptr<InstallJob> job_;
     TextureDump dump_;
     std::string install_, message_, mod_;

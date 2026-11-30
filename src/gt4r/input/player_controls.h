@@ -3,12 +3,12 @@
 // A player's devices as the race reads them: the shared engine's input layer (SDL's gamepads, wheels and the keyboard on a
 // virtual DualShock 2) turned into what Gran Turismo 4's controller makes of a game port (race_input.h).
 //
-// Two layouts, as the player chooses ([player1] race in config.ini):
-// - "modern" (the default): triggers accelerate and brake, the buttons as the engine's modern race layout has them. Once the
-//   player has changed the game's own Key Configuration for the DualShock 2, the pad is read through it instead (its page's
-//   Default brings the modern layout back).
-// - "original": the pad as the console's DualShock 2, always through the Key Configuration page.
-// A steering wheel is the console's Driving Force Pro (or a GT FORCE), through its own Key Configuration page either way.
+// Two layouts, presets the player chooses ([player1] race in config.ini), and Custom once a race control is bound otherwise:
+// - "modern" (the default): triggers accelerate and brake, the buttons as the engine's modern race layout has them, or as
+//   the player binds them in Controls.
+// - "original": the pad as the console's DualShock 2, its buttons doing what a new game's Key Configuration has them do.
+// A steering wheel is the console's Driving Force Pro (or a GT FORCE), its buttons as a new game has them, either way.
+// The Key Configuration a saved game keeps is never read: the buttons are Controls' to set.
 // What differs from the console, here: the sticks' fineness and dead zone, the triggers' travel, a wheel's rotation.
 
 #include "gt4r/input/race_input.h"
@@ -43,11 +43,19 @@ void register_extra_controls();
 // The control held on the player's pads.
 bool nitrous_held(const gt3r::InputManager& input, int player);
 
+// The original layout's buttons as Custom race controls: an edit of a race control under "original" makes the custom race
+// sets from the menu bindings, each going to the race control that does what its pad button or stick does in the original
+// layout (a new game's DualShock 2 configuration, read through modern_input's meanings): R1's inputs to Nitrous, the right
+// stick's up and down halves to the pedals, Select's to Change view; an input whose button does nothing there is dropped.
+// Start pauses either way. Before the bindings are loaded.
+void register_original_race_copy();
+std::vector<gt3r::Binding> original_race_copy(const gt3r::Binding& menu);
+
 // Whether the player's pad is read as the console's (above).
-bool console_layout(const gt3r::InputManager& input, int player, const PortConfig& config);
+bool console_layout(const gt3r::InputManager& input, int player);
 
 // The controller's answer for a player this frame.
-RaceInput read_player(const gt3r::InputManager& input, int player, const PortConfig& config, const WheelSettings& wheel, Mode mode = Mode::Drive);
+RaceInput read_player(const gt3r::InputManager& input, int player, const WheelSettings& wheel, Mode mode = Mode::Drive);
 
 // Its parts, on the engine's pads: `menu` the console's buttons, `race` the race layout's (gt3r::race_action_name).
 GamePort pad_port(const gt3r::PadState& menu, const gt3r::PadState& race);

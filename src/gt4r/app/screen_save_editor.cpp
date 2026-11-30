@@ -253,19 +253,12 @@ private:
                 else if (!popup) list_sel_ = std::clamp(list_sel_ - steps / 2, 0, int(list_.size()) + 1);
                 continue;
             }
-            if (a.kind == K::Back) {
-                if (confirm_.active) confirm_.active = false;
-                else if (pad_.active) pad_.active = false;
-                else if (text_.active) text_.active = false;
-                else if (picker_.active) picker_.active = false;
-                else if (editing()) back();
-                else app.pop();
-                continue;
-            }
+            // (The right button and the header's "< Back" are the pad's Triangle this frame: App::iterate.)
+            if (a.kind == K::Back) continue;
             if (a.kind != K::Hover && a.kind != K::Click) continue;
             const bool click = a.kind == K::Click;
             if (!h) {
-                if (click && picker_.active) picker_.active = false; // (beside the list)
+                if (click && picker_.active && !app.on_back_button(a.x, a.y)) picker_.close(); // (beside the list)
                 continue;
             }
             switch (h->id) {
@@ -792,15 +785,17 @@ private:
                                                                                                                                   }},
                                                                                                                                  {"Keep it", [] {}}});
     }
-    void pick_maker() {
+    // Adding a car: its maker, the car, its paint; Triangle in each goes back to the list before, on the one chosen there.
+    void pick_maker(int at = 0) {
         std::map<std::string, int> makers;
         for (const SaveEditor::CarKind& k : editor_->cars()) ++makers[k.maker];
         std::vector<ChoicePopup::Item> items{{"Every maker", with_commas(s64(editor_->cars().size()))}};
         std::vector<std::string> names{""};
         for (const auto& [m, n] : makers) items.push_back({m, with_commas(n)}), names.push_back(m);
-        picker_.open("Add a car: whose?", std::move(items), 0, [this, names](int i) { pick_car(names[size_t(i)]); });
+        picker_.open("Add a car: whose?", std::move(items), at, [this, names](int i) { pick_car(names[size_t(i)], i); });
     }
-    void pick_car(const std::string& maker) {
+    // `maker_at`: the maker's place in pick_maker's list (back to it).
+    void pick_car(const std::string& maker, int maker_at, int at = 0) {
         std::vector<ChoicePopup::Item> items;
         std::vector<std::string> labels;
         std::vector<const SaveEditor::CarKind*> cars;
@@ -812,7 +807,11 @@ private:
             it.label = k->name, it.note = k->price ? credits(k->price) : "", it.picture = k->label;
             items.push_back(std::move(it)), labels.push_back(k->label);
         }
-        picker_.open("Add a car: which?", std::move(items), 0, [this, labels](int i) { pick_paint(labels[size_t(i)], 0, "Add it in which paint?", [this, label = labels[size_t(i)]](int paint) { add_car(label, paint); }); });
+        picker_.open("Add a car: which?", std::move(items), at, [this, maker, maker_at, labels](int i) {
+            pick_paint(labels[size_t(i)], 0, "Add it in which paint?", [this, label = labels[size_t(i)]](int paint) { add_car(label, paint); });
+            if (picker_.active) picker_.back = [this, maker, maker_at, i] { pick_car(maker, maker_at, i); };
+        });
+        if (picker_.active) picker_.back = [this, maker_at] { pick_maker(maker_at); };
     }
     void pick_paint(const std::string& label, int now, const std::string& title, std::function<void(int)> f) {
         std::vector<ChoicePopup::Item> items;

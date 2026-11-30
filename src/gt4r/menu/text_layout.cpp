@@ -71,14 +71,24 @@ struct Line {
     bool soft = false; // broken to fit, not at the text's own line end
 };
 
-} // namespace
-
-TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, float y) {
+// `widths`: each beginning's width as well, at the top of each step of the walk.
+TextLayout lay_out(std::string_view s, const TextStyle& st, float x, float y, std::vector<std::pair<size_t, float>>* widths) {
     TextLayout lay;
     if (!st.font) return lay;
     const LatinFont& font = *st.font;
     const float sx = st.scale_x, sy = st.scale_y;
     std::vector<Line> lines(1);
+    // Each line by itself (0x491028): its width is the pen's less half a space; a face of one line
+    // the pen's whole (0x4912AC).
+    const FontGlyph* sp = font.glyph(' ');
+    // (Prologue's 0x445328: a quarter of the font's size, +0x0C >> 2, whatever its space's step.)
+    const float half_space = st.one_line ? 0.0f
+                             : st.spacing.gt3 ? float(font.size >> 2) * sx
+                                              : float((sp ? int(sp->advance) : int(font.size / 2)) / 2) * sx;
+    float ended = -1e30f; // the widest pen of the lines before the last
+    auto note_width = [&](size_t at) {
+        if (widths) widths->push_back({at, std::max(0.0f, std::max(ended, lines.back().pen) - half_space)});
+    };
     const FontGlyph* prev = nullptr;
     TextColor color = st.color;
 
@@ -114,6 +124,7 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
 
     size_t i = 0;
     while (i < s.size()) {
+        note_width(i);
         // One code point of UTF-8.
         u32 c = u8(s[i]);
         size_t n = 1;
@@ -158,6 +169,7 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
         if (c == '\n' && st.one_line) continue;
         if (c == '\n' || c == '\v') {
             lines.back().soft = c == '\v';
+            ended = std::max(ended, lines.back().pen);
             lines.emplace_back();
             prev = nullptr;
             continue;
@@ -196,14 +208,8 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
         }
         latin(font, st.spacing.pair, *g, c, sx, sy, color);
     }
+    note_width(s.size());
 
-    // Each line by itself (0x491028): its width is the pen's less half a space; a face of one line
-    // the pen's whole (0x4912AC).
-    const FontGlyph* sp = font.glyph(' ');
-    // (Prologue's 0x445328: a quarter of the font's size, +0x0C >> 2, whatever its space's step.)
-    const float half_space = st.one_line ? 0.0f
-                             : st.spacing.gt3 ? float(font.size >> 2) * sx
-                                              : float((sp ? int(sp->advance) : int(font.size / 2)) / 2) * sx;
     const float line_advance = float(font.line_height) * sy;
     lay.lines = int(lines.size());
     lay.height = float(font.line_height) * sy + float(lay.lines - 1) * line_advance;
@@ -241,6 +247,16 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
         }
     }
     return lay;
+}
+
+} // namespace
+
+TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, float y) { return lay_out(s, st, x, y, nullptr); }
+
+std::vector<std::pair<size_t, float>> menu_text_widths(std::string_view s, const TextStyle& st) {
+    std::vector<std::pair<size_t, float>> widths;
+    lay_out(s, st, 0, 0, &widths);
+    return widths;
 }
 
 TextLayout layout_menu_text_in(std::string_view utf8, TextStyle st, float x, float y, float w, float h, int align) {

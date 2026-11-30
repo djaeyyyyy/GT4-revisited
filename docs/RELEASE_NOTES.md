@@ -1,11 +1,52 @@
+# GT4 Revisited 0.1.2
+
+Fixes from testers' reports, on GT3 Revisited 0.9.2's engine. How to start: [PLAYING.md](PLAYING.md).
+
+- Gran Turismo 4 US v2.00 opens without the "not a tested release" warning and races online with v1.01 players
+- Time trials: a best lap's ghost drives the lap it recorded (it drifted off the line and into the walls)
+- Convertibles race with the top down when the open top is chosen (in a race of two cars, off dirt and outside 2 Player Battle, as the game does), and cars that are always open race open
+- License tests: Best Lap shows the visit's best graded run, also with the Ghost setting off; on a wide screen the gold, silver and bronze times sit under Best Lap at the right edge
+- A game saved on a course's, dealer's or event's page opens on Gran Turismo mode's map (it stopped with a script error), and such saves load again
+- Cars show their fitted wheels, in races and on the menus; the wheel shop shows the wheel being tried on
+- Online races: each car has its own pit box (every car was sent to the same one)
+- B-spec: the Race Monitor closes at the finish, and a championship race run in B-spec keeps its record on the event page
+- The results page says "Running..." for cars still racing, and its rows move smoothly
+- The driver's-view meter shows the car's odometer
+- The roof and bumper views sound like the in-car view
+- Music Theater lists its titles and plays the selection; the Japanese disc's races play their music in order
+- Menus: the License center's cones and GT Auto's icons hop while focused; focusing an item clears the page's tool tip; a press made during a wait is not replayed after it (the tune shop's "you already installed this upgrade" after a double press)
+- Menus: the Driving Missions page no longer stutters, and pages with much text draw faster
+- Arcade: Triangle from Single Race goes back to Mode Selection
+- Numbers the game's scripts write as text come out as on the console
+- Online Battle uses the offered relay server without asking, until you choose another
+- Controls: a tap, a click or 6 seconds without a key ends a key capture
+- Save editor: Triangle in Add a car goes back one list (paint to car to maker), and the right mouse button no longer goes back twice
+- Touch controls: a NOS button fires the nitrous, and the pit stop menu's items can be tapped
+- No empty "The game could not start" message flashes as the menus start and end
+
+### From GT3 Revisited's engine (0.9.2 and the changes after it)
+
+The engine changes that reach GT4 Revisited:
+
+- With vsync on, a key you let go no longer reads as pressed for a frame now and then. By @apex-late ([GT3 Revisited #573](https://github.com/matt-pulsipher/GT3-revisited/pull/573))
+- Touch controls: a place in the driving layout for an extra button, which the NOS button uses. By Matthew Pulsipher ([GT3 Revisited #572](https://github.com/matt-pulsipher/GT3-revisited/pull/572))
+
 # GT4 Revisited 0.1.1
 
 Fixes from testers' reports, on GT3 Revisited 0.9.2's engine. How to start: [PLAYING.md](PLAYING.md).
 
+- Online battle: its own lobby, shared with GT3 Revisited, in place of Arcade's LAN Battle pages: every course of the disc, whatever your saved game has open; your garage's cars; the host's rules and everyone's readiness on one page
 - Start up: the game starts at the Polyphony Digital logo, and any button skips the opening movie
+- Start up no longer crashes while the menus load the first car, and a game saved on an event's course page loads into Gran Turismo mode's map (it stopped with a script error)
 - Menus step evenly at the display's rate (no more stutter), and the first car page opens without a hitch
 - Gran Turismo mode's map: only the focused place's model spins
-- License tests: Next Test goes on to the next test, also in a new game with no car; the results page writes times as M'SS.mmm; the page before a first run plays the test's demonstration behind it; the best lap and gaps are kept; the coffee breaks' cones and bronze times are right
+- License tests: Next Test goes on to the next test, also in a new game with no car; the results page writes times as M'SS.mmm; the page before a first run plays the test's demonstration behind it; the best lap and gaps are kept; the coffee breaks' cones and bronze times are right; Next Test runs the next test with its own cars (B-11 had B-10's pace car on the road)
+- Championships: the last race pays its own prize, and the grand prize is paid once
+- Gran Turismo mode: gearing set before a race (gear ratios and final drive) is the gearing the race drives with
+- Nitrous works, and the remaining charge shows in the chase view and beside the tachometer in the driver's view
+- License tests on the Japanese and European discs: the results page is the disc's own Gran Turismo 4 page in its language (it showed Gran Turismo 4 Prologue's)
+- Japanese disc: credits, prices and prizes show at 100 times the stored sum, as that release writes them (a new game's 10,000 credits show as 1,000,000)
+- Cars whose brake lamps light by script keep their rear plate and other parts with the brake off (the AC Cars 427 S/C's "427" plate showed only while braking)
 - Tune shop: the "now working" wait takes one second, and its progress bar fills
 - GT Auto's wing shop shows the wing on the car, and the menus show the car's fitted wing
 - A course that can only be driven one way (the Nürburgring) no longer leaves a blank course page
@@ -13,14 +54,21 @@ Fixes from testers' reports, on GT3 Revisited 0.9.2's engine. How to start: [PLA
 - Race: no plain results page for a frame when the car finishes
 - Race: wheel dust and smoke follow the simulation (dust off the road shows)
 - Race HUD: the roof view shows the small panel; the gap's car picture is the front view at an angle
+- Gran Turismo 4 Prologue's races show the picture as drawn, with no color grade or glow (its courses looked harsh and dark)
+- Controls: races read only the bindings in Controls, so race keys bound there work on the keyboard; the original layout is a preset like Modern, and editing it makes it Custom
 - Controls: analog throttle and brake reach the full pedal in every layout (the right stick in the original layout too)
 - DualSense: a gentler throttle-trigger buzz for wheel slip
 - GT4R menu: lists scroll with a finger's drag
+- Mods: a PCSX2 texture pack becomes a mod from the Mods page (computers only), or with `gt4tool pcsx2-pack`
+- Phones and tablets: the frame counter keeps clear of the screen's cutout and rounded corners
 
-### From GT3 Revisited's engine (0.9.0 to 0.9.2)
+### From GT3 Revisited's engine (0.9.0 to 0.9.2, and the changes after it)
 
 The engine changes that reach GT4 Revisited:
 
+- Opponents in mod cars sit on the mod car's own wheel sizes and track (under a mod body they had the donor car's). By Matthew Pulsipher ([GT3 Revisited #564](https://github.com/matt-pulsipher/GT3-revisited/pull/564))
+- Fades between pages end in black, with no faint picture of the page being left while the next one loads. By Takayoshi Kawamorita (@takamorita, [GT3 Revisited #558](https://github.com/matt-pulsipher/GT3-revisited/pull/558))
+- Going from the title to Arcade or Options no longer holds the picture still at the end of the fade: the next page's layouts load while it runs. By Takayoshi Kawamorita (@takamorita, [GT3 Revisited #554](https://github.com/matt-pulsipher/GT3-revisited/pull/554))
 - Car textures: a texture held to a region of its picture no longer shows the picture next to it at its edge (black streaks down the rear quarters of some cars, such as the European disc's Yaris RS Turbo). By Matthew Pulsipher ([GT3 Revisited #547](https://github.com/matt-pulsipher/GT3-revisited/pull/547))
 - Mods: a .zip whose names are not in UTF-8 (Windows' compressed folders, older archivers) installs, and a mod archive's error ends the install with its message instead of closing the program. By Matthew Pulsipher ([GT3 Revisited #544](https://github.com/matt-pulsipher/GT3-revisited/pull/544))
 - Loading: copies of a texture share their texels, and their content hash is made once and faster. Part of the race-load work by Takayoshi Kawamorita (@takamorita, [GT3 Revisited #532](https://github.com/matt-pulsipher/GT3-revisited/pull/532))

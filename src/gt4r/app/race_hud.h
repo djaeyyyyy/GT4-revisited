@@ -9,6 +9,7 @@
 #include "gt4r/race/strobe.h"
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <set>
 #include <string>
@@ -69,8 +70,10 @@ struct HudState {
     float lateral_g = 0;              // the G meter's value in g: the sideways push felt (+ right: the point to the right)
     float throttle = 0, brake = 0;    // the pedals, 0..1
     int suggested_gear = -1;          // the gear the car's driver would take for the corner ahead (-1 none)
-    float trip_m = 0;                 // metres the car ran this race (the trip meter)
+    float trip_m = 0;                 // meters the car ran this race: the odometer's figure without one
+    std::optional<u32> odometer_m;    // the car's odometer (meters, its condition block's)
     float fuel = 1, tire_wear = 1;    // 0..1 left
+    std::optional<float> nitrous;    // fraction left when the car has a kit
     // The tire diagram, drawn only in a race that wears its tires (RaceTireWearDisplay's flag):
     // each wheel's color by its wear level (front left, front right, rear left, rear right), and
     // B-spec's pit command waiting ("P" lit, the box saying "Pit Stop").
@@ -172,6 +175,8 @@ public:
     // The pointer's hovers and taps (UI units) on a movie's buttons drawn on the canvas (StrobePlayer::point):
     // a hover or a tap on a button focuses it, a tap on the focused one chooses it. True when one was tapped.
     static bool point_movie(const App& app, race::StrobePlayer& player);
+    // Whether one of a movie's buttons drawn on the canvas is under (x, y), UI units.
+    static bool movie_button_at(const race::StrobePlayer& player, float x, float y);
     // The event line's place on the canvas in the display `s` draws (false: none).
     bool event_line_at(const HudState& s, float& x, float& y) const;
 

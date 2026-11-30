@@ -151,12 +151,20 @@ next picture at 0x4A22C0). Here a call is a task that keeps its frames across th
   `leaveEventLoop()` (the dialogs: a function opens the dialog, waits there, and goes on with
   the answer).
 - `context.startPage(page)` with a transition set waits for the transition's first half.
+  `context.startPage(page, page2, ...)` opens the first page in place of those shown and each
+  after it over the one before (Arcade's `CategoryRoot` and `CourseRoot` go back with
+  `startPage(TopRoot, GameRoot)`: the title with Mode Selection over it).
 - A watcher (`menu::MScriptWatcher(function, interval)`, 0x2CEB78: calls `function(context)`
   and counts) is stepped once a turn of the event loop (0x251CE8, 0x250E08): every queued
   event first, then the watchers in the order they were appended (`interval` <= 0 every turn,
   else every interval-th), then the wait for the next picture. A call waiting in `sync` holds
   the loop, so no watcher runs or counts meanwhile; inside `enterEventLoop` they do. What a
   watcher queues is dispatched on the next turn.
+- Here a key pressed while a call waits outside an event loop (a `sync`, a page's transition, the tune shop's "now
+  working") is not taken: it does not wait in the queue for the call to go on. Keys pressed before the wait, and
+  every key inside `enterEventLoop` (a dialog's), are queued as above. ❓ Where the program turns the pad into key
+  events (the table at 0x6192A0 is read by 0x251EF0, under `mUpdateContextPS2` slot 64) is not followed to the thread
+  that runs it.
 
 ### Events and keys
 
@@ -309,7 +317,11 @@ up as part of a composite's update, the allocation top down as part of its draw.
 part when it is no face (`is_face` 0; the `...Face` classes are faces), is visible and its
 `packing` equals the box's. What a child asks (0x263B80): its size, or with `packing` its
 request on the axes it allocates (`pack_allocate_x/y`, on), at least `minimum_width/height`;
-a text its measured size. **HBox / VBox** (mDBox, 0x2E9880, 0x2E99E0): one after another with
+a text its measured size. A text face is measured only when it has been marked, not every
+picture (its slot 92, 0x245950): a flag at +0x114, set when the face is made and by 0x245270
+(reached from the face's `text` and `value` setters, 0x244548, and from its layout's load,
+slot 64), makes the request measure the text (0x2452A8), clear the flag and keep the size at
++0x118, +0x11C; otherwise the kept size is given. **HBox / VBox** (mDBox, 0x2E9880, 0x2E99E0): one after another with
 `spacing` (between two or more), the pads (`border_width` / `border_height` set both of an
 axis, `pad_*` one side); the room left shared by the expanding children (`pack_expand_*`,
 `x_expand`), a filling one (`pack_fill_*`) takes its share, else it sits in its middle;
@@ -427,6 +439,8 @@ bottom; `spacing` between two.
   (`setItemUpdate(i, n)`) falls by one a picture while in range and at 0 the row goes to
   `update_callback(context, [indexes])`; a focus other than the last one told goes to
   `focus_callback(context, new, old)`. All three are queued as events (visible, focus, update).
+  The three are the box's own attributes before the names of its script: the music list's
+  `list_box.visible_callback = visible_callback` gives the box the script function of that name.
 - **Drawn** (slot 93, 0x2B3848 / 0x2B3670): each row in range, its widget at the item's place and
   size with the item's flags; while the list has the focus the cursor points at the focused
   row's widget (0x230B68).
@@ -436,7 +450,11 @@ bottom; `spacing` between two.
   does not happen and the key goes on to the page. A move plays the page's `navigate_sound`.
   `incIndex(n)` / `decIndex(n)` the same; `focus_index = i` sets it (kept among the rows).
 - `getItemVisible`, `getItemUpdate`, `getItemActive`, `getItemInsensitive` and their setters
-  read and write the item's flags. ❓ Drag mode (`enterDragMode`, `drag_index`) is not written.
+  read and write the item's flags.
+- **Drag mode**: `enterDragMode(context, icon)` takes the focused row as the one dragged,
+  `leaveDragMode(context)` ends it; `drag_index` is that row, -1 out of drag mode (the music
+  list's Cross moves the selected rows to the focused one when it is 0 or more, else selects).
+  ❓ The icon is not drawn.
 
 Faces: `TextFace` (`getTextSize`, `abbreviate`, `adjustScale`: the text made narrower to fit
 its rectangle), `ImageFace` (`adjustSize`), `InputTextFace` (`putString`, `backspace`,
@@ -481,10 +499,12 @@ A widget's `actor` is stepped each picture.
 - **MRotateActor**(widget, destination, cw) (0x2CCBE8, update 0x2CDCE0): the widget's `rotate`
   toward `destination` (`out` on) or 0 by `ratio` (0.2) of the way the way round `cw` says,
   kept in 0..360; with `velocity` set, velocity / 60 degrees a picture. `warp`, `doFlip`.
-- **MChaseActor** (0x2841C0, update 0x284270): hops the widget from where it stood: a phase
-  of 360 / (`period` x 60) degrees a picture (period 8.5; the fraction dropped each picture),
-  y less |sin| x `floating_range_y` (16), x plus sin x `floating_range_x` (0); `doStart`,
-  `doStop` (back to its place).
+- **MChaseActor** (0x283618, 0x2841C0, update 0x284270): hops the widget from where it stood:
+  a phase that steps 8.5 degrees a picture, the fraction dropped each picture (so 8), y less
+  |sin| x `floating_range_y` (16), x plus sin x `floating_range_x` (0); `doStart`, `doStop`
+  (back to its place). `period` is the step as seconds a round, 360 / (step x 60) (0x284218);
+  setting it sets the step (0x284240). The license center's cones and GT Auto's icons hop
+  while they have the focus.
 - **MAnchorActor**(widget, anchor, follow_x, follow_y) (0x278630, update 0x2786D0): keeps the
   distance it had from the anchor along the axes it follows.
 - **MMagnifyActor** (update 0x2BA2B0): the rectangle grown about its middle by s, s + 1/60 a
@@ -555,6 +575,15 @@ constructors' (`MILD`, `STEREO`, `NONE`, `SUBJECTIVE`, `STANDARD` / `SUPER_FINE`
 the zone, the credits a new game has (10,000), the music play lists. A loaded game's credits
 then come from the garage file.
 
+**Money.** The program's money text (0x42E6B8; Japan's SCPS-17001 0x4272E8, the same routine) writes "--" for
+nothing, else the sum times the price magnification (0x42E440: 100 when the program's region string is "jp", else 1)
+with a comma every three digits. On the Japanese disc every sum the money text writes is therefore 100 times what is
+kept: a new game's 10,000 credits show as 1,000,000, the Ford Ka '01's 12,920 as 1,292,000. The money text is used by
+MGame's `money` and `getTotalPrizeMoney` and by `MUtility.GetMoneyString` (the only callers of 0x42E440 besides
+`GetPriceMagnification`, which no script on the disc calls). What is kept, compared (`isEnoughMoney`) and added
+(`incMoney`) is the disc's own sum, and so is a number a script's format writes with "%d" (an event's
+"Cr.%d or more", `getNeedPrice`). Prologue's program has no money text.
+
 **The memory card** (`menu::MMemoryCardManager`, 0x17AC20): the card in slot 1 is the folder
 `<data folder>/memorycard/`, holding the game's own files (save.md): `saveNew`, `save`, `load`,
 `isExist`, `readSize`, `remove` and the file's `size` are real; a game survives a restart and
@@ -573,7 +602,7 @@ counters, the calendar and its diary, the garage's list with each driven car's r
 records, the presents, the used cars sold, the favorites, the championship left. The natives
 over it are the program's, with their addresses in save.md and here:
 
-- **MGame**: `money` is the money text ("10,000"; "--" for nothing, 0x42E6B8), `incMoney` has
+- **MGame**: `money` is the money text ("10,000"; "--" for nothing, 0x42E6B8; see "Money" below), `incMoney` has
   no cap (the scripts keep theirs); `getScore` with commas; `getTotalRankCount(i)`;
   `getAspecDistance` in the player's unit; the menu stack (0x42FD00 on): the names one after
   another, each ended by a 0, in 0x100 bytes (a name that would reach the last byte is not
@@ -667,7 +696,8 @@ sequence starts when the scripts that asked for it finish (a new work object, 0x
 - **A championship's race** (0x119CB8; the last, 0x119F28): every entrant's points by the
   finishing order from the program's table (0x6A6EF0: 10, 6, 4, 3, 2, 1; 0x3EEFE0; when the
   player did not finish, none for the player and the others move up, 0x3EF1E8); the race's
-  prize and record as an event's (a watched run leaves the record). On the last race the
+  prize, record and score as an event's (0x119CB8: the score only for a driven run, race information +0xCC8 0 or 2; the
+  record for a B-spec run too). On the last race the
   championship is won when no other of the first six entrants has as many points as the player
   (0x3EF298): its own record unit gets "1" and `GrandPrize` the row's +0x2C x 100;
   `SeriesRank` is the number of the others with at least the player's points (0x3EF2D8); the
@@ -915,7 +945,7 @@ countries and categories, found in the disc's program file by their content
 
 **Other objects**: `menu::MSystem`, `MLocale`, `MUnit` (the calendar's order by language,
 0x48EE00: year first for JP, KR, TW), `MUtility` (`GetMoneyString`, `GetTimeString` as the
-program's text, `GetPriceMagnification` 100 for "jp"), `MNetwork`, `MShell`, `MProgress`,
+program's text, `GetPriceMagnification` 100 for "jp", see "Money" below), `MNetwork`, `MShell`, `MProgress`,
 `MGamePort` (a controller port's device by name: "USB port1" a wheel's or "DISCONNECT"; Prologue's wheel settings ask it),
 `MGpb` (`context.loadGpb(folder, name)` adds `<folder>/<LANG>/<name>.gpb` to the pictures;
 `existGpbBinary(path)` whether a loaded pack has the picture: the event halls' rows and the dealers' lists pick theirs by it).
@@ -1046,7 +1076,7 @@ original's does (to the pixel, `disc_menu_text_layout`).
 own text when there is none, and nothing when the key has no text either). A tip is its page's when it loads (0x24A020 calls attach,
 0x249FB8: the page's +0xEC), and then shows the focused widget's own tool tip (0x235CF8, called on focus entry by
 mWidget::vf81 0x265610: the root's focus +0xC8, its `tooltip` flag +0x98 bit 25 and its `tooltip_key` +0x8C; no parent's:
-with an option's list open, its rows have none and the strip is empty, as in the original's pictures); `remove()` takes it off the page (0x249FF0; here its text is
+with an option's list open, its rows have none and the strip is empty, as in the original's pictures). Each focus entry, before the widget's `onFocusEnter`, replaces the page's tip's text with that tip or none, so a text a script gave the tip (the event hall's descriptions in the shared `Common::ToolTip`) lasts until the focus moves; `remove()` takes it off the page (0x249FF0; here its text is
 cleared too) and `attach()` puts it back. It is not aligned (its style's `aligned` off,
 0x248DD0). Its motion (update 0x24A840, states 0x24A2F8 by the table at 0x699310; constructor
 0x248DD0: +0x148 8, +0x14C 10, +0x10C 1): a new text is measured; when it fits 95 % of the

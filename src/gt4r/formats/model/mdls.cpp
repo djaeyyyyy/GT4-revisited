@@ -73,12 +73,16 @@ void put32(Bytes& b, size_t o, u32 v) { std::memcpy(b.data() + o, &v, 4); }
 s32 s16_at(ByteSpan d, size_t o) { return s32(s16(rd16(d, o))); }
 
 // Walks a draw program from `start` over every path and replaces the commands GTM1 lacks.
-void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene, std::set<u32>* shapes = nullptr, std::map<u32, u16>* weights = nullptr) {
+// `blended`: per shape, whether every packet of it is drawn with blending (its GIF tag's PRIM.ABE).
+void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene, const std::vector<bool>& blended, std::set<u32>* shapes = nullptr,
+                   std::map<u32, u16>* weights = nullptr) {
     std::set<size_t> seen;
     std::vector<size_t> work{start};
     std::map<size_t, int> weight_at; // a case's: the weight's register before its switch
     // With the script's registers given: whether the colour scale on a path has a zero alpha (0x54 from registers, a car's
-    // brake lens under `gtala` while the brake is off; 0x52 the same from its floats), its draws not drawn.
+    // brake lens under `gtala` while the brake is off; 0x52 the same from its floats). Its draws of blended shapes are not
+    // drawn (nothing of them shows); a shape drawn without blending shows as it is (the AC 427's plate, drawn after its
+    // lens under the same scale).
     std::map<size_t, bool> hidden_at;
     const bool by_registers = !scene.registers.empty();
     // Scene::turned: the stack's depth on a path, and the turn by a register its draws are under (the level it changed).
@@ -202,7 +206,15 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 std::memcpy(&alpha, b.data() + a + 12, 4);
                 hidden = !(alpha > 0);
             }
-            if (hidden && (op == 0x02 || op == 0x03 || op == 0x04 || op == 0x05 || op == 0x35)) {
+            const auto all_blended = [&] {
+                const auto one = [&](u32 shape) { return shape < blended.size() && blended[shape]; };
+                if (op == 0x02 || op == 0x04) return one(b[a]);
+                if (op == 0x03 || op == 0x05) return one(rd16(d, a));
+                for (u32 k = 0; k < rd16(d, a + 2); ++k)
+                    if (!one(rd16(d, a) + k)) return false;
+                return true;
+            };
+            if (hidden && (op == 0x02 || op == 0x03 || op == 0x04 || op == 0x05 || op == 0x35) && all_blended()) {
                 ++st.replaced_commands;
                 std::fill(b.begin() + ptrdiff_t(pc), b.begin() + ptrdiff_t(a) + n, kNop);
                 pc = a + size_t(n);
@@ -603,6 +615,37 @@ std::vector<size_t> find_model_sets(ByteSpan file) {
     return out;
 }
 
+// Per shape: whether every packet of it with a GIF tag (the vector at VU address 0xC0) draws with blending (PRIM.ABE), and
+// it has one such packet at least.
+namespace {
+std::vector<bool> blended_shapes(ByteSpan src, const Header& h) {
+    std::vector<bool> out(h.shapes, false);
+    for (u32 s = 0; s < h.shapes; ++s) {
+        const u32 so = rd32(src, h.shape_table + 4 * size_t(s));
+        if (so > h.size || h.size - so < 0x10) continue;
+        const u32 count = rd16(src, so + 10);
+        if (h.size - so - 0x10 < u64(count) * 8) continue;
+        bool any = false, all = true;
+        for (u32 k = 0; k < count && all; ++k) {
+            const size_t e = so + 0x10 + 8 * size_t(k);
+            const u32 po = so + rd32(src, e), qwc = rd16(src, e + 4);
+            if (po > h.size || h.size - po < u64(qwc) * 16) continue;
+            for (const ps2::VifCommand& c : ps2::parse_vif(src.subspan(po, size_t(qwc) * 16))) {
+                if (!c.is_unpack() || c.unpack().addr != 0xC0 || c.unpack().vn != 2 || c.unpack().vl != 0 || c.payload.size() < 8) continue;
+                u64 lo;
+                std::memcpy(&lo, c.payload.data(), 8);
+                const ps2::GifTag tag = ps2::GifTag::decode(lo, 0);
+                any = true;
+                all &= tag.pre && ps2::Prim::decode(tag.prim).abe;
+                break;
+            }
+        }
+        out[s] = any && all;
+    }
+    return out;
+}
+} // namespace
+
 Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene) {
     const Header h = read_header(mdls);
     ConvertStats local;
@@ -610,6 +653,8 @@ Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene) {
     const ByteSpan src = mdls.first(h.size);
     Bytes out(src.begin(), src.end());
 
+    // Which shapes are drawn with blending: only needed for the colour scales by register (Scene::registers).
+    const std::vector<bool> blended = scene.registers.empty() ? std::vector<bool>{} : blended_shapes(src, h);
     // Draw programs: one per model (model record +0x18).
     std::vector<u32> programs(h.models);
     std::set<u32> wanted_shapes;
@@ -620,7 +665,8 @@ Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene) {
         if (m < h.models) wanted[m] = true;
     for (u32 i = 0; i < h.models; ++i) {
         programs[i] = rd32(src, h.model_table + 0x28 * size_t(i) + 0x18);
-        if (programs[i] && wanted[i]) patch_program(out, programs[i], st, scene, some ? &wanted_shapes : nullptr, scene.morph_weights.empty() ? nullptr : &weight_of);
+        if (programs[i] && wanted[i])
+            patch_program(out, programs[i], st, scene, blended, some ? &wanted_shapes : nullptr, scene.morph_weights.empty() ? nullptr : &weight_of);
     }
 
     // Shapes: GTM1's chunk layout, +0x04 the scale of packed positions. A shape with packed data

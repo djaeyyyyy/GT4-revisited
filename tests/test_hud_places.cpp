@@ -110,3 +110,12 @@ TEST(disc_gt4_display_texts_land_as_the_original) {
         if (!lay.glyphs.empty()) CHECK(std::fabs(float(at.top) + lay.glyphs[0].y - float(l.top)) < 0.9f);
     }
 }
+
+// The odometer in the driver's views shows the car's odometer, not the race's distance (RaceDisplay::vf2 0x39E234): tenths of a
+// mile of 160 m or of a kilometer of 100 m, whole ones shown, at most 999,999.
+TEST(gt4_display_odometer_figure) {
+    CHECK(race::odometer_figure(0, false) == 0 && race::odometer_figure(999, false) == 0 && race::odometer_figure(1'000, false) == 1);
+    CHECK(race::odometer_figure(52'345'678, false) == 52'345 && race::odometer_figure(52'345'678, true) == 32'716);
+    CHECK(race::odometer_figure(1'599, true) == 0 && race::odometer_figure(1'600, true) == 1);
+    CHECK(race::odometer_figure(100'000'000, false) == 100'000 && race::odometer_figure(0xFFFFFFFFu, false) == 999'999);
+}

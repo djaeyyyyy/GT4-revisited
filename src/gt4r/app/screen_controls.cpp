@@ -4,6 +4,7 @@
 // game's own options (app/game_options.h). Ours are kept in config.ini.
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/editor_popups.h"
 #include "gt4r/app/game_options.h"
 #include "gt4r/app/page.h"
 #include "gt4r/input/player_controls.h"
@@ -39,8 +40,22 @@ public:
             test_left_ -= dt;
             in.set_rumble(player_, test_left_ > 0 ? gt3r::PadRumble{160, 160} : gt3r::PadRumble{});
         }
-        if (capturing_) return capture(in);
+        if (capturing_) return capture(app, dt);
         const MenuInput& m = app.menu();
+        if (confirm_.active) {
+            for (const gt3r::PointerInput::Action& a : app.pointer()) {
+                using K = gt3r::PointerInput::Action::Kind;
+                if (a.kind == K::Back) confirm_.active = false;
+                if (a.kind != K::Hover && a.kind != K::Click) continue;
+                if (const gt3r::HitArea* h = hits_.at(a.x, a.y); h && h->id == kPopupAnswer) {
+                    confirm_.focus = h->arg;
+                    if (a.kind == K::Click) confirm_.answer(h->arg);
+                }
+            }
+            if (confirm_.active) confirm_.update(m);
+            build(app);
+            return;
+        }
         if (settle_) { // (the key just bound is let go first)
             settle_ = m.held(PadButton::Cross) || m.held(PadButton::Triangle) || m.held(PadButton::Square);
             build(app);
@@ -65,8 +80,8 @@ public:
             return;
         }
         if (m.pressed(PadButton::Select) && rows_.selected >= 0 && rows_.selected < int(bound_.size()) && bound_[size_t(rows_.selected)]) {
-            clear(in, *bound_[size_t(rows_.selected)]);
-            changed_ = true;
+            const Binding b = *bound_[size_t(rows_.selected)];
+            guard_edit(in, b, [this, &in, b] { clear(in, b), changed_ = true; });
         } else if (rows_.update(app).changed) changed_ = true;
         build(app);
     }
@@ -76,7 +91,7 @@ public:
         page_header(app, ui, "PLAYER " + std::to_string(player_ + 1) + "'S CONTROLS", in.device_name(player_), to_game_ ? "< Back to game" : "< Back");
         rows_.render(ui, {20, 28, 410, 17 * 18 + 1});
         // What the race would be given now.
-        const input::RaceInput now = input::read_player(in, player_, options_->state() ? options_->port(player_) : input::PortConfig{}, wheel_);
+        const input::RaceInput now = input::read_player(in, player_, wheel_);
         const sim::rules::PadFrame& f = now.frame;
         const float x = 446, w = 180;
         ui.text(x, 34, "What the race reads", colors::kDim);
@@ -101,18 +116,20 @@ public:
         ui.text(x, 156, Ui::elide(more, w), colors::kText);
         float y = 182;
         if (!in.wheel_steering(player_) && in.race_uses_menu_pad(player_))
-            for (const std::string& line : Ui::wrap("Gran Turismo 4 original reads your pad through the game's own button layout, listed here as your saved game has it.", w))
+            for (const std::string& line : Ui::wrap("Gran Turismo 4 original: the race reads the menu buttons, shown here as each race control. Changing one makes custom race controls from Gran Turismo 4 original plus the change.", w))
                 ui.text(x, y, line, colors::kDim), y += 12;
         if (!message_.empty())
             for (const std::string& line : Ui::wrap(message_, w)) ui.text(x, y + 6, line, colors::kBad), y += 12;
         std::string hint = rows_.hint();
         if (rows_.selected >= 0 && rows_.selected < int(bound_.size()) && bound_[size_t(rows_.selected)]) hint += "  {Select|Delete}: clear";
-        ui.footer(capturing_ ? std::string("Press it now (Esc: leave it as it is)") : hint + (hint.empty() ? "" : "  ") + (to_game_ ? "{Triangle}: keep and go back to the game" : "{Triangle}: keep and go back"));
+        ui.footer(capturing_ ? "Press it now (Esc, Back or a tap: leave it as it is; " + std::to_string(int(std::ceil(std::max(0.0, capture_left_)))) + " s)" : hint + (hint.empty() ? "" : "  ") + (to_game_ ? "{Triangle}: keep and go back to the game" : "{Triangle}: keep and go back"));
         if (capturing_ && chord_ >= 0) {
             std::string held;
             for (const gt3r::InputSource& s : in.chord_so_far()) held += (held.empty() ? "" : " + ") + in.describe(player_, s);
             ui.text_right(626, 330, held, colors::kAccent);
         }
+        hits_.clear();
+        if (confirm_.active) confirm_.render(ui, hits_);
     }
 
 private:
@@ -123,7 +140,16 @@ private:
         int action = -1;    // a song's control
     };
 
-    void capture(gt3r::InputManager& in) {
+    // Waits for the input; Esc, Back (InputManager), a tap or a click (a phone has nothing else to press), or 6 s
+    // without one leave the binding as it is.
+    void capture(App& app, double dt) {
+        gt3r::InputManager& in = app.input();
+        capture_left_ -= dt;
+        const auto& pointer = app.pointer();
+        if (std::any_of(pointer.begin(), pointer.end(), [](const gt3r::PointerInput::Action& a) {
+                return a.kind == gt3r::PointerInput::Action::Kind::Click || a.kind == gt3r::PointerInput::Action::Kind::Back;
+            }) || (capture_left_ <= 0 && in.chord_so_far().empty()))
+            in.cancel_capture();
         if (chord_ >= 0) {
             if (const auto got = in.poll_chord()) {
                 in.bind_action(player_, gt3r::PadAction(chord_), *got, replace_);
@@ -138,9 +164,23 @@ private:
     }
 
     void begin(gt3r::InputManager& in, const Binding& b, bool replace) {
-        target_ = b, replace_ = replace, capturing_ = true, chord_ = b.action;
-        if (chord_ >= 0) in.begin_chord_capture(player_);
-        else in.begin_capture(player_);
+        guard_edit(in, b, [this, &in, b, replace] {
+            target_ = b, replace_ = replace, capturing_ = true, chord_ = b.action, capture_left_ = 6.0;
+            if (chord_ >= 0) in.begin_chord_capture(player_);
+            else in.begin_capture(player_);
+        });
+    }
+
+    // An edit while a layout is chosen makes new custom bindings from it plus the edit. When custom ones are kept, that
+    // replaces them: asked first, Cancel selected.
+    void guard_edit(gt3r::InputManager& in, const Binding& b, std::function<void()> edit) {
+        const bool race = !b.menu;
+        if (b.action >= 0 || (race ? in.is_race_custom(player_) : in.is_custom(player_)) || !in.has_custom(player_, race)) return edit();
+        static const char* const kKinds[] = {"the controller layout", "the wheel layout", "the keyboard layout", "no buttons"};
+        const std::string text = race ? std::string("Replace your custom race controls with ") + (in.race_layout(player_) == "gt3" ? "Gran Turismo 4 original" : "Modern") + " plus this change?"
+                                      : std::string("Replace your custom menu buttons with ") + kKinds[size_t(in.kind(player_))] + " plus this change?";
+        confirm_.open(text, {{"Replace", [this, edit] { edit(), changed_ = true; }}, {"Cancel", {}}});
+        confirm_.focus = 1;
     }
 
     void clear(gt3r::InputManager& in, const Binding& b) {
@@ -245,7 +285,6 @@ private:
             if (capturing_ && target_.label == b.label && target_.menu == b.menu && target_.action == b.action) r.value = "press it now";
             bound_.push_back(b);
         };
-        if (!wheel && in.race_uses_menu_pad(p)) game_layout_rows(p);
         for (const Binding& b : bindings(in)) add(b);
         rows_.action("Every race control", in.is_race_custom(p) ? "as bound here" : "as it comes", "as it comes", [&in, p] { in.set_race_layout(p, in.race_layout(p)); });
         rows_.heading("Songs (any buttons or keys, held together)");
@@ -281,50 +320,6 @@ private:
                    [o, p](const std::string& v) { o->set_force_strength(p, v == "1" ? 1 : 0); });
     }
 
-    // Gran Turismo 4 original: the race reads the pad through the game's own button configuration (the saved game's), listed as
-    // it is; Restore puts the game's layout back on every device of this player.
-    void game_layout_rows(int p) {
-        GameOptions* o = options_->state() ? options_.get() : nullptr;
-        if (!o) {
-            rows_.info("As your saved game has them", "");
-            if (!options_->why().empty()) rows_.info(options_->why(), "");
-            return;
-        }
-        const input::DeviceConfig c = o->port(p).of(input::Device::DualShock2);
-        // The pad's keys by the settings' names: LX the left stick, LYF its upward half (F: left or up, L: right or down), CROSS.
-        const auto name = [](const std::string& k) -> std::string {
-            if (k.size() >= 2 && (k[0] == 'L' || k[0] == 'R') && (k[1] == 'X' || k[1] == 'Y') && (k.size() == 2 || k.size() == 3)) {
-                std::string s = std::string(k[0] == 'L' ? "Left" : "Right") + " stick";
-                if (k.size() == 3) s += k[1] == 'X' ? (k[2] == 'F' ? " left" : " right") : (k[2] == 'F' ? " up" : " down");
-                return s;
-            }
-            std::string s = k;
-            for (size_t i = 1; i < s.size(); ++i) s[i] = char(std::tolower(static_cast<unsigned char>(s[i])));
-            return s;
-        };
-        const auto keys = [&name](const std::vector<std::string>& names) {
-            std::string out;
-            for (const std::string& n : names) out += (out.empty() ? "" : ", ") + name(n);
-            return out.empty() ? std::string("none") : out;
-        };
-        using A = input::AxisAction;
-        using B = input::ButtonAction;
-        const auto both = [&](A a, B b) {
-            std::vector<std::string> n = input::keys_with(c, input::Device::DualShock2, a);
-            for (std::string& k : input::keys_with(c, input::Device::DualShock2, b)) n.push_back(k);
-            return keys(n);
-        };
-        const auto one = [&](B b) { return keys(input::keys_with(c, input::Device::DualShock2, b)); };
-        const std::pair<const char*, std::string> list[] = {
-            {"Steer", keys(input::keys_with(c, input::Device::DualShock2, A::Steer))}, {"Steer left", one(B::SteerLeft)}, {"Steer right", one(B::SteerRight)},
-            {"Accelerate", both(A::Accel, B::Accel)}, {"Brake", both(A::Brake, B::Brake)}, {"Reverse", both(A::ReverseGear, B::ReverseGear)},
-            {"Handbrake", both(A::SideBrake, B::SideBrake)}, {"Shift up", both(A::ShiftUp, B::ShiftUp)}, {"Shift down", both(A::ShiftDown, B::ShiftDown)},
-            {"Look back", one(B::BackView)}, {"Change view", one(B::PlayView)}, {"Nitrous", one(B::Special)}, {"Ghost", one(B::Ghost)}};
-        for (const auto& [label, value] : list) rows_.info(label, value);
-        rows_.action("Restore the game's layout", o->keys_changed(p) ? "changed in your saved game" : "as it comes", "restore", [o, p] { o->restore_keys(p); }).enabled =
-            o->keys_changed(p);
-    }
-
     static Binding button(const char* label, PadButton b, bool menu = false) {
         Binding x;
         x.label = label, x.menu = menu;
@@ -339,9 +334,7 @@ private:
     }
 
     std::vector<Binding> bindings(const gt3r::InputManager& in) const {
-        // (the "original" layout's buttons are the game's own Key Configuration page's)
         const bool wheel = in.wheel_steering(player_);
-        if (!wheel && in.race_uses_menu_pad(player_)) return {};
         std::vector<Binding> out{axis("Steer (an axis)", gt3r::InputSource::Half::Full), axis("Steer left", gt3r::InputSource::Half::Negative), axis("Steer right", gt3r::InputSource::Half::Positive),
                                  button("Accelerate", PadButton::Cross), button("Brake", PadButton::Square), button("Handbrake", PadButton::Circle), button("Reverse", PadButton::Triangle)};
         if (wheel) {
@@ -374,8 +367,11 @@ private:
             return out.empty() ? "-" : out;
         }
         const gt3r::Profile& p = b.menu ? in.profile(player_) : in.race_profile(player_);
+        // (under "original" the menu bindings, each on the race control it does: input::original_race_copy)
+        const bool original = !b.menu && in.race_uses_menu_pad(player_) && !in.wheel_steering(player_);
         for (const gt3r::Binding& x : p.bindings)
-            if (x.target == b.target) out += (out.empty() ? "" : ", ") + in.describe(player_, x.source);
+            for (const gt3r::Binding& r : original ? input::original_race_copy(x) : std::vector<gt3r::Binding>{x})
+                if (r.target == b.target) out += (out.empty() ? "" : ", ") + in.describe(player_, r.source);
         return out.empty() ? "-" : out;
     }
 
@@ -390,11 +386,14 @@ private:
     bool to_game_ = false;                  // opened from the game's pages (the Options' controller pages): back goes to them
     std::string first_row_;                 // the row of the section the page was opened at, selected once the rows are there
     std::shared_ptr<GameOptions> options_;  // the game's own options shown here
+    QuestionPopup confirm_;                 // Replace your custom bindings? (guard_edit)
+    gt3r::HitList hits_;                    // its answers
     std::string message_;                   // a write of the saved game that failed
     input::WheelSettings wheel_;
     PageRows rows_;
     std::vector<std::optional<Binding>> bound_; // per row: what it binds
     Binding target_;                            // being captured
+    double capture_left_ = 0;                   // seconds before the capture gives up
     int chord_ = -1;
     bool replace_ = true, capturing_ = false, changed_ = false, settle_ = false;
     double test_left_ = 0;

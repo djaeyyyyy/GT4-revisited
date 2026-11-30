@@ -31,8 +31,6 @@ struct CarCatalog::Impl {
 
 CarCatalog::~CarCatalog() = default;
 
-namespace {
-
 menu::RuntimeConfig menus_config(App& app, const std::string& project) {
     menu::RuntimeConfig config;
     gt3r::Vfs* vfs = app.vfs();
@@ -48,8 +46,6 @@ menu::RuntimeConfig menus_config(App& app, const std::string& project) {
     }
     return config;
 }
-
-} // namespace
 
 std::shared_ptr<CarCatalog> CarCatalog::of(App& app) {
     static const Disc* disc = nullptr;

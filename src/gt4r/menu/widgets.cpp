@@ -615,6 +615,10 @@ std::shared_ptr<script::Reference> LiveWidget::member(Vm& vm, const Value& self_
 std::shared_ptr<script::Reference> LiveWidget::dotted(Vm& vm, const Value& self_value, const std::string& n) {
     if (n == "popup" && runtime && is("ScaleBar"))
         if (std::shared_ptr<script::Reference> r = widget_class_member(*runtime, self(), n)) return r;
+    // A list box's callbacks are its own attributes before its script's names: the music list's
+    // `list_box.visible_callback = visible_callback` gives the box the function of the same name.
+    if ((n == "visible_callback" || n == "update_callback" || n == "focus_callback") && runtime && is("ListBox"))
+        if (std::shared_ptr<script::Reference> r = widget_class_member(*runtime, self(), n)) return r;
     return member(vm, self_value, n);
 }
 

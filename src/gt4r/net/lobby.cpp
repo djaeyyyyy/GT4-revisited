@@ -259,6 +259,7 @@ void Lobby::on_event(const gt3r::net::Event& e) {
         break;
     default: break;
     }
+    if (observe) observe(e);
 }
 
 std::string Lobby::take_error() { return std::exchange(error_, {}); }

@@ -268,6 +268,31 @@ TEST(menu_actors_move_as_the_program_does) {
 
 // The game's state: the options as text and back, the sequencing the scripts set, the race
 // request read once a project finished.
+// The Japanese program's money text: every sum 100 times what is kept ("1,000,000" for a new game's 10,000), by the
+// region's magnification (MUtility.GetPriceMagnification, 0x42E440); what is kept, compared and added stays the disc's.
+TEST(menu_money_text_japan) {
+    for (const char* region : {"us", "jp"}) {
+        menu::RuntimeConfig config;
+        config.console_card = true;
+        config.region = region;
+        menu::Runtime rt(no_files(), config);
+        rt.boot();
+        script::Vm& vm = rt.vm();
+        const Value game = vm.lookup("game"), utility = vm.attribute(vm.lookup("menu"), "MUtility");
+        const bool jp = std::string(region) == "jp";
+        assign(vm, game, "money", Value::integer(10000));
+        CHECK(vm.attribute(game, "money").as_string() == (jp ? "1,000,000" : "10,000"));
+        CHECK(rt.game().money == 10000 && call(vm, game, "isEnoughMoney", {Value::integer(10001)}).i == 0);
+        call(vm, game, "incTotalPrizeMoney", {Value::integer(1500)});
+        CHECK(call(vm, game, "getTotalPrizeMoney").as_string() == (jp ? "150,000" : "1,500"));
+        CHECK(call(vm, utility, "GetMoneyString", {Value::integer(149880)}).as_string() == (jp ? "14,988,000" : "149,880"));
+        CHECK(call(vm, utility, "GetMoneyString", {Value::integer(0)}).as_string() == "--");
+        CHECK(call(vm, utility, "GetPriceMagnification").i == (jp ? 100 : 1));
+        call(vm, game, "incScore", {Value::integer(1234)});
+        CHECK(call(vm, game, "getScore").as_string() == "1,234"); // (the score is not money)
+    }
+}
+
 TEST(menu_game_state) {
     menu::GameState g;
     g.option_defaults("us");
@@ -497,6 +522,29 @@ TEST(disc_menu_arcade_to_race) {
                     maker.c_str(), race->paint, race->course.c_str(), course_index, courses, race->max_entry, race->race.c_str());
     }
     CHECK(!f.rt->advance() && f.clean());
+}
+
+// Back from Single Race's categories: the title with Mode Selection over it (startPage(TopRoot, GameRoot)), and back
+// again the title with its items (its onInitialize builds them before GameRoot's opens).
+TEST(disc_menu_arcade_categories_back) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc);
+    CHECK(f.boot_to_title());
+    if (f.page() != "TopRoot") return;
+    const std::shared_ptr<menu::LiveWidget> top = f.rt->open_pages().back();
+    const std::shared_ptr<menu::LiveWidget> items = top->child("StartScroll")->child("SelectBox");
+    const size_t count = items->children.size();
+    CHECK(count >= 2);
+    f.press({menu::Key::Accept});
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "CategoryRoot");
+    f.press({menu::Key::Cancel});
+    CHECK(f.page() == "GameRoot" && f.rt->open_pages().size() == 2 && f.rt->open_pages().front() == top);
+    CHECK(items->children.size() == count);
+    f.press({menu::Key::Cancel});
+    CHECK(f.page() == "TopRoot" && f.rt->open_pages().size() == 1 && items->children.size() == count && f.rt->focused());
+    CHECK(f.clean());
 }
 
 // The options: from the title into the option project, a setting changed in its list and kept
@@ -797,6 +845,25 @@ TEST(disc_menu_gt_mode_places) {
         l.map_focus("License");
         l.press({menu::Key::Accept});
         CHECK(l.page() == "LicenseRoot" && l.focus() == "l0b");
+        // The focused license's cone hops (its chase actor, 8 degrees a picture: up 16 x |sin| from its place),
+        // the others stand.
+        {
+            const auto cone = [&](const char* name) {
+                for (const auto& c : l.rt->focused()->parent_widget()->children)
+                    if (c->name == name)
+                        for (const auto& k : c->children)
+                            if (k->name == "corn") return k->get("y").as_float();
+                return 1e9f;
+            };
+            const float at_rest = cone("l0a");
+            float lowest = 1e9f, highest = -1e9f;
+            for (int i = 0; i < 30; ++i) {
+                l.rt->update();
+                lowest = std::min(lowest, cone("l0b")), highest = std::max(highest, cone("l0b"));
+                CHECK(cone("l0a") == at_rest);
+            }
+            CHECK(highest == -28 && lowest < -28 - 15 && lowest >= -28 - 16);
+        }
         l.press({menu::Key::Accept, menu::Key::Accept});
         race = l.rt->race_request();
         CHECK(race && race->sequence == "license" && race->race == "l0b0001" && race->car == "demio_glx_99" && race->course == "testcourse_100m");
@@ -926,6 +993,34 @@ TEST(disc_menu_gt_mode_places) {
     CHECK(h.rt->game().garage_count() == 0 && h.rt->game().riding_car == -1 && h.rt->game().money > money);
     std::printf("  sold for %lld credits\n", static_cast<long long>(h.rt->game().money - money));
     CHECK(h.clean());
+}
+
+// Presses while the tune shop's "now working" wait holds the scripts are not kept for after it: the shop's "done" waits
+// for a press of its own, and once it is answered no "already installed" dialog follows.
+TEST(disc_menu_tune_shop_presses_during_the_wait) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow t(*disc);
+    CHECK(t.gt_mode_with_a_car());
+    t.map_focus("DealerItaly");
+    t.press({menu::Key::Accept, menu::Key::Accept});
+    CHECK(t.page() == "DealerRoot" && t.focus_on("Tuner"));
+    t.press({menu::Key::Accept});
+    t.press({menu::Key::Accept, menu::Key::Accept});
+    CHECK(t.page() == "TuningDialog");
+    t.press({menu::Key::Right, menu::Key::Accept}); // buy
+    t.rt->key(menu::Key::Accept);                   // yes
+    const size_t from = t.rt->log().size();
+    for (int i = 0; i < 90; ++i) {
+        if (i % 8 == 4) t.rt->key(menu::Key::Accept);
+        t.rt->update();
+    }
+    t.rt->settle();
+    CHECK(t.page() == "ConfirmDialog"); // the shop's "done", waiting for its own press
+    t.press({menu::Key::Accept});
+    int dialogs = 0;
+    for (size_t i = from; i < t.rt->log().size(); ++i) dialogs += t.rt->log()[i] == "page ConfirmDialog";
+    CHECK(t.page() == "TuningApplyRoot" && dialogs == 1 && t.clean());
 }
 
 // The real circuits' course page: Up and Down choose a course's direction; a course of one direction (an empty box of
@@ -1376,4 +1471,37 @@ TEST(disc_menu_wing_shop_car_face_wing) {
     CHECK(fitted == (u64(30) << 32 | 2)); // WING row 2, p002
     CHECK(a.page() == "GTAutoRoot" && face() && shown() == "(fitted)" && menu::car_face_wing(*face()) == s64(fitted));
     CHECK(a.clean());
+}
+
+// The strip at the bottom: an event hall's event puts its description in the shared tip; back on
+// the map the next place focused gives the strip its own words, not the event's.
+TEST(disc_menu_gt_mode_tooltip_follows_the_focus) {
+    int run = 0;
+    for (const auto& d : test::discs()) {
+        if (d->info().game != Game::GT4) continue;
+        Flow f(*d);
+        if (!f.gt_mode_with_a_car() || f.page() != "TopRoot") continue;
+        ++run;
+        auto tip = [&f]() -> std::string {
+            const auto page = f.rt->current_page();
+            const auto common = page ? page->child("Common") : nullptr;
+            const auto box = common ? common->child("ToolTip") : nullptr;
+            const auto face = box ? box->child("tip") : nullptr;
+            return face ? face->data.text("value") : "<no tip>";
+        };
+        f.map_focus("BeginnerHall");
+        f.press({menu::Key::Accept});
+        CHECK(f.page() == "EventHallRoot" && !tip().empty() && tip() != "<no tip>");
+        const std::string event = tip();
+        std::printf("  %s: the event's strip \"%s\"\n", d->info().region.c_str(), event.c_str());
+        f.press({menu::Key::Cancel});
+        CHECK(f.page() == "TopRoot");
+        for (const char* place : {"License", "Home"}) {
+            f.map_focus(place);
+            f.rt->settle();
+            CHECK(tip() != event && tip() != "<no tip>");
+        }
+        CHECK(f.clean());
+    }
+    if (!run) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
 }

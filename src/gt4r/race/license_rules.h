@@ -12,6 +12,8 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
+#include <vector>
 
 namespace gt4r::race {
 
@@ -113,5 +115,10 @@ int license_end_mode(const LicenseRules& r, bool failed = false, bool japan = fa
 // ... of a test failed (0x3F8980, by the judge's kind): leaving the course, a hit and kind 6's lead as license_end_mode(r, true),
 // but alone a car coasts down rather than drives on; anything else brakes to a stop.
 int license_fail_mode(const LicenseRules& r, LicenseFail fail, bool japan = false);
+
+// Where a license test's results page (result_license.strb) is looked for, in order: the menus' language's folder (`chosen`,
+// the options' language: Europe's player's choice), the disc's own language's ("JP" on the Japanese disc: menu/JP/), then
+// menu/US/. Every Gran Turismo 4 disc also has menu/result_license.strb, Prologue's page: only Prologue's disc reads it.
+std::vector<std::string> license_results_paths(const std::string& chosen, const std::string& disc_language, bool prologue);
 
 } // namespace gt4r::race

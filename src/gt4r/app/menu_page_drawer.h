@@ -30,8 +30,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <set>
 
 namespace gt4r {
@@ -120,7 +122,10 @@ public:
         return it == fonts_.end() ? 12.0f : float(it->second->ascent);
     }
 
-    // A text's size as its face draws it (for the scripts' getTextSize).
+    // A text's size as its face draws it (for the boxes' packing and the scripts' getTextSize). The
+    // program measures a text face when its text or layout is set and keeps the size (0x245950,
+    // +0x114 to +0x11C); here the size is kept with what it was measured from and measured again
+    // when any of that differs.
     void measure(const LiveWidget& face, float& w, float& h) {
         const Widget& d = face.data;
         std::string s = d.text("text");
@@ -129,18 +134,39 @@ public:
         st.one_line = d.type == "TextFace" && d.number("multiline") == 0;
         w = h = 0;
         if (!st.font || s.empty()) return;
-        // A face of several lines (and a text box) breaks its lines at its width; an equalized
-        // text is measured by the renderer's own break, not the word wrapper's that draws it
-        // (0x2452A8: the license pages' information box).
         // (A face without a rectangle of its own fills its parent's.)
         std::optional<Rect> own = d.rect("geometry");
         if (!own && d.number("multiline") != 0 && d.number("packing") == 0)
             if (const LiveWidget* parent = face.parent_widget()) own = parent->data.rect("geometry");
+        const std::optional<Rect> geometry = d.rect("geometry");
+        const int flags = (d.number("multiline") != 0) | (d.number("packing") != 0) << 1 | (d.number("abbreviate") != 0) << 2 |
+                          (d.number("adjust_scale") != 0) << 3 | d.has("aligned") << 4 | (d.number("aligned") != 0) << 5 | (d.type == "TextFace") << 6 |
+                          (d.type == "TextBoxFace") << 7 | int(fonts_.count("hn_14")) << 8;
+        char head[200];
+        std::snprintf(head, sizeof head, "%p %p %p %a %a %d %d %d %d %d %a %a|", static_cast<const void*>(st.font), static_cast<const void*>(st.gaiji),
+                      static_cast<const void*>(st.kanji), double(st.scale_x), double(st.scale_y), st.spacing.wide_advance, st.spacing.pair,
+                      int(st.spacing.gt3), int(st.one_line), flags, double(own ? own->w : -1), double(geometry ? geometry->w : -1));
+        std::string key = head + s;
+        Measured& m = measured_[&face];
+        m.seen = menu_frame;
+        if (m.key != key) {
+            m.key = std::move(key);
+            measure_text(d, s, st, own, geometry, m.w, m.h);
+        }
+        w = m.w, h = m.h;
+    }
+
+    // The size of a face's text `s` in its style, `own` its rectangle (or its parent's) and `geometry` its own.
+    void measure_text(const Widget& d, std::string s, menu::TextStyle st, const std::optional<Rect>& own, const std::optional<Rect>& geometry, float& w,
+                      float& h) const {
+        // A face of several lines (and a text box) breaks its lines at its width; an equalized
+        // text is measured by the renderer's own break, not the word wrapper's that draws it
+        // (0x2452A8: the license pages' information box).
         if (const std::optional<Rect>& g = own; g && g->w > 0 && (d.number("multiline") != 0 || d.type == "TextBoxFace") && d.number("packing") == 0) s = wrapped(s, st, g->w, d, false);
         // An abbreviated text measures as it is drawn, cut and ended in dots (the header's car name
         // is placed by its width: gtmode's refreshHeaderAlignment).
-        if (const std::optional<Rect> g = d.rect("geometry"); g && g->w > 0 && d.number("abbreviate") != 0 && d.number("adjust_scale") == 0 &&
-                                                               s.find('\n') == std::string::npos && width_of(s, st) > g->w) {
+        if (const std::optional<Rect>& g = geometry; g && g->w > 0 && d.number("abbreviate") != 0 && d.number("adjust_scale") == 0 &&
+                                                      s.find('\n') == std::string::npos && width_of(s, st) > g->w) {
             while (s.size() > 1 && width_of(s + "...", st) > g->w) s.pop_back();
             s += "...";
         }
@@ -168,6 +194,10 @@ public:
         for (auto it = tips_.begin(); it != tips_.end();) // tips not shown for ten seconds
             if (menu_frame > it->second.seen + 600) it = tips_.erase(it);
             else ++it;
+        if (menu_frame % 60 == 0) // the sizes of faces not measured for ten seconds
+            for (auto it = measured_.begin(); it != measured_.end();)
+                if (menu_frame > it->second.seen + 600) it = measured_.erase(it);
+                else ++it;
         const Rect whole{0, 0, 640, 480};
         set_clip(whole);
         over_.clear();
@@ -620,6 +650,18 @@ private:
         const float pen_extra = float(advance / 2) * st.scale_x; // (a line's width is its pen less that)
         const float limit = width - float(st.spacing.wide_advance) * st.scale_x;
         std::string out, line;
+        // The widths of the line's beginnings, from one walk of the line (to its line end) where it starts.
+        size_t start = 0;
+        std::vector<std::pair<size_t, float>> widths;
+        auto line_width = [&] {
+            if (widths.empty()) {
+                const size_t end = s.find('\n', start);
+                widths = menu::menu_text_widths(std::string_view(s).substr(start, end == std::string::npos ? std::string::npos : end - start), st);
+            }
+            const auto it = std::lower_bound(widths.begin(), widths.end(), line.size(), [](const auto& w, size_t at) { return w.first < at; });
+            return it != widths.end() && it->first == line.size() ? it->second : width_of(line, st); // (inside a mark: laid out by itself)
+        };
+        auto new_line = [&](size_t at) { line.clear(), widths.clear(), start = at; };
         for (size_t at = 0; at < s.size();) {
             const u8 c = u8(s[at]);
             size_t n = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
@@ -628,17 +670,17 @@ private:
             const std::string ch = s.substr(at, n);
             at += n;
             if (c == '\n') {
-                out += line, out += '\n', line.clear();
+                out += line, out += '\n', new_line(at);
                 continue;
             }
             line += ch;
-            if (at >= s.size() || s[at] == '\n' || width_of(line, st) + pen_extra < limit) continue;
+            if (at >= s.size() || s[at] == '\n' || line_width() + pen_extra < limit) continue;
             const std::string rest = s.substr(at, 3);
             bool stays = rest[0] == '.' || rest[0] == ',' || rest[0] == '\'';
             if (c >= 0xE0)
                 for (const char* k : {"\u3001", "\u3002", "\u300C", "\u3083", "\u3085", "\u3087", "\u3063", "\uFF0D"}) stays |= rest == k;
             if (stays) continue;
-            out += line, out += '\n', line.clear();
+            out += line, out += '\n', new_line(at);
         }
         return out + line;
     }
@@ -963,6 +1005,12 @@ private:
         u64 stepped = 0, seen = 0;
     };
     std::map<const void*, Tip> tips_; // by the live tool tip face
+    struct Measured {
+        std::string key; // what the size was measured from
+        float w = 0, h = 0;
+        u64 seen = 0;
+    };
+    std::unordered_map<const LiveWidget*, Measured> measured_; // by the live text face
     menu::Project* project_ = nullptr;
     SDL_Renderer* r_;
     std::vector<gt3r::text::FontFile> files_;

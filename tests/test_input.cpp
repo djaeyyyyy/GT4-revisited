@@ -5,6 +5,8 @@
 #include "menu_run_flow.h"
 #include "test_framework.h"
 
+#include <algorithm>
+
 #include "base/config.h"
 #include "diff.h"
 #include "gt4r/input/player_controls.h"
@@ -508,7 +510,6 @@ TEST(input_two_simulated_devices) {
     {
         gt3r::InputManager in;
         in.load(gt3r::IniDocument{});
-        PortConfig config[2];
         const WheelSettings wheel;
         pump(in);
         VirtualPad pad[2];
@@ -521,12 +522,12 @@ TEST(input_two_simulated_devices) {
             // The first pad on the throttle, the second's stick over: each in its own player's frame.
             pad[0].axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 1), pad[1].axis(SDL_GAMEPAD_AXIS_LEFTX, -1);
             pump(in), pump(in);
-            const RaceInput a = read_player(in, 0, config[0], wheel), b = read_player(in, 1, config[1], wheel);
+            const RaceInput a = read_player(in, 0, wheel), b = read_player(in, 1, wheel);
             CHECK(a.frame.throttle == 4096 && a.frame.steer == 0 && b.frame.throttle == 0 && b.frame.steer == 4096);
-            // The second's own Key Configuration: only his layout changes.
-            set_button(config[1].of(Device::DualShock2), Device::DualShock2, "SQUARE", ButtonAction::None);
-            CHECK(!console_layout(in, 0, config[0]) && console_layout(in, 1, config[1]));
-            config[1] = {};
+            // The second's own layout: only his changes.
+            in.set_race_layout(1, engine_word("original"));
+            CHECK(!console_layout(in, 0) && console_layout(in, 1));
+            in.set_race_layout(1, "modern");
             // The second player's menus do not move by his pad (the pause and the results are the first player's).
             pad[1].button(SDL_GAMEPAD_BUTTON_START, true);
             pump(in), pump(in);
@@ -555,7 +556,7 @@ TEST(input_two_simulated_devices) {
                         race::PadRecord record[2];
                         race::CarInput inputs[2];
                         for (size_t i = 0; i < 2; ++i) {
-                            read_player(in, int(i), config[i], wheel).frame.to_bytes(record[i].bytes.data());
+                            read_player(in, int(i), wheel).frame.to_bytes(record[i].bytes.data());
                             inputs[i].pad = &record[i];
                         }
                         s->step_once(inputs);
@@ -588,7 +589,6 @@ TEST(input_simulated_devices) {
     {
         gt3r::InputManager in;
         in.load(gt3r::IniDocument{});
-        PortConfig config;
         const WheelSettings wheel;
         pump(in);
         VirtualPad pad;
@@ -599,27 +599,29 @@ TEST(input_simulated_devices) {
             pad.axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -1), pad.axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -1);
             pump(in), pump(in);
             CHECK(in.gamepad(0) != nullptr && in.kind(0) == gt3r::DeviceKind::Pad);
-            CHECK(!console_layout(in, 0, config));
+            CHECK(!console_layout(in, 0));
             // The stick and the triggers in the modern layout.
             pad.axis(SDL_GAMEPAD_AXIS_LEFTX, 1), pad.axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 1), pad.axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0);
             pump(in), pump(in);
-            RaceInput r = read_player(in, 0, config, wheel);
+            RaceInput r = read_player(in, 0, wheel);
             CHECK(r.frame.kind == 2 && r.frame.steer == -4096 && r.frame.throttle == 4096 && r.frame.brake > 1800 && r.frame.brake < 2300);
             // Within the stick's dead zone nothing.
             pad.axis(SDL_GAMEPAD_AXIS_LEFTX, 0.05f);
             pump(in), pump(in);
-            CHECK(read_player(in, 0, config, wheel).frame.steer == 0);
+            CHECK(read_player(in, 0, wheel).frame.steer == 0);
             pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true);
             pump(in), pump(in);
-            CHECK(read_player(in, 0, config, wheel).frame.shift == 1);
-            // The Key Configuration changed by hand: the pad is the console's, so Cross (the south button) accelerates.
-            set_button(config.of(Device::DualShock2), Device::DualShock2, "SQUARE", ButtonAction::None);
-            CHECK(console_layout(in, 0, config));
+            CHECK(read_player(in, 0, wheel).frame.shift == 1);
+            // The original layout: the pad as the console's, through the game's own assignment, so Cross (the south button)
+            // accelerates.
             pad.axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -1);
             pump(in), pump(in);
-            r = read_player(in, 0, config, wheel);
+            in.set_race_layout(0, engine_word("original"));
+            CHECK(console_layout(in, 0));
+            pump(in), pump(in);
+            r = read_player(in, 0, wheel);
             CHECK(r.frame.throttle == 1 && r.frame.shift == 1); // (R2, the trigger held, shifts up)
-            config = {};
+            in.set_race_layout(0, "modern");
             // The motors get the race's feeling while steps come, and stop when they do not.
             RaceFeedback feedback;
             CarFeel feel;
@@ -643,7 +645,7 @@ TEST(input_simulated_devices) {
             // Unplugged: nothing held stays held.
             pad.unplug();
             pump(in), pump(in);
-            r = read_player(in, 0, config, wheel);
+            r = read_player(in, 0, wheel);
             CHECK(in.gamepad(0) == nullptr && r.frame.throttle == 0 && r.frame.steer == 0 && r.frame.shift == 0);
         }
     }
@@ -718,4 +720,37 @@ TEST(input_option_pages) {
         std::printf("  active steering %d -> %d, the force's strength %d -> %d\n", was, settings(f).active_steering, power, now);
         CHECK(settings(f).active_steering != was && now != power && f.clean());
     }
+}
+
+TEST(input_original_as_custom) {
+    // Custom race controls made from the original layout: each menu binding on the race control that does what its button or
+    // stick does there (a new game's DualShock 2 configuration), so every input keeps what it did.
+    using gt3r::DeviceKind;
+    using Set = gt3r::BindingSet;
+    const auto target = [](const char* t) {
+        gt3r::PadTarget x;
+        CHECK(gt3r::PadTarget::parse(t, x));
+        return x;
+    };
+    const auto src = [](const char* t) {
+        gt3r::InputSource x;
+        CHECK(gt3r::InputSource::parse(t, x));
+        return x;
+    };
+    const auto has = [](const gt3r::Profile& p, const gt3r::PadTarget& t, const gt3r::InputSource& s) {
+        return std::any_of(p.bindings.begin(), p.bindings.end(), [&](const gt3r::Binding& b) { return b.target == t && b.source == s; });
+    };
+    register_original_race_copy();
+    gt3r::PlayerBindings b;
+    b.set_race_layout(DeviceKind::Pad, "gt3");
+    CHECK(b.bind(DeviceKind::Pad, true, target("Circle"), src("pad.north"), false));
+    const gt3r::Profile& race = b.set(DeviceKind::Pad, true, Set::Controller);
+    CHECK(has(race, target("Down"), src("pad.rightshoulder")));                              // R1: the nitrous
+    CHECK(!has(race, target("R1"), src("pad.rightshoulder")) && !has(race, target("Down"), src("pad.dpdown"))); // (Down: nothing)
+    CHECK(has(race, target("R1"), src("pad.back")));                                         // Select: the view
+    CHECK(has(race, target("Cross"), src("pad.righty-")) && has(race, target("Square"), src("pad.righty+"))); // the right stick's halves
+    CHECK(!has(race, target("RY"), src("pad.righty")));
+    CHECK(has(race, target("Cross"), src("pad.south")) && has(race, target("L1"), src("pad.leftshoulder")) && has(race, target("Start"), src("pad.start")));
+    CHECK(has(race, target("Circle"), src("pad.north")));                                    // and the edit
+    gt3r::set_menu_race_copy({});
 }
