@@ -494,7 +494,7 @@ void App::apply_screen_changes() {
 
 // --keys: each name is a pad button held for two frames and let go for six ("select+start": both
 // together); "waitN" is N
-// frames without a press; "shot:<name>" a picture; "quit" ends the run. The race's controls
+// frames without a press; "enter" and "delete" the keyboard's keys; "shot:<name>" a picture; "quit" ends the run. The race's controls
 // are held from their token until another changes them: "gas=<0..1>" (the throttle, Cross's
 // pressure), "brake=<0..1>" (Square's), "steer=<-1..1>" (the left stick, left negative),
 // "reverse=<0..1>" (Triangle's), "handbrake=0|1" (Circle), "release" (all let go). The second
@@ -512,11 +512,13 @@ gt3r::PadState App::scripted_keys() {
             screenshot_wanted_ = true, ++key_;
             continue;
         }
-        if (k == "enter") { // the keyboard's Enter key, down and up (a text field's "done")
+        if (k == "enter" || k == "delete") { // the keyboard's Enter (a text field's "done") or Delete key, down and up
             ++key_;
+            const bool enter = k == "enter";
             for (const SDL_EventType type : {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP}) {
                 SDL_Event e{};
-                e.type = type, e.key.key = SDLK_RETURN, e.key.scancode = SDL_SCANCODE_RETURN, e.key.down = type == SDL_EVENT_KEY_DOWN;
+                e.type = type, e.key.key = enter ? SDLK_RETURN : SDLK_DELETE, e.key.scancode = enter ? SDL_SCANCODE_RETURN : SDL_SCANCODE_DELETE;
+                e.key.down = type == SDL_EVENT_KEY_DOWN;
                 event(e);
             }
             continue;

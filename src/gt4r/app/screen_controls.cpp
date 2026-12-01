@@ -40,7 +40,11 @@ public:
             test_left_ -= dt;
             in.set_rumble(player_, test_left_ > 0 ? gt3r::PadRumble{160, 160} : gt3r::PadRumble{});
         }
-        if (capturing_) return capture(app, dt);
+        if (capturing_) {
+            capture(app, dt);
+            build(app);
+            return;
+        }
         const MenuInput& m = app.menu();
         if (confirm_.active) {
             for (const gt3r::PointerInput::Action& a : app.pointer()) {
@@ -53,11 +57,6 @@ public:
                 }
             }
             if (confirm_.active) confirm_.update(m);
-            build(app);
-            return;
-        }
-        if (settle_) { // (the key just bound is let go first)
-            settle_ = m.held(PadButton::Cross) || m.held(PadButton::Triangle) || m.held(PadButton::Square);
             build(app);
             return;
         }
@@ -79,11 +78,18 @@ public:
             app.pop();
             return;
         }
-        if (m.pressed(PadButton::Select) && rows_.selected >= 0 && rows_.selected < int(bound_.size()) && bound_[size_t(rows_.selected)]) {
-            const Binding b = *bound_[size_t(rows_.selected)];
-            guard_edit(in, b, [this, &in, b] { clear(in, b), changed_ = true; });
-        } else if (rows_.update(app).changed) changed_ = true;
+        if (m.pressed(PadButton::Select) && selected_binding()) clear_selected(in);
+        else if (rows_.update(app).changed) changed_ = true;
         build(app);
+    }
+
+    // Delete clears the highlighted binding, as Select does (no menu button is the Delete key).
+    // While the inputs are let go, Esc or Back leaves the binding as it is (InputManager's capture, which takes them
+    // itself, has not begun).
+    void on_event(App& app, const SDL_Event& e) override {
+        if (releasing_ && e.type == SDL_EVENT_KEY_DOWN && (e.key.scancode == SDL_SCANCODE_ESCAPE || e.key.scancode == SDL_SCANCODE_AC_BACK)) return end_capture(app);
+        if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_DELETE && !e.key.repeat && !capturing_ && !confirm_.active && selected_binding())
+            clear_selected(app.input());
     }
 
     void render(App& app, Ui& ui) override {
@@ -121,9 +127,12 @@ public:
         if (!message_.empty())
             for (const std::string& line : Ui::wrap(message_, w)) ui.text(x, y + 6, line, colors::kBad), y += 12;
         std::string hint = rows_.hint();
-        if (rows_.selected >= 0 && rows_.selected < int(bound_.size()) && bound_[size_t(rows_.selected)]) hint += "  {Select|Delete}: clear";
-        ui.footer(capturing_ ? "Press it now (Esc, Back or a tap: leave it as it is; " + std::to_string(int(std::ceil(std::max(0.0, capture_left_)))) + " s)" : hint + (hint.empty() ? "" : "  ") + (to_game_ ? "{Triangle}: keep and go back to the game" : "{Triangle}: keep and go back"));
-        if (capturing_ && chord_ >= 0) {
+        if (selected_binding()) hint += "  {Select|Delete}: clear";
+        const std::string left = std::to_string(int(std::ceil(std::max(0.0, capture_left_))));
+        ui.footer(releasing_   ? "Let go of every button, key and pedal (Esc, Back or a tap: leave it as it is)"
+                  : capturing_ ? "Press it now (Esc, Back or a tap: leave it as it is; " + left + " s)"
+                               : hint + (hint.empty() ? "" : "  ") + (to_game_ ? "{Triangle}: keep and go back to the game" : "{Triangle}: keep and go back"));
+        if (capturing_ && !releasing_ && chord_ >= 0) {
             std::string held;
             for (const gt3r::InputSource& s : in.chord_so_far()) held += (held.empty() ? "" : " + ") + in.describe(player_, s);
             ui.text_right(626, 330, held, colors::kAccent);
@@ -140,16 +149,31 @@ private:
         int action = -1;    // a song's control
     };
 
-    // Waits for the input; Esc, Back (InputManager), a tap or a click (a phone has nothing else to press), or 6 s
-    // without one leave the binding as it is.
+    // First waits for every input to be let go, so the press that chose the row is not what it binds (at most 1.5 s: a
+    // stick resting off center does not hold it up). Then waits for the input; Esc, Back (InputManager), a tap or a click
+    // (a phone has nothing else to press), or 6 s without one leave the binding as it is.
     void capture(App& app, double dt) {
         gt3r::InputManager& in = app.input();
         capture_left_ -= dt;
         const auto& pointer = app.pointer();
-        if (std::any_of(pointer.begin(), pointer.end(), [](const gt3r::PointerInput::Action& a) {
-                return a.kind == gt3r::PointerInput::Action::Kind::Click || a.kind == gt3r::PointerInput::Action::Kind::Back;
-            }) || (capture_left_ <= 0 && in.chord_so_far().empty()))
-            in.cancel_capture();
+        const bool cancel = std::any_of(pointer.begin(), pointer.end(), [](const gt3r::PointerInput::Action& a) {
+            return a.kind == gt3r::PointerInput::Action::Kind::Click || a.kind == gt3r::PointerInput::Action::Kind::Back;
+        });
+        if (releasing_) {
+            const auto at_rest = [](const gt3r::PadState& s) {
+                bool rest = s.buttons == 0;
+                for (u8 v : s.axes) rest &= std::abs(int(v) - 128) < 40;
+                return rest;
+            };
+            if (cancel) return end_capture(app);
+            if ((at_rest(in.any_device_pad()) && at_rest(in.pad(player_))) || capture_left_ <= 0) {
+                releasing_ = false, capture_left_ = 6.0;
+                if (chord_ >= 0) in.begin_chord_capture(player_);
+                else in.begin_capture(player_);
+            }
+            return;
+        }
+        if (cancel || (capture_left_ <= 0 && in.chord_so_far().empty())) in.cancel_capture();
         if (chord_ >= 0) {
             if (const auto got = in.poll_chord()) {
                 in.bind_action(player_, gt3r::PadAction(chord_), *got, replace_);
@@ -160,15 +184,26 @@ private:
             else in.bind_race(player_, target_.target, got->source, replace_, got->rest);
             changed_ = true;
         } else if (in.capturing()) return;
-        capturing_ = false, chord_ = -1, settle_ = true;
+        end_capture(app);
+    }
+
+    void end_capture(App& app) {
+        app.input().cancel_capture();
+        capturing_ = releasing_ = false, chord_ = -1;
+        app.menu().suppress(); // the captured (or cancelling) press is not also a menu press
     }
 
     void begin(gt3r::InputManager& in, const Binding& b, bool replace) {
-        guard_edit(in, b, [this, &in, b, replace] {
-            target_ = b, replace_ = replace, capturing_ = true, chord_ = b.action, capture_left_ = 6.0;
-            if (chord_ >= 0) in.begin_chord_capture(player_);
-            else in.begin_capture(player_);
-        });
+        guard_edit(in, b, [this, b, replace] { target_ = b, replace_ = replace, capturing_ = releasing_ = true, chord_ = b.action, capture_left_ = 1.5; });
+    }
+
+    // The highlighted row's binding, if it is one.
+    const Binding* selected_binding() const {
+        return rows_.selected >= 0 && rows_.selected < int(bound_.size()) && bound_[size_t(rows_.selected)] ? &*bound_[size_t(rows_.selected)] : nullptr;
+    }
+    void clear_selected(gt3r::InputManager& in) {
+        const Binding b = *selected_binding();
+        guard_edit(in, b, [this, &in, b] { clear(in, b), changed_ = true; });
     }
 
     // An edit while a layout is chosen makes new custom bindings from it plus the edit. When custom ones are kept, that
@@ -282,7 +317,7 @@ private:
             bound_.resize(rows_.rows.size());
             PageRow& r = rows_.action(b.label, bound(in, b), "bind", [this, &in, b] { begin(in, b, true); });
             r.other = [this, &in, b] { begin(in, b, false); }, r.other_hint = "bind one more";
-            if (capturing_ && target_.label == b.label && target_.menu == b.menu && target_.action == b.action) r.value = "press it now";
+            if (capturing_ && target_.label == b.label && target_.menu == b.menu && target_.action == b.action) r.value = releasing_ ? "let go first" : "press it now";
             bound_.push_back(b);
         };
         for (const Binding& b : bindings(in)) add(b);
@@ -395,7 +430,7 @@ private:
     Binding target_;                            // being captured
     double capture_left_ = 0;                   // seconds before the capture gives up
     int chord_ = -1;
-    bool replace_ = true, capturing_ = false, changed_ = false, settle_ = false;
+    bool replace_ = true, capturing_ = false, releasing_ = false, changed_ = false;
     double test_left_ = 0;
 };
 
