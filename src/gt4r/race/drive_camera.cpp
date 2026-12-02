@@ -135,12 +135,13 @@ void DriveCamera::step(const CarState& car, float h) {
     shake_side_.step(car.accel_side * 0.5f), shake_heave_.step(car.accel_up * 2);
     const RVec vel = v3(car.velocity);
     shake_speed_ = std::clamp(render::length(vel), 2.7777778f, 33.333332f) / 33.333332f;
-    // The sideways look eases by 0.2 of the rest a step; the stick's way round the car over about 0.2 s.
+    // The sideways look eases by 0.2 of the rest a step; the stick's way round the car over about 0.2 s, the short way (the
+    // stick straight down is half a turn either way, and the look stays within half a turn of the front).
     side_ += (side_held_ - side_) * 0.2f;
     const float reach = std::sqrt(stick_x_ * stick_x_ + stick_y_ * stick_y_);
     float want = 0;
     if (reach > 0.2f) want = std::atan2(stick_x_, stick_y_) * std::min(1.0f, (reach - 0.2f) / 0.3f);
-    look_ += (want - look_) * (1 - std::exp(-14.0f * h));
+    look_ = wrap(look_ + wrap(want - look_) * (1 - std::exp(-14.0f * h)));
 }
 
 std::vector<CameraMount> read_camera_mounts(ByteSpan file) {

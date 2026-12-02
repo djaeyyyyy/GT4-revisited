@@ -509,12 +509,16 @@ std::array<float, 16> AnimatedModels::move_matrix(std::span<const Move> moves) c
     return out;
 }
 
-std::vector<scene::Mesh> AnimatedModels::meshes(std::span<const CarState> cars) {
-    std::vector<scene::Mesh> out;
+void AnimatedModels::pose(std::span<const CarState> cars) {
     const mdls::ScriptCallback cb = [&](u32 id, std::span<const u32> cells) { return ask(id, cells, cars); };
-    out.reserve(models_.size());
-    for (const Animated& a : models_) {
+    poses_.resize(models_.size());
+    auto weight = [&](int cell) { return cell >= 0 ? std::clamp(state_.register_f(u32(cell)), 0.0f, 1.0f) : 0.0f; };
+    for (size_t i = 0; i < models_.size(); ++i) {
+        const Animated& a = models_[i];
+        Pose& p = poses_[i];
+        // Each model's draw script, then what its program reads of the registers (a later model's script may change them).
         if (script_.models[a.model].draw >= 0) mdls::run_script(script_, script_.models[a.model].draw, state_, cb);
+        p.key = -1;
         // A switch value without a case draws nothing.
         int k = a.switch_cell >= 0 && a.layers.empty() ? state_.register_i(u32(a.switch_cell)) : 0;
         if (a.switch2_cell >= 0) {
@@ -522,52 +526,68 @@ std::vector<scene::Mesh> AnimatedModels::meshes(std::span<const CarState> cars) 
             if (k < 0 || kb < 0 || kb >= a.cases2 || size_t(k) >= a.keys.size() / size_t(a.cases2)) continue;
             k = k * a.cases2 + kb;
         }
-        if (k < 0 || size_t(k) >= a.keys.size()) continue;
-        const Key& key = a.keys[size_t(k)];
-        if (key.first.vertices.empty()) continue;
+        if (k < 0 || size_t(k) >= a.keys.size() || a.keys[size_t(k)].first.vertices.empty()) continue;
+        p.key = k;
+        p.weight = a.layers.empty() ? weight(a.weight_cell) : 0.0f;
+        p.layers.clear();
+        for (const Layer& l : a.layers) p.layers.push_back({state_.register_i(u32(l.switch_cell)), weight(l.weight_cell)});
+        // The model moved and turned as its program asks by the registers (row vectors: v' = v M). The shapes as decoded
+        // stand where the program's matrix put them without the moves: taken back into the frame the moves turn in (the
+        // matrix at the first move), moved, and put back.
+        if (!a.moves.empty()) p.move = mul(mul(a.pivot_inverse, move_matrix(a.moves)), a.pivot);
+    }
+}
+
+void AnimatedModels::build(std::vector<scene::Mesh>& out, std::span<const u8> wanted) const {
+    for (size_t i = 0; i < models_.size() && i < poses_.size(); ++i) {
+        const Animated& a = models_[i];
+        const Pose& p = poses_[i];
+        if (p.key < 0 || (!wanted.empty() && (a.model >= wanted.size() || !wanted[a.model]))) continue;
+        const Key& key = a.keys[size_t(p.key)];
         scene::Mesh mesh = key.first;
         // Vertex by vertex from `from` toward what it is at `end`, by the weight.
         auto toward = [&](const scene::Mesh& from_mesh, const scene::Mesh& end, float w) {
-            for (size_t i = 0; i < mesh.vertices.size(); ++i) {
-                scene::Vertex& v = mesh.vertices[i];
-                const scene::Vertex &from = from_mesh.vertices[i], &to = end.vertices[i];
-                for (int j = 0; j < 3; ++j) v.pos[j] += (to.pos[j] - from.pos[j]) * w, v.normal[j] += (to.normal[j] - from.normal[j]) * w;
-                for (int j = 0; j < 2; ++j) v.uv[j] += (to.uv[j] - from.uv[j]) * w;
+            for (size_t v = 0; v < mesh.vertices.size(); ++v) {
+                scene::Vertex& vx = mesh.vertices[v];
+                const scene::Vertex &from = from_mesh.vertices[v], &to = end.vertices[v];
+                for (int j = 0; j < 3; ++j) vx.pos[j] += (to.pos[j] - from.pos[j]) * w, vx.normal[j] += (to.normal[j] - from.normal[j]) * w;
+                for (int j = 0; j < 2; ++j) vx.uv[j] += (to.uv[j] - from.uv[j]) * w;
                 if (from.color == to.color) continue;
                 u32 color = 0;
                 for (int j = 0; j < 32; j += 8) {
-                    const float c = float((v.color >> j) & 0xFF) + (float((to.color >> j) & 0xFF) - float((from.color >> j) & 0xFF)) * w;
+                    const float c = float((vx.color >> j) & 0xFF) + (float((to.color >> j) & 0xFF) - float((from.color >> j) & 0xFF)) * w;
                     color |= u32(std::clamp(std::lround(c), 0L, 255L)) << j;
                 }
-                v.color = color;
+                vx.color = color;
             }
         };
-        auto weight = [&](int cell) { return cell >= 0 ? std::clamp(state_.register_f(u32(cell)), 0.0f, 1.0f) : 0.0f; };
-        if (a.layers.empty()) {
-            if (const float w = weight(a.weight_cell); w > 0) toward(key.first, key.second, w);
-        }
+        if (a.layers.empty() && p.weight > 0) toward(key.first, key.second, p.weight);
         // (A layer's vertices are its own: what each changes of the first cases' model adds up.)
-        for (const Layer& l : a.layers) {
-            const int c = state_.register_i(u32(l.switch_cell));
-            if (c < 0 || size_t(c) >= l.keys.size()) continue;
-            const float w = weight(l.weight_cell);
-            toward(key.first, l.keys[size_t(c)].first, 1), toward(l.keys[size_t(c)].first, l.keys[size_t(c)].second, w);
+        for (size_t l = 0; l < a.layers.size() && l < p.layers.size(); ++l) {
+            const auto [c, w] = p.layers[l];
+            if (c < 0 || size_t(c) >= a.layers[l].keys.size()) continue;
+            const Key& lk = a.layers[l].keys[size_t(c)];
+            toward(key.first, lk.first, 1), toward(lk.first, lk.second, w);
         }
         if (!a.moves.empty()) {
-            // The model moved and turned as its program asks by the registers (row vectors: v' = v M).
-            // The shapes as decoded stand where the program's matrix put them without the moves: taken back
-            // into the frame the moves turn in (the matrix at the first move), moved, and put back.
-            const std::array<float, 16> m = mul(mul(a.pivot_inverse, move_matrix(a.moves)), a.pivot);
+            const std::array<float, 16>& m = p.move;
             for (scene::Vertex& v : mesh.vertices) {
-                const float p[3] = {v.pos[0], v.pos[1], v.pos[2]}, n[3] = {v.normal[0], v.normal[1], v.normal[2]};
+                const float q[3] = {v.pos[0], v.pos[1], v.pos[2]}, n[3] = {v.normal[0], v.normal[1], v.normal[2]};
                 for (int j = 0; j < 3; ++j) {
-                    v.pos[j] = p[0] * m[size_t(j)] + p[1] * m[size_t(4 + j)] + p[2] * m[size_t(8 + j)] + m[size_t(12 + j)];
+                    v.pos[j] = q[0] * m[size_t(j)] + q[1] * m[size_t(4 + j)] + q[2] * m[size_t(8 + j)] + m[size_t(12 + j)];
                     v.normal[j] = n[0] * m[size_t(j)] + n[1] * m[size_t(4 + j)] + n[2] * m[size_t(8 + j)];
                 }
             }
         }
         out.push_back(std::move(mesh));
     }
+}
+
+std::vector<scene::Mesh> AnimatedModels::meshes(std::span<const CarState> cars) {
+    pose(cars);
+    std::vector<scene::Mesh> out;
+    out.reserve(models_.size());
+    build(out, {});
     return out;
 }
 

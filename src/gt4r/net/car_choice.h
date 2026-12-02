@@ -42,8 +42,9 @@ bool read_choice(gt3r::net::Reader& r, CarChoice& c);
 
 // Why an equipment's settings are none the settings pages give ("" : they are): each the default of its fitted part or within
 // the page's range (the part's row: 0x1490B0 on, menu/game_car.cpp), the numbers no page sets as the program's set-car leaves
-// them. A settable gearbox's ratios are held to the ranges round the set its slider and final drive make, a quarter wider
-// (❓ judged: parts fitted after the box was set move the set, not the ratios).
+// them; an aid's level may be 0 (the aid off), the body's stiffness work 0 or 1. A settable gearbox's ratios are held to the
+// ranges round the set its slider makes with the final drive the set was made with (FinalDrive2), a quarter wider (❓ judged:
+// parts fitted after the box was set move the set, not the ratios).
 std::string settings_problem(db::SpecDb& db, const sim::Program& program, const sim::Equipment& eq);
 
 // The disc's side: builds the cars of descriptors.

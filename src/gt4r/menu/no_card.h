@@ -9,6 +9,8 @@
 
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace gt4r::menu {
 
@@ -19,6 +21,8 @@ struct CardAnswer {
 };
 // For a message as a script made it (its text's template of the disc, whatever the numbers in it). None: the dialog as it is.
 std::optional<CardAnswer> card_answer(Runtime& rt, const std::string& message);
+// The disc's texts the answers are keyed on: a page's module ("BootProject::CheckRoot", "MemoryCard") and a message's key.
+std::vector<std::pair<std::string, std::string>> card_answer_keys();
 // Whether `text` is `pattern` with its %d and %s filled in.
 bool matches_template(const std::string& text, const std::string& pattern);
 

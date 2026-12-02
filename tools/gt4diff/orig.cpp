@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
 
 // The interpreter's library stubs name Gran Turismo 3 addresses through this; they are not used here.
 namespace gt3r::diff {
@@ -68,7 +69,11 @@ db::SpecDb open_db(Disc& disc) {
 
 void boot(Ee& ee, Disc& disc, db::SpecDb& sdb) {
     const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
-    set_release(sim::release_of(core.program, core.load_address).value_or(sim::Release::Us));
+    // Only programs with an address map run (program_map.h: v1.01's own, Japan's): another build's routines are elsewhere.
+    const std::optional<sim::Release> release = sim::release_of(core.program, core.load_address);
+    if (release != sim::Release::Us && release != sim::Release::Japan)
+        throw std::runtime_error(std::string("the interpreter has no address map for ") + disc.info().serial + "'s program");
+    set_release(*release);
     const Segments seg = segments();
     ee.load_program(core.program, core.load_address, seg.text_end, seg.bss_start, seg.bss_end, seg.gp);
     ee.hle(kCacheFind, [](Ee& e) { e.set_v0(0); }, "row cache find");

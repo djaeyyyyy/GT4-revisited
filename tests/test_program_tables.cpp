@@ -75,11 +75,12 @@ TEST(disc_program_tables_per_release) {
         const sim::Program p = sim::Program::load(*d);
         const std::string serial = d->info().serial;
         const sim::Release want = serial == "SCES_517.19" ? sim::Release::Europe : serial == "SCPS_170.01" ? sim::Release::Japan : sim::Release::Us;
-        CHECK(p.release_known() && p.release() == want);
+        const bool named = serial != "SCKA_300.01"; // (Korea's: another build, v1.01's tables)
+        CHECK(p.release_known() == named && p.release() == want);
         const std::shared_ptr<const gt3r::CoreImage> core = d->program_image();
         const sim::TableCheck c = sim::check_tables(core->program, core->load_address, true);
         for (const std::string& line : c.lines()) std::printf("  %s\n", line.c_str());
-        CHECK(c.release == want && c.not_found() == 0 && c.differ() == 0);
+        CHECK(c.release == (named ? std::optional<sim::Release>(want) : std::nullopt) && c.not_found() == 0 && c.differ() == 0);
         u32 scaled = 0, gap = 0;
         for (const sim::TableCheck::Row& r : c.rows) scaled += r.scaled, gap += r.gap;
         CHECK(scaled == (want == sim::Release::Europe ? 13u : 0u) && gap == (want == sim::Release::Japan ? 8u : 0u));

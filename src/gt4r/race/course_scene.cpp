@@ -250,8 +250,28 @@ ByteSpan CourseScene::section(int slot) const { return file_.section(data_, slot
 void CourseScene::restart_animations() { animated_.models.restart(), animated_sky_.models.restart(); }
 void CourseScene::animate(float seconds, std::span<const CarState> cars) { animated_.models.tick(seconds, cars), animated_sky_.models.tick(seconds, cars); }
 void CourseScene::upload_animations(std::span<const CarState> cars) {
-    if (animated_.gpu) animated_.gpu->update_geometry(animated_.models.meshes(cars));
+    if (animated_.gpu) {
+        // Posed now; shaped and uploaded as the frame's views ask for them (add_items).
+        animated_.models.pose(cars);
+        animated_.made.assign(animated_.made.size(), 0), animated_.all = false;
+    }
     if (animated_sky_.gpu) animated_sky_.gpu->update_geometry(animated_sky_.models.meshes(cars));
+}
+
+void CourseScene::make_animated(const std::vector<u16>* nodes) const {
+    AnimatedSet& a = animated_;
+    if (!a.gpu || a.all) return;
+    bool more = false;
+    if (!nodes) more = a.all = true;
+    else
+        for (u16 n : *nodes) {
+            if (n >= a.made.size()) a.made.resize(size_t(n) + 1, 0);
+            if (!a.made[n]) a.made[n] = 1, more = true;
+        }
+    if (!more) return;
+    a.meshes.clear();
+    a.models.build(a.meshes, a.all ? std::span<const u8>{} : std::span<const u8>(a.made));
+    a.gpu->update_geometry(a.meshes);
 }
 
 void CourseScene::add_items(std::vector<render::DrawItem>& items, const render::Vec3& eye, View view,
@@ -299,6 +319,7 @@ void CourseScene::add_items(std::vector<render::DrawItem>& items, const render::
         it.guard_band = true;
         items.push_back(it);
         // The animated models with the scenery they were taken from.
+        make_animated(nodes);
         if (animated_.gpu && animated_.gpu->valid()) {
             it.model = animated_.gpu.get();
             it.in_order_join = true;

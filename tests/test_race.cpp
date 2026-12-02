@@ -517,6 +517,19 @@ TEST(drive_camera) {
     CHECK(!p.body_hidden && p.heard_in_car && std::fabs(p.fov - 2 * std::atan(1 / 2.0503f)) < 1e-5f);
     CHECK(cam.pose(s, body, mounts, race::DriveCamera::kFarChase, false).heard_in_car == false);
     CHECK(std::fabs(p.fovy() - 2 * std::atan(std::tan(p.fov / 2) * 0.75f)) < 1e-6f);
+    // The stick's look round the chase view: swept from behind-left to behind-right through straight down, the eye goes the
+    // short way round behind the car (never swinging back past its side), and lands in front of it.
+    cam.reset(s);
+    cam.set_stick(-0.3f, -1);
+    for (int i = 0; i < 60; ++i) cam.step(s, 1.0f / 60);
+    for (float x : {-0.1f, 0.0f, 0.1f, 0.3f}) {
+        cam.set_stick(x, -1);
+        for (int i = 0; i < 4; ++i) {
+            cam.step(s, 1.0f / 60);
+            p = cam.pose(s, body, mounts, race::DriveCamera::kChase, false);
+            CHECK(p.eye.z - body.at(2, 3) < -5); // (the car looks along -z: in front of it)
+        }
+    }
 }
 
 // Which body a race draws (car/open or car/lod): kind 2 always open; kind 1 open in a race of at most two cars on a course

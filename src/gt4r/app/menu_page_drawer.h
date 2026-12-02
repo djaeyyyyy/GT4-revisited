@@ -5,6 +5,7 @@
 // drawn by `draw_live`, called in their place in the page's order.
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/kanji_cells.h"
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/mod_car_pictures.h"
 
@@ -69,15 +70,17 @@ inline std::array<menu::TextColor, 4> program_button_colors(App& app) {
 // Draws a page into a rectangle of the screen.
 class PageDrawer {
 public:
-    explicit PageDrawer(App& app) : r_(app.renderer()), vfs_(app.vfs()), app_(&app) {
-        for (const char* path : {"font/system.fnt", "font/menu.fnt", "font/race.fnt"}) { // (Prologue's lesson pages: FC_16 ..)
+    explicit PageDrawer(App& app) : r_(app.renderer()), kanji_cells_(app.renderer()), vfs_(app.vfs()), app_(&app) {
+        // (the system font by the program's region: Korea's kr_system.fnt; Prologue's lesson pages: race.fnt's FC_16 ..)
+        const std::string system = menu::system_font_path(app.disc() ? app.disc()->info().region : std::string());
+        for (const std::string& path : {system, std::string("font/menu.fnt"), std::string("font/race.fnt")}) {
             const std::optional<Bytes> file = app.vfs()->read(path);
             if (!file) continue;
             try {
                 files_.push_back(menu::read_fonts(*file));
                 for (const auto& [name, sp] : menu::read_font_spacing(*file)) spacing_.emplace(name, sp);
             } catch (const std::exception& e) {
-                LOG_WARN("%s: %s", path, e.what());
+                LOG_WARN("%s: %s", path.c_str(), e.what());
             }
         }
         for (const gt3r::text::FontFile& f : files_)
@@ -85,8 +88,6 @@ public:
         button_colors_ = program_button_colors(app);
     }
     ~PageDrawer() {
-        for (auto& [face, a] : kanji_atlases_)
-            if (a.texture) SDL_DestroyTexture(a.texture);
         for (auto& [image, t] : textures_) SDL_DestroyTexture(t.texture);
         for (auto& [font, t] : atlases_) SDL_DestroyTexture(t);
         for (auto& [k, f] : flashes_)
@@ -573,35 +574,7 @@ private:
     }
     // A double-byte cell in a palette: its place in the face's atlas, filled on first use.
     SDL_Texture* kanji_cell(const menu::KanjiFace& face, size_t palette, u32 code, SDL_FRect& src) {
-        if (!kanji_) return nullptr;
-        const int cell = face.cell(code);
-        if (cell < 0 || face.cell_width <= 0 || face.cell_height <= 0) return nullptr;
-        KanjiAtlas& a = kanji_atlases_[&face];
-        constexpr int kSide = 2048;
-        // Each cell with a pixel of clear border, so that its neighbours do not bleed in.
-        const int pw = face.cell_width + 2, ph = face.cell_height + 2;
-        const int cols = kSide / pw, rows = kSide / ph;
-        if (!a.texture) {
-            a.texture = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, kSide, kSide);
-            if (!a.texture) return nullptr;
-            SDL_SetTextureBlendMode(a.texture, SDL_BLENDMODE_BLEND);
-            SDL_SetTextureScaleMode(a.texture, SDL_SCALEMODE_LINEAR);
-        }
-        auto [it, fresh] = a.slots.try_emplace({palette, code}, int(a.slots.size()));
-        if (fresh) {
-            if (it->second >= cols * rows) { // full: start again
-                a.slots.clear();
-                it = a.slots.try_emplace({palette, code}, 0).first;
-            }
-            const std::vector<u32> px = menu::cell_rgba(*kanji_, face, cell, palette);
-            std::vector<u32> padded(size_t(pw) * size_t(ph), 0);
-            for (int y = 0; y < face.cell_height; ++y)
-                std::copy_n(px.begin() + std::ptrdiff_t(y * face.cell_width), face.cell_width, padded.begin() + std::ptrdiff_t((y + 1) * pw + 1));
-            const SDL_Rect at{(it->second % cols) * pw, (it->second / cols) * ph, pw, ph};
-            SDL_UpdateTexture(a.texture, &at, padded.data(), pw * 4);
-        }
-        src = {float((it->second % cols) * pw + 1), float((it->second / cols) * ph + 1), float(face.cell_width), float(face.cell_height)};
-        return a.texture;
+        return kanji_ ? kanji_cells_.cell(*kanji_, face, palette, code, src) : nullptr;
     }
     float width_of(const std::string& line, menu::TextStyle st) const {
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
@@ -1013,6 +986,7 @@ private:
     std::unordered_map<const LiveWidget*, Measured> measured_; // by the live text face
     menu::Project* project_ = nullptr;
     SDL_Renderer* r_;
+    KanjiCells kanji_cells_; // the double-byte fonts' cells
     std::vector<gt3r::text::FontFile> files_;
     std::map<std::string, const gt3r::text::LatinFont*> fonts_;
     std::map<std::string, menu::FontSpacing> spacing_;
@@ -1025,11 +999,6 @@ private:
     std::map<std::pair<const gt3r::text::LatinFont*, int>, SDL_Texture*> atlases_;
     std::map<std::string, std::optional<menu::KanjiFont>> kanji_fonts_; // by language
     const menu::KanjiFont* kanji_ = nullptr;                           // the drawn project's
-    struct KanjiAtlas {
-        SDL_Texture* texture = nullptr;
-        std::map<std::pair<size_t, u32>, int> slots; // (palette, code point) to a cell's place
-    };
-    std::map<const menu::KanjiFace*, KanjiAtlas> kanji_atlases_;
     float ox_ = 0, oy_ = 0, scale_ = 1;
     Affine m_; // the transforms of the widgets being drawn
     gt3r::Vfs* vfs_ = nullptr;

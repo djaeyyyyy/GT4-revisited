@@ -103,7 +103,14 @@ private:
     struct AnimatedSet {
         AnimatedModels models;
         std::unique_ptr<render::GpuModel> textures, gpu;
+        // The frame's shapes are made only for the models a view draws (a course's crowd is hundreds of people, few of them
+        // in a view's list): by model number, the ones in gpu this frame; `all`: every one of them is.
+        std::vector<u8> made;
+        bool all = false;
+        std::vector<gt3r::scene::Mesh> meshes; // (kept for its storage)
     };
+    // The scenery's animated models in `nodes` (null: all of them) shaped and in animated_.gpu, with those made before this frame.
+    void make_animated(const std::vector<u16>* nodes) const;
     std::unique_ptr<render::GpuModel> build(render::GpuContext& ctx, int slot, const std::string& label, bool keep, bool sheen,
                                             gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr);
 
@@ -113,7 +120,8 @@ private:
     gt3r::race::SunParams env_;
     float color_scale_ = 1;
     int scenery_fix_ = 128;
-    AnimatedSet animated_, animated_sky_; // the scenery's, the sky's (aeroplanes and their trails)
+    mutable AnimatedSet animated_; // the scenery's (its shapes made as views ask for them: make_animated)
+    AnimatedSet animated_sky_;     // the sky's (aeroplanes and their trails)
     Bytes reflection_course_;
     float reflection_gain_ = 1;
     std::unique_ptr<render::GpuModel> reflection_sky_;

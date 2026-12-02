@@ -104,6 +104,16 @@ std::vector<std::string> kanji_font_paths(std::string_view language) {
     return {};
 }
 
+std::string race_kanji_font_path(std::string_view region) {
+    if (region == "jp" || region == "kr" || region == "tw") return "font/" + std::string(region) + "_race.kf";
+    return {};
+}
+
+std::string system_font_path(std::string_view region) {
+    if (region == "kr" || region == "tw") return "font/" + std::string(region) + "_system.fnt";
+    return "font/system.fnt";
+}
+
 std::vector<u32> cell_rgba(const KanjiFont& font, const KanjiFace& face, int cell, size_t palette) {
     std::vector<u32> out(size_t(face.cell_width) * size_t(face.cell_height), 0);
     if (cell < 0 || palette >= font.palettes.size()) return out;

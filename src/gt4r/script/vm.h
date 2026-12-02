@@ -81,6 +81,15 @@ float value_float(const Value& v);
 // whole run and writes the counts there at its end.
 extern std::map<std::string, size_t>* mixed_notes;
 
+// How a stand-in (Stub: a name of the program's nothing here provides) behaves, for the whole process.
+//   Record: it answers anything with another stand-in and tests true; what was asked is counted (`Vm::stub_uses`). Play.
+//   False:  as Record, but it tests false (`!` of it true): a check of how far a flow's path leans on stand-ins.
+//   Fail:   reaching one is a ScriptError, unless the interpreter's `stub_allowed` lets its name through (those behave as
+//           in Record). The checks' mode: a flow that runs clean took no step the program's own classes did not answer.
+// GT4R_STUBS=record|false|fail sets it at start (default record).
+enum class StubMode : u8 { Record, False, Fail };
+extern StubMode stub_mode;
+
 using Args = std::span<const Value>;
 
 struct Heap : std::enable_shared_from_this<Heap> {
@@ -237,8 +246,12 @@ public:
     bool stub_natives = false;
     // Called when a script file has run into a module (Module.load, REQUIRE): its name as asked for and the module.
     std::function<void(Vm&, const std::string& name, const std::shared_ptr<Module>& into)> after_load;
-    // What was asked of stubs: "menu::MSound()" -> times.
+    // What was asked of stubs: "menu::MSound()" -> times. "load <file>" and "require <name>": files and modules not there.
     std::map<std::string, u32> stub_uses;
+    // Under StubMode::Fail: the stand-ins that may still be reached, by the name stub_uses counts them by.
+    std::function<bool(const std::string& what)> stub_allowed;
+    // A stand-in reached: counted, and under StubMode::Fail a ScriptError unless allowed.
+    void note_stub(const std::string& what);
     std::vector<std::string> output; // PRINT's lines
     u64 instructions = 0;            // run so far
     u64 budget = 200'000'000;        // ScriptError past this many (a script that never ends)
@@ -265,8 +278,11 @@ public:
     // given) makes the value the script sees from the callee's. So a script function called by
     // the program's side can wait like any other.
     void then_call(const Value& callee, std::vector<Value> args, std::function<Value(Vm&, const Value&)> after = {});
-    // "BootProject::CourseData::akasaka" from the root; nil when a part is missing.
+    // "BootProject::CourseData::akasaka" from the root; nil when a part is missing (no stand-in is made or walked
+    // through: the program's side asks what a script has defined).
     Value lookup(const std::string& path);
+    // True while `lookup` walks: a member that is not there is none (heaps that make stand-ins make none).
+    bool probing() const { return probing_; }
     // A member's value (nil when the value has none of that name).
     Value attribute(const Value& of, const std::string& name);
     std::shared_ptr<Reference> member(const Value& of, const std::string& name);
@@ -301,6 +317,7 @@ private:
     std::vector<std::string> folders_; // of the script files read so far
     Task* current_ = nullptr; // the task whose code is running
     int nesting_ = 0;         // calls from the program's side inside script calls
+    bool probing_ = false;    // (lookup)
 };
 
 } // namespace gt4r::script

@@ -31,6 +31,7 @@ struct Object : script::Heap {
 
     explicit Object(std::string l) : label(std::move(l)) {}
     std::shared_ptr<script::Reference> member(script::Vm& vm, const script::Value&, const std::string& name) override {
+        if (vm.probing() && !fields.count(name)) return nullptr;
         std::shared_ptr<script::Reference>& cell = fields[name];
         if (!cell) cell = std::make_shared<script::Variable>(vm.stub_natives ? vm.make_stub(label + "." + name) : script::Value{});
         return cell;

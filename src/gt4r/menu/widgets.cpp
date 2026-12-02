@@ -54,6 +54,8 @@ bool class_attribute(const std::string& n) {
         "model_rotate_v", "target_mode", "car_code", "wheel", "wing", "car_color", "perfect_dark", "quality_level", "mirror", "car_model",
         "car_data", "car_garage", "stream", "debug_display", "image_path0", "image_path1", "scale_target", "type", "line_width", "points",
         "callback", "parameter", "pipe",
+        // MRaceCourseMapFace (the Analyzer's course map, not drawn): the parts of the lap the logger's script shows (0 or 1)
+        "display_span", "display_main_point",
         // layout properties the scripts also write
         "text_color", "width", "height", "font"};
     for (const char* k : names)
@@ -605,6 +607,7 @@ std::shared_ptr<script::Reference> LiveWidget::member(Vm& vm, const Value& self_
         return ref;
     }
     if (std::shared_ptr<script::Reference> r = vm.builtin_member(self_value, n)) return r;
+    if (vm.probing()) return nullptr;
     // Anything else of the program's is a stand-in, kept so a value assigned to it stays.
     return extras[n] = std::make_shared<script::Variable>(vm.stub_natives && !by_name_ ? vm.make_stub(data.type + "." + n) : Value{});
 }

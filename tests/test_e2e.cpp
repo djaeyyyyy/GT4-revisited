@@ -123,6 +123,25 @@ bool leave_race_menus(Flow& f, Sequence& q) {
 
 } // namespace
 
+// Arcade's single race runs the Options' Race laps (race_laps), not its row's (sample_entry_6: 2): the scripts give no
+// laps, the request carries the option's (✔ on the original: race_laps 4 shows Lap 1/4 at Tsukuba).
+TEST(disc_e2e_arcade_race_laps) {
+    Disc* disc = e2e_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    for (const s32 laps : {0, 4}) {
+        Flow f(*disc);
+        CHECK(f.boot_to_title());
+        if (laps) f.rt->game().options["race_laps"] = laps;
+        // Arcade Mode, Single Race, World Circuits, Tsukuba, Ford, the Ka, its first paint, OK.
+        f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Right, menu::Key::Right, menu::Key::Accept, menu::Key::Down,
+                 menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
+        const std::optional<menu::RaceRequest> race = f.rt->race_request();
+        CHECK(race && race->sequence == "single_race" && race->race == "sample_entry_6");
+        if (race) CHECK(race->laps == (laps ? laps : 2));
+        CHECK(f.rt->game().race.laps == 0); // (the scripts' own, untouched)
+    }
+}
+
 // Arcade: the title, Single Race at Tsukuba in the Ford Ka, the race the menus ask for run for
 // real with the field the race screen makes (no car named "nil": the scripts' entry 0 is the
 // player's), every car finishing; the race's menus after it, and Arcade again.

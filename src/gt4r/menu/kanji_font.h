@@ -52,6 +52,12 @@ struct KanjiFont {
 // Europe (0x108D80); Prologue `unicode.kf` for Japanese, `big5.kf` for Chinese (0x4439D8).
 // `language` is a project's language folder ("JP", "TW", "US").
 std::vector<std::string> kanji_font_paths(std::string_view language);
+// The double-byte font a Gran Turismo 4 program's race display loads by its region (0x108D80, its race choice):
+// "font/jp_race.kf", "font/kr_race.kf", "font/tw_race.kf"; empty for "us" and "uk".
+std::string race_kanji_font_path(std::string_view region);
+// The system font file a Gran Turismo 4 program loads by its region (0x108CB8): "font/kr_system.fnt" for "kr",
+// "font/tw_system.fnt" for "tw", "font/system.fnt" for any other (Japan's too).
+std::string system_font_path(std::string_view region);
 
 // A cell's pixels in a palette: RGBA8 in memory order, row by row (cell_width x cell_height).
 std::vector<u32> cell_rgba(const KanjiFont& font, const KanjiFace& face, int cell, size_t palette);

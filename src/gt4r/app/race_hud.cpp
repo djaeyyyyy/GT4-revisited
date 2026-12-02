@@ -1,4 +1,6 @@
 #include "gt4r/app/race_hud.h"
+#include "gt4r/app/kanji_cells.h"
+#include "gt4r/menu/kanji_font.h"
 #include "gt4r/app/game_area.h"
 #include "gt4r/menu/text_layout.h"
 
@@ -16,6 +18,7 @@
 #include <cmath>
 #include <array>
 #include <map>
+#include <memory>
 
 namespace gt4r {
 
@@ -146,6 +149,16 @@ struct RaceHud::Impl {
     SDL_Texture* map_texture = nullptr;
     std::optional<menu::TextTable> words;
     std::string language; // the pack's
+    // The region's double-byte font (0x108D80's race choice: Korea's kr_race.kf) and its cells; none on US and European discs.
+    std::optional<menu::KanjiFont> kanji;
+    std::unique_ptr<KanjiCells> kanji_cells;
+    // The face for a Latin font's double-byte characters: the one nearest its cell height.
+    const menu::KanjiFace* kanji_face(const gt3r::text::LatinFont* f) const { return kanji && f ? kanji->face_for_height(f->kanji_height) : nullptr; }
+    // A double-byte glyph's cell (PlacedGlyph without a font) in the face's palette for `variant`; null when there is none.
+    SDL_Texture* kanji_cell(const menu::TextStyle& st, int variant, const menu::PlacedGlyph& g, SDL_FRect& src) {
+        if (!st.kanji || !kanji || !kanji_cells) return nullptr;
+        return kanji_cells->cell(*kanji, *st.kanji, variant, g.code, src);
+    }
     bool mph = false;
     float needle_from[2] = {0, 0}; // the dials' needles last frame (speed, revs), for their trail
     bool needle_set = false;
@@ -230,6 +243,7 @@ struct RaceHud::Impl {
         st.font = f.font;
         if (const auto it = spacing.find(f.font->name); it != spacing.end()) st.spacing = it->second;
         st.scale_x = f.sx * squeeze, st.scale_y = f.sy;
+        st.kanji = kanji_face(f.font);
         st.one_line = true;
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
         return menu::layout_menu_text(s, st, 0, 0);
@@ -258,14 +272,21 @@ struct RaceHud::Impl {
         const race::TextStart at = race::text_start(fr, px, y + fr.shift_y, pen, lay.width * across, f.font->ascent, f.font->line_height, f.sy);
         const float left = race::frame_to_canvas_x(fr, at.x);
         const Rgba8 c = text_color(color, opacity);
+        menu::TextStyle kst; // (the layout's double-byte face)
+        kst.kanji = kanji_face(f.font);
         for (const menu::PlacedGlyph& g : lay.glyphs) {
-            if (!g.font || !g.sw || !g.sh) continue;
-            SDL_Texture*& atlas = atlases[{g.font, f.variant}];
-            if (!atlas) atlas = make_texture(g.font->atlas[size_t(std::clamp(f.variant, 0, 1))]);
+            if (!g.sw || !g.sh) continue;
+            SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
+            SDL_Texture* atlas = nullptr;
+            if (!g.font) atlas = kanji_cell(kst, f.variant, g, src);
+            else {
+                SDL_Texture*& a = atlases[{g.font, f.variant}];
+                if (!a) a = make_texture(g.font->atlas[size_t(std::clamp(f.variant, 0, 1))]);
+                atlas = a;
+            }
             if (!atlas) continue;
             SDL_SetTextureColorMod(atlas, c.r, c.g, c.b);
             SDL_SetTextureAlphaMod(atlas, c.a);
-            const SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
             const SDL_FRect dst = to_ui({left + g.x, race::frame_to_canvas_y(fr, float(at.top) + g.y), g.w, g.h * down});
             SDL_RenderTexture(r, atlas, &src, &dst);
         }
@@ -333,10 +354,18 @@ RaceHud::RaceHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>()) {
     Impl& m = *impl_;
     m.r = app.renderer();
     try {
-        if (const std::optional<Bytes> file = app.vfs()->read("font/system.fnt")) {
+        // The system font and the double-byte font by the program's region (0x108CB8, 0x108D80): Korea's kr_system.fnt and
+        // kr_race.kf.
+        const std::string region = app.disc()->info().region;
+        if (const std::optional<Bytes> file = app.vfs()->read(menu::system_font_path(region))) {
             m.fonts = menu::read_fonts(*file);
             m.spacing = menu::read_font_spacing(*file);
         }
+        if (const std::string path = menu::race_kanji_font_path(region); !path.empty())
+            if (const std::optional<Bytes> file = app.vfs()->read(path); file && menu::KanjiFont::is_font(*file)) {
+                m.kanji = menu::KanjiFont::parse(*file);
+                m.kanji_cells = std::make_unique<KanjiCells>(m.r);
+            }
         for (const gt3r::text::LatinFont& f : m.fonts.fonts) m.font_by_name.emplace(f.name, &f);
         if (const std::optional<Bytes> file = app.vfs()->read("font/menu.fnt")) {
             m.menu_fonts = menu::read_fonts(*file);
@@ -361,8 +390,10 @@ RaceHud::RaceHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>()) {
                 break;
             }
         }
-        for (const char* path : {"rtext/raceUS.rt2", "rtext/raceGB.rt2", "rtext/raceJP.rt2"})
-            if (const std::optional<Bytes> file = app.vfs()->read(path); file && menu::TextTable::is_table(*file)) {
+        // The race's words in the game's language, as its menus' (0x3AEA30: "rtext/race%s.rt2" of the language 0x624978 names,
+        // 0x48EDA0): Japan's raceJP.rt2, Korea's raceKR.rt2.
+        for (const std::string& region : regions)
+            if (const std::optional<Bytes> file = app.vfs()->read("rtext/race" + region + ".rt2"); file && menu::TextTable::is_table(*file)) {
                 m.words.emplace(menu::TextTable::parse(*file));
                 break;
             }
@@ -635,6 +666,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             // (the pad's buttons, "%B..": the Gaiji font's, at its own size; the photo pause's movie names its keys so)
             if (const auto g = m.font_by_name.find("Gaiji"); g != m.font_by_name.end()) st.gaiji = g->second;
             st.button_colors = m.button_colors;
+            st.kanji = m.kanji_face(f.font);
             const float bx = d.m[0] * (t.x0 + 2) + d.m[2] * (t.y0 + 2) + d.m[4], by = d.m[1] * (t.x0 + 2) + d.m[3] * (t.y0 + 2) + d.m[5];
             const float bw = std::max(0.0f, t.x1 - t.x0 - 4) * sx, bh = std::max(0.0f, t.y1 - t.y0 - 4) * sy;
             const int align = t.align == 2 ? 1 : t.align == 1 ? 2 : 0;
@@ -666,9 +698,17 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             SDL_SetTextureColorMod(atlas, u8(c.r * 255), u8(c.g * 255), u8(c.b * 255));
             SDL_SetTextureAlphaMod(atlas, u8(std::clamp(c.a, 0.0f, 1.0f) * 255));
             for (const menu::PlacedGlyph& g : lay.glyphs) {
-                if (!g.font || !g.sw || !g.sh) continue;
-                const SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
+                if (!g.sw || !g.sh) continue;
+                SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
                 const SDL_FRect dst = to_ui({g.x, g.y, g.w, g.h});
+                if (!g.font) { // a double-byte cell, in the field's colour
+                    SDL_Texture* cell = m.kanji_cell(st, f.variant, g, src);
+                    if (!cell) continue;
+                    SDL_SetTextureColorMod(cell, u8(c.r * 255), u8(c.g * 255), u8(c.b * 255));
+                    SDL_SetTextureAlphaMod(cell, u8(std::clamp(c.a, 0.0f, 1.0f) * 255));
+                    SDL_RenderTexture(m.r, cell, &src, &dst);
+                    continue;
+                }
                 if (g.font != f.font) { // a button of the Gaiji font: its own picture in its colour (as draw_menu_text)
                     SDL_Texture*& other = m.atlases[{g.font, 1}];
                     if (!other) other = m.make_texture(g.font->atlas[1]);
@@ -1343,6 +1383,7 @@ void RaceHud::Impl::draw_menu_text(const char* font_name, int variant, float x, 
     if (const auto it = spacing.find(f.font->name); it != spacing.end()) st.spacing = it->second;
     if (const auto g = font_by_name.find("Gaiji"); g != font_by_name.end()) st.gaiji = g->second;
     st.button_colors = button_colors;
+    st.kanji = kanji_face(f.font);
     st.align = align, st.valign = gt3r::text::VAlign::Baseline;
     if (max_width > 0) {
         // Squeezed sideways to fit (RaceMessageDisplay::vf5).
@@ -1353,13 +1394,18 @@ void RaceHud::Impl::draw_menu_text(const char* font_name, int variant, float x, 
     st.color = {c.r, c.g, c.b, c.a};
     const menu::TextLayout lay = menu::layout_menu_text(text, st, x, y);
     for (const menu::PlacedGlyph& g : lay.glyphs) {
-        if (!g.font || !g.sw || !g.sh) continue;
-        SDL_Texture*& atlas = atlases[{g.font, g.font == f.font ? f.variant : 1}];
-        if (!atlas) atlas = make_texture(g.font->atlas[size_t(g.font == f.font ? std::clamp(f.variant, 0, 1) : 1)]);
+        if (!g.sw || !g.sh) continue;
+        SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
+        SDL_Texture* atlas = nullptr;
+        if (!g.font) atlas = kanji_cell(st, f.variant, g, src);
+        else {
+            SDL_Texture*& a = atlases[{g.font, g.font == f.font ? f.variant : 1}];
+            if (!a) a = make_texture(g.font->atlas[size_t(g.font == f.font ? std::clamp(f.variant, 0, 1) : 1)]);
+            atlas = a;
+        }
         if (!atlas) continue;
         SDL_SetTextureColorMod(atlas, g.color.r, g.color.g, g.color.b);
         SDL_SetTextureAlphaMod(atlas, u8(float(g.color.a) * std::clamp(opacity, 0.0f, 1.0f)));
-        const SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
         const SDL_FRect dst = to_ui({g.x, g.y, g.w, g.h});
         SDL_RenderTexture(r, atlas, &src, &dst);
     }

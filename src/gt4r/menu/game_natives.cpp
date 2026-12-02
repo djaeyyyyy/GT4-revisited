@@ -1439,10 +1439,14 @@ void complete_race_request(Runtime& rt, RaceRequest& r) {
     // Prologue's arcade races are their events': the grid (RACE +0x3E, 1 on "gt4p_dirt", the run
     // without opponents) and the laps (+0x43, 2), which its scripts do not set.
     // docs/formats/prologue.md "The menus".
-    if (d.db && d.db->prologue() && row.size() > 0x43) {
+    const bool prologue = d.db && d.db->prologue();
+    if (prologue && row.size() > 0x43) {
         if (row[0x3E]) r.max_entry = std::min(r.max_entry > 0 ? r.max_entry : 99, int(row[0x3E]));
         if (r.laps <= 0 && row[0x43]) r.laps = row[0x43];
     }
+    // Gran Turismo 4's Arcade single race runs the Options' Race laps (race_laps), not its row's laps (sample_entry_6: 2);
+    // its scripts do not set the laps. docs/formats/menu.md "Options".
+    if (!prologue && r.sequence == "single_race" && r.laps <= 0) r.laps = std::clamp(s.option_int("race_laps", 2), 1, 99);
     // The B-spec driver's book and the course's marks (0x468690: a label ending in "24" is looked up without it;
     // 0x433C10 finds the course's record, none: no marks).
     // The race's course flag (cond + 0xCBE7, 0x468A40; set by 0x34C7E0 from the course's attribute text, 0x447F08: its
@@ -1516,7 +1520,8 @@ constexpr u64 kTuneFill = 36, kTuneShown = 60;
 void shorten_tune_shop_wait(Runtime& rt, Vm& vm) {
     // (Widgets: their script's names are their members. The routine is the page's select box's.)
     const Value page = vm.lookup("GTmodeProject::TuningApplyRoot"), box = vm.lookup("GTmodeProject::TuningApplyRoot::ScrollBox::SelectBox");
-    const std::shared_ptr<script::Reference> slot = page.p && box.p ? vm.member(box, "dummyProgress") : nullptr;
+    const std::shared_ptr<script::Reference> slot =
+        page.p && box.p && vm.lookup("GTmodeProject::TuningApplyRoot::ScrollBox::SelectBox::dummyProgress").p ? vm.member(box, "dummyProgress") : nullptr;
     const std::shared_ptr<script::Function> was = slot ? slot->get(vm).as<script::Function>() : nullptr;
     if (!was || was->native) return; // (not loaded yet, or ours already)
     slot->set(vm, Vm::native("dummyProgress", [&rt, page](Vm& v, const Value&, Args a) {
@@ -1591,6 +1596,10 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
                 if (r->reader()(std::string("config/") + name + ".adc")) return text(name);
             return text("config-main");
         });
+        // Prologue's options ask the build (the show builds' "subaru" and "subaru-tms" have the network's pages; "prologue"
+        // Screen, Game, Sound, Pad and Default). Prologue's program answers "prologue" (SCPS-15055 v1.01: 0x113FB8, registered
+        // by 0x126860).
+        static_fn(*cls, "getVersionBranch", [](Vm&, const Value&, Args) { return text("prologue"); });
     }
     make_class(menu, "MSound")->construct = [n](Vm&, Args) { return n->make_sound(); };
     make_class(menu, "MOption")->construct = [n](Vm&, Args) { return n->make_option(); };
@@ -2088,11 +2097,41 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
         p->set("value", Value::number(0));
         return object_value(p);
     };
+    // The USB camera (EyeToy). Gran Turismo mode's USA dealers page asks it whether it is `connected` and offers the Nike
+    // dealer when it is (NationRoot's onInitialize); the dealer's check_camera asks the same, then opens the T-shirt page,
+    // EyetoyRoot, which gives the Nike One 2022 once its recognizer sees the GT T-shirt (step_eyetoy_face). The camera here
+    // is always connected and sees the shirt, so the car is there for every player through the game's own pages.
+    make_class(menu, "MEyetoy")->construct = [](Vm&, Args) { return object_value(make_camera()); };
+    // The T-shirt recognizer (EyetoyRoot's `gtshirt`, the camera face's `processor`): the page sets its thresholds and turns
+    // `recognizing` on once the page is up.
+    make_class(menu, "MGTShirt")->construct = [](Vm&, Args) {
+        auto p = std::make_shared<Object>("MGTShirt");
+        p->set("recognizing", Value::integer(0));
+        p->set("threshold", Value::integer(0));
+        p->set("threshold_pattern_base", Value::number(0));
+        return object_value(p);
+    };
     make_class(menu, "MGpb")->construct = [](Vm&, Args) {
         auto p = std::make_shared<Object>("MGpb");
         for (const char* nothing : {"load", "unload", "get"}) p->method(nothing, [](Vm&, const Value&, Args) { return Value{}; });
         return object_value(p);
     };
+}
+
+std::shared_ptr<Object> make_camera() {
+    auto p = std::make_shared<Object>("MEyetoy");
+    p->set("connected", Value::integer(1));
+    for (const char* attribute : {"mirror", "led_on", "led_off"}) p->set(attribute, Value::integer(0));
+    for (const char* nothing : {"initialize", "start_camera", "update_camera", "stop_camera", "finalize"})
+        p->method(nothing, [](Vm&, const Value&, Args) { return Value{}; });
+    return p;
+}
+
+void step_eyetoy_face(Runtime& rt, LiveWidget& face) {
+    const Value processor = rt.vm().attribute(widget_value(face.self()), "processor");
+    const std::shared_ptr<Object> shirt = processor.as<Object>();
+    if (!shirt || shirt->label != "MGTShirt" || !shirt->get("recognizing").truthy()) return;
+    rt.call_now(face, "onGTShirtRecognized", {rt.context(), face.get("x"), face.get("y"), face.get("w"), face.get("h")});
 }
 
 } // namespace gt4r::menu

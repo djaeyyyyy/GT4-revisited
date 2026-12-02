@@ -151,6 +151,9 @@ gt3r::gtm1::Options car_options() {
     o.program_alpha_test = true;
     o.weighted_reflection = true;
     o.gs_mip_levels = true;
+    // Parts the program draws with culling off are seen from both sides (a fitted wing's stays,
+    // callback 47's case 1: each a flat shape, the far one seen from its inner face).
+    o.program_cull = true;
     use_node_fog(o);
     return o;
 }
@@ -570,6 +573,9 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
     mounts_ = read_camera_mounts(file);
     if (mod && mod->fit)
         for (CameraMount& cm : mounts_) cm.pos = fit_point(*mod->fit, cm.pos);
+    exhausts_ = read_exhaust_ends(file);
+    if (mod && mod->fit)
+        for (ExhaustEnd& e : exhausts_) e.pos = fit_point(*mod->fit, e.pos);
     build_driver(file, opt, name);
     // The lamps (info +0x18, +0x20, +0x28: count and offset from the file's start; 0x70 bytes
     // each): a matrix whose rows are the lamp's axes and place (the third axis points into the
@@ -1042,8 +1048,7 @@ bool CarVisual::add_mirror_items(std::vector<render::DrawItem>& items, const Car
     return true;
 }
 
-void CarVisual::add_shadow_items(std::vector<render::DrawItem>& items, const CarState& s, const CarLight* light) const {
-    if (!shadow_[0] && !shadow_[1] && !shadow_[2]) return;
+bool CarVisual::ground_matrix(const CarState& s, Mat4& out) const {
     // On the road under the car: the plane through the tires' contacts, lifted 2 cm.
     render::Vec3 contact{0, 0, 0};
     render::Vec3 c[4];
@@ -1054,10 +1059,20 @@ void CarVisual::add_shadow_items(std::vector<render::DrawItem>& items, const Car
     const render::Vec3 ahead = render::normalize((c[0] + c[1]) - (c[2] + c[3]));
     render::Vec3 side = render::normalize((c[1] + c[3]) - (c[0] + c[2]));
     const render::Vec3 normal = render::normalize(render::cross(side, ahead));
-    if (!(render::length(ahead) > 0.5f) || !(render::length(side) > 0.5f) || !(normal.y > 0.2f)) return;
+    if (!(render::length(ahead) > 0.5f) || !(render::length(side) > 0.5f) || !(normal.y > 0.2f)) return false;
     side = render::cross(ahead, normal);
     const render::Vec3 back = ahead * -1.0f;
-    const Mat4 ground = basis(side, normal, back, contact + normal * 0.02f);
+    out = basis(side, normal, back, contact + normal * 0.02f);
+    return true;
+}
+
+void CarVisual::add_shadow_items(std::vector<render::DrawItem>& items, const CarState& s, const CarLight* light,
+                                 const ShadowView* view) const {
+    if (!shadow_[0] && !shadow_[1] && !shadow_[2]) return;
+    const size_t first = items.size();
+    Mat4 ground;
+    if (!ground_matrix(s, ground)) return;
+    const render::Vec3 side{ground.at(0, 0), ground.at(1, 0), ground.at(2, 0)}, back{ground.at(0, 2), ground.at(1, 2), ground.at(2, 2)};
     if (shadow_[0]) {
         // The body's shape flattened onto the road along the light: a point y above the road
         // lands `shear` x y away. (The model's y = 0 is the ride height above the road.)
@@ -1078,6 +1093,18 @@ void CarVisual::add_shadow_items(std::vector<render::DrawItem>& items, const Car
     }
     if (shadow_[1]) items.push_back({shadow_[1].get(), ground, 0});
     if (shadow_[2]) items.push_back({shadow_[2].get(), ground, 0});
+    if (view && view->near > 0) {
+        // The depth bias: scaled toward the eye, which leaves the picture as it is and brings the depth nearer. Drawn at
+        // their place in the list, before the cars, which cover them where they stand in front of the shadow's depth.
+        const float k = view->near / (view->near + kShadowDepthBias);
+        const render::Vec3 o = view->eye * (1 - k);
+        Mat4 pull;
+        pull.m = {k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, o.x, o.y, o.z, 1};
+        for (size_t i = first; i < items.size(); ++i) {
+            items[i].transform = pull * items[i].transform;
+            items[i].in_order = true;
+        }
+    }
 }
 
 // Judged: on the US disc's 807 race bodies every level has a quarter or more of level 0's triangles but the 1886

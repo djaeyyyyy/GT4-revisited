@@ -128,6 +128,15 @@ set(GT3R_UI_SOURCES ${GT3R_DIR}/src/app/ui.cpp ${GT3R_DIR}/src/app/ui_font.cpp $
 # ---------------------------------------------------------------------------
 # GT4 Revisited: everything under src/gt4r except the executable (src/gt4r/app).
 # ---------------------------------------------------------------------------
+# The game's version: project(GT4Revisited VERSION x.y.z) is the only source, plus a suffix for
+# builds that are not releases (-DGT4R_VERSION_SUFFIX=-nightly.20261201, -dev): the game shows it,
+# and the online checks count such a build as x.y.z, older than the x.y.z release (the update
+# notice shows once that release is out).
+set(GT4R_VERSION_SUFFIX "" CACHE STRING "Suffix for builds that are not releases, e.g. -dev (empty for releases)")
+if(NOT GT4R_VERSION_SUFFIX STREQUAL "" AND NOT GT4R_VERSION_SUFFIX MATCHES "^-[A-Za-z0-9.]+$")
+  message(FATAL_ERROR "GT4R_VERSION_SUFFIX must look like -dev (got '${GT4R_VERSION_SUFFIX}')")
+endif()
+set(GT4R_VERSION "${PROJECT_VERSION}${GT4R_VERSION_SUFFIX}")
 configure_file(${CMAKE_SOURCE_DIR}/cmake/gt4r_version.h.in ${CMAKE_BINARY_DIR}/generated/gt4r_version.h @ONLY)
 file(GLOB_RECURSE GT4R_ENGINE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/gt4r/*.cpp)
 list(FILTER GT4R_ENGINE_SOURCES EXCLUDE REGEX "/src/gt4r/app/")

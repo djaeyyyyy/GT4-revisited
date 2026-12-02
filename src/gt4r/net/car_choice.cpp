@@ -98,21 +98,25 @@ std::string settings_problem(db::SpecDb& db, const sim::Program& program, const 
     static constexpr u8 kDamper[8] = {0x48, 0x48, 0x4F, 0x4F, 0x56, 0x56, 0x5D, 0x5D};
     for (u32 i = 0; i < 8; ++i) byte(E::Dampers + i, 1, at(susp, kDamper[i]), "dampers");
     byte(E::AntiRollFront, 1, at(susp, 0x66), "anti-roll bars"), byte(E::AntiRollRear, 1, at(susp, 0x6A), "anti-roll bars");
+    // (0: the aid off.)
     static constexpr u8 kAscc[4] = {0x04, 0x0A, 0x0F, 0x15};
-    for (u32 i = 0; i < 4; ++i) byte(E::AsccIndices + i, ascc.empty() ? 1 : 1, ascc.empty() ? 0 : at(ascc, kAscc[i]), "ASM");
-    byte(E::TcscIndex, 1, tcsc.empty() ? 0 : at(tcsc, 6), "TCS");
+    for (u32 i = 0; i < 4; ++i) byte(E::AsccIndices + i, 0, ascc.empty() ? 0 : at(ascc, kAscc[i]), "ASM");
+    byte(E::TcscIndex, 0, tcsc.empty() ? 0 : at(tcsc, 6), "TCS");
     byte(E::Ballast, 0, 200, "ballast");
     if (const int place = gt3r::s8(eq.b(E::BallastPlace)); (place < -50 || place > 50) && why.empty()) why = "a setting out of its range (ballast)";
     byte(E::NosSetting, 0, std::max({at(nos, 5), at(nos, 6), at(nos, 7)}), "nitrous");
     // What no page sets.
     half(E::OutputFactor, 1, 0, "output");
-    for (u32 o : {u32(E::WeightPct), u32(E::PowerPct), 0x164u, u32(E::GripAdd)}) byte(o, 1, 0, "output");
+    for (u32 o : {u32(E::WeightPct), u32(E::PowerPct), 0x164u}) byte(o, 1, 0, "output");
+    byte(E::GripAdd, 0, 1, "body stiffness"); // (1: the body's stiffness work done)
     // The gears.
     const int gears = std::clamp(at(gear, 0x24), 0, 7);
     if (at(gear, 0x25)) {
         half(E::FinalDrive, word(gear, 0x18), word(gear, 0x1A), "gears"), half(E::FinalDrive2, word(gear, 0x18), word(gear, 0x1A), "gears");
         byte(E::GearSlider, at(gear, 0x26), at(gear, 0x27), "gears");
+        // (The set the slider made, with the final drive it was made with: a final drive changed since leaves the ratios.)
         E set = eq;
+        set.set_h(E::FinalDrive, eq.h(E::FinalDrive2));
         sim::computed_gears(db, program, set);
         auto ratio = [&](int g) { return int(s16(set.h(E::GearRatios + 2 * u32(g)))); };
         for (int g = 0; g <= gears; ++g) {

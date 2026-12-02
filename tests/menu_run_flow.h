@@ -21,7 +21,10 @@ struct Flow {
     std::unique_ptr<menu::Runtime> rt;
 
     // `console_card`: with a console's memory card and its dialogs (the original's pages); else saves of their own (menu/no_card.h).
-    explicit Flow(Disc& d, const std::string& language = "US", const std::string& data_dir = {}, bool console_card = true, const std::string& new_card = {}) : disc(d) {
+    // `region`: another region's lists than the disc's own (empty: the disc's).
+    explicit Flow(Disc& d, const std::string& language = "US", const std::string& data_dir = {}, bool console_card = true, const std::string& new_card = {},
+                  const std::string& region = {})
+        : disc(d) {
         menu::Runtime::Config config;
         config.language = language;
         config.data_dir = data_dir;
@@ -41,6 +44,7 @@ struct Flow {
         // language where the one asked for is not on it (the European disc's GB, the Japanese disc's JP for "US"), as the app's
         // (Prologue's tests keep the region they were written with).
         if (d.info().game == Game::GT4) config.region = d.info().region, config.product = d.info().product;
+        if (!region.empty()) config.region = region;
         if (const std::vector<std::string> langs = menu::project_languages(config.list, "boot"); !langs.empty() && std::find(langs.begin(), langs.end(), config.language) == langs.end())
             config.language = std::find(langs.begin(), langs.end(), d.info().language) != langs.end() ? d.info().language : langs[0];
         rt = std::make_unique<menu::Runtime>(

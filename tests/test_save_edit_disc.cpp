@@ -10,13 +10,16 @@
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/menu/save_editor.h"
 #include "gt4r/menu/save_editor_prologue.h"
+#include "gt4r/net/car_choice.h"
 #include "gt4r/save/codec.h"
 #include "gt4r/save/memory_card.h"
 #include "gt4r/save/prologue_data.h"
 #include "gt4r/save/save_edit.h"
+#include "gt4r/sim/program.h"
 
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <random>
 
 using menu::SaveEditor;
@@ -304,6 +307,10 @@ TEST(disc_save_layout_each_release) {
     int checked = 0;
     for (const std::unique_ptr<Disc>& d : test::discs()) {
         if (d->info().game != Game::GT4 || d->info().region == "uk") continue;
+        if (d->info().region == "kr") { // (the interpreter has no address map for Korea's program yet: program_map.h)
+            std::printf("  %s: not checked (no address map in the interpreter)\n", d->info().product.c_str());
+            continue;
+        }
         const fs::path dir = fs::temp_directory_path() / ("gt4r-test-save-layout-" + d->info().region);
         fs::remove_all(dir);
         db::SpecDb sdb(reader(*d), config(*d).list, "american");
@@ -324,7 +331,7 @@ TEST(disc_save_layout_each_release) {
         CHECK(r.ok() && r.money == s.money);
         ++checked;
     }
-    if (!checked) SKIP("set GT4R_DISC to a Gran Turismo 4 disc (US or Japan)");
+    if (!checked) SKIP("set GT4R_DISC to a Gran Turismo 4 disc (US, Japan or Korea)");
 }
 
 TEST(disc_save_edit_garage) {
@@ -334,6 +341,14 @@ TEST(disc_save_edit_garage) {
     CHECK(e.doc.has_value());
     if (!e.doc) return;
     SaveEditor& ed = *e.editor;
+    // What an online race takes of a garage car: its settings must be ones the pages give (net/car_choice.h).
+    const sim::Program program = sim::Program::load(*disc);
+    auto online_problem = [&](int slot) {
+        sim::Equipment eq;
+        const u8* sheet = ed.state().garage[size_t(slot)].record->active();
+        std::copy_n(sheet, eq.bytes.size(), eq.bytes.begin());
+        return net::settings_problem(e.sdb, program, eq);
+    };
     // Every car of the disc, as a purchase makes it.
     for (size_t i = 0; i < ed.cars().size(); ++i) CHECK(ed.add_car(ed.cars()[i].label, int(i % 3)) == int(i));
     CHECK(ed.state().garage_count() == 722);
@@ -369,6 +384,9 @@ TEST(disc_save_edit_garage) {
                             if (n.category == o.category) fitted = n.fitted, owned = n.owned;
                 if (!fitted || !owned) std::printf("  %s: %s, %s: fitted %d, owned %d\n", label, k.name.c_str(), o.name.c_str(), fitted, owned);
                 CHECK(fitted && owned);
+                const std::string why = online_problem(slot);
+                if (!why.empty()) std::printf("  %s: %s, %s: online, %s\n", label, k.name.c_str(), o.name.c_str(), why.c_str());
+                CHECK(why.empty());
             }
         ed.own_all_parts(slot);
         for (const SaveEditor::PartKind& k : ed.parts(slot))
@@ -394,7 +412,24 @@ TEST(disc_save_edit_garage) {
                 if (s.name == settings[i].name && s.group == settings[i].group) now = s.value;
             if (now != v) std::printf("  %s: set %d, reads %d\n", settings[i].name.c_str(), v, now);
             CHECK(now == v);
+            const std::string why = online_problem(sti);
+            if (!why.empty()) std::printf("  %s set to %d: online, %s\n", settings[i].name.c_str(), v, why.c_str());
+            CHECK(why.empty());
         }
+    // Every differential the car takes, its settings to both ends: still a car an online race takes.
+    for (const SaveEditor::PartKind& k : ed.parts(sti))
+        if (k.type == 24)
+            for (const SaveEditor::PartOption& o : k.options) {
+                ed.fit_part(sti, 24, o.category);
+                for (const SaveEditor::Setting& s : ed.settings(sti))
+                    for (s32 v : {s.lo, s.hi}) {
+                        ed.set_setting(sti, s, v);
+                        const std::string why = online_problem(sti);
+                        if (!why.empty()) std::printf("  %s, %s set to %d: online, %s\n", o.name.c_str(), s.name.c_str(), v, why.c_str());
+                        CHECK(why.empty());
+                    }
+            }
+    ed.fit_part(sti, 24, 4);
     // The sheets are apart; the paint is the car's.
     ed.set_sheet(sti, 1);
     ed.fit_part(sti, 3, 0);
@@ -464,4 +499,58 @@ TEST(disc_save_edit_prologue) {
     CHECK(r.ok());
     const std::optional<save::SaveDocument> back = save::SaveDocument::from_files(*out, {}, "BISCPS-15055");
     CHECK(back && back->state.username == "XYZ");
+}
+
+// Garage cars as the game can make them, each an online race takes (net/car_choice.h): every third car of the disc with a wheel
+// and a wing, the last option of each kind of part then the first, every setting to its ends and its middle.
+TEST(disc_save_edit_online_garage_cars) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Edit e(*disc, "gt4r-test-saveedit-online");
+    if (!e.doc) return;
+    SaveEditor& ed = *e.editor;
+    const sim::Program program = sim::Program::load(*disc);
+    std::map<std::string, int> seen;
+    int cars = 0, checks = 0;
+    const net::CarBuilder builder(e.sdb, program, reader(*disc)), other(e.sdb, program, reader(*disc));
+    for (size_t i = 0; i < ed.cars().size(); i += 3) {
+        const int slot = ed.add_car(ed.cars()[i].label, 0);
+        if (slot < 0) continue;
+        auto problem = [&](const std::string& what) {
+            sim::Equipment eq;
+            std::copy_n(ed.state().garage[size_t(slot)].record->active(), eq.bytes.size(), eq.bytes.begin());
+            std::string w = net::settings_problem(e.sdb, program, eq);
+            if (w.empty()) {
+                net::CarChoice c;
+                c.label = ed.cars()[i].label, c.garage = true, c.equipment = eq;
+                const menu::CarRecord& rec = *ed.state().garage[size_t(slot)].record;
+                std::copy_n(rec.bytes.begin() + 0x498, c.condition.size(), c.condition.begin());
+                c.paint = u8(std::max<int>(0, gt3r::s8(eq.b(0x18))));
+                c.digest = builder.digest(c);
+                w = other.problem(c);
+            }
+            ++checks;
+            if (!w.empty() && seen[w + " / " + what]++ < 2) std::printf("  %s: %s: %s\n", ed.cars()[i].label.c_str(), what.c_str(), w.c_str());
+        };
+        if (!ed.wheels().empty()) ed.set_wheel(slot, 0, ed.wheels()[i % ed.wheels().size()].label);
+        if (!ed.wings().empty()) ed.set_wing(slot, ed.wings()[i % ed.wings().size()].label);
+        problem("wheel and wing");
+        for (int pass = 0; pass < 2; ++pass) {
+            for (const SaveEditor::PartKind& k : ed.parts(slot)) {
+                if (k.options.size() < 2) continue;
+                ed.fit_part(slot, k.type, k.options[pass ? 1 : k.options.size() - 1].category);
+                problem("fit " + k.name);
+            }
+            for (const SaveEditor::Setting& s : ed.settings(slot))
+                for (s32 v : {s.lo, s.hi, (s.lo + s.hi) / 2}) {
+                    ed.set_setting(slot, s, v);
+                    problem(s.name);
+                }
+        }
+        ed.remove_car(slot);
+        ++cars;
+    }
+    std::printf("  %d cars, %d checks, %zu kinds of refusal\n", cars, checks, seen.size());
+    for (const auto& [k, n] : seen) std::printf("    %5d  %s\n", n, k.c_str());
+    CHECK(cars > 230 && checks > 40'000 && seen.empty());
 }

@@ -30,6 +30,7 @@ constexpr KnownDisc kKnownDiscs[] = {
     {"SCPS_150.55", "1.01", Game::Prologue, "Gran Turismo 4 Prologue (NTSC-J)", "5f9c96f1934fd29e"},
     {"SCES_517.19", "1.00", Game::GT4, "Gran Turismo 4 (PAL)", "a8714c908d9e4490"},
     {"SCPS_170.01", "1.05", Game::GT4, "Gran Turismo 4 (NTSC-J)", "27122d15e9ba6dd7"},
+    {"SCKA_300.01", "1.00", Game::GT4, "Gran Turismo 4 (Korea)", "e399cfcfafd7431d"},
 };
 
 } // namespace
@@ -164,12 +165,14 @@ std::unique_ptr<Disc> Disc::open_image(const std::string& path, std::string& pro
     info.key = gt3r::short_serial(info.serial);
     if (info.key.empty()) info.key = "disc-" + info.digest.substr(0, 8);
     // The region by the serial's letters (each program names its own: "us" 0x68BB20 in SCUS-97328, "uk" in SCES-51719, "jp"
-    // in SCPS-17001), the card folder's letters likewise (0x1CC958: "BA", "BE", "BI").
+    // in SCPS-17001, "kr" 0x68BAA0 in SCKA-30001), the card folder's letters likewise (0x1CC958: "BA", "BE", "BI"; Korea's
+    // "BK" 0x68BA78).
     const std::string letters = info.serial.substr(0, 4);
     const bool europe = letters == "SCES" || letters == "SLES", japan = letters == "SCPS" || letters == "SLPS" || letters == "SCAJ";
-    info.region = europe ? "uk" : japan ? "jp" : "us";
-    info.language = europe ? "GB" : japan ? "JP" : "US";
-    info.product = std::string(europe ? "BE" : japan ? "BI" : "BA") + (gt3r::short_serial(info.serial).empty() ? "SCUS-97328" : gt3r::short_serial(info.serial));
+    const bool korea = letters == "SCKA" || letters == "SLKA";
+    info.region = europe ? "uk" : japan ? "jp" : korea ? "kr" : "us";
+    info.language = europe ? "GB" : japan ? "JP" : korea ? "KR" : "US";
+    info.product = std::string(europe ? "BE" : japan ? "BI" : korea ? "BK" : "BA") + (gt3r::short_serial(info.serial).empty() ? "SCUS-97328" : gt3r::short_serial(info.serial));
 
     disc->image_ = std::make_unique<ArchiveImage>(image, std::move(files));
     for (size_t i = 0; i < disc->image_->files().size(); ++i) disc->by_path_[disc->image_->files()[i].path] = i;

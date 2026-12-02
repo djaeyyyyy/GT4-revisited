@@ -33,6 +33,11 @@ def gt4rVersion = {
     if (v[1] > 99 || v[2] > 99) throw new GradleException("Version ${v.join('.')}: minor and patch must stay below 100")
     return v
 }()
+// A nightly's suffix (-nightly.20261201; tools/release/nightly-version.sh sets it on CI): after
+// versionName, and the game's own version (CMake's GT4R_VERSION_SUFFIX). versionCode keeps x.y.z.
+def gt4rVersionSuffix = System.getenv('GT4R_VERSION_SUFFIX') ?: ''
+if (gt4rVersionSuffix && !(gt4rVersionSuffix ==~ /-[A-Za-z0-9.]+/))
+    throw new GradleException("GT4R_VERSION_SUFFIX must look like -dev (got '${gt4rVersionSuffix}')")
 
 android {
     // The package of the generated R class: the engine's activity code is compiled as it is and
@@ -47,7 +52,7 @@ android {
         minSdk 24
         targetSdk 35
         versionCode gt4rVersion[0] * 10000 + gt4rVersion[1] * 100 + gt4rVersion[2]
-        versionName gt4rVersion.join('.')
+        versionName gt4rVersion.join('.') + gt4rVersionSuffix
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_STL=c++_static',
@@ -55,7 +60,8 @@ android {
                           '-DGT4R_BUILD_TOOLS=OFF', '-DGT4R_BUILD_TESTS=OFF',
                           // 16 KB page devices (Android 15+): 16 KB-aligned LOAD segments
                           '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
-                          "-DGT3R_XR=${quest ? 'ON' : 'OFF'}"
+                          "-DGT3R_XR=${quest ? 'ON' : 'OFF'}",
+                          "-DGT4R_VERSION_SUFFIX=${gt4rVersionSuffix}"
                 targets 'gt4r'
                 if (quest) abiFilters 'arm64-v8a'
                 else abiFilters 'arm64-v8a', 'x86_64'

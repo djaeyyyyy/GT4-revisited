@@ -93,6 +93,9 @@ struct WorldSetup {
     int laps = 0;       // the race's laps (the pit stops' last lap; 0 a run without an end)
     int players = 1;    // the first cars are players' (two in the two-player battle), the others the computer's
     bool split_screen = false; // the two-player battle on one screen (its convertibles keep their tops up: race::open_body)
+    // The cars' showroom models (car/menu/<model>, a fitted wheel's wheel/menu/<label>) in place of their race models: Photo
+    // Travel's (docs/formats/photo.md "The car").
+    bool showroom_cars = false;
     bool computer_player = false; // the computer drivers drive the player's car too
     u8 computer_cars = 0;         // a bit a player's car (two-player battle): the computer drivers drive it (videos: `ai=1`)
     // The B-spec driver's book (menu::bspec::Book: three tables of 8 x 8) and the course's marks, which give the race's

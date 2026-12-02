@@ -405,6 +405,34 @@ Without `release_tag`, a manual run builds the packages as workflow artifacts (A
 and makes no release. A manual run for Android alone (the phone and Quest APKs): `-f platforms=android`; `-f
 platforms=windows` builds the Windows and PC VR packages.
 
+### Nightly builds
+
+Every day at 08:47 UTC the workflow (jobs `nightly` and `nightly-release`) packages `master` for
+testers as the prerelease **nightly** (`https://github.com/<owner>/<repository>/releases/tag/nightly`).
+Nothing to do by hand; `gh workflow run build.yml -f nightly=true` makes one at once.
+
+- **Which commit.** The newest `master` commit whose push run of the workflow passed (its tests ran
+  there; the nightly run builds packages only). A night when the nightly already holds it builds
+  nothing.
+- **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged, plus
+  `-nightly.YYYYMMDD`: after 0.1.2 is released, 0.1.3-nightly.20261201
+  (`tools/release/nightly-version.sh` sets it in the CI checkout; never committed). The app, its
+  log and the APK's versionName show it. The APK's version code is that x.y.z's, so a nightly APK
+  installs over the release before it, and the release of its x.y.z installs over it.
+- **Files.** The seven packages under the releases' stable names, `SHA256SUMS` and attestations,
+  replaced only when every package job passed (a failure keeps the previous nightly whole). The tag
+  `nightly` moves to the nightly's commit. Direct links: `.../releases/download/nightly/<name>`. The
+  package jobs pass their files on as artifacts kept two days. The notes list the commits since the
+  newest release.
+- **Updates.** A prerelease is never `.../releases/latest`, and the relay's versions file names
+  releases only, so released games are never told about a nightly. A nightly is told about the
+  release that passes its x.y.z by the usual check (x.y.z-nightly counts as older than x.y.z:
+  [net.md](specs/net.md) "Versions and updates"); it is not told about newer nightlies.
+- **Online.** The relay sees x.y.z: a nightly plays with every game of its x.y, releases and
+  nightlies alike, and the oldest version for online play applies to it as to a release. A change
+  that breaks online play between versions is the next x.y: bump the minor version in
+  `CMakeLists.txt` when it is merged, so nightlies carrying it race only one another.
+
 ❓ The private repository has no Actions minutes: jobs `package-android` and `package-quest` and the
 PC VR package have not run on GitHub yet. They run first on the release tag after the repository is made public. The
 APK jobs' steps were checked on a Mac: `assembleRelease` (and `assembleRelease -Pquest`) with a throwaway key,

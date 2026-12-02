@@ -480,6 +480,10 @@ game** it announces:
   `GT4R_UPDATE_CHECK=1`.
 - **Kept** in `config.ini` `[online]`: `update_latest`, `update_min_online`, `update_url`, `update_checked`,
   `update_dismissed`.
+- **Builds that are not releases** carry a suffix (`GT4R_VERSION_SUFFIX`: `0.1.3-nightly.20261201`, `-dev`). Every
+  check counts them as their x.y.z, and older than that release: the notice shows once the relay's latest is x.y.z or
+  newer. Nightly builds are the next patch version ([BUILDING.md](../BUILDING.md) "Nightly builds"), so the relay's latest,
+  always a release, tells their players when that release is out and never tells a release's players about a nightly.
 - **The dialog**, drawn by the app over any screen, as the engine's: *Update available* ("GT4 Revisited x.y.z is
   available. You have a.b.c.") or *Update required to play online* ("Online play needs GT4 Revisited x.y.z or newer. You
   have a.b.c. Offline play is not affected."); *Download update* (this platform's package: `gt4r-macos-arm64.zip`,

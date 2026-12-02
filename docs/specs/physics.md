@@ -964,7 +964,10 @@ Three Gran Turismo 4 programs are told apart, each by the raw code of the three 
 (`sim::release_of`): **SCUS-97328 v1.01** (NTSC-U/C), **SCES-51719 v1.00** (PAL) and **SCPS-17001 v1.05** (NTSC-J). Each
 is served its own tables: v1.01's with that release's own values written over them, every table still named by its
 v1.01 address (`program_tables.cpp`, `own_values`, `kGaps`, `kRates`; each release's tables pinned by a hash). Another GT4
-build is served v1.01's and its differences are logged. `gt4tool tables <disc>` shows the check, and
+build is served v1.01's and its differences are logged. **Korea's SCKA-30001 v1.00** is such a build: v1.01's code and data
+moved (its program 256 bytes shorter; 260 of v1.01's 27,794 routines changed, nearly all of them menu widgets, text
+drawing, the race display and the results), all 15 tables found by their routines and equal to v1.01's, so it races on
+v1.01's rules. `gt4tool tables <disc>` shows the check, and
 `gt4tool regions <disc> map` finds every v1.01 routine in a disc's program, for the code comparison below.
 
 - **Europe** has the same data layout as v1.01, with its code moved. Its program steps **50 times a second**: dt 1/50 in

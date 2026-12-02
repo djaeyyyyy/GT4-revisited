@@ -1226,6 +1226,7 @@ void step_widgets(Runtime& rt, LiveWidget& w) {
     if (w.is("LoggerFace")) step_logger_face(rt, w);
     if (w.is("ModelFace")) step_model_face(w);
     if (w.is("ProgressFace")) step_progress_face(w);
+    if (w.is("EyetoyFace")) step_eyetoy_face(rt, w);
     if (w.is("ListBox")) {
         arrange_list(rt, w, false);
         return; // its rows are placed; nothing below them moves by itself
@@ -1354,6 +1355,12 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
     // The photo mode's (photo_natives.cpp).
     if (type == "PhotoMapWindow" || type == "PhotoRenderFace")
         if (auto m = photo_member(rt, w, n)) return m;
+    // The camera face: its camera (`device`, connected) and what reads its pictures (`processor`), values it keeps.
+    if (type == "EyetoyFace" && (n == "device" || n == "processor")) {
+        std::shared_ptr<script::Reference>& cell = w->extras[n];
+        if (!cell) cell = std::make_shared<script::Variable>(n == "device" ? object_value(make_camera()) : Value{});
+        return cell;
+    }
     // The Analyzer's face: its control, the progress object and grab are values it keeps (mLoggerFace +0xA4 .. +0xAC).
     if (type == "LoggerFace" && (n == "control" || n == "progress" || n == "grab")) {
         std::shared_ptr<script::Reference>& cell = w->extras[n];

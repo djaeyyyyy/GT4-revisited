@@ -84,6 +84,8 @@ public:
     bool add_car(int sound_id, int variant);
     size_t cars() const { return cars_.size(); }
     CarSound& car(size_t i) { return *cars_[i]; }
+    // Car i's afterfire flames (null without the car): heard and drawn as one.
+    const race::ExhaustFlames* flames(size_t i) const { return i < cars_.size() ? &cars_[i]->flames() : nullptr; }
 
     // The course's ambience emitters (its CRSS section) and road (for the tunnels and the gates).
     void set_course(ByteSpan crss, std::shared_ptr<const course::Runway> road);

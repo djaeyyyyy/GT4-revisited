@@ -23,9 +23,34 @@ members), its pictures are named by strings in the program, and its place comes 
 
 The only data files are the picture pack `race_display/gt4/<REGION>/display.gpb` (the program
 builds the path `/race_display/%s/%s/display.gpb` from the constant `gt4` and the region
-folder: `US`, `GB`, `JP`, ...), the fonts of `font/system.fnt`, the race's text table
-`rtext/race<LANG>.rt2`, the course's map (`GTCM`, course slot 33), and the car's numbers from
+folder: `US`, `GB`, `JP`, ...), the fonts of `font/system.fnt` (Korea's `kr_system.fnt`) with the
+region's double-byte font for kana, kanji and hangul (`jp_race.kf`, `kr_race.kf`; none in the US and
+Europe: [menu.md](menu.md) "Drawn in the app"), the race's text table
+`rtext/race<LANG>.rt2` in the game's language, as the menus' texts (0x3AEA30 fills the name from the
+language 0x624978 holds, through 0x48EDA0's codes: Japan's `raceJP.rt2`, its pace commands and
+messages in Japanese; Korea's `raceKR.rt2`), the course's map (`GTCM`, course slot 33), and the car's numbers from
 the specification database.
+
+### In other builds
+
+Europe's program has the layout tables and the dials' faces at v1.01's addresses. Any other build's are found by
+the code that addresses them (`race::table_at`, `sim::ProgramCode`: 16 masked instructions by their hash, the one that
+builds the table's address), each table by v1.01's code first, then Japan's own where its code differs:
+
+| v1.01 | Table | Japan, SCPS-17001 v1.05 | Korea, SCKA-30001 v1.00 |
+|---|---|---|---|
+| 0x6A09A8 | the single race's common elements | 0x696E88 | 0x6A0908 |
+| 0x6A0838 | the lap times' side | 0x696D18 (its own code, 0x39B8F4) | 0x6A0798 |
+| 0x6A08F0 | the total time's side | 0x696DD0 (its own code, 0x39B8C8) | 0x6A0850 |
+| 0x6A0BA0 | mode 1 | 0x6970C8 | 0x6A0B00 |
+| 0x6A0DE0 | two players, one above the other | 0x697308 | 0x6A0D40 |
+| 0x6A0FD8 | two players side by side | 0x697500 (its own code, 0x39B830) | 0x6A0F38 |
+| 0x6A3D38 | the rev counter's faces | 0x69A1F0 | 0x6A3C98 |
+| 0x6A3C88, 0x6A3C50 | the speedometer's faces, km/h and mph | 0x69A140, 0x69A108 | 0x6A3BE8, 0x6A3BB0 |
+
+Korea's tables hold v1.01's values; its picture pack is `race_display/gt4/KR/` and its only race text table
+`rtext/raceKR.rt2`. `gt4tool tables <disc> survey` makes the sites from candidate code, and `gt4tool tables <disc>
+find` looks for a survey's sites in another disc's program.
 
 ## Screen units
 

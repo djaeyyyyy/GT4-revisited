@@ -127,6 +127,12 @@ void tell(Runtime& rt, const std::string& text) {
 
 } // namespace
 
+std::vector<std::pair<std::string, std::string>> card_answer_keys() {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const Rule& r : kRules) out.emplace_back(r.page, r.key);
+    return out;
+}
+
 bool matches_template(const std::string& text, const std::string& pattern) {
     size_t at = 0, from = 0;
     for (;;) {

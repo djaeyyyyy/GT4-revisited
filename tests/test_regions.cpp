@@ -5,7 +5,10 @@
 
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/formats/db/race_labels.h"
+#include "gt4r/menu/font.h"
+#include "gt4r/menu/kanji_font.h"
 #include "gt4r/menu/runtime.h"
+#include "gt4r/menu/text_table.h"
 #include "gt4r/race/dive_camera.h"
 #include "gt4r/race/race_display.h"
 #include "gt4r/sim/ai/run.h"
@@ -60,11 +63,13 @@ TEST(disc_regions_identified) {
         const char* product;
         const char* language;
         sim::Release release;
+        bool named = true; // the program one of sim::Release's (Korea's: another build, v1.01's rules)
     };
     const Want wants[] = {
         {"SCUS_973.28", "us", "BASCUS-97328", "US", sim::Release::Us},
         {"SCES_517.19", "uk", "BESCES-51719", "GB", sim::Release::Europe},
         {"SCPS_170.01", "jp", "BISCPS-17001", "JP", sim::Release::Japan},
+        {"SCKA_300.01", "kr", "BKSCKA-30001", "KR", sim::Release::Us, false},
     };
     int ran = 0;
     for (const Want& w : wants) {
@@ -75,7 +80,7 @@ TEST(disc_regions_identified) {
         CHECK(i.game == Game::GT4 && i.verified && !i.modified);
         CHECK(i.region == w.region && i.product == w.product && i.language == w.language);
         const sim::Program p = sim::Program::load(*d);
-        CHECK(p.known() && p.release_known() && p.release() == w.release);
+        CHECK(p.known() && p.release_known() == w.named && p.release() == w.release);
     }
     if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
 }
@@ -139,7 +144,7 @@ TEST(disc_regions_license_labels) {
 }
 
 // The tables the race's pictures read of the program (the display's places and dials, the replay's dive cameras), found in
-// every release's program: Europe's at v1.01's places, Japan's at its own.
+// every release's program: Europe's at v1.01's places, Japan's and Korea's at their own.
 TEST(disc_regions_program_pictures) {
     int ran = 0;
     for (const std::unique_ptr<Disc>& d : test::discs()) {
@@ -155,4 +160,48 @@ TEST(disc_regions_program_pictures) {
         CHECK(dive.load(image->program, image->load_address));
     }
     if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
+}
+
+// The fonts each region's program loads (0x108CB8, 0x108D80): Korea's and Taiwan's own system fonts, the double-byte race
+// fonts of Japan, Korea and Taiwan, none for the US and Europe.
+TEST(regions_font_files) {
+    CHECK(menu::system_font_path("us") == "font/system.fnt" && menu::system_font_path("uk") == "font/system.fnt");
+    CHECK(menu::system_font_path("jp") == "font/system.fnt" && menu::system_font_path("kr") == "font/kr_system.fnt");
+    CHECK(menu::system_font_path("tw") == "font/tw_system.fnt");
+    CHECK(menu::race_kanji_font_path("us").empty() && menu::race_kanji_font_path("uk").empty());
+    CHECK(menu::race_kanji_font_path("jp") == "font/jp_race.kf" && menu::race_kanji_font_path("kr") == "font/kr_race.kf");
+}
+
+// Korea's race words (rtext/raceKR.rt2: the penalty, the B-spec pace and the monitor's line in hangul) have their cells in
+// kr_race.kf's face for the race display's fonts, as its system font kr_system.fnt sizes them.
+TEST(disc_regions_korea_race_words_have_cells) {
+    Disc* d = release_disc("SCKA_300.01");
+    if (!d) SKIP("needs Gran Turismo 4 (Korea), SCKA-30001 (GT4R_DISC)");
+    auto read = [d](const std::string& path) {
+        const gt3r::Volume::Entry* e = d->volume().find(path);
+        return e ? std::optional<Bytes>(d->volume().read(*e)) : std::nullopt;
+    };
+    const std::optional<Bytes> system = read(menu::system_font_path(d->info().region)), race = read(menu::race_kanji_font_path(d->info().region));
+    const std::optional<Bytes> words = read("rtext/raceKR.rt2");
+    CHECK(system && race && words);
+    if (!system || !race || !words) return;
+    const gt3r::text::FontFile fonts = menu::read_fonts(*system);
+    const menu::KanjiFont kanji = menu::KanjiFont::parse(*race);
+    const menu::TextTable table = menu::TextTable::parse(*words);
+    size_t hangul = 0, missing = 0;
+    for (const char* name : {"hm_16", "hn_20R", "hb_24"}) {
+        const gt3r::text::LatinFont* font = nullptr;
+        for (const gt3r::text::LatinFont& f : fonts.fonts)
+            if (f.name == name) font = &f;
+        CHECK(font != nullptr);
+        if (!font) continue;
+        const menu::KanjiFace* face = kanji.face_for_height(font->kanji_height);
+        CHECK(face != nullptr);
+        if (!face) continue;
+        for (const auto& [key, text] : *table.page("RaceDisplay"))
+            for (char32_t c : menu::decode_utf8(text))
+                if (c >= 0xAC00 && c <= 0xD7A3) ++hangul, missing += face->cell(u32(c)) < 0;
+    }
+    std::printf("  %zu hangul characters, %zu without a cell\n", hangul, missing);
+    CHECK(hangul > 100 && missing == 0);
 }

@@ -361,7 +361,7 @@ void RaceSound::replay() {
     // A replay's master rises from 0 over 3 s (0x391D98 in the race's modes 2 and 3).
     fade_ = 0;
     fade(1.0f, 3.0f);
-    for (auto& c : cars_) c->stop();
+    for (auto& c : cars_) c->stop(), c->restart_flames();
     replay_step_ = 0;
     racing_ = false;
     if (music_.stop) music_.stop();

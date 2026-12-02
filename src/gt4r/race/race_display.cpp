@@ -1,15 +1,20 @@
 #include "gt4r/race/race_display.h"
 
+#include "gt4r/sim/program_code.h"
 #include "gt4r/sim/program_tables.h"
 
 #include "base/ee_float.h"
 #include "formats/gs_memory.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <optional>
 
 namespace gt4r::race {
 
@@ -31,23 +36,59 @@ namespace {
 constexpr u32 kTableCommon = 0x6A09A8, kTableTimes = 0x6A0838, kTableTotal = 0x6A08F0, kTableMode1 = 0x6A0BA0, kTableStacked = 0x6A0DE0, kTableSide = 0x6A0FD8;
 constexpr size_t kRow = 0x24;
 
-// The same tables in the other releases' programs: Europe's at v1.01's places; Japan's (SCPS-17001) where its routines
-// address them (0x39B790 for the common, times, stacked and side tables, 0x39B978 / 0x39B9C8: v1.01's 0x3A2360, 0x3A2548,
-// 0x3A2598).
+constexpr u32 kRevFaces = 0x6A3D38, kSpeedFacesKmh = 0x6A3C88, kSpeedFacesMph = 0x6A3C50;
+
+// The same tables in another build's program, where the routines that address them put them (sim::ProgramCode: a run of
+// masked instructions by its hash and length, the instruction that builds the table's address; the first site found once
+// serves). The first site of each is v1.01's code, as Europe's and Korea's programs have it (Japan's too for the common,
+// mode 1 and stacked tables and the dials); the second Japan's own (SCPS-17001: 0x39B830, 0x39B8C8, 0x39B8F4).
+struct DisplaySite {
+    u64 hash;
+    u32 words, index;
+};
+struct DisplaySites {
+    u32 table;
+    std::array<DisplaySite, 2> sites;
+};
+constexpr DisplaySites kDisplaySites[] = {
+    {kTableCommon, {{{0xe4c793807dca7e45ull, 16, 4}}}},
+    {kTableTimes, {{{0x0c937fa06f521b13ull, 16, 4}, {0xccce15b73da8c807ull, 16, 4}}}},
+    {kTableTotal, {{{0x6eb5c3540ad05ce9ull, 16, 4}, {0x68e22814a80cb2e1ull, 16, 4}}}},
+    {kTableMode1, {{{0x2833b3b8d9699c9eull, 16, 4}}}},
+    {kTableStacked, {{{0x1467f5586982d070ull, 16, 12}}}},
+    {kTableSide, {{{0x1b1e1bae060ae0ccull, 16, 4}, {0xa8b6f2e24e383b44ull, 16, 4}}}},
+    {kRevFaces, {{{0x63dacf90318fdc29ull, 16, 4}}}},
+    {kSpeedFacesKmh, {{{0x82a6f4f6d949296eull, 16, 4}}}},
+    {kSpeedFacesMph, {{{0x9949648d5737e39cull, 16, 4}}}},
+};
+
+// v1.01's and Europe's programs have the tables at v1.01's places; any other build's are looked for once per program.
 u32 table_at(ByteSpan program, u32 load_address, u32 address) {
-    if (sim::release_of(program, load_address) != sim::Release::Japan) return address;
-    switch (address) {
-    case 0x6A3D38: return 0x69A1F0; // the rev counter's faces (Japan's 0x3E52F8; v1.01's 0x3EC4E0)
-    case 0x6A3C88: return 0x69A140; // the speedometer's in km/h, in mph (Japan's 0x3E4678; v1.01's 0x3EB860)
-    case 0x6A3C50: return 0x69A108;
-    case kTableCommon: return 0x696E88;
-    case kTableTimes: return 0x696D18;
-    case kTableTotal: return 0x696DD0;
-    case kTableMode1: return 0x6970C8;
-    case kTableStacked: return 0x697308;
-    case kTableSide: return 0x697500;
-    default: return address;
+    const std::optional<sim::Release> release = sim::release_of(program, load_address);
+    if (release == sim::Release::Us || release == sim::Release::Europe) return address;
+    struct Found {
+        const u8* data = nullptr;
+        size_t size = 0;
+        u32 load = 0;
+        std::map<u32, u32> at; // v1.01's address -> this program's (0: not found)
+    };
+    static std::mutex mutex;
+    static Found found;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (found.data != program.data() || found.size != program.size() || found.load != load_address) {
+        found = {program.data(), program.size(), load_address, {}};
+        const sim::ProgramCode code(program, load_address);
+        for (const DisplaySites& t : kDisplaySites) {
+            u32& a = found.at[t.table];
+            for (const DisplaySite& site : t.sites) {
+                if (!site.words || a) continue;
+                const std::vector<u32> places = code.find(site.hash, site.words);
+                if (places.size() == 1) a = code.address_in(places[0], site.index, 0);
+            }
+        }
     }
+    const auto it = found.at.find(address);
+    return it == found.at.end() ? address : it->second;
 }
 
 // Reads a table's rows (ending at a zero first word); false when what is there is not a table.
@@ -256,8 +297,6 @@ std::string format_total_time(s64 ms) {
 }
 
 namespace {
-
-constexpr u32 kRevFaces = 0x6A3D38, kSpeedFacesKmh = 0x6A3C88, kSpeedFacesMph = 0x6A3C50;
 
 float f32_at(ByteSpan d, size_t o) {
     float f;

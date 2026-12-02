@@ -1,4 +1,5 @@
 #include "gt4r/menu/runtime.h"
+#include "gt4r/menu/stand_ins.h"
 #include "gt4r/photo/film.h"
 
 #include "gt4r/menu/game_network.h"
@@ -113,6 +114,7 @@ Runtime::Runtime(FileReader read, Config config) : read_(std::move(read)), confi
         return std::nullopt;
     });
     vm_->stub_natives = true; // what is not written stands in and is counted
+    vm_->stub_allowed = [](const std::string& what) { return known_stand_in(what) != nullptr; }; // (StubMode::Fail)
     install_natives();
 }
 
@@ -123,6 +125,12 @@ Runtime::~Runtime() {
     watchers_.clear();
     pages_.clear();
     render_context_ = {}, update_context_ = {};
+    // (A diagnostic: GT4R_STUB_LOG=<file> gets each runtime's stand-ins, "count<tab>name" a line, appended.)
+    if (const char* to = std::getenv("GT4R_STUB_LOG"); to && *to && !vm_->stub_uses.empty())
+        if (std::FILE* out = std::fopen(to, "a")) {
+            for (const auto& [what, n] : vm_->stub_uses) std::fprintf(out, "%u\t%s\n", n, what.c_str());
+            std::fclose(out);
+        }
     vm_.reset();
 }
 
@@ -211,8 +219,9 @@ void Runtime::install_natives() {
             m->method("getUpdateContext", [r](Vm&, const Value&, Args) { return r->update_context(); });
             return object_value(m);
         }));
-        // The widget classes themselves, registered by name.
-        for (const char* cls : {"MBlurFace", "MButton", "MCarFace", "MColorChipFace", "MColorFace", "MColorWindow", "MComposite", "MEyetoyFace", "MFBox",
+        // The widget classes themselves, registered by name (Prologue's MenuClassDefine names the grid box MBox, the later
+        // programs' MMBox).
+        for (const char* cls : {"MBlurFace", "MBox", "MButton", "MCarFace", "MColorChipFace", "MColorFace", "MColorWindow", "MComposite", "MEyetoyFace", "MFBox",
                                 "MFlashFace", "MFrameImageFace", "MGraphFace", "MHBox", "MImageFace", "MInputNumberFace", "MInputTextFace", "MListBox",
                                 "MLoggerFace", "MMBox", "MModelFace", "MOptionMenu", "MPhotoMapWindow", "MPhotoRenderFace", "MPhotoViewFace",
                                 "MProgressFace", "MProject", "MRaceCourseMapFace", "MRootWindow", "MScaleBar", "MSceneViewFace", "MScrollArrow",

@@ -3364,8 +3364,8 @@ public:
                 arcade_tires(app, setup_, q);
                 if (sequence_ == "single_race") apply_arcade_options(setup_);
                 if (sequence_ == "photo_develop") develop_setup();
-                // A request without laps: the event's (its RACE row), else the arcade's option
-                // (race_laps, a new game's 2).
+                // A request without laps: the event's (its RACE row), else the arcade's option (race_laps, a new
+                // game's 2). (An Arcade single race's request carries race_laps already: menu::complete_race_request.)
                 if (q.laps <= 0) {
                     int laps = 0;
                     if (db::SpecDb* sdb = app.db(); sdb && !q.race.empty()) {

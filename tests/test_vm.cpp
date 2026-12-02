@@ -187,6 +187,31 @@ TEST(vm_operators_and_builtins) {
     vm.stub_natives = true;
     const V stub = vm.attribute(root, "missing");
     CHECK(stub.kind == script::Kind::Object && call(stub, "anything", {}).kind == script::Kind::Object && vm.stub_uses.count("missing.anything()"));
+    // The program's side asking for a name gets nothing for one that is not there, and makes no stand-in.
+    const size_t uses = vm.stub_uses.size();
+    CHECK(vm.lookup("nowhere::deeper").is_nil() && vm.lookup("missing").is_nil() && vm.stub_uses.size() == uses);
+    // How stand-ins behave (script::StubMode): true while play goes on, false for the check that asks, an error under Fail
+    // unless the name is let through.
+    {
+        struct Mode {
+            script::StubMode was = script::stub_mode;
+            ~Mode() { script::stub_mode = was; }
+        } restore;
+        CHECK(stub.truthy() && !vm.unary("!", stub).truthy());
+        script::stub_mode = script::StubMode::False;
+        CHECK(!stub.truthy() && vm.unary("!", stub).truthy());
+        script::stub_mode = script::StubMode::Fail;
+        bool failed = false;
+        try {
+            vm.attribute(root, "unknown");
+        } catch (const script::ScriptError& e) {
+            failed = std::string(e.what()).find("unknown") != std::string::npos;
+        }
+        CHECK(failed);
+        vm.stub_allowed = [](const std::string& what) { return what.rfind("known", 0) == 0; };
+        CHECK(vm.attribute(root, "known").kind == script::Kind::Object && call(vm.attribute(root, "known"), "member", {}).kind == script::Kind::Object);
+        vm.stub_allowed = nullptr;
+    }
     // A script that never ends stops.
     vm.budget = 1000;
     threw = false;

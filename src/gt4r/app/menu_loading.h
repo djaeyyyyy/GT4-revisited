@@ -11,7 +11,6 @@
 #include "disc/core_image.h"
 #include "formats/gs_memory.h"
 #include "formats/tex1.h"
-#include "gt4r/sim/program_tables.h"
 #include "gt4r/app/app.h"
 #include "gt4r/app/loading_timing.h"
 #include "gt4r/disc/disc.h"
@@ -153,17 +152,15 @@ private:
                 if (auto img = decode(*f, 0)) logo_ = texture(*img);
                 if (auto img = decode(*f, 1)) stripes_ = texture(*img);
             }
-            // The program's own picture of the tachometer (its address in Gran Turismo 4 US: a
-            // Tex1 there, else none).
+            // The program's own picture of the tachometer: the one Tex1 in the program's data (Gran Turismo 4 US 0x68C080,
+            // Japan's SCPS-17001 0x682A00, Korea's SCKA-30001 0x68C000; Europe's at v1.01's place).
             if (Disc* disc = app_.disc()) {
                 const std::shared_ptr<const gt3r::CoreImage> image = disc->program_image();
-                const gt3r::CoreImage& core = *image;
-                // (Japan's program, SCPS-17001, has it at 0x682A00; Europe's at v1.01's place)
-                const u32 kTachometer = sim::release_of(core.program, core.load_address) == sim::Release::Japan ? 0x682A00 : 0x68C080;
-                if (kTachometer >= core.load_address && kTachometer - core.load_address + 0x40 < core.program.size()) {
-                    const ByteSpan at = ByteSpan(core.program).subspan(kTachometer - core.load_address);
-                    if (auto img = decode(at, 1)) tacho_ = texture(*img);
-                }
+                const ByteSpan program(image->program);
+                static constexpr u8 kMagic[4] = {'T', 'e', 'x', '1'};
+                const auto at = std::search(program.begin(), program.end(), std::begin(kMagic), std::end(kMagic));
+                if (at != program.end() && size_t(program.end() - at) > 0x40 && std::search(at + 4, program.end(), std::begin(kMagic), std::end(kMagic)) == program.end())
+                    if (auto img = decode(program.subspan(size_t(at - program.begin())), 1)) tacho_ = texture(*img);
             }
         } catch (const std::exception& e) {
             LOG_WARN("Loading page: %s", e.what());

@@ -6,6 +6,8 @@
 //   gt4tool tables <disc> survey <sites.tsv>    for each candidate site (name, address, size, routine, words, upper, lower,
 //                                               the address it builds): the masked routine's hash, how many places have it and
 //                                               whether the site decodes to the table (a site list for program_tables.cpp)
+//   gt4tool tables <disc> find <survey.tsv>     each site of a survey's output (made on another build): where its hash is in
+//                                               this disc's program and the address it decodes to there
 
 #include "disc/core_image.h"
 #include "gt4r/disc/disc.h"
@@ -75,13 +77,35 @@ int survey(Disc& disc, const std::string& path) {
     return 0;
 }
 
+// Each surveyed site (name, table, routine, words, index, offset, hash, ...) looked for in this disc's program.
+int find(Disc& disc, const std::string& path) {
+    const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
+    const sim::ProgramCode code(core.program, core.load_address);
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream s(line);
+        std::string name, table, at, words, index, offset, hash;
+        if (!(s >> name >> table >> at >> words >> index >> offset >> hash)) continue;
+        const u32 n = u32(std::strtoul(words.c_str(), nullptr, 10)), l = u32(std::strtoul(index.c_str(), nullptr, 10));
+        const u32 o = u32(std::strtoul(offset.c_str(), nullptr, 16));
+        const u64 h = std::strtoull(hash.c_str(), nullptr, 16);
+        const std::vector<u32> places = code.find(h, n);
+        const u32 decoded = places.size() == 1 ? code.address_in(places[0], l, o) : 0;
+        std::printf("%s\t%s\t%s\t%u\t%u\t0x%X\t%s\t%zu\t%06X\t%06X\n", name.c_str(), table.c_str(), at.c_str(), n, l, o, hash.c_str(), places.size(),
+                    places.size() == 1 ? places[0] : 0, decoded);
+    }
+    return 0;
+}
+
 } // namespace
 
 int cmd_tables(Disc& disc, const Args& a) {
     if (a.empty()) return report(disc);
     if (a[0] == "survey" && a.size() > 1) return survey(disc, a[1]);
     if (a[0] == "image" && a.size() > 1) return image(disc, a[1]);
-    std::fprintf(stderr, "usage: gt4tool tables <disc> [survey <sites.tsv>]\n");
+    if (a[0] == "find" && a.size() > 1) return find(disc, a[1]);
+    std::fprintf(stderr, "usage: gt4tool tables <disc> [survey <sites.tsv> | find <survey.tsv> | image <out>]\n");
     return 2;
 }
 
