@@ -90,6 +90,8 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
         int depth = 0, cell = -1, level = 0;
     };
     std::map<size_t, Turned> turned_at;
+    // Scene::wheel_face: the face set the last wheel-face switch on a path asked for (-1: none yet).
+    std::map<size_t, int> face_at;
     std::vector<std::pair<size_t, size_t>> inside; // Scene::only_inside: the constructs kept
     std::vector<std::pair<size_t, size_t>> draws;  // the commands that draw: place, size
     const ByteSpan d(b);
@@ -102,6 +104,7 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
         int weight = weight_at.count(pc) ? weight_at[pc] : -1; // the register of the last 0x4C on this path
         bool hidden = hidden_at.count(pc) ? hidden_at[pc] : false;
         Turned turned = turned_at.count(pc) ? turned_at[pc] : Turned{};
+        int face = face_at.count(pc) ? face_at[pc] : -1;
         while (seen.insert(pc).second) {
             need(pc, 1);
             const u8 op = b[pc];
@@ -115,11 +118,14 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 const size_t tab = a + 3;
                 need(tab, 2 * size_t(n));
                 const size_t after = tab + 2 * size_t(n);
+                // A wheel set's face switch (one case): its id is the still face set the callback binds.
+                const int case_face = op == 0x06 && scene.wheel_face >= 0 && n == 1 ? int(id) : face;
                 for (u32 k = 0; k < n; ++k) {
                     work.push_back(size_t(s64(tab + 2 * k) + s16_at(d, tab + 2 * k)));
                     weight_at.emplace(work.back(), weight);
                     hidden_at.emplace(work.back(), hidden);
                     turned_at.emplace(work.back(), turned);
+                    face_at.emplace(work.back(), case_face);
                 }
                 if (op == 0x06 && scene.only_inside >= 0 && id == u32(scene.only_inside) && n) {
                     // The construct: from its first case to where the jump after the table leads.
@@ -158,6 +164,7 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 for (u32 k = 0; k < n; ++k) {
                     work.push_back(size_t(s64(a + 17 + 2 * k) + s16_at(d, a + 17 + 2 * k)));
                     weight_at.emplace(work.back(), weight), hidden_at.emplace(work.back(), hidden), turned_at.emplace(work.back(), turned);
+                    face_at.emplace(work.back(), face);
                 }
                 if (n) break;
                 pc = a + 17;
@@ -179,6 +186,7 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 need(skip, 2);
                 work.push_back(size_t(s64(skip) + s16_at(d, skip)));
                 weight_at.emplace(work.back(), weight), hidden_at.emplace(work.back(), hidden), turned_at.emplace(work.back(), turned);
+                face_at.emplace(work.back(), face);
                 pc = skip + 2;
                 continue;
             }
@@ -233,7 +241,10 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 else if (op == 0x35)
                     for (u32 k = 0; k < rd16(d, a + 2); ++k) shapes->insert(rd16(d, a) + k);
             }
-            if (op == 0x50 && b[a] < scene.outside_sets.size() && scene.outside_sets[b[a]] >= 0) {
+            if (op == 0x50 && b[a] == kWheelFaceSlot && scene.wheel_face >= 0 && face >= 0) {
+                ++st.replaced_commands;
+                b[pc] = kSelectSet, b[a] = u8(face + scene.wheel_face); // the asked face set, or the turning one after it
+            } else if (op == 0x50 && b[a] < scene.outside_sets.size() && scene.outside_sets[b[a]] >= 0) {
                 ++st.replaced_commands;
                 b[pc] = kSelectSet, b[a] = u8(scene.outside_sets[b[a]]); // a set of the model's own list
             } else if (only_here(op)) {
@@ -877,6 +888,7 @@ RegisterReads register_reads(ByteSpan set, u32 model) {
                 need(a, 3);
                 const u32 n = d[a + 2];
                 need(a + 3, 2 * size_t(n));
+                if (op == 0x06) out.callbacks.emplace(u16(rd16(d, a)), stack.back());
                 for (u32 k = 0; k < n; ++k) work.push_back({size_t(s64(a + 3 + 2 * k) + s16_at(d, a + 3 + 2 * k)), stack});
                 pc = a + 3 + 2 * size_t(n);
                 continue;
@@ -939,6 +951,55 @@ RegisterReads register_reads(ByteSpan set, u32 model) {
             pc = a + size_t(n);
         }
     }
+    return out;
+}
+
+std::vector<u16> one_case_switches(ByteSpan set, u32 model) {
+    std::vector<u16> out;
+    const Header h = read_header(set);
+    if (model >= h.models) return out;
+    const u32 program = rd32(set, h.model_table + 0x28 * size_t(model) + 0x18);
+    if (!program || program >= h.size) return out;
+    const ByteSpan d = set.first(h.size);
+    std::set<size_t> seen;
+    std::vector<size_t> work{program};
+    while (!work.empty()) {
+        size_t pc = work.back();
+        work.pop_back();
+        while (pc < d.size() && seen.insert(pc).second) {
+            const u8 op = d[pc];
+            const size_t a = pc + 1;
+            if (op == 0x00) break;
+            if (op == 0x06 || op == 0x4D) {
+                if (a + 3 > d.size() || a + 3 + 2 * size_t(d[a + 2]) > d.size()) break;
+                if (op == 0x06 && d[a + 2] == 1) out.push_back(u16(rd16(d, a)));
+                for (u32 k = 0; k < d[a + 2]; ++k) work.push_back(size_t(s64(a + 3 + 2 * k) + s16_at(d, a + 3 + 2 * k)));
+                pc = a + 3 + 2 * size_t(d[a + 2]);
+            } else if (op == 0x07) {
+                if (a + 17 + 2 * size_t(d[a + 16]) > d.size()) break;
+                for (u32 k = 0; k < d[a + 16]; ++k) work.push_back(size_t(s64(a + 17 + 2 * k) + s16_at(d, a + 17 + 2 * k)));
+                if (d[a + 16]) break;
+                pc = a + 17;
+            } else if (op == kJump8) {
+                if (a >= d.size()) break;
+                pc = size_t(s64(a) + std::int8_t(d[a]));
+            } else if (op == kJump16) {
+                if (a + 2 > d.size()) break;
+                pc = size_t(s64(a) + s16_at(d, a));
+            } else if (op == 0x0A) {
+                if (a >= d.size()) break;
+                const size_t skip = a + 1 + 12 * size_t(d[a]);
+                if (skip + 2 > d.size()) break;
+                work.push_back(size_t(s64(skip) + s16_at(d, skip)));
+                pc = skip + 2;
+            } else {
+                const int n = operand_bytes(op);
+                if (n < 0) break;
+                pc = a + size_t(n);
+            }
+        }
+    }
+    std::sort(out.begin(), out.end());
     return out;
 }
 

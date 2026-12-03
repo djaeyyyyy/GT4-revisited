@@ -1,6 +1,7 @@
 #include "gt4r/race/car_pose.h"
 
 #include <algorithm>
+#include <array>
 
 #include <cmath>
 
@@ -47,6 +48,41 @@ Mat4 wheel_matrix(const CarState& s, const CarSpec& spec, int w) {
     Mat4 m = wheel_frame(s, spec, w) * render::rotate_x(-s.wheels[w].spin) * render::scale({r, r, r});
     if (w & 1) m = m * render::rotate_y(kPi);
     return m;
+}
+
+void scale_wheel_normals(gt3r::scene::Model& m, float rim_radius) {
+    for (gt3r::scene::Mesh& mesh : m.meshes)
+        for (gt3r::scene::Vertex& v : mesh.vertices)
+            for (float& c : v.normal) c *= rim_radius;
+}
+
+std::vector<Mat4> link_frames(const CarState& s, const CarSpec& spec, const std::vector<car::SuspensionLink>& links) {
+    std::vector<Mat4> out;
+    if (links.empty()) return out;
+    // The wheels' frames in the model's frame: the hub's place on the body's axes, steered, moved to the outer face.
+    const Mat4 body = body_matrix(s, spec);
+    const render::Vec3 origin{body.m[12], body.m[13], body.m[14]};
+    const render::Vec3 axes[3] = {{body.m[0], body.m[1], body.m[2]}, {body.m[4], body.m[5], body.m[6]}, {body.m[8], body.m[9], body.m[10]}};
+    std::array<Mat4, 4> wheel;
+    for (int w = 0; w < 4; ++w) {
+        const render::Vec3 c = v3(s.wheels[w].center) - origin;
+        wheel[size_t(w)] = render::translate({render::dot(c, axes[0]), render::dot(c, axes[1]), render::dot(c, axes[2])}) *
+                           render::rotate_y(-s.wheels[w].steer) * render::translate({((w & 1) ? 0.5f : -0.5f) * spec.tire_width[w / 2], 0, 0});
+    }
+    for (const car::SuspensionLink& l : links) {
+        render::Vec3 p[3];
+        for (size_t i = 0; i < 3; ++i) {
+            const car::SuspensionLink::Point& q = l.points[i];
+            const render::Vec3 v{q.pos[0], q.pos[1], q.pos[2]};
+            if (q.kind == 1 && q.index >= 0 && q.index < 4) p[i] = wheel[size_t(q.index)].transform_point(v);
+            else if (q.kind == 2 && q.index >= 0 && size_t(q.index) < out.size()) p[i] = out[size_t(q.index)].transform_point(v);
+            else p[i] = v;
+        }
+        const render::Vec3 x = render::normalize(p[1] - p[0]);
+        const render::Vec3 z = render::normalize(render::cross(x, p[2] - p[0]));
+        out.push_back(basis(x, render::cross(z, x), z, p[0]));
+    }
+    return out;
 }
 
 bool wheel_turning(const WheelState& w, float step) { return std::fabs(w.spin_rate * step) * (180.0f / kPi) > 5.0f; }

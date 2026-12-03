@@ -7,6 +7,7 @@
 #include "gt4r/formats/model/mdls.h"
 
 #include <string>
+#include <vector>
 
 namespace gt4r::car {
 
@@ -25,6 +26,20 @@ struct CarFile {
     // Throws FormatError.
     static CarFile parse(ByteSpan file);
 };
+
+// A suspension link (info +0x48: count, offset; 0x38 bytes each): a part of the body drawn in
+// a frame built each frame from three points (docs/formats/model.md "Suspension link").
+struct SuspensionLink {
+    struct Point {
+        float pos[3] = {};
+        s16 kind = 0;  // 0 a point of the body, 1 of wheel `index`'s frame, 2 of link `index`'s frame
+        s16 index = 0;
+    };
+    Point points[3]; // the origin, a point along x, a point fixing the roll
+};
+constexpr size_t kMaxSuspensionLinks = 16; // the game builds at most 16 (callbacks 20-35)
+// The car's links, at most kMaxSuspensionLinks (none for a file without them).
+std::vector<SuspensionLink> suspension_links(ByteSpan file, const CarFile& c);
 
 // "Pat0": a car's paints as patches of its model set. Header: +0x10 s16 paints, +0x12 s16
 // patches per paint; +0x20 u32 offsets[paints x patches], each -> u32 target (from the model

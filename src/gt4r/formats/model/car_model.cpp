@@ -21,6 +21,22 @@ CarFile CarFile::parse(ByteSpan d) {
     return c;
 }
 
+std::vector<SuspensionLink> suspension_links(ByteSpan d, const CarFile& c) {
+    std::vector<SuspensionLink> out;
+    if (!c.info || u64(c.info) + 0x50 > d.size()) return out;
+    const u32 n = std::min<u32>(rd32(d, c.info + 0x48), u32(kMaxSuspensionLinks)), at = rd32(d, c.info + 0x4C);
+    for (u32 k = 0; k < n && u64(at) + 0x38 * (u64(k) + 1) <= d.size(); ++k) {
+        SuspensionLink l;
+        for (size_t i = 0; i < 3; ++i) {
+            const size_t o = at + 0x38 * size_t(k) + 0x10 * i;
+            std::memcpy(l.points[i].pos, d.data() + o, 12);
+            l.points[i].kind = s16(rd16(d, o + 0xC)), l.points[i].index = s16(rd16(d, o + 0xE));
+        }
+        out.push_back(l);
+    }
+    return out;
+}
+
 u32 paint_count(ByteSpan pat) { return pat.size() >= 0x20 && gt3r::has_magic(pat, "Pat0") ? rd16(pat, 0x10) : 0; }
 
 Bytes apply_paint(ByteSpan set, ByteSpan pat, u32 paint) {
@@ -113,6 +129,7 @@ gt3r::scene::Model build_car(ByteSpan file, ByteSpan pat, const Wheels* wheels, 
             mdls::Options wo = mo;
             wo.model = axle * 2 + side;
             wo.scene.outside_sets[mdls::kWheelFaceSlot] = mdls::kWheelFaceSet;
+            wo.scene.wheel_face = 0; // each wheel's still face: the set its program asks for
             gt3r::scene::Model w = mdls::build_model(file.subspan(c.wheel), wo, "wheel");
             place(w, sx, sr, side == 1, x, radius, z);
             for (gt3r::scene::Mesh& mesh : w.meshes) mesh.name = "wheel";

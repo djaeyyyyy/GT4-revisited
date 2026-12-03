@@ -205,3 +205,53 @@ TEST(disc_regions_korea_race_words_have_cells) {
     std::printf("  %zu hangul characters, %zu without a cell\n", hangul, missing);
     CHECK(hangul > 100 && missing == 0);
 }
+
+// Europe's options: Language, another language chosen and applied: the options end asking for no project and run again, in
+// that language (the menu sequence runs the project named next, the running one until another is asked for).
+TEST(disc_regions_europe_options_language) {
+    Disc* d = release_disc("SCES_517.19");
+    if (!d) SKIP("needs Gran Turismo 4 (Europe), SCES-51719 (GT4R_DISC)");
+    std::unique_ptr<menu::Runtime> rt = runtime_of(*d);
+    auto press = [&rt](std::initializer_list<menu::Key> keys) {
+        for (menu::Key k : keys) rt->key(k), rt->settle();
+    };
+    auto focus = [&rt] { return rt->focused() ? rt->focused()->name : std::string(); };
+    rt->boot();
+    rt->start_project(rt->first_project());
+    rt->settle();
+    CHECK(page_of(*rt) == "LanguageRoot");
+    press({menu::Key::Accept}); // English
+    for (int k = 0; k < 600 && page_of(*rt) != "ConfirmDialog"; ++k) {
+        if (rt->finished()) rt->advance();
+        rt->update();
+    }
+    rt->settle();
+    CHECK(page_of(*rt) == "ConfirmDialog");
+    press({menu::Key::Left, menu::Key::Accept, menu::Key::Right, menu::Key::Accept});
+    if (page_of(*rt) == "MovieRoot") press({menu::Key::Start});
+    CHECK(rt->finished() && rt->wanted_project() == "arcade" && rt->advance());
+    rt->settle();
+    for (int i = 0; i < 6 && focus() != "Option"; ++i) press({menu::Key::Down});
+    press({menu::Key::Accept});
+    CHECK(rt->finished() && rt->wanted_project() == "option" && rt->advance());
+    rt->settle();
+    CHECK(page_of(*rt) == "OptionRoot");
+    // (the items in a scroll box: Language is in the last group, two to the right of its first)
+    for (int i = 0; i < 6 && focus() != "Exit"; ++i) press({menu::Key::Right});
+    press({menu::Key::Left});
+    for (int i = 0; i < 6; ++i) press({menu::Key::Down});
+    for (int i = 0; i < 3 && page_of(*rt) != "LanguageRoot"; ++i) {
+        press({menu::Key::Accept});
+        if (page_of(*rt) != "LanguageRoot") press({menu::Key::Cancel}), press({menu::Key::Right});
+    }
+    CHECK(page_of(*rt) == "LanguageRoot" && focus() == "OptionMenu");
+    press({menu::Key::Accept, menu::Key::Down, menu::Key::Accept}); // Français
+    press({menu::Key::Down});
+    CHECK(focus() == "OK");
+    press({menu::Key::Accept});
+    CHECK(rt->finished() && rt->language() == "FR" && rt->game().option_text("language") == "FR");
+    // (no project asked for: the options again, in French)
+    CHECK(rt->wanted_project().empty() && rt->advance());
+    rt->settle();
+    CHECK(rt->project() && rt->project()->name() == "option" && rt->project()->language() == "FR" && page_of(*rt) == "OptionRoot");
+}

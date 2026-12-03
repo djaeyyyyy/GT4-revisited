@@ -4,6 +4,7 @@
 #include "test_framework.h"
 
 #include "gt4r/formats/model/car_model.h"
+#include "gt4r/formats/model/mdls.h"
 #include "gt4r/race/car_lods.h"
 
 #include <cmath>
@@ -73,6 +74,51 @@ TEST(disc_car_body_levels) {
         CHECK((wheel_faces) == (785));
         CHECK((first) == (789));
         CHECK((missing) == (std::string("benz0001")));
+        ran = true;
+    }
+    if (!ran) SKIP("no US disc");
+}
+
+TEST(disc_wheel_face_sets) {
+    // The still face set each wheel's levels ask for (mdls::Scene::wheel_face), the turning one after it: 3, 5, 7 on 714 of
+    // the 727 wheel sets of 9 or 15 texture sets; on those of 15 the rear wheels' own 9, 11, 13 on 46 (the 787B's gold rear
+    // wheels) and the right wheels' own on 25. docs/formats/model.md "Wheels and tires".
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        const std::vector<u16> front{3, 5, 7}, rear{9, 11, 13};
+        int sets = 0, same = 0, rear_own = 0, right_own = 0, bad = 0;
+        std::string mazd0013;
+        for (const std::string& name : disc->volume().list_dir("car/lod")) {
+            if (name.empty() || name.find('.') != std::string::npos || name.back() == '/') continue;
+            const gt3r::Volume::Entry* e = disc->volume().find("car/lod/" + name);
+            if (!e) continue;
+            const Bytes f = disc->volume().read(*e);
+            if (!car::CarFile::is_car(f)) continue;
+            const car::CarFile c = car::CarFile::parse(f);
+            if (!c.wheel) continue;
+            ++sets;
+            const ByteSpan set = ByteSpan(f).subspan(c.wheel);
+            const mdls::Header h = mdls::read_header(set);
+            std::string kind;
+            for (u32 m = 0; m < 4 && m < h.models; ++m) {
+                const std::vector<u16> ids = mdls::one_case_switches(set, m);
+                for (u16 id : ids) bad += id >= 3 && id % 2 == 1 && u32(id) + 1 < h.texture_sets ? 0 : 1;
+                kind += ids == front ? "f" : ids == rear ? "r" : "-";
+            }
+            same += kind == "ffff" ? 1 : 0;
+            rear_own += h.texture_sets == 15 && kind == "ffrr" ? 1 : 0;
+            right_own += h.texture_sets == 15 && kind == "frfr" ? 1 : 0;
+            if (name == "mazd0013") mazd0013 = kind;
+        }
+        std::printf("  car/lod: %d wheel sets, %d with 3, 5, 7 on every wheel, %d the rear wheels' own, %d the right wheels' own\n", sets, same,
+                    rear_own, right_own);
+        CHECK((bad) == (0));
+        CHECK((same) == (714));
+        CHECK((rear_own) == (46));
+        CHECK((right_own) == (25));
+        CHECK((mazd0013) == (std::string("ffrr")));
         ran = true;
     }
     if (!ran) SKIP("no US disc");

@@ -259,11 +259,16 @@ to two cars when the open top is chosen. Offsets from the file's start:
   wheel is the mirror image: after the half turn the game also mirrors it front to back and
   swaps the culled face). The wheel set's extension record 0x800000 is a float d for the
   test of the eye being behind the wheel (0 on 768 cars, up to 0.31; -1 on nine: no test).
-  The wheel set's texture sets (9 on 715 cars; 15 on 72 ❓): 0, 1 and 2 the rim band of the
+  The wheel set's texture sets (9 on 715 cars; 15 on 72): 0, 1 and 2 the rim band of the
   three levels of detail, then a pair of face pictures per level, still and turning (3 / 4,
-  5 / 6, 7 / 8). A level's draw program asks the set's callback with the still set's number
-  (0x06 with id 3, 5 or 7, one case; checked on 786 sets) and draws the face through outside
-  slot 2.
+  5 / 6, 7 / 8). A level's draw program asks the set's callback with the still set's number n
+  (0x06 with id n, one case), the callback binds set n (still) or n + 1 (turning) to outside
+  slot 2, and the level draws the face through it. Every wheel model on the US disc asks an odd
+  n whose turning set follows it. 3, 5, 7 on every wheel of 714 sets; on the sets of 15 the
+  rear wheels ask 9, 11, 13, their own pictures, on 46 (`mazd0013`, the 787B: gold five-spoke
+  rear wheels behind covered front wheels), the right wheels (models 1 and 3) on 25, and `daih0017`'s rear
+  wheels 9 and 13; sets of fewer levels ask fewer (3 and 5 on the sets of 7), and those of 13 the
+  rear wheels' own 9 and 11 (test `disc_wheel_face_sets`).
 - **Wing**: no race car file carries one (+0x28 is 0 on all 807); fitted wings are the files
   `wing/lod/<name>`, `wing/menu/<name>`, `<name>` the `WING` row's label (`p001` .. `p021`; a
   car's record keeps the part at +0x100). The race model's wing (RaceCarModel vf20, 0x390340):
@@ -329,9 +334,17 @@ Offsets inside the block are from the block's start; the offsets it holds are fr
   views. 🔎 Which driving view takes which mount has not been read.
 - **Suspension link** (0x38 bytes): three points of 0x10 bytes, `f32 x3, s16 kind, s16 index`:
   kind 0 a point of the body, 1 a point in wheel `index`'s frame (the frame callback 11 + index
-  sets), 2 a point in link `index`'s frame. The game builds a matrix per link each frame (at
-  most 16): origin at the first point, x axis towards the second, the third fixing the roll;
-  the body's program draws the link's part under it (callback 20 + link).
+  sets), 2 a point in link `index`'s frame. The game builds a matrix per link each frame
+  (0x4517E0, at most 16, in the file's order, so a link's points may use an earlier link's
+  frame), in the body's frame (0x451670): origin p0 at the first point, **x** = the unit vector
+  from p0 to the second point, **z** = the unit vector of x × (third point − p0), **y** = z × x
+  (rows x, y, z, p0). A wheel's point goes through the frame callback 11 + index sets (steps
+  1-4 below). The body's program draws the link's part under it (callback 20 + link). Six cars
+  have links, their `menu` and `lod` files alike: `chry0001` 8, `cthm0001` 8, `ford0013` 12,
+  `jay_0001` 13 (the Tank Car: its front beam axle is link 12, from the left wheel's frame to
+  the right's), `nike0001` 4, `toyt0030` 4 (test `disc_suspension_links`). The race view and
+  showroom here: each link's shapes an item of their own (`race::link_frames`), with the wheel
+  frames' camber left out as for the brake parts.
 - **Parts block** (0x100 bytes): the cockpit's places the driver's posture reads (below, "The
   driver in the car"), `+0xD0 f32 x3` where a fitted wing goes, `+0xDC f32` its width (the wing
   model is drawn scaled by half of it).
@@ -389,6 +402,15 @@ of depth, level 1 to 32.8 m, level 2 beyond. (The race view here: K = 721.2 / ta
 lens's angle across a 4:3 picture, calibrated on the chase view, which this race view draws at
 90 degrees 🔎 the lens itself is judged: camera.md.)
 
+**Showroom wheels in races** (ours; `[video] showroom_wheels`, Settings → Display → Showroom wheels in races): level 0's wheels
+and tires are the showroom model's (`car/menu/<model>`: its wheel set's four models and its tire sets, reshaped for the
+car's tire size as the race's are), a fitted wheel's `wheel/menu/<label>` (the race's `wheel/lod/<label>` when it has
+none), on the race body and in the same places; level 1 and the far level keep the race's
+(`CarVisual::Options::showroom_car`, `showroom_wheel`). The showroom rim has no turning picture: while the race would show
+the turning one, it is drawn as copies of itself turned back about its axle over the last step's turn
+(`render::DrawItem::spin_turn`, with its filter's mask from the rim's disc and the tire's inner ring), plain where the
+renderer has no such copies (OpenGL ES).
+
 **The far level** (level 2) draws the wheels as shapes of the body, binding with callback 46
 the wheel set's last texture set (its far level's turning face) to slot 2; no wheel or brake
 callback runs there. (The race view here: that set appended to the body's lists for the build.) A wheel set's callback: the forced level, else the default
@@ -410,7 +432,9 @@ not been read.
 
 Per wheel i (0 front left, 1 front right, 2 rear left, 3 rear right; side = i & 1) the model
 keeps: hub position, spin, steering and camber angles (degrees), spin speed, tire width W, tire
-radius R, rim radius r. Callback 11 + i then multiplies the body's matrix by, in this order:
+radius R, rim radius r. The body's program draws a wheel where it calls callback 11 + i, and
+only there. Callback 11 + i then multiplies the program's matrix there (on all but three bodies
+the body's own) by, in this order:
 
 1. translate(hub)
 2. rotate about y by the steering angle
@@ -437,6 +461,14 @@ Callback 15 + i goes on:
 and callback 36 + i draws the wheel model in the same matrix (with the culled face swapped
 for `SYM`). Command 0x58 after each ends the scaling.
 
+Three bodies (`menu` and `lod` alike; test `disc_wheel_callbacks`) do not call all four: the
+three-wheelers, `benz0001` (the Benz Patent Motor Wagen) and `daih0017` (the Midget), call no
+11 + 1, so their one front wheel is wheel 0, in the middle (their front tread is 0); `dmlr0001`
+(the Daimler Motor Carriage) calls no 11 + 1 and calls 11 under translate(0.58, 0, 0), its front
+half track: its wheel 0 model is the whole front axle, both wheels, about 1.4 m across, around the
+model's x = 0, drawn once in the middle. The race view and showroom here draw only the wheels
+the body calls, each under that matrix (`mdls::RegisterReads::callbacks`).
+
 Callback 11 + i's value: with the eye taken into the frame after step 4 (x negated on the
 right, so +x runs inwards from the outer face), 1 when x > -d r and the eye's distance from
 the axle is at most R (1 + x / (d r)), d the wheel set's extension float (d = 0: whenever
@@ -461,8 +493,9 @@ Where the values come from:
   height, so the tire stands q below the body's underside, on the road. y is then limited to
   (info +0x58 / +0x5C) - R: the tire does not go through the arch. From the database (as the
   simulation reads it 🔎 not run against the original): wheelbase `CHASSIS` +0x04; half
-  track = (tread - 2 x offset) / 2, tread `RACINGMODIFY` +0x02 / +0x04 (u16 mm), offset
-  +0x13 / +0x14 (s8 mm); ride height `SUSPENSION` +0x04 front, +0x0A rear (u16 mm). R34:
+  track = (tread - 2 x offset) / 2, tread `RACINGMODIFY` +0x02 / +0x04 (u16 mm; 0 the
+  three-wheelers' front: one wheel in the middle), offset +0x13 / +0x14 (s8 mm); ride height
+  `SUSPENSION` +0x04 front, +0x0A rear (u16 mm). R34:
   treads 1480 / 1490, no offset, ride height 130, 245/40R18 (R 0.327, r 0.229): hubs at
   (-+0.740, 0.197, -1.3325) and (-+0.745, 0.197, 1.3325), free to rise to y = 0.284 / 0.328.
   `CHASSIS` +0x12 / +0x14 is the width across the tires the half track is cut down to on

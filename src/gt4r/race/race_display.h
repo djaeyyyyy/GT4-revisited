@@ -137,6 +137,9 @@ const DialFace* pick_face(const std::vector<DialFace>& faces, float value);
 float rev_dial_maximum(float rev_limit);
 // A needle's direction for a value: degrees clockwise on the screen from the +x axis.
 float needle_angle(float value, float min, float max, float a0, float a1);
+// The driver's panel's boost gauge (RaceOnboardPanel's member 0x964, 54 x 54, its left edge and bottom at the place): right of
+// the rev counter, 8 further right while the panel shows the nitrous arc (its flag +0x1C).
+DisplayPlace boost_gauge_place(bool nitrous);
 
 // A lap time as the display writes it: M'SS.mmm; no time (negative, or past 99 hours):
 // -'--.--- with the font's dash (character 0x7F).
@@ -145,6 +148,25 @@ std::string format_lap_time(s64 milliseconds);
 // The lit part of the rev bar (0..1): 40 segments, full at the red line / 0.7, so the red line
 // is where the bar's red segments begin.
 float rev_bar_fraction(float rpm, float red_line);
+
+// The display's blinker (0x3A9608 .. 0x3A9708): a level 0 .. 1 that rises toward 1 while lit and falls toward 0 while out,
+// at its own rates. Blinking (`count` not 0: that many periods, -1 for ever) it is lit for the first `duty` of each
+// `period` seconds; steady (`count` 0) it is lit while `on`.
+struct Blinker {
+    float period = 0, duty = 0;     // seconds; the lit share of a period
+    float rise = 0, fall = 0;       // levels a second
+    float level = 0, phase = 0;
+    int count = 0;
+    bool on = false;
+    Blinker(float period_s, float duty_share, float rise_s, float fall_s);
+    void set(int blink_count, bool lit) { count = blink_count, on = lit; }
+    void step(float dt);
+};
+// The suggested gear's blinker (RaceSuggestedGearDisplay 0x3A6FA8): 0.15 s periods lit for a third (0.33), up in 0.02 s and
+// out in 0.06 s; the shift lamp's (RaceShiftTimingLampDisplay 0x3A7268): 0.15 s periods lit for a fifth, up in 0.02 s and
+// out in 0.15 s.
+Blinker suggested_gear_blinker();
+Blinker shift_lamp_blinker();
 
 // The odometer's figure in the driver's views (RaceDisplay::vf2 0x39E234 into RaceOdometer, six digits): the car's odometer in
 // meters as tenths of a mile (160 m each) or of a kilometer (100 m), at most 999,999,999 (0x3434C8), over 10, at most 999,999.

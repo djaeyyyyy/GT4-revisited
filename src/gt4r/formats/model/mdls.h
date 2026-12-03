@@ -44,7 +44,8 @@ int command_operand_bytes(u8 op);
 // What a model's draw program reads of its script's registers to place and blend its shapes: each matrix command by a
 // register (0x44 .. 0x4B but 0x47, once per register: the first on any path) with the program's matrix just before it (row
 // vectors, as the shapes are decoded: Scene::turned splits off the shapes under it), and the registers its morph weights
-// come from (0x4C). Throws FormatError.
+// come from (0x4C). Also each callback a switch (0x06) asks, with the program's matrix there (the first on any path): a
+// car's wheel is drawn only where its body calls 11 + wheel, in that matrix. Throws FormatError.
 struct RegisterTurn {
     u8 op = 0;
     u16 cell = 0;
@@ -53,8 +54,12 @@ struct RegisterTurn {
 struct RegisterReads {
     std::vector<RegisterTurn> turns;
     std::vector<u16> weights;
+    std::map<u16, std::array<float, 16>> callbacks; // callback id -> the program's matrix at its switch (row vectors)
 };
 RegisterReads register_reads(ByteSpan mdls, u32 model);
+// The ids of the one-case callback switches (0x06) a model's program can reach, sorted (a wheel set's model: the still
+// face sets its levels ask for, Scene::wheel_face).
+std::vector<u16> one_case_switches(ByteSpan mdls, u32 model);
 // The matrix command 0x48 makes of its four registers (an angle in degrees, then the axis), in row vectors (v' = v M).
 std::array<float, 16> register_turn(float degrees, float ax, float ay, float az);
 
@@ -108,6 +113,11 @@ struct Scene {
     // level it changes is popped; the innermost such): -2 all kept, -1 only those under none, >= 0 only those under the
     // one by this register.
     int turned = -2;
+    // >= 0: the model is a wheel set's. Each level of its program asks the set's callback with the number of its still
+    // face picture (a 0x06 switch of one case: 3, 5, 7 on most sets; the rear wheels of a set with 15 texture sets 9,
+    // 11, 13), and the draw binds that set, or the turning one after it, to slot 2: slot 2 takes the set the last such
+    // switch on the path named plus this value (0 still, 1 turning). Outside such a switch, `outside_sets` as above.
+    int wheel_face = -1;
 };
 // A wheel file's sets: [0, 1] the rim band, [2] an empty set, [3 ..] face pictures, still and
 // turning by turns (its symbols "NRM" and "ROT" number them 0 .. 3). A still wheel's face:

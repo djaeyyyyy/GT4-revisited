@@ -94,4 +94,11 @@ private:
     SpecDb::Reader read_;
 };
 
+// An event by its label, or by the scripts' code of a test or mission under the region's prefix (0x430D20: the program's
+// region, then "jp"; race_labels).
+std::optional<RaceEvent> find_event(const RaceEvents& events, const std::string& label, const std::string& region);
+
+// A race's laps as set up from its event's row (+0x43, a byte: up to 255; the Suzuka 1000km runs 172): at least 1.
+inline int event_laps(int laps) { return laps < 1 ? 1 : laps > 255 ? 255 : laps; }
+
 } // namespace gt4r::db

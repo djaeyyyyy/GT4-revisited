@@ -410,7 +410,8 @@ TEST(strobe_pause_movie_taps_disc) {
 
 // The PIT STOP menu: its rows from OK (DEFAULT) down, round to OK; a press on OK switches the
 // menu off (no row has the focus while its row plays, a second press does nothing) and makes the
-// choice (EXIT) once.
+// choice (EXIT) once. The choice comes back row by row before EXIT (RETURNVAL), each row by its
+// number from the top (0 front tires .. 3 driving mode), not by the name DEFAULTVAL asks with.
 TEST(strobe_pit_menu_disc) {
     if (test::reference_discs().empty()) SKIP("set GT4R_DISC");
     size_t movies = 0;
@@ -420,12 +421,14 @@ TEST(strobe_pit_menu_disc) {
         ++movies;
         auto movie = std::make_shared<const race::StrobeMovie>(race::StrobeMovie::parse(disc->volume().read(*e)));
         int exits = 0;
-        auto host = [&](const std::string& name, const std::vector<race::StrobePlayer::Value>&) {
+        std::vector<std::string> defaults, returned;
+        auto host = [&](const std::string& name, const std::vector<race::StrobePlayer::Value>& args) {
             using V = race::StrobePlayer::Value;
             std::string n = name;
             for (char& c : n) c = char(std::toupper(static_cast<unsigned char>(c)));
             if (n == "NITEM") return V::number(2);
-            if (n == "DEFAULTVAL") return V::number(0);
+            if (n == "DEFAULTVAL") return defaults.push_back(args.empty() ? std::string() : args[0].to_string()), V::number(0);
+            if (n == "RETURNVAL" && !args.empty()) returned.push_back(args[0].to_string());
             if (n == "ITEM") return V::string("x");
             if (n == "EXIT") ++exits;
             return V{};
@@ -449,6 +452,8 @@ TEST(strobe_pit_menu_disc) {
         p.key(0x20);
         for (int k = 0; k < 30; ++k) p.advance(1.0f / 30);
         CHECK(exits == 1);
+        CHECK((defaults == std::vector<std::string>{"FTIRE", "RTIRE", "FEED", "DMODE"}));
+        CHECK((returned == std::vector<std::string>{"0", "1", "2", "3"}));
     }
     if (!movies) SKIP("no Gran Turismo 4 disc");
 }

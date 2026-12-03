@@ -186,7 +186,9 @@ looks back at it.
 
 ### In-car view (view 0)
 
-The car's own body is not drawn. The eye is at mount 0 in the body's frame (heading, pitch and
+The car's own body is not drawn, nor its shadows (✔ Tsukuba, RX-8 '03 in the nose view through the hairpin: the
+original's road is clear to the picture's bottom edge, `~/gt4re-out/reference/25-sound-cars/rx8_03_tsukuba_tt.mp4` at
+~22 s; with the shadows ours drew a dark arch there, and on other courses a large dark patch under the gauges). The eye is at mount 0 in the body's frame (heading, pitch and
 roll), looking ahead. On top of that, in the order they turn the view (first is nearest the
 eye):
 
@@ -482,7 +484,17 @@ the race input's word +0x174, read by 0x3FB1E0) while the play mode is 1 to 4; t
 | Select | holds it still (`SimplePause`: the black strip from 438 of 480 with "Press SELECT to resume"); in the Replay Theater's and the photo drive's replays the photo pause instead (`PhotoPause`: [photo.md](photo.md) "The photo pause") |
 | Start | ends it |
 
-The mode starts by the options: Dive with `replay_mode` DIVE, else by `replay_display_enable`. The place on the car is kept for the
+The mode starts by the options: Dive with `replay_mode` DIVE, else by `replay_display_enable`. **What the display shows** (its replay list 0x39F878, by the
+display's parts +0x58, which RaceDisplay::vf33 0x39CCF0 takes from the replay's word +0x60 in the play modes 2 and 3, less the steering
+in mode 3): the map (bit 0x2), the place (0x40), the laps (0x20), the times (0x10), the meters, and the mode's plate over the place and the laps
+(drawn after them); no REPLAY sign (its message is set up hidden, 0x39B6D4; ✔ the original's Tsukuba replay in Display: Position, Lap,
+the map, the lap clock, a section time with its gap, Best Lap, Last Lap and the meters, the plate "Display" over Position); the lap and section
+lines (the times event, 0x39FF78 under bit 0x10) as in the race, for the car followed;
+the small logo (0x1170) only when no part but the car's name (0x80) is on. The replay's word (RaceDisplay::vf56 0x3A2040, by a level
++0x64): level 0 the options' word (save.md 0x1140) & 0x80, level 1 the options' word, level 2 0x800003FE (every part); the display
+starts at level `replay_display_enable` (0x39B5A8). So "Display" shows the parts the race options turn on, for the car followed (the
+display's car is the camera's target, RaceDisplay +0x2E), and "Normal Replay" the logo alone. 🔎 What sets level 2 (RaceDisplay::vf55
+0x3A1FA8 steps the level 0 -> 1 -> 2 -> 0 in the play modes 2 and 3; no key of the replay's was found calling it). The place on the car is kept for the
 race over changes of camera and car. The plate (`RaceReplayModeDisplay`, 0x39F018): black words in `hm_16` at 0.8 on `replay_plate`
 (230, 134, 0), 0.25 s in and out round 3 s; while it shows, the "REPLAY" sign does not. **The opening** (`RaceDisplay::vf30`
 0x39BEC8): the card and the course's logo from 0.1 s to 6.1, a second in and out, the rest of the display from 6.1 s over 0.5;

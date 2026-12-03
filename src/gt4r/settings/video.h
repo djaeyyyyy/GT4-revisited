@@ -18,6 +18,7 @@
 //   gpu = auto               ; auto | gles | gles_driver | off (the 2D pages only); taken at the start
 //   loading_page = quick     ; quick | original: the pages between menu projects and before a race
 //   texture_packs = on       ; off: the game's own textures
+//   showroom_wheels = on     ; on: cars up close in races get the car menus' rims and tires (phones and tablets: off)
 
 #include "platform/aspect.h"
 #include "platform/render_scale.h"
@@ -38,6 +39,9 @@ struct Video {
     bool fullscreen = false, vsync = true, limit_60fps = false, show_fps = false;
     bool dynamic_resolution = gt3r::platform::is_mobile(), sharp_menu_models = true, texture_packs = true;
     bool quick_loading = true; // the loading pages: quick (a short dip to black) or the original's
+    // Race cars' nearest wheels and tires are their showroom models' (race::CarVisual::Options::showroom_car), read as a race
+    // loads; off: the race models' (a picture on a disc for the rim).
+    bool showroom_wheels = !gt3r::platform::is_mobile();
     int msaa = gt3r::platform::default_msaa(gt3r::platform::is_mobile()), anisotropy = 4;
     std::optional<float> render_scale; // none: automatic
     float gamma = 1.0f;

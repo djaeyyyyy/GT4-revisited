@@ -922,7 +922,9 @@ SDL_AppResult App::event(const SDL_Event& e) {
 #if GT3R_XR
     if (xr_) mirror_pointer(local);
 #endif
-    if (touch_ui_ && !screen_takes_touch(local) && touch_.event(local)) return SDL_APP_CONTINUE; // a finger on the on-screen controls
+    static const std::vector<gt3r::UiRect> kNone;
+    if (touch_ui_ && !screen_takes_touch(local) && touch_.event(local, ui_ ? ui_->touch_first() : kNone))
+        return SDL_APP_CONTINUE; // a finger on the on-screen controls
     if (!scripted_) pointer_.event(local); // (a scripted run's mouse is its script's)
     if (!screens_.empty()) screens_.back()->on_event(*this, local);
     return SDL_APP_CONTINUE;

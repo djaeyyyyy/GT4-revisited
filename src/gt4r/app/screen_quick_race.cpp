@@ -4,7 +4,7 @@
 //
 // Pages: the event lists, an event list's events, then the setup (car, color, gearbox; Arcade: difficulty and laps; a license test:
 // the test or a free run) and Start. The race runs on menus of its own (a new game's, booted for it, holding every license, so
-// that an event asking for one offers A-spec; the player's options read from the data folder and never written back): the event's own race sequence as Gran Turismo mode starts it (the event page's
+// that an event asking for one offers A-spec; the player's options read from the data folder and never written back; the first view the last race's, [cameras] last_view): the event's own race sequence as Gran Turismo mode starts it (the event page's
 // 0x... entry: race_code, no course, no opponents chosen; `solo_event`, `license`, `mission`), Arcade's single race as Arcade's
 // GameRoot.doGame sets it up (its set_enemy_cars run in Arcade's own script, then every entry through MCarData.ShiftCarCode),
 // with the pages the race sequence shows before and after the race. The race's results go into that new game only. Leaving the
@@ -38,6 +38,7 @@
 #include "gt4r/menu/race_natives.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/save_editor.h"
+#include "gt4r/race/drive_camera.h"
 #include "gt4r/script/vm.h"
 
 #include "app/text_keyboard.h"
@@ -45,6 +46,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <set>
 
@@ -754,6 +756,9 @@ private:
             std::fclose(f);
             rt->game().options_from_text(t);
         }
+        // The first view: the one the last race was left in ([cameras] last_view, kept by every race), as in the player's game.
+        if (const std::string last = app.config().get("cameras", "last_view").value_or(""); !last.empty())
+            rt->game().options["view_type"] = std::string(race::DriveCamera::option(std::atoi(last.c_str())));
         return rt;
     }
 

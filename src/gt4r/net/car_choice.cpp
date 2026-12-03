@@ -104,7 +104,8 @@ std::string settings_problem(db::SpecDb& db, const sim::Program& program, const 
     byte(E::TcscIndex, 0, tcsc.empty() ? 0 : at(tcsc, 6), "TCS");
     byte(E::Ballast, 0, 200, "ballast");
     if (const int place = gt3r::s8(eq.b(E::BallastPlace)); (place < -50 || place > 50) && why.empty()) why = "a setting out of its range (ballast)";
-    byte(E::NosSetting, 0, std::max({at(nos, 5), at(nos, 6), at(nos, 7)}), "nitrous");
+    // (Without a kit the strength is not read: a kit taken off leaves the strength it was set to.)
+    if (!nos.empty()) byte(E::NosSetting, 0, std::max({at(nos, 5), at(nos, 6), at(nos, 7)}), "nitrous");
     // What no page sets.
     half(E::OutputFactor, 1, 0, "output");
     for (u32 o : {u32(E::WeightPct), u32(E::PowerPct), 0x164u}) byte(o, 1, 0, "output");

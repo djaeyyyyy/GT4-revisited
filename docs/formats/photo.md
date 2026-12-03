@@ -39,7 +39,9 @@ choice: so Photo Travel's car stands on its showroom wheels, modelled spokes and
 picture on a disc: R32 GT-R `niss0078`'s race wheels 112 triangles and a 64 x 64 face, its showroom wheels 1,320). A
 fitted wing is read by the caller's choice alone (0x390340). Ours: Photo Travel draws the showroom body and wheels
 (`WorldSetup::showroom_cars`) 🔎 which of the two bodies the original draws in the finder and the exposure has not
-been read; the reported picture of the original's finder shows the modelled wheel.
+been read; the reported picture of the original's finder shows the modelled wheel. Races (ours, `[video]
+showroom_wheels`): the cars' nearest wheels and tires are the showroom model's too, on the race body (docs/formats/model.md
+"Showroom wheels in races").
 
 `photo_labo` (0x1C7A88): the project `labomode`, no page named, again and again until
 `main::game.menu_result` is `exit`; `print` runs the project `print` in between, `develop` a film's

@@ -524,6 +524,44 @@ TEST(disc_menu_arcade_to_race) {
     CHECK(!f.rt->advance() && f.clean());
 }
 
+// Arcade's cars, maker after maker: from one maker's last car, back and into the next maker, whose list starts at its
+// first car (the list emptied is at its first row). On the Japanese disc Toyota's 25 cars are followed by Daihatsu's 3.
+TEST(disc_menu_arcade_next_maker_starts_at_its_first_car) {
+    int run = 0;
+    for (const auto& d : test::discs()) {
+        if (d->info().game != Game::GT4) continue;
+        Flow f(*d);
+        if (!f.boot_to_title()) continue;
+        f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept}); // single race, a category, a course
+        if (f.page() == "CourseRoot") f.press({menu::Key::Accept});                             // its direction
+        if (f.page() != "MakerRoot") continue;
+        ++run;
+        f.press({menu::Key::Accept}); // down into the makers
+        std::string before;
+        int makers = 0, longest = 0;
+        for (int m = 0; m < 6; ++m) {
+            const std::string maker = f.focus();
+            if (maker == before) break;
+            f.press({menu::Key::Accept});
+            CHECK(f.page() == "CarRoot");
+            if (f.page() != "CarRoot") break;
+            const std::shared_ptr<menu::LiveWidget> scroll = f.rt->current_page()->child("CarScroll");
+            const std::shared_ptr<menu::LiveWidget> box = scroll ? scroll->child("SelectBox") : nullptr;
+            CHECK(box && box->index() == 0 && f.clean());
+            if (!box || !f.clean()) break;
+            ++makers;
+            const int cars = int(box->children.size());
+            longest = std::max(longest, cars);
+            for (int i = 1; i < cars; ++i) f.press({menu::Key::Right});
+            f.press({menu::Key::Cancel});
+            before = maker;
+            f.press({menu::Key::Right});
+        }
+        CHECK(makers >= 2 && longest >= 2);
+    }
+    if (!run) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+}
+
 // Back from Single Race's categories: the title with Mode Selection over it (startPage(TopRoot, GameRoot)), and back
 // again the title with its items (its onInitialize builds them before GameRoot's opens).
 TEST(disc_menu_arcade_categories_back) {
@@ -1021,6 +1059,33 @@ TEST(disc_menu_tune_shop_presses_during_the_wait) {
     int dialogs = 0;
     for (size_t i = from; i < t.rt->log().size(); ++i) dialogs += t.rt->log()[i] == "page ConfirmDialog";
     CHECK(t.page() == "TuningApplyRoot" && dialogs == 1 && t.clean());
+}
+
+// A car of a dealer's sub-tuner (NISMO's at Nissan, TRD's at Toyota): the dealer's tune shop sells it parts. The shop asks
+// canTune with the dealer and its sub-tuner; the car's tuner is the second.
+TEST(disc_menu_tune_shop_of_a_sub_tuner) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    const struct {
+        const char *car, *dealer;
+    } cases[] = {{"nismo270r_94", "nissan"}, {"trd_celica_sportm_00", "toyota"}};
+    for (const auto& c : cases) {
+        Flow t(*disc);
+        CHECK(t.gt_mode_with_a_car());
+        menu::GarageEntry e;
+        e.used = true, e.car = c.car;
+        t.rt->game().riding_car = t.rt->game().add_car(e);
+        t.map_focus("DealerJapan");
+        t.press({menu::Key::Accept});
+        CHECK(t.page() == "NationRoot" && t.focus_on(c.dealer));
+        t.press({menu::Key::Accept});
+        CHECK(t.page() == "DealerRoot" && t.focus_on("Tuner"));
+        t.press({menu::Key::Accept});
+        CHECK(t.page() == "TuningRoot" && t.focus() == "Muffler");
+        t.press({menu::Key::Accept}); // the exhausts' list, not the "cannot be tuned at this shop" dialog
+        std::printf("  %s at %s's tune shop: %s [%s]\n", c.car, c.dealer, t.page().c_str(), t.focus().c_str());
+        CHECK(t.page() == "TuningApplyRoot" && t.clean());
+    }
 }
 
 // The real circuits' course page: Up and Down choose a course's direction; a course of one direction (an empty box of

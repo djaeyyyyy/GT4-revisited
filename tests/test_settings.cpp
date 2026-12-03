@@ -46,6 +46,7 @@ TEST(settings_video_round_trip) {
     CHECK(ini.serialize().find("video") == std::string::npos);
     // Every field changed comes back, and only the changed ones are written.
     v.fullscreen = true, v.vsync = false, v.limit_60fps = true, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.quick_loading = false;
+    v.showroom_wheels = !v.showroom_wheels;
     v.msaa = 8, v.anisotropy = 16, v.render_scale = 1.25f, v.gamma = 1.15f, v.aspect = gt3r::platform::Aspect::Classic, v.gpu = Gpu::Gles;
     v.save(ini);
     CHECK(Video::load(ini) == v);
@@ -379,6 +380,43 @@ TEST(disc_pcsx2_pack_car) {
     size_t named = 0;
     textures_named(name, read, [&](const gt3r::texture_pack::FileTexture& t) { named += t.key == key; });
     CHECK_EQ(named, size_t(1));
+    std::filesystem::remove_all(dir);
+}
+
+// A PCSX2 pack with replacements/ only: pictures named as PCSX2 2.8 named its dumps of a Daihatsu's textures in a race (a texture
+// that fills its blocks, one whose region cuts its height, one whose region cuts its width) are recognized by name.
+TEST(disc_pcsx2_pack_names) {
+    Disc* full = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (d->info().game == Game::GT4 && d->info().key == "SCUS-97328") full = d;
+    if (!full) SKIP("no Gran Turismo 4 (SCUS-97328) disc");
+    Disc& disc = *full;
+    const FileReader read = [&disc](const std::string& path) -> std::optional<Bytes> {
+        if (const auto* e = disc.volume().find(path)) return disc.volume().read(*e);
+        return std::nullopt;
+    };
+    const std::string path = "car/lod/daih0005";
+    REQUIRE(read(path).has_value());
+    const std::vector<std::string> names = {"10ae13583a7d109f-e28555b673f4182-00001554", "15726edb44386c64-a5ec404214701af6-r0x48-000019d4",
+                                            "24cb212751442f2f-40bd1faa9755982b-r96x0-000019d4"};
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-test-pcsx2-names";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "pack" / "replacements" / "car");
+    for (const std::string& n : names)
+        REQUIRE(gt3r::write_host_file((dir / "pack" / "replacements" / "car" / (n + ".png")).string(), gt3r::encode_png(8, 8, std::vector<u32>(64, 0x80336699u))));
+    REQUIRE(gt3r::write_host_file((dir / "pack" / "replacements" / "0123456789abcdef-00001554.png").string(), gt3r::encode_png(2, 2, std::vector<u32>(4, 0x80FFFFFFu))));
+    const Pcsx2Conversion r = convert_pcsx2_pack({path}, read, (dir / "pack").string(), (dir / "mod").string(), "Test pack");
+    CHECK(r.ok);
+    CHECK(r.message.find("Converted 3 of 4") == 0);
+    // Saved under the texture's key: "<name>-<key>.png".
+    std::set<std::string> saved;
+    for (const auto& e : std::filesystem::directory_iterator(dir / "mod" / "textures")) {
+        const std::string f = e.path().filename().string();
+        if (f.size() > 21 && gt3r::texture_pack::key_in_file_name(f)) saved.insert(f.substr(0, f.size() - 21));
+    }
+    for (const std::string& n : names) CHECK(saved.count(n) == 1);
+    const std::optional<Bytes> report = gt3r::read_host_file((dir / "mod" / "pcsx2-import.txt").string());
+    CHECK(report && std::string(report->begin(), report->end()).find("0123456789abcdef-00001554.png") != std::string::npos);
     std::filesystem::remove_all(dir);
 }
 

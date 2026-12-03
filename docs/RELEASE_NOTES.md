@@ -1,3 +1,35 @@
+# GT4 Revisited 0.1.3
+
+Fixes from testers' reports, on GT3 Revisited's engine (0.9.2 and the changes after it). How to start: [PLAYING.md](PLAYING.md).
+
+- Gran Turismo 4 Korea (SCKA-30001) runs as its own release: its region, memory card folder, units and music, in place of an unverified US disc
+- Pit stops: the PIT STOP menu's tire and fuel choices reach the stop (the stop fitted the tires already on the car and took the default fuel)
+- Races start in the view the last race was left in, and the saved game keeps it
+- Endurance events run their full laps past 99 (the Suzuka 1000km's 172, the Fuji 1000km's 228)
+- Arcade: a single race runs the laps set in Options
+- Online: tuned garage cars race (the body's stiffness work, ASM or TCS off, a set final drive), and so does a car whose nitrous kit was taken off
+- Cars: a fitted wing's stays show from both sides (the wing no longer looks like it floats); the suspension links' parts draw on the six open-wheel cars that have them (the Tank Car's front axle)
+- Race: flames from the exhaust on a full-throttle upshift, with a glow on the road under them
+- Race: a car's shadow stays whole on rough ground beside the road
+- Race: the cars' reflections are drawn whole every frame (at speed they lagged and broke into patches, most on phones)
+- Courses play their textures' color animations: blinking signs and lights, and the start signal
+- Grand Canyon (license tests A-11 and B-11, its events) runs at full speed
+- Replays: Display mode shows the race display, not only the meters
+- Chase view: turning the right stick through straight down no longer swings the camera round past the car's side
+- License tests: the information box's text scrolls with up and down
+- Photo Travel shows the cars' showroom models and wheels
+- Menus: the Nike One 2022 can be obtained, and script stand-ins that long menu flows reached are filled in
+- Controls: a binding waits for every input to be let go, and Delete clears one
+
+### From GT3 Revisited's engine (the changes after 0.9.2)
+
+The engine changes that reach GT4 Revisited:
+
+- Car models: an option that draws parts made with culling off from both sides, which the wing stays use. By Matthew Pulsipher ([GT3 Revisited #582](https://github.com/matt-pulsipher/GT3-revisited/pull/582))
+- With anisotropic filtering on, long thin textures such as guard rails no longer go dark in a band when seen nearly end-on. By @gtpdz ([GT3 Revisited #594](https://github.com/matt-pulsipher/GT3-revisited/pull/594))
+- With MSAA on, the cars' reflections no longer flicker on some phones and tablets (Adreno 650). By @gtpdz ([GT3 Revisited #590](https://github.com/matt-pulsipher/GT3-revisited/pull/590))
+- Cars on some phones and tablets (Adreno 650, Vulkan) no longer show wrong shading across whole triangles and patchy reflections. By @gtpdz ([GT3 Revisited #596](https://github.com/matt-pulsipher/GT3-revisited/pull/596))
+
 # GT4 Revisited 0.1.2
 
 Fixes from testers' reports, on GT3 Revisited 0.9.2's engine. How to start: [PLAYING.md](PLAYING.md).

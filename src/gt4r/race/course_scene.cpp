@@ -30,7 +30,7 @@ float rd_float(ByteSpan d, size_t o) {
 } // namespace
 
 std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, int slot, const std::string& label, bool keep,
-                                                     bool sheen, scene::Model* out, AnimatedSet* animated) {
+                                                     bool sheen, scene::Model* out, AnimatedSet* animated, bool cluts) {
     const ByteSpan s = file_.section(data_, slot);
     const bool gtm1 = gt3r::has_magic(s, "GTM1"); // (Prologue's courses in Gran Turismo 3's table)
     if (!mdls::is_mdls(s) && !gtm1) return nullptr;
@@ -50,7 +50,10 @@ std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, in
     o.alpha_test = true;
     o.gs_state = true;
     use_node_fog(o);
+    std::vector<gt3r::gtm1::ClutSet> clut_sets;
+    if (cluts) o.clut_sets = &clut_sets;
     scene::Model m = gt3r::gtm1::build_model(g, o, label);
+    o.clut_sets = nullptr;
     if (!gtm1) {
         // The reflecting shapes' strength: the course's (Env0 +0x34, and by the angle +0x34 x +0x30); no course's
         // program sets its own.
@@ -85,6 +88,7 @@ std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, in
     }
     std::unique_ptr<render::GpuModel> gpu;
     if (!m.meshes.empty()) gpu = std::make_unique<render::GpuModel>(ctx, m, keep);
+    clut_animations_.add(gpu.get(), std::move(clut_sets));
     if (out) *out = std::move(m);
     return gpu;
 }
@@ -98,7 +102,7 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     if (std::optional<course::Runway> road = course::course_road(file_, data_)) road_ = std::move(*road); // (RNW4, or Prologue's GTRW)
 
     scene::Model scenery;
-    scenery_ = build(ctx, course::kSlotWorld, name + "/scenery", true, true, &scenery, &animated_);
+    scenery_ = build(ctx, course::kSlotWorld, name + "/scenery", true, true, &scenery, &animated_, true);
     if (!scenery_) throw FormatError("The course has no scenery.");
     stats_.models = scenery.meshes.size();
     stats_.textures = scenery.textures.size();
@@ -125,12 +129,12 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     scenery = {};
 
     scene::Model backdrop;
-    backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, &backdrop);
+    backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, &backdrop, nullptr, true);
     occluder_.add(backdrop);
     occluder_.build();
 
     scene::Model sky;
-    sky_ = build(ctx, course::kSlotSky, name + "/sky", false, false, &sky, &animated_sky_);
+    sky_ = build(ctx, course::kSlotSky, name + "/sky", false, false, &sky, &animated_sky_, true);
     if (sky_ || animated_sky_.gpu) {
         auto mean_rows = [&](float out[3], bool lower) {
             double acc[3] = {}, n = 0;
@@ -175,7 +179,7 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
         LOG_WARN("Course %s: no cones and boards (%s)", name.c_str(), e.what());
         gadgets_ = {};
     }
-    env_scenery_ = build(ctx, course::kSlotEnvironment, name + "/env", false, false);
+    env_scenery_ = build(ctx, course::kSlotEnvironment, name + "/env", false, false, nullptr, nullptr, true);
     env_sky_ = build(ctx, course::kSlotEnvSky, name + "/env_sky", false, false);
 
     vis_[size_t(View::Race)] = gt3r::course::Visibility::parse(file_.section(data_, course::kSlotWorldVis));
@@ -249,7 +253,10 @@ ByteSpan CourseScene::section(int slot) const { return file_.section(data_, slot
 
 void CourseScene::restart_animations() { animated_.models.restart(), animated_sky_.models.restart(); }
 void CourseScene::animate(float seconds, std::span<const CarState> cars) { animated_.models.tick(seconds, cars), animated_sky_.models.tick(seconds, cars); }
+void CourseScene::restart_colors(float countdown) { clut_animations_.restart(countdown); }
+void CourseScene::animate_colors(float seconds) { clut_animations_.animate(seconds); }
 void CourseScene::upload_animations(std::span<const CarState> cars) {
+    clut_animations_.upload();
     if (animated_.gpu) {
         // Posed now; shaped and uploaded as the frame's views ask for them (add_items).
         animated_.models.pose(cars);

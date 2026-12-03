@@ -114,7 +114,7 @@ names, 41 `CAR_VARIATION`, 42 `VARIATION`.
 | `TURBINEKIT` (18) | +0x04 / +0x06 u16 the two factors; +0x09 the boost cap (0: no turbo); +0x0A .. +0x0F the six boost settings; +0x10 added to the rev limit, +0x11 to the shift limit |
 | `FLYWHEEL` (7), `CLUTCH` (8) | percentages: +0x03 of the engine inertia, +0x04 of the engine friction, +0x05 / +0x06 of the front / rear wheel inertia; `CLUTCH` +0x07 the clutch's torque byte |
 | `PROPELLERSHAFT` (8) | percentages: +0x03 of the engine friction, +0x04 / +0x05 of the wheel inertias, +0x06 / +0x07 of the shaft inertias |
-| `NOS` (8) | +0x00 u16 its capacity; +0x05 the default setting |
+| `NOS` (8) | +0x00 u16 its capacity; +0x05 the default setting, +0x06 / +0x07 the setting page's least and greatest (10 .. 50, 70 or 100 on the US disc); the setting stays on the car's sheet when the kit is taken off, and is read only while a kit is fitted |
 | `FRONTTIRE` (59), `REARTIRE` (57) | parts {row, table}: +0x00 the `TIRESIZE` row, +0x08 three `TIRECOMPOUND` rows and +0x20 three `TIREFORCEVOL` rows (for paved, loose and wet surfaces); the last byte (front +0x3A, rear +0x38) the tire's kind, 0 .. 12 |
 | `TIRESIZE` (4) | +0x00 aspect / 5, +0x02 rim (tenths of an inch; below 61: inches), +0x03 width / 5 mm |
 | `TIRECOMPOUND` (90) | +0x00 the wear rate, +0x01 grip x 100 (100 for the economy tire `gt4_ec` to 190 for `gt4_rq`), +0x02 the load curve (4 loads, 4 values), +0x0A the slip angle range of curve A, degrees, +0x0B curve A (8 + 8), +0x1B curve B (6 + 6), then for the slip ratio below zero +0x27 its axis, +0x2D curve C, +0x39 curve D, and above zero +0x3F, +0x45, +0x51 (6 each; the six bytes at +0x33 and +0x4B are not read); +0x57 three bytes |

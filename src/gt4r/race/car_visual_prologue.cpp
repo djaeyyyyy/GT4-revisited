@@ -126,6 +126,7 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
                 if (wheels[size_t(w)].meshes.empty()) continue;
                 wheels[size_t(w)].name = name + "/wheel";
                 wheels[size_t(w)].textures = all.textures;
+                scale_wheel_normals(wheels[size_t(w)], spec_.rim_radius[w / 2]);
                 to_gpu(wheels_[size_t(w)][0], wheels[size_t(w)]);
             }
         }

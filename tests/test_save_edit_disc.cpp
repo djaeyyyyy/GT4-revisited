@@ -430,6 +430,17 @@ TEST(disc_save_edit_garage) {
                     }
             }
     ed.fit_part(sti, 24, 4);
+    // The nitrous kit taken off again: the strength it was set to stays on the sheet, and the car is still one an online race takes.
+    for (const SaveEditor::Setting& s : ed.settings(sti))
+        if (s.group == "NOS") ed.set_setting(sti, s, s.hi);
+    ed.fit_part(sti, 27, 0);
+    CHECK(ed.state().garage[size_t(sti)].record->active()[sim::Equipment::NosSetting] != 0);
+    {
+        const std::string why = online_problem(sti);
+        if (!why.empty()) std::printf("  nitrous taken off: online, %s\n", why.c_str());
+        CHECK(why.empty());
+    }
+    ed.fit_part(sti, 27, 1);
     // The sheets are apart; the paint is the car's.
     ed.set_sheet(sti, 1);
     ed.fit_part(sti, 3, 0);

@@ -41,6 +41,7 @@ struct HudState {
     std::string message;              // the big middle message ("3", "START", "FINISH"); UTF-8
     float message_opacity = 0;
     std::string event;                // the line under the times ("L1/3   1'23.456")
+    bool event_notice = false;        // the line is a notice of the race's (shown in a replay with its display off too)
     float event_opacity = 0;
     std::string event_gap;            // a section time's gap to the car ahead at the split ("+0'05.800"), under the line
     float event_gap_opacity = 0;
@@ -59,7 +60,7 @@ struct HudState {
     float logo_opacity = 0;           // a replay's opening: the course's logo at the bottom right
     std::string caption_title, caption_artist; // a replay: the music's caption at the bottom left
     float caption_opacity = 0;
-    bool replay = false;              // a replay: its sign in place of the position, laps and times
+    bool replay = false;              // a replay (its opening card, caption, logo and mode's plate)
     bool replay_display = false;      // the replay's display on (else only the logo)
     std::string mode_text;            // a replay: its playback mode's plate
     float mode_opacity = 0;
@@ -70,10 +71,16 @@ struct HudState {
     float lateral_g = 0;              // the G meter's value in g: the sideways push felt (+ right: the point to the right)
     float throttle = 0, brake = 0;    // the pedals, 0..1
     int suggested_gear = -1;          // the gear the car's driver would take for the corner ahead (-1 none)
+    bool suggested_blink = false;     // the driver is braking for it (D +0x41): the suggested gear blinks
+    bool shift_lamp = false;          // the engine past the gearbox's up-shift revolutions: the shift lamp blinks
     float trip_m = 0;                 // meters the car ran this race: the odometer's figure without one
     std::optional<u32> odometer_m;    // the car's odometer (meters, its condition block's)
     float fuel = 1, tire_wear = 1;    // 0..1 left
     std::optional<float> nitrous;    // fraction left when the car has a kit
+    // The boost gauge of the driver's panel: the car has a turbocharger (P +0x230, the boost's cap, not 0), and its intake
+    // pressure (F +0x508: 1 at full throttle without boost, 1 + the boost under it).
+    bool turbo = false;
+    float boost = 0;
     // The tire diagram, drawn only in a race that wears its tires (RaceTireWearDisplay's flag):
     // each wheel's color by its wear level (front left, front right, rear left, rear right), and
     // B-spec's pit command waiting ("P" lit, the box saying "Pit Stop").

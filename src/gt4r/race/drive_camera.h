@@ -11,6 +11,7 @@
 #include "render/math3d.h"
 
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace gt4r::race {
@@ -80,6 +81,10 @@ public:
     static constexpr int kBumper = 5;
     static bool chase(int view) { return view == kChase || view == kFarChase; }
     static bool in_car(int view) { return view == kInCar || view == kInCarNoMirror; }
+    // The options' view_type as a view (0x388D40: OVERLOOK the chase view, BONNET the roof view, else the in-car view), and a
+    // view as view_type (0x388D80); ours as the game's view nearest them (the far chase view OVERLOOK, the others SUBJECTIVE).
+    static int of_option(std::string_view option) { return option == "OVERLOOK" ? kChase : option == "BONNET" ? kRoof : kInCar; }
+    static const char* option(int view) { return chase(view) ? "OVERLOOK" : view == kRoof ? "BONNET" : "SUBJECTIVE"; }
 
     // The start of a race, or a car placed anew.
     void reset(const CarState& car);

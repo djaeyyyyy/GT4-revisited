@@ -69,13 +69,6 @@ struct Setup {
     std::shared_ptr<audio::RacePlaylist> playlist;
 };
 
-int view_of(const std::string& option) { // (0x388D40)
-    return option == "OVERLOOK" ? race::DriveCamera::kChase : option == "BONNET" ? race::DriveCamera::kRoof : race::DriveCamera::kInCar;
-}
-std::string option_of(int view) { // (0x388D80)
-    return view == race::DriveCamera::kChase ? "OVERLOOK" : view == race::DriveCamera::kRoof ? "BONNET" : "SUBJECTIVE";
-}
-
 Setup setup_from_env() {
     Setup s;
     s.scripted = true;
@@ -222,6 +215,7 @@ public:
             for (size_t i = 0; i < kPlayers; ++i) fs.crossings.push_back(world_->start_crossings(i));
         } else fs.sectors = splits_;
         flow_.begin(fs, world_->cars());
+        world_->begin_colors(float(flow_.hold_total()) / 60);
         for (size_t i = 0; i < kPlayers; ++i) world_->set_crossings(i, flow_.car(i).counter), world_->set_back_crossings(i, flow_.car(i).back), world_->set_rank(i, flow_.place(i));
         board_.begin(kPlayers, 0, result_words_);
         arrivals_.reset(splits_.size() + 1);
@@ -252,6 +246,7 @@ public:
                 return;
             }
             ++replay_at_;
+            world_->animate_colors(kStep);
             for (size_t i = 0; i < kPlayers; ++i) step_half(i, history_[replay_at_][i]);
             if (audio::RaceSound* sound = world_->sound()) sound->set_replay_shot(half_[0].tv_valid && !half_[0].start_camera.active());
             hear(history_[replay_at_], false);
@@ -319,6 +314,7 @@ public:
     void start_replay() {
         if (history_.empty() || replaying_) return;
         replaying_ = true, replay_done_ = false, replay_at_ = 0;
+        world_->begin_colors(float(flow_.hold_total()) / 60), world_->animate_colors(kStep); // (the replay's first picture: the run's first step)
         prev_cars_.clear();
         if (audio::RaceSound* sound = world_->sound()) sound->replay();
         world_->clear_effects();
@@ -402,6 +398,8 @@ public:
         h.tires_on = !replaying_ && world_->wears_tires();
         for (int w = 0; w < 4; ++w) h.tire_rgb[w] = h.tires_on ? race::tire_color(world_->tire_level(i, w)) : 0;
         h.suggested_gear = replaying_ || finished(i) ? -1 : world_->suggested_gear(i);
+        h.suggested_blink = h.suggested_gear > 0 && world_->suggested_gear_blinks(i);
+        h.shift_lamp = world_->shift_lamp(i);
         h.lateral_g = replaying_ ? 0 : me.lateral_g;
         h.red_line = spec.red_line, h.rev_limit = spec.rev_limit;
         h.cars.clear();
@@ -618,7 +616,7 @@ public:
                 const std::string* v = it == setup_.options.end() ? nullptr : std::get_if<std::string>(&it->second);
                 return v ? *v : std::string();
             };
-            setup_.view = {view_of(text("view_type")), view_of(text("view_type_2p"))};
+            setup_.view = {race::DriveCamera::of_option(text("view_type")), race::DriveCamera::of_option(text("view_type_2p"))};
             const auto flag = [&](const char* name, bool otherwise) {
                 const auto it = setup_.options.find(name);
                 const s32* v = it == setup_.options.end() ? nullptr : std::get_if<s32>(&it->second);
@@ -904,7 +902,7 @@ private:
             menu::GameState& g = menus_->game();
             if (setup_.playlist) playlist_to(*setup_.playlist, g.bgm_playlist);
             pictures_to_options(g.options);
-            if (race_) g.options["view_type"] = option_of(race_->mount(0)), g.options["view_type_2p"] = option_of(race_->mount(1)); // (0x32F838)
+            if (race_) g.options["view_type"] = std::string(race::DriveCamera::option(race_->mount(0))), g.options["view_type_2p"] = std::string(race::DriveCamera::option(race_->mount(1))); // (0x32F838)
             g.during_quick_menu = false;
             g.next_sequence.clear();
             g.last_sequence = "split_battle";

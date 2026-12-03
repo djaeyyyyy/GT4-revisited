@@ -1159,12 +1159,22 @@ void restore_saved_page(GameState& s) {
     if (s.major_menu_project == "gtmode" && s.major_menu_page != "TopRoot" && s.major_menu_page != "HomeRoot") s.major_menu_page.clear();
 }
 
+// The menus' language is the game's (MSystem's language is the game data's, Option +0x0C): a game loaded brings its own when
+// the disc's menus have it. The European disc's boot loads the game and asks for a language only when there is none.
+static void language_from_game(Runtime& rt, const GameState& s) {
+    if (!rt.lister()) return;
+    const std::string saved = s.option_text("language");
+    const std::vector<std::string> have = project_languages(rt.lister(), "boot");
+    if (std::find(have.begin(), have.end(), saved) != have.end()) rt.set_language(saved);
+}
+
 save::Result GameNatives::load_game() {
     GameState& s = state();
     const save::Result r = card().load(s);
     if (r == save::Result::Ok) {
         restore_saved_page(s);
         s.card.has_game_data = true, s.valid_game_data = true, saved_print = 0, prologue_from_state(*this), rt.options_changed();
+        language_from_game(rt, s);
     } else unreadable = true;
     return r;
 }
@@ -1247,6 +1257,7 @@ Value GameNatives::make_card_manager(Args a) {
         if (r == save::Result::Ok) {
             restore_saved_page(*s);
             s->card.has_game_data = true, self->saved_print = 0, prologue_from_state(*self), self->rt.options_changed();
+            language_from_game(self->rt, *s);
         } else if (!console) self->unreadable = true;
         return text(r == save::Result::Ok || r == save::Result::DeviceError || r == save::Result::InvalidFile ? save::result_name(r) : "");
     });

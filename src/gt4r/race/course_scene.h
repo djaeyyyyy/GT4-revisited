@@ -12,6 +12,7 @@
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/race/animated_models.h"
 #include "gt4r/race/gadgets.h"
+#include "race/clut_animations.h"
 #include "race/occluder.h"
 #include "race/scenery_fade.h"
 #include "race/sun_glare.h"
@@ -50,10 +51,14 @@ public:
     bool add_env_items(std::vector<render::DrawItem>& items, const render::Vec3& eye, const render::Mat4& sky_rotation) const;
 
     // The course's animated models (flags, people who step back from the road): the start of a
-    // race, a step of it, and once per drawn frame their shapes as they are now.
+    // race, a step of it, and once per drawn frame their shapes as they are now (with the colors below).
     void restart_animations();
     void animate(float seconds, std::span<const CarState> cars);
     void upload_animations(std::span<const CarState> cars);
+    // The colors its texture sets animate (signs, lights, the start signal: docs/formats/course.md "Color animations"): a
+    // run's start, `countdown` the seconds of its start's hold; a step of the race, the hold's too.
+    void restart_colors(float countdown);
+    void animate_colors(float seconds);
 
     // The road reflection's sets (slots 9 and 13 with their lists 10 and 14) as a course file in
     // the shared engine's layout, for its own reflection pass; empty when the course has no slot 9.
@@ -111,8 +116,9 @@ private:
     };
     // The scenery's animated models in `nodes` (null: all of them) shaped and in animated_.gpu, with those made before this frame.
     void make_animated(const std::vector<u16>* nodes) const;
+    // `cluts`: the set's color animations are played (clut_animations_).
     std::unique_ptr<render::GpuModel> build(render::GpuContext& ctx, int slot, const std::string& label, bool keep, bool sheen,
-                                            gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr);
+                                            gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false);
 
     Bytes data_;
     course::CourseFile file_;
@@ -122,6 +128,7 @@ private:
     int scenery_fix_ = 128;
     mutable AnimatedSet animated_; // the scenery's (its shapes made as views ask for them: make_animated)
     AnimatedSet animated_sky_;     // the sky's (aeroplanes and their trails)
+    gt3r::race::ClutAnimations clut_animations_; // the scenery's, the backdrop's, the sky's and the reflection picture's
     Bytes reflection_course_;
     float reflection_gain_ = 1;
     std::unique_ptr<render::GpuModel> reflection_sky_;

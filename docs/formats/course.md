@@ -331,7 +331,8 @@ is copied to its place on the screen.
 
 The reflection picture of the cars is drawn before all this as in the shared engine: its sky
 (slot 23) turned by +0x28 about the vertical and then +0x48, depth cleared, slot 5 by slot 6's
-list of the car's place. ✔ Its camera (`DynamicEnvmapCamera`, 0x44EEA8; the panels 0x44E660) has the shared engine's numbers: 0.8 m
+list of the car's place, all of it each picture (RacePS2Base::vf105 0x33DEA8 calls 0x33E960, which draws the three panels, with
+no picture skipped; here all six of the cube's faces each picture). ✔ Its camera (`DynamicEnvmapCamera`, 0x44EEA8; the panels 0x44E660) has the shared engine's numbers: 0.8 m
 above the car, tilted 15 degrees, three panels (79.975 degrees, 120 degrees apart) to 200 m from 0.005 m, warped at 0.9 into the
 sphere map. The race's map is 128 x 256 pixels (race + 0xE330 = 256 from the race's start 0x33DD18, halved across; 512 for a photo's
 exposure, 0x3338A8, back to 256 after it, 0x33393C) of 32-bit color (its frame's format 0): GT4 keeps no 5-bit steps in it. Here the
@@ -563,8 +564,24 @@ walkers, the skies); 🔎 0x0B ends the tested part. No course program uses the 
 0x59 / 0x5A or the switch on a callback 0x06 / 0x07.
 
 A course set is drawn with material variation 0. The texture sets of slots 1, 21, 22, 5, 9 and
-the billboards are stepped once a tick too (🔎 their palette animations, as in the shared
-engine).
+the billboards are stepped once a tick too (their color animations, below).
+
+### Color animations
+
+A set's `Tex1` may carry CLUT animations: timed palettes that rewrite some of its colors, in the shared engine's layout
+and timing ([its FORMATS.md](../../engine/gt3r/docs/FORMATS.md), "CLUT animation": group 0 runs from the load, group 1 is
+the start signal, timed to the start's hold). The textures they feed show the animations' colors, not the stored ones.
+45 of the 110 courses carry them: 85 sets in slot 1 and 14 in slot 5 (none in slots 21 and 22); 35 of those courses
+have group 1 animations. Slot 9 has one on the four Route 5 layouts (route5, route5_club and their reverse layouts); no
+course's billboards have any, and no animated model (scripts, above) draws with an animated texture. Seattle Reverse's slot 1 has three such sets (12 animations of group 0, 6 of group 1); one of
+them blinks the orange arrows above the barrier where the track leaves the overpass (set 2's texture 36, shown and gone
+in turn about every half second). The colors it stores there are clear, so without the animations the arrows are not
+drawn; the original shows them lit (a PCSX2 run under the overpass, reference `39-seattle-overpass`).
+
+Ours: `CourseScene` plays the animations of slots 1, 21, 22 and 5, and `RaceWorld` those of the road reflection (slot 9)
+and the billboards (the shared engine's `gt3r::race::ClutAnimations` each), from the start of every run with the
+start's hold as the countdown, stepped with every race step (the hold's too), and uploads the recolored textures once
+per drawn frame. A replay starts them again and steps them with its pictures (a picture is a step of the run).
 
 ## Billboards: `BLBd` (slot 30)
 

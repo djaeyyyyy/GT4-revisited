@@ -811,6 +811,15 @@ TEST(sound_menu_music_on_disc) {
         menu.stop_stream();
         CHECK(!menu.is_playing_stream());
         CHECK(!menu.start_stream("pcm", "nothing"));
+        // A stream's start stops the sequenced music (a car bought: get_car over the map); the group comes back at its next piece.
+        CHECK(menu.keep_music(group) && !menu.music_group().empty());
+        const int playing = menu.music_number();
+        CHECK(menu.start_stream("pcm", gt4 ? "get_car" : "racing") && menu.music_group().empty());
+        s.advance_seconds(0.5);
+        CHECK(s.driver().voices() == 0);
+        CHECK(menu.keep_music(group));
+        if (gt4) CHECK(menu.music_number() == playing + 1);
+        CHECK(!menu.start_stream("pcm", "nothing") && menu.music_group().empty());
     }
 }
 

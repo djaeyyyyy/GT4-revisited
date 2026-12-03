@@ -354,8 +354,8 @@ what the 34 projects' scripts call:
 | `stopMusic()` | 0 | |
 | `fadeOutMusic([seconds = 1])` | 3 | the sequence's volume falls by 1 / (seconds x 60) an update, then it stops |
 | `fadeInMusic(group, [seconds = 1])` | 0 | as `keepMusic`, then raises the sequence's volume toward full from where it is: a sequence just started is at full already |
-| `startStream(kind, code)` | 5 | `kind` `"pcm"`: a piece of the streamed group `code` drawn at random; `"narration"`: `narration/<region>/<code>.ads` |
-| `startStreamEx(kind, code, [number = -1, [repeat = 0, [volume = 1]]])` | 15 | `number`: the piece (mod the group's count), -1 at random; with 0x1000 added, the file named `i_<file>` |
+| `startStream(kind, code)` | 5 | stops what the music plays, a sequence too (the sequenced music and the streams are one player: 0x2C3B60, Prologue's 0x23FAC0; a car bought plays `get_car` with the map's music stopped, and the map comes back at its next piece), then `kind` `"pcm"`: a piece of the streamed group `code` drawn at random; `"narration"`: `narration/<region>/<code>.ads` |
+| `startStreamEx(kind, code, [number = -1, [repeat = 0, [volume = 1]]])` | 15 | as `startStream`; `number`: the piece (mod the group's count), -1 at random; with 0x1000 added, the file named `i_<file>` |
 | `stopStream()`, `pauseStream(flag)`, `isPlayingStream()` | 107, 4, 2 | |
 
 **Which piece of a group.** Starting a group plays the piece after the one it played last

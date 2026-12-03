@@ -161,7 +161,7 @@ flags: mount 0 the in-car view 0xD, 1 the chase view 0xA, 2 unused, 3 .. the rep
 camera system reads them so (0x3D2BF8: a mount chosen by its flags, bit 1 the car drawn; CameraOnBoard 0x3D24D8: the place of
 mount n from mount 3 on, else its own table 0x572078). Ours: `CarVisual::mounts()` from them. The in-car view at Tsukuba's grid
 against the original's (`14-prologue/19_start_banner_nose_view.png`): the stand, the lights and the grid's lines in the same
-places (`~/gt4re-out/prologue8/shots/m_cmp.png`). The car's shadows go with its body, as Gran Turismo 3's program draws them: the
+places (`~/gt4re-out/prologue8/shots/m_cmp.png`). The car's shadows go with its body, as for GT4's cars ([camera.md](camera.md) "In-car view"): the
 in-car view's own car has none (the original's grid shows none; with mount 0's place ours showed its front edge).
 The menus' 3D car (car faces) takes these files too.
 

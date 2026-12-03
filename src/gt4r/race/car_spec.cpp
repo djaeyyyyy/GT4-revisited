@@ -50,10 +50,11 @@ CarSpec read_car_spec(db::SpecDb& db, const std::string& car) {
         } else {
             ok = false;
         }
-        if (modify.size() >= 0x15 && rd16(modify, 0x02 + 2 * size_t(axle))) {
+        if (modify.size() >= 0x15) {
+            // (A tread of 0: one wheel in the middle, the three-wheelers' front.)
             const float tread = float(rd16(modify, 0x02 + 2 * size_t(axle))) * 0.001f;
             const float offset = float(std::int8_t(modify[0x13 + size_t(axle)])) * 0.001f;
-            s.half_track[axle] = (tread - 2 * offset) * 0.5f;
+            s.half_track[axle] = std::max(0.0f, (tread - 2 * offset) * 0.5f);
         } else if (chassis.size() >= 0x16 && rd16(chassis, 0x12 + 2 * size_t(axle))) {
             // The width across the tires' outer faces, less a tire's width.
             s.half_track[axle] = (float(rd16(chassis, 0x12 + 2 * size_t(axle))) * 0.001f - s.tire_width[axle]) * 0.5f;

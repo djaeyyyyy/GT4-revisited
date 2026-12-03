@@ -592,6 +592,31 @@ TEST(disc_menu_race_playlist) {
     CHECK(f.rt->game().slide_playlist.rows == 65);
 }
 
+// A license test chosen on the License Center after another test's run by Next Test: the race's request names the chosen
+// test's own car, not the car of the test run before (which the race takes as a car other than the test's, without the
+// test's parts and settings).
+TEST(disc_gt_mode_license_after_next_test_own_car) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc);
+    CHECK(f.gt_mode_with_a_car());
+    if (f.page() != "TopRoot") return;
+    menu::GameState& g = f.rt->game();
+    // The request as Next Test leaves it: the next test's, with its car.
+    menu::RaceRequest before = g.race;
+    before.race = "l0b0008"; // (Next Test after test 8: the coffee break test)
+    CHECK(menu::next_license_request(*f.rt, before) && before.race.rfind("l0c", 0) == 0 && !before.car.empty());
+    g.race = before;
+    f.map_focus("License");
+    f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
+    const std::optional<menu::RaceRequest> race = f.rt->race_request();
+    CHECK(race && race->sequence == "license" && race->race == "l0b0001");
+    if (!race) return;
+    std::printf("  before: %s with %s; chosen: %s with %s; the request's car %s\n", before.race.c_str(), before.car.c_str(), race->race.c_str(),
+                race->car.c_str(), g.race.car.c_str());
+    CHECK(!race->car.empty() && race->car != before.car && g.race.car == race->car);
+}
+
 // A license test's page visited and left without a run is a day gone by, with nothing in the
 // diary (the sequence's end, 0x110800; the original's calendar moves a day for each visit); a run
 // passed is that day's license run.

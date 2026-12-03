@@ -51,6 +51,25 @@ void put(LiveWidget& w, const Box& b) {
     w.set_property("w", Value::number(b.w)), w.set_property("h", Value::number(b.h));
 }
 
+// A face follows its parent's size: its rectangle scales when the parent's changes (the
+// program keeps it as fractions of the parent, 0x268478, and multiplies them by the parent's
+// size whenever the rectangle is read, 0x25B578).
+void follow(LiveWidget& c, const LiveWidget& parent) {
+    if (!is_face(c) || !c.data.rect("geometry")) return;
+    const Box pb = rect_of(parent);
+    if (!c.data.has("pack_pw")) {
+        c.set_property("pack_pw", Value::number(pb.w)), c.set_property("pack_ph", Value::number(pb.h));
+        return;
+    }
+    const float ow = c.data.number("pack_pw"), oh = c.data.number("pack_ph");
+    if (ow == pb.w && oh == pb.h) return;
+    Box b = rect_of(c);
+    if (ow > 0) b.x *= pb.w / ow, b.w *= pb.w / ow;
+    if (oh > 0) b.y *= pb.h / oh, b.h *= pb.h / oh;
+    put(c, b);
+    c.set_property("pack_pw", Value::number(pb.w)), c.set_property("pack_ph", Value::number(pb.h));
+}
+
 struct Pads {
     float l, r, t, b;
 };
@@ -149,24 +168,6 @@ struct Packer {
         const Box a = asked(c);
         b.w = a.w, b.h = a.h;
         put(c, b);
-    }
-
-    // A face follows its parent's size: its rectangle scales when the parent's changes (the
-    // program keeps it as fractions of the parent, 0x268478).
-    void follow(LiveWidget& c, const LiveWidget& parent) {
-        if (!is_face(c) || !c.data.rect("geometry")) return;
-        const Box pb = rect_of(parent);
-        if (!c.data.has("pack_pw")) {
-            c.set_property("pack_pw", Value::number(pb.w)), c.set_property("pack_ph", Value::number(pb.h));
-            return;
-        }
-        const float ow = c.data.number("pack_pw"), oh = c.data.number("pack_ph");
-        if (ow == pb.w && oh == pb.h) return;
-        Box b = rect_of(c);
-        if (ow > 0) b.x *= pb.w / ow, b.w *= pb.w / ow;
-        if (oh > 0) b.y *= pb.h / oh, b.h *= pb.h / oh;
-        put(c, b);
-        c.set_property("pack_pw", Value::number(pb.w)), c.set_property("pack_ph", Value::number(pb.h));
     }
 
     void child_draw(LiveWidget& c, const LiveWidget& parent) {
@@ -308,6 +309,14 @@ void note_face_sizes(LiveWidget& w) {
         }
         note_face_sizes(*c);
     }
+}
+
+// A widget's size set: its faces (and theirs) take their share of it at once, so a script reads
+// a face's new size on its next line (the license page's information text: its box made as tall
+// as the text, then the text's height read for how far it scrolls).
+void faces_follow(LiveWidget& w) {
+    for (const auto& c : w.children)
+        if (is_face(*c)) follow(*c, w), faces_follow(*c);
 }
 
 void pack_page(LiveWidget& page) {

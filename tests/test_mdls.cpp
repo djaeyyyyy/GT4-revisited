@@ -557,3 +557,59 @@ TEST(disc_car_moving_parts) {
     }
     if (!ran) SKIP("no Gran Turismo 4 US disc");
 }
+
+// Seattle Reverse's lit arrows over the barrier where the overpass ends (set 2's texture 36): their colors are animated
+// (docs/formats/course.md "Color animations"): they blink, shown and gone every half second, as in the original's race view
+// under the overpass.
+TEST(disc_course_color_animations) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        const gt3r::Volume::Entry* e = disc->volume().find("crs/r_seattle");
+        if (!e) continue;
+        const Bytes data = disc->volume().read(*e);
+        const course::CourseFile c = course::CourseFile::parse(data);
+        const Bytes block = mdls::to_gtm1(c.section(data, course::kSlotWorld));
+        const gt3r::gtm1::Gtm1 g = gt3r::gtm1::Gtm1::parse(block);
+        std::vector<gt3r::gtm1::ClutSet> sets;
+        gt3r::gtm1::Options o;
+        o.clut_sets = &sets;
+        const gt3r::scene::Model m = gt3r::gtm1::build_model(g, o, "r_seattle");
+        CHECK(sets.size() == 3);
+        size_t arrows = 0, groups[2] = {};
+        for (gt3r::gtm1::ClutSet& s : sets) {
+            for (const gt3r::Tex1::ClutAnimation& a : s.textures.player().animations()) ++groups[a.group ? 1 : 0];
+            for (u32 r : s.textures.records()) {
+                const size_t t = size_t(s.first) + r;
+                if (t >= m.textures.size() || m.textures[t].name != "set2_36") continue;
+                ++arrows;
+                // Lit texels (opaque and red: the arrows' orange) on each tenth of a second's frame over 4 s.
+                size_t least = SIZE_MAX, most = 0;
+                for (int k = 0; k < 40; ++k) {
+                    if (k) s.textures.player().update(0.1f);
+                    s.textures.refresh();
+                    const std::vector<u32>* now = s.textures.rgba(r);
+                    CHECK(now != nullptr);
+                    if (!now) break;
+                    size_t lit = 0;
+                    for (u32 px : *now) lit += (px >> 24) > 0x40 && (px & 0xFF) > 0x40;
+                    least = std::min(least, lit), most = std::max(most, lit);
+                }
+                CHECK(least == 0 && most > 100);
+            }
+        }
+        CHECK(arrows == 1);
+        CHECK(groups[0] == 12 && groups[1] == 6); // (group 1: the start signal)
+        // Route 5's road reflection (slot 9) has one animated set too.
+        if (const gt3r::Volume::Entry* r5 = disc->volume().find("crs/route5")) {
+            const Bytes d5 = disc->volume().read(*r5);
+            const course::CourseFile c5 = course::CourseFile::parse(d5);
+            const gt3r::gtm1::Gtm1 g5 = gt3r::gtm1::Gtm1::parse(mdls::to_gtm1(c5.section(d5, course::kSlotReflection)));
+            std::vector<gt3r::gtm1::ClutSet> wet;
+            gt3r::gtm1::Options o5;
+            o5.clut_sets = &wet;
+            gt3r::gtm1::build_model(g5, o5, "route5/reflection");
+            CHECK(wet.size() == 1);
+        }
+    }
+}

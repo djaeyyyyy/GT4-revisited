@@ -682,7 +682,9 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
         return Value{};
     });
     car->property("slot", [rec] { return number(rec().active_sheet()); }, [rec](const Value& v) { rec().set_active_sheet(v.kind == Kind::Int ? v.i : s32(v.as_float())); });
-    // canTune(dealer): the dealer is the car's tuner or one of its TUNER_LIST row's (0x140D68).
+    // canTune(names...): one of the names is the car's tuner or one of its TUNER_LIST row's (0x140D68, every argument). The
+    // tune shop asks with its dealer and the dealer's sub-tuner (canTune(dealer, DealerData.getSubTuner(dealer))), so
+    // Nissan's shop tunes the NISMO cars and Toyota's the TRD ones.
     auto tuners = [c, db]() {
         std::vector<int> out;
         const ByteSpan row = db().car_row(c->label);
@@ -695,10 +697,13 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
         return out;
     };
     car->method("canTune", [tuners, db](Vm&, const Value&, Args a) {
-        const std::string dealer = arg_text(a, 0);
-        for (int t : tuners()) {
-            const auto it = db().names.tuners.find(t);
-            if (it != db().names.tuners.end() && it->second == dealer) return number(1);
+        const std::vector<int> list = tuners();
+        for (size_t i = 0; i < a.size(); ++i) {
+            const std::string name = arg_text(a, i);
+            for (int t : list) {
+                const auto it = db().names.tuners.find(t);
+                if (it != db().names.tuners.end() && it->second == name) return number(1);
+            }
         }
         return number(0);
     });

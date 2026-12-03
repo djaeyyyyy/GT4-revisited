@@ -1,8 +1,8 @@
 #pragma once
 
 // PCSX2 texture packs made into a mod (formats/pcsx2_textures.h in the shared engine): each picture of the pack's replacements/ is
-// recognized by PCSX2's dump of the same name, as one of the textures a pack replaces (settings/texture_files.h), and saved in the
-// mod's textures/ under that texture's key.
+// recognized as one of the textures a pack replaces (settings/texture_files.h) by its name, the name PCSX2 gives that texture,
+// or else by PCSX2's dump of the same name, and saved in the mod's textures/ under that texture's key.
 
 #include "gt4r/settings/texture_files.h"
 

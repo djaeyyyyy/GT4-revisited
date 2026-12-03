@@ -209,6 +209,32 @@ TEST(rail_simulation_disc) {
 #include "disc/core_image.h"
 #include "gt4r/race/race_display.h"
 
+TEST(race_display_blinkers) {
+    // The shift lamp blinking: lit for the first fifth of each 0.15 s, up in 0.02 s, out in 0.15 s.
+    race::Blinker lamp = race::shift_lamp_blinker();
+    lamp.set(-1, false);
+    for (int k = 0; k < 2; ++k) lamp.step(0.01f);
+    CHECK(std::fabs(lamp.level - 1.0f) < 1e-5f); // lit 0.02 s: full
+    lamp.step(0.01f), lamp.step(0.01f);            // 0.04 s: past 0.03, going out by 1 / 0.15 a second
+    CHECK(lamp.level < 1.0f && lamp.level > 0.85f);
+    float least = 1, most = 0;
+    for (int k = 0; k < 300; ++k) {
+        lamp.step(1.0f / 60), least = std::min(least, lamp.level), most = std::max(most, lamp.level);
+    }
+    CHECK(least < 0.5f && most > 0.9f); // it blinks
+    // Steady and out: it goes out and stays out.
+    lamp.set(0, false);
+    for (int k = 0; k < 20; ++k) lamp.step(1.0f / 60);
+    CHECK(lamp.level == 0);
+    // The suggested gear's blinker steady and lit: up in 0.02 s and stays.
+    race::Blinker gear = race::suggested_gear_blinker();
+    gear.set(0, true);
+    gear.step(0.02f);
+    CHECK(std::fabs(gear.level - 1.0f) < 1e-5f);
+    for (int k = 0; k < 60; ++k) gear.step(1.0f / 60);
+    CHECK(gear.level == 1);
+}
+
 TEST(race_display_numbers) {
     CHECK(race::format_lap_time(83456) == "1'23.456");
     CHECK(race::format_lap_time(0) == "0'00.000");
@@ -240,6 +266,12 @@ TEST(race_display_numbers) {
     CHECK(std::fabs(race::needle_angle(0, 0, 240, 56, 276) - 146) < 1e-4f);
     CHECK(std::fabs(race::needle_angle(240, 0, 240, 56, 276) - 366) < 1e-4f);
     CHECK(std::fabs(race::needle_angle(999, 0, 240, 56, 276) - 368) < 1e-4f); // two degrees past the end at most
+    // The boost gauge: x 495-549, y 377-431 on 4:3, 8 further right beside the nitrous arc; 1 (no boost) a quarter turn
+    // from straight down, to the left.
+    r = race::place_rect(race::boost_gauge_place(false), 54, 54, false);
+    CHECK(r.x == 495 && r.y == 377 && r.w == 54 && r.h == 54);
+    CHECK(race::place_rect(race::boost_gauge_place(true), 54, 54, false).x == 503);
+    CHECK(std::fabs(race::needle_angle(1, 0, 2.4f, 0, 216) - 180) < 1e-3f);
     // The map's numbers: the middle of the course at the middle of the picture, turned.
     race::CourseMap m;
     m.image.width = 180, m.image.height = 180;
@@ -474,6 +506,17 @@ TEST(car_pose) {
     CHECK(race::wheel_turning(w, 1.0f / 60));
 }
 
+// The options' view_type and the views (0x388D40, 0x388D80): the race's first view from it, and the player's last view written
+// back into it; ours as the game's nearest view.
+TEST(drive_camera_view_type) {
+    using race::DriveCamera;
+    for (int v : DriveCamera::kViews) CHECK(DriveCamera::of_option(DriveCamera::option(v)) == v);
+    CHECK(std::string(DriveCamera::option(DriveCamera::kChase)) == "OVERLOOK" && std::string(DriveCamera::option(DriveCamera::kRoof)) == "BONNET");
+    CHECK(std::string(DriveCamera::option(DriveCamera::kInCar)) == "SUBJECTIVE" && DriveCamera::of_option("anything") == DriveCamera::kInCar);
+    CHECK(std::string(DriveCamera::option(DriveCamera::kFarChase)) == "OVERLOOK");
+    CHECK(std::string(DriveCamera::option(DriveCamera::kInCarNoMirror)) == "SUBJECTIVE" && std::string(DriveCamera::option(DriveCamera::kBumper)) == "SUBJECTIVE");
+}
+
 TEST(drive_camera) {
     race::CarSpec spec;
     race::CarState s = standing_car(spec, false);
@@ -561,7 +604,7 @@ TEST(car_spec_disc) {
             if (c.model == "niss0021") label = c.label;
             const race::CarSpec s = race::read_car_spec(sdb, c.label);
             ++cars, from_db += s.from_database;
-            // (The ranges take in the three-wheeler, whose front wheels are 12 mm apart, and the cars
+            // (The ranges take in the three-wheelers, whose front tread is 0, and the cars
             // of 1886 on 50 mm tires that turn 500 times a minute.)
             CHECK(s.wheelbase > 1.2f && s.wheelbase < 5.0f);
             for (int a = 0; a < 2; ++a) {

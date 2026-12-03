@@ -142,6 +142,37 @@ TEST(disc_menu_no_card_new_game) {
     fs::remove_all(dir);
 }
 
+// The European disc asks for the language when there is no game; a game saved brings its language back at the next launch,
+// which then asks for none (the boot loads the game first): the menus in the game's language.
+TEST(disc_menu_no_card_europe_language_kept) {
+    Disc* disc = nullptr;
+    for (const std::unique_ptr<Disc>& d : test::discs())
+        if (d->info().serial == "SCES_517.19") disc = d.get();
+    if (!disc) SKIP("needs Gran Turismo 4 (Europe), SCES-51719 (GT4R_DISC)");
+    const fs::path dir = fresh("gt4r-test-nocard-europe");
+    {
+        NoCard f(*disc, dir);
+        f.rt->boot();
+        f.rt->start_project(f.rt->first_project());
+        f.rt->settle();
+        CHECK(f.page() == "LanguageRoot");
+        f.press({menu::Key::Down, menu::Key::Down, menu::Key::Down, menu::Key::Down, menu::Key::Accept}); // Español
+        for (int i = 0; i < 600 && f.page() != "EntryRoot"; ++i) {
+            if (f.rt->finished()) f.rt->advance();
+            f.rt->update();
+        }
+        f.rt->settle();
+        CHECK(f.rt->language() == "ES" && f.enter_name() && f.rt->game().valid_game_data);
+        CHECK(f.rt->project() && f.rt->project()->language() == "ES");
+    }
+    {
+        NoCard f(*disc, dir);
+        CHECK(f.title() && f.rt->game().valid_game_data && f.rt->game().option_text("language") == "ES");
+        CHECK(f.rt->language() == "ES" && f.rt->project() && f.rt->project()->language() == "ES");
+    }
+    fs::remove_all(dir);
+}
+
 // What Arcade writes into the game data (a favorite car, a single race's best A-spec points, an option) is in the game made at
 // the first boot, saved by itself, and there at the next launch.
 TEST(disc_menu_no_card_arcade_kept) {

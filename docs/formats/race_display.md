@@ -333,7 +333,7 @@ C = 320; B = 452 (driver's views) or 464 (chase views).
 | Back plate (0x50) | `RaceTexturePanel` | `panel_base` | C, B | 336, 102 | 2, 1 |
 | Speedometer (0x6C) | `RaceOnboardSpeedmeter` | `speed_*` | C - 168, B - 100 | 130, 100 | 0, 0 |
 | Rev counter (0xC8) | `RaceOnboardTachometer` | `rev_*` | C + 168, B - 100 | 130, 100 | 1, 0 |
-| Boost gauge (0x964) | `RaceBoostmeter` | `boost` | C + 175 (+8 with a flag ❓), B - 21 | 54, 54 | 0, 1 |
+| Boost gauge (0x964) | `RaceBoostmeter` | `boost` | C + 175 (+8 with the nitrous arc), B - 21 | 54, 54 | 0, 1 |
 | Odometer (0x9C0) | `RaceOdometer` | | C - 103, B - 45 | text | 2, 1 |
 | Digital speed (0x9E8) | `RaceDigitalSpeedmeter` | | C - 2, B - 41 | text | 2, 1 |
 | Unit (0xC08) | `RaceTexturePanel` | `kmph` or `mph` | C, B - 24 | 28, 9 | 2, 1 |
@@ -370,7 +370,7 @@ The race display draws the signs, the shift lamp, the G meter and the odometer a
 (`RaceHud::Impl::draw_small_parts`); ❓ judged: the signs stay unlit (a third of their color: the
 simulation does not say when an aid works), the lamp lights past 97 % of the red line. The odometer shows the car's
 (`RaceOdometer` in "Other parts"; a run off Gran Turismo 4's rules, whole miles or kilometers of the
-race). Not drawn: the boost gauge.
+race). The boost gauge is drawn too (`RaceHud::Impl::draw_driver_panel`, "Boost gauge" below).
 
 **The G meter** (`RaceSideGravityMeter`, vf5 0x3AB240): `RaceDisplay::vf2` gives the panel (vf27 0x3A84A4, the meter's
 +0x1C) the car's follower of its lateral acceleration (F +0x560, 0x35DE20: a spring after F +0x554) x -1/9.81 (0x39E1E0),
@@ -389,9 +389,24 @@ from first whose up-shift engine speed (0x36BEE0) less 500 rpm (2,000 rpm in fir
 gear's speed factor (P +0x2A0 + 4 g) reaches it (a car whose gearbox 0x368398 / 0x3F1F78 answers: 1). So it
 shows ahead of a corner the gear the driver's line would brake to. Here the player's car keeps a planning
 driver (`Field::set_shadow`, its suggestion `Field::suggestion`) and the gear is `Session::gear_for_speed`
-(`RaceWorld::suggested_gear`); drawn as a red digit in the display's box (❓ the display's own drawing, vf5
-0x3A7108, not read; colour and size from the original's in-car view, where a red 3 shows above the gear).
-✔ Seen: the Ka '01 at Tsukuba, a red 3 from 74 km/h before the first corner.
+(`RaceWorld::suggested_gear`). The panel's vf25 (from `RaceDisplay::vf2`: D +0x41 not 0, the driver braking for the
+corner in its modes 3 and 4) sets the display's +0x57. Each frame (vf11 0x3A7048) the display keeps the gear it shows
+(+0x55) while one is suggested, fades its level (+0x38, 0x3A9850 / 0x3A98A0 / 0x3A9780) in over 0.2 s while one is
+and out over 0.2 s when none is, and runs its blinker (+0x18, 0x3A9608 .. 0x3A9708; set up by the constructor 0x3A6FA8:
+0.15 s periods lit for the first 0.33 of each, rising in 0.02 s, falling in 0.06 s) blinking with +0x57 set, else steady
+and lit. vf5 (0x3A7108) draws `"%c"` in `GT4meter#1`: the digit, `C` with the stepless flag +0x56; colour 0x800000F0 with
+its alpha (0x3AFEC8) x the fade's level x the blinker's with +0x57 set, else x 1 (`race::Blinker`,
+`RaceWorld::suggested_gear_blinks`).
+✔ Seen: the Ka '01 at Tsukuba, a red 3 from 74 km/h before the first corner; ours at Tsukuba driven through the pad,
+a red 2 steady on the approach, blinking from the braking and fading out after the corner.
+
+**The shift lamp** (`RaceShiftTimingLampDisplay`, the panels' member 0xAD0 / 0x1D4): the panel's vf22 (from
+`RaceDisplay::vf2` through 0x3F3758) sets its +0x18 when the car's revolutions (F +0x490 in GT3 Revisited's record,
+the program's car +0x5FE) are past its gearbox's up-shift revolutions (P +0x262), or with the car's byte +0x625 (❓ not
+identified; not ported). Each frame (vf11 0x3A72F0) its blinker (+0x1C; constructor 0x3A7268: 0.15 s periods lit for
+the first 0.2 of each, rising in 0.02 s, falling in 0.15 s) runs, then blinks while +0x18 is set, else steady and out.
+vf5 (0x3A7360) draws `timing_lamp` in 0x800000FF with its red x 1.5 x the blinker's level (0x3AFE18, at most 0xFF), so
+the lamp dims for a few frames each period rather than going dark (`RaceWorld::shift_lamp`).
 
 ### Chase views: `RaceSimplePanel`
 
@@ -539,14 +554,34 @@ rings only (the "km" / "mph" in their names is not a unit); the unit is the sepa
 
 ### Boost gauge
 
-`boost` (54 x 54) with the round meter's needle; value 0 .. 2.4 from the car each frame (🔎
-its unit not read). Shown when the car has a turbo (a flag from the car set at set-up).
+`boost` (54 x 54) with the round meter's needle (the table above: the pivot in the middle, r 27, 0 .. 2.4 over
+216 degrees from straight down, clockwise over the left and the top to up-right; `RaceBoostmeter`'s set-up 0x407568).
+
+- **Shown** with the panel's flag +0x1A, set when the display is set up for a car (0x39D218 through 0x3F3790): the
+  car's parameter block +0x230 (the engine block's +0xFC, the boost's cap less 1) not 0, so for a car with a
+  turbocharger (a tuned turbine kit included). The panel's draw (vf6 0x3A888C) skips the gauge without it.
+- **Place**: drawn at the x the panel keeps for it, 8 further right with the panel's flag +0x1C (the nitrous arc,
+  which reaches 22 past the plate's right edge), at the gauge's own y.
+- **Value**: each frame `RaceDisplay::vf2` (0x39E104) gives the panel (vf18 0x3A94A8, into the gauge's +0x18) the
+  car's F +0x508 (0x3446B0), the engine's intake: each step the mean of its last value and the throttle x (1 + the
+  turbo stages' boost at their lagged engine speeds, at most 1 + the cap) + (1 - the throttle) x k, with k = 0.5 less
+  rpm / 65,536, at least 0.0625 (the torque step 0x3554A0; [physics.md](../specs/physics.md)). So it reads as the
+  intake's pressure in atmospheres: about 0.5 with the throttle shut at idle, 1 at full throttle with no boost, 1 +
+  the boost above that. The face agrees: its "-" at the bottom, "0" at the left (1, a quarter turn from the
+  start) and "+" at the top.
+- ✔ The original's Nissan R390 GT1 Race Car '98 at Tsukuba in the bonnet view (reference `25-sound-cars`
+  `r390_gt1_race_car_98_tsukuba_tt.mp4`, station 2 from 110 s): idling, the needle at about 45 degrees from
+  straight down (0.5); launched, it swings over the left to the top and past it to up-right as the turbos spool.
+
+Drawn here with the dials' drawing (`draw_dial`) for the shown car with a turbocharger (`HudState::turbo` and `boost`
+from `RaceWorld::boost`: the simulation's `boost_max` and `intake`), only on the driver's views' panel: the chase
+views' small panel has no boost gauge.
 
 ### Other parts, in brief
 
 - `RaceShiftTimingLampDisplay`: `timing_lamp` (8 x 8, a red dot) at its own size, blinking
-  while the car's shift-up flag is set. `RaceSuggestedGearDisplay`: a `GT4meter#1` character
-  (`"%c"`) that blinks in before corners. `RaceIndicator`: its sign picture tinted with its
+  past the up-shift revolutions (above). `RaceSuggestedGearDisplay`: a `GT4meter#1` character
+  (`"%c"`) that fades in before corners and blinks while the driver brakes (above). `RaceIndicator`: its sign picture tinted with its
   color, blinking. `RaceOdometer`: `GT4oddmeter#1`, 6 digits (`"%06d"`), color 0x80E3B896. Its
   figure is the shown car's odometer: each frame `RaceDisplay::vf2` (0x39E234) reads the car's
   condition block (car + 0x6DC, the garage car's odometer as the race started, plus the distance
@@ -630,7 +665,7 @@ name).
 | Wrong way | Status message 0x228C (320, 430 in the chase views; 320, 348 in the driver's) | The picture `GT4_meter_texture_wrongway` (32 x 32, a no-entry sign), color 0x80FFFFFF, blinking: period 0.2 s, on for 0.3 of it, rise 0.05 s, fall 0.1 s; kept up while the car goes the wrong way |
 | Other status lines | 0x228C | Text in `hn_20R`, color 0x80C8C8C8 ("AUTO DRIVE", pit messages, ...) |
 | A penalty | 0x228C | The word `Penalty` with the seconds left (0x35FC80), color 0x800000C8 (RaceDisplay::vf27); before the pit messages |
-| Replays | 0x2A6C; 0x1170 | `JP/replay` (144 x 32) at 32, 34; the logo `JP/gt_logo_mini` (188 x 50) with its right bottom corner at (604, 441), tied right |
+| Replays | 0x2A6C; 0x1170 | `JP/replay` (144 x 32) at 32, 34; the logo `JP/gt_logo_mini` (188 x 50) with its right bottom corner at (604, 441), tied right. With the replay's display on, the map, place, laps, times and meters by the options' parts, as in the race, and no REPLAY sign (camera.md "Watching a replay") |
 
 The lap-time and best-time elements blink / fade through the same helpers when a lap is
 completed (🔎 0x3A0D10, 0x3A0D78: fades of 0.15 s).

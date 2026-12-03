@@ -88,6 +88,7 @@ public:
     int music_number() const;
 
     // --- streams ---
+    // Stops the sequenced music first (its group plays its next piece when it starts again).
     // `number`: the piece of the group, -1 for one drawn at random; adding 0x1000 asks for the
     // piece's short version (the "i_" file).
     bool start_stream(const std::string& kind, const std::string& code, int number = -1, bool repeat = false, float volume = 1.0f);

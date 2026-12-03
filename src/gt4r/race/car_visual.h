@@ -6,6 +6,7 @@
 // docs/formats/model.md "Wheels as the game places them", "A car in a race".
 
 #include "gt4r/base/types.h"
+#include "gt4r/formats/model/car_model.h"
 #include "gt4r/race/car_light.h"
 #include "gt4r/race/car_spec.h"
 #include "gt4r/race/drive_camera.h"
@@ -42,6 +43,13 @@ public:
         // A fitted wheel's model set (wheel/lod/<label>, wheel/menu/<label>: a WHEEL row's label), drawn in place of the
         // car file's own wheel set (the same four models and texture sets). Empty: the car's own.
         ByteSpan wheel;
+        // Showroom wheels in races ([video] showroom_wheels, ours): the nearest level's wheels and tires are the showroom
+        // model's (`showroom_car`, car/menu/<model>: its wheel set and tire sets), a fitted wheel's `showroom_wheel`
+        // (wheel/menu/<label>) in place of its wheel set; the farther level keeps the race's. A fitted wheel without a
+        // showroom file keeps the race's wheel set. A spinning showroom rim is blurred by turned copies of itself
+        // (render::DrawItem::spin_turn). Empty `showroom_car`: the race's wheels at every level.
+        ByteSpan showroom_car;
+        ByteSpan showroom_wheel;
         // The driver: a character file's set for a car without its own (driver_figure.h
         // character_driver_file). Empty: the car's own set alone / no figure.
         ByteSpan driver_set;
@@ -196,8 +204,15 @@ private:
     std::array<std::unique_ptr<render::GpuModel>, 2> body_;        // [brake lamps lit]
     std::array<std::unique_ptr<render::GpuModel>, 4> brakes_;      // the brake parts per wheel
     std::array<std::unique_ptr<render::GpuModel>, 4> glows_;       // their glow: the added shapes, drawn at the heat's strength
+    // The suspension links (open-wheel cars) and their parts: the shapes the body's program draws in each link's frame.
+    std::vector<car::SuspensionLink> links_;
+    std::vector<std::unique_ptr<render::GpuModel>> link_parts_;
     float glow_gain_ = 0;
     std::array<std::array<std::unique_ptr<render::GpuModel>, 2>, 4> wheels_; // [wheel][turning]: tire and wheel
+    // Showroom wheels (Options::showroom_car): the nearest level's tire and wheel per wheel, and the masks of their spin
+    // blur's filter (render::DrawItem::spin_mask_shape) for the face on the -x side [0] and the +x side [1].
+    std::array<std::unique_ptr<render::GpuModel>, 4> showroom_wheels_;
+    std::array<std::array<std::unique_ptr<render::GpuModel>, 2>, 4> spin_masks_;
     // The body's shape thrown flat along the light (model 1) and the shadow under the car (model 2):
     // as read, to recolor, and as drawn.
     // ... and the headlamps' light on the road (model 3), drawn when the course asks for it.
@@ -218,6 +233,9 @@ private:
     render::Vec3 lod_centre_{0, 0, 0}; // the body program's level switch (0x07): its centre and size
     float lod_size_ = 0;
     std::array<bool, 4> body_shown_{true, true, true, true}; // per level: the body draws shapes there
+    // Per wheel: whether the body's program draws it (calls 11 + wheel), and the program's matrix there (body frame).
+    std::array<bool, 4> wheel_drawn_{true, true, true, true};
+    std::array<render::Mat4, 4> wheel_program_{};
     bool far_wheel_face_ = true; // the body's far level draws its wheels as its own shapes (callback 46)
     // The driver's models, and the figures (a co-driver's too) of a car whose driver sits still.
     std::unique_ptr<DriverModels> driver_models_;

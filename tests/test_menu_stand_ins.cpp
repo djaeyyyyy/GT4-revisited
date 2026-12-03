@@ -176,8 +176,17 @@ Inventory run_flows(Disc& disc) {
         Flow f(disc, "US", dir.string(), false, {}, region);
         f.rt->boot();
         f.rt->start_project(f.rt->first_project());
-        for (int i = 0; i < 400 && f.page() != "EntryRoot" && !f.rt->finished(); ++i) f.rt->update();
+        for (int i = 0; i < 400 && f.page() != "EntryRoot" && f.page() != "LanguageRoot" && !f.rt->finished(); ++i) f.rt->update();
         f.rt->settle();
+        // (the European disc asks for the language first: the one the page focuses, then the boot again)
+        if (f.page() == "LanguageRoot") {
+            f.press({menu::Key::Accept});
+            for (int i = 0; i < 600 && f.page() != "EntryRoot"; ++i) {
+                if (f.rt->finished()) f.rt->advance();
+                f.rt->update();
+            }
+            f.rt->settle();
+        }
         std::printf("    no card: %s [%s]", f.page().c_str(), f.focus().c_str());
         for (menu::Key k : {menu::Key::Up, menu::Key::Left, menu::Key::Accept, menu::Key::Right, menu::Key::Down}) {
             f.press({k});

@@ -113,3 +113,63 @@ TEST(ghost_follows_its_lap) {
         CHECK(own.first_off < 0);
     }
 }
+
+TEST(ghost_held_on_its_moving_start) {
+    // A license test's lap opens as the hold ends, its car still held to its moving start's pace (F +0x467 = 1) until it takes
+    // the line (RaceWorld::release_start): its driver's outputs drive it, whatever its controller gives. The lap's copy, taken
+    // while it is held, follows only when it takes the inputs the car took while held and is let go after the same record.
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    World w(*disc, "tsukuba");
+    if (!w.road) SKIP("no course");
+    const int n = 900, release_at = 90;
+    std::vector<sim::Entry> e = w.entries(std::vector<std::string>{"rx7_r_br_01"});
+    e[0].start_speed = 80 / 3.6f, e[0].start_distance = -60;
+    std::unique_ptr<sim::Session> a = w.session(e);
+    const std::vector<size_t> computer{0};
+    std::unique_ptr<sim::ai::Field> field = sim::ai::Field::open(*w.disc, w.course, *a, computer);
+    field->set_shadow(0);
+    for (int k = 0; k < 30; ++k) { // (the race's hold)
+        std::vector<race::CarInput> none(1);
+        field->step(*a, none, -1, u32(30 - k));
+    }
+    CHECK(a->cars()[0].rolling);
+    std::unique_ptr<sim::Session> seed = a->solo(0);
+    sim::LineDriver line(*a, 0);
+    std::vector<race::PadRecord> frames(static_cast<size_t>(n));
+    std::vector<sim::Session::Given> given;
+    std::vector<race::CarInput> held; // (the inputs the car took while held: its driver's)
+    std::vector<race::CarState> path;
+    for (int k = 0; k < n; ++k) {
+        frames[size_t(k)] = pad_of(line.drive(1.0f, true));
+        race::CarInput p;
+        p.pad = &frames[size_t(k)];
+        sim::Session::Given g = a->given(0);
+        field->step(*a, {&p, 1}, -1, 0);
+        const sim::Session::Given after = a->given(0);
+        g.line_heading = after.line_heading, g.line_mode = after.line_mode;
+        if (k <= release_at) held.push_back(p);
+        if (k == release_at && field->release_rolling(0)) a->release_start(0);
+        given.push_back(g), path.push_back(a->cars()[0]);
+    }
+    CHECK(!a->cars()[0].rolling);
+    auto replay = [&](bool take_held, bool let_go) {
+        std::unique_ptr<sim::Session> ghost = seed->solo(0);
+        double worst = 0;
+        for (int k = 0; k < n; ++k) {
+            ghost->give(0, given[size_t(k)]);
+            race::CarInput g = take_held && size_t(k) < held.size() ? held[size_t(k)] : sim::ai::pad_input(replay::PadRecord{frames[size_t(k)].bytes});
+            g.pad = &frames[size_t(k)];
+            ghost->step_once({&g, 1});
+            if (let_go && k == release_at && ghost->cars()[0].rolling) ghost->release_start(0);
+            const race::CarState &ca = path[size_t(k)], &cg = ghost->cars()[0];
+            worst = std::max(worst, std::hypot(double(ca.position.x - cg.position.x), double(ca.position.z - cg.position.z)));
+        }
+        return worst;
+    };
+    const double both = replay(true, true), not_let_go = replay(true, false), pads = replay(false, true);
+    std::printf("  held inputs and let go %.4f m apart at the widest; never let go %.2f m; its controller's frames while held %.2f m\n", both, not_let_go, pads);
+    CHECK(both == 0);
+    CHECK(not_let_go > 5);
+    CHECK(pads > 5);
+}

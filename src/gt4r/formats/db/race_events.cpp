@@ -1,5 +1,6 @@
 #include "gt4r/formats/db/race_events.h"
 
+#include "gt4r/formats/db/race_labels.h"
 #include "gt4r/formats/db/specdb_prologue.h"
 
 #include <cstdio>
@@ -33,6 +34,13 @@ std::optional<RaceEvent> RaceEvents::event(const std::string& label) const {
     const std::optional<u32> id = l->id(label);
     if (!id) return std::nullopt;
     return event(*id);
+}
+
+std::optional<RaceEvent> find_event(const RaceEvents& events, const std::string& label, const std::string& region) {
+    if (label.empty()) return std::nullopt;
+    for (const std::string& l : race_labels(label, region))
+        if (std::optional<RaceEvent> e = events.event(l)) return e;
+    return std::nullopt;
 }
 
 std::optional<RaceEvent> RaceEvents::event(u32 id) const {

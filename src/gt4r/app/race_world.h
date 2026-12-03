@@ -127,6 +127,11 @@ public:
 
     // The cars back on their start places, at rest; the course's animations from their start.
     void restart();
+    // A run begins: the color animations of the course's sets, its billboards and its road reflection from their start, the
+    // start signal's timed to a start's hold of `countdown_seconds` (0: none); a race step (step() steps them itself) or a
+    // replayed one moves them on by `seconds`.
+    void begin_colors(float countdown_seconds);
+    void animate_colors(float seconds);
     // The entries' cars as a demonstration's file enters them (each its equipment, grid place, gearbox and
     // aids; sim/ai/demo_driver.h), or back as set up (empty); the world starts again.
     void set_entry_overrides(std::vector<std::optional<WorldEntry>> overrides);
@@ -151,8 +156,10 @@ public:
     const race::StartRace& start_race() const { return start_course_->race(); }
     const race::PlannedStart& start_of(size_t car) const { return starts_[car]; }
     int start_crossings(size_t car) const;
+    int start_crossings(size_t car, float course_v) const; // (at that place on the lap: a replay's first state)
     // Its backward crossings to take back first (F + 0x4B0: a pit start's, race::planned_back).
     int start_back(size_t car) const;
+    int start_back(size_t car, float course_v) const; // (at that place on the lap: a replay's first state)
     // The race's count of a car's crossings of the line, for the simulation (F +0x4AC).
     void set_back_crossings(size_t car, u8 n) {
         if (session_) session_->set_back_crossings(car, n);
@@ -203,6 +210,9 @@ public:
         if (sim_ && (session_ ? rolling(car) : car < pace_kmh_.size() && pace_kmh_[car] > 0)) sim_->release_start(int(car));
         if (car < pace_kmh_.size()) pace_kmh_[car] = 0;
     }
+    // The input a car took in the last step: its driver's decision where its driver drove it (a car held to its start's pace,
+    // F +0x467 = 1, takes its driver's outputs whatever its controller gives), else the input it was given.
+    const race::CarInput* taken(size_t car) const { return car < taken_.size() ? &taken_[car] : nullptr; }
     // Whether a car is still held to the start's pace (its driver kind 1, F +0x467).
     bool rolling(size_t car) const {
         if (session_ && sim_ && car < sim_->cars().size()) return sim_->cars()[car].rolling;
@@ -444,6 +454,10 @@ public:
     void rev_marks(size_t i, float& limit, float& shift) const;
     // The suggested gear for a car the player drives (-1 none).
     int suggested_gear(size_t i) const;
+    // The car's driver brakes for the suggested gear's corner (D +0x41, modes 3 and 4): the suggested gear blinks.
+    bool suggested_gear_blinks(size_t i) const;
+    // The shift lamp's state (0x3F3758): the car's revolutions (F +0x490) past its gearbox's up-shift revolutions (P +0x262).
+    bool shift_lamp(size_t i) const;
     // The signs' states of a car (RaceDisplay::vf2 0x39E280): the aids' (the greater of ASCC's and TCS's status: on 1, acting 3), the
     // handbrake past 0.25 (2), the oil past its distance (2).
     std::array<int, 3> signs(size_t i) const;
@@ -561,6 +575,7 @@ private:
     void plan_starts(const sim::Program& program, std::vector<sim::Entry>& entries);
     void first_lines(const sim::Program& program);
     std::vector<float> pace_kmh_; // each car's rolling start speed until released (0: none)
+    std::vector<race::CarInput> taken_; // the inputs the cars took in the last step (taken)
     race::GadgetBodies gadget_bodies_; // the cones and boards as the cars leave them
     unsigned gadget_hits_ = 0;
     std::vector<std::optional<WorldEntry>> overrides_;

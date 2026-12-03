@@ -57,7 +57,7 @@ std::string pcsx2_mod_id(const std::string& pack) {
 Pcsx2Conversion convert_pcsx2_pack(const std::vector<std::string>& paths, const FileReader& read, const std::string& pack, const std::string& mod_dir, const std::string& mod_name,
                                    const std::atomic<bool>* cancel, const std::function<void(float)>& progress) {
     Pcsx2Conversion out;
-    // The game's textures, each as PCSX2 would dump it (most of the time: every file read).
+    // The game's textures, each under the name PCSX2 gives it and as PCSX2 would dump it (most of the time: every file read).
     tp::Pcsx2Index index;
     for (size_t i = 0; i < paths.size(); ++i) {
         if (cancel && *cancel) return {false, "Stopped converting the pack."};
@@ -82,13 +82,13 @@ Pcsx2Conversion convert_pcsx2_pack(const std::vector<std::string>& paths, const 
         for (const std::string& n : names) report += n + "\n";
     };
     list("# Not recognized (pictures the game makes while it runs, like text, the menus' pictures, or another release's):", r.unmatched);
-    list("# No dump of the same name in dumps/:", r.no_dump);
+    list("# Not the disc's textures by name, and no dump of the same name in dumps/:", r.no_dump);
     list("# Failed:", r.failed);
     write_text(mod_dir + "/pcsx2-import.txt", report);
     out.ok = r.converted > 0;
     out.message = "Converted " + std::to_string(r.converted) + " of " + std::to_string(r.pictures) + " pictures into " + mod_name + ".";
     if (!r.unmatched.empty()) out.message += " " + std::to_string(r.unmatched.size()) + " were not recognized.";
-    if (!r.no_dump.empty()) out.message += " " + std::to_string(r.no_dump.size()) + " have no dump of the same name.";
+    if (!r.no_dump.empty()) out.message += " " + std::to_string(r.no_dump.size()) + " are not the disc's textures by name and have no dump.";
     if (!r.failed.empty()) out.message += " " + std::to_string(r.failed.size()) + " failed.";
     if (!r.unmatched.empty() || !r.no_dump.empty() || !r.failed.empty()) out.message += " The mod's pcsx2-import.txt lists them.";
     return out;

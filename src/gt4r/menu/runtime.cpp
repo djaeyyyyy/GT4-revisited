@@ -642,7 +642,11 @@ bool Runtime::advance() {
         game_->next_menu_project = "labomode", game_->next_menu_arg.clear();
         game_->menu_result.clear();
     }
-    const std::string next = game_->next_menu_project;
+    // The menu sequence runs the project named next (0x108224 with Status + 0x3A368 + 0x54), which holds the running
+    // project's name until a script asks for another: a project that ends asking for none runs again (the options after a
+    // language is chosen, in that language).
+    std::string next = game_->next_menu_project;
+    if (next.empty() && sequence_ == "menu" && (game_->next_sequence.empty() || game_->next_sequence == "menu")) next = project_name_;
     if (next.empty()) return false;
     // What the scripts read of where they came from.
     game_->last_menu_project = project_name_;
@@ -709,8 +713,9 @@ void Runtime::finish() {
         game_->race_session.license_open = race->sequence == "license";
         start_quick_work(*this, *race);
         // What the race's side reads of the request that the scripts do not set themselves (game().race: RaceScreen, the
-        // result routines): the garage car's place, the B-spec driver's book and the course's marks.
-        game_->race.garage_slot = race->garage_slot;
+        // result routines): the car raced (a test's own, a garage car), the garage car's place, the B-spec driver's book and the
+        // course's marks. (Not the car of the race before: a test run by Next Test leaves its car in the request.)
+        game_->race.car = race->car, game_->race.garage_slot = race->garage_slot;
         game_->race.bspec_book = race->bspec_book, game_->race.bspec_course_marks = race->bspec_course_marks;
         game_->race.bspec_course_known = race->bspec_course_known;
     }

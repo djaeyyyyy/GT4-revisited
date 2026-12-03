@@ -152,6 +152,10 @@ std::string MenuSound::stream_file(const std::string& kind, const std::string& c
 }
 
 bool MenuSound::start_stream(const std::string& kind, const std::string& code, int number, bool repeat, float volume) {
+    // The sequenced music and the streams are one player (the sound object's music, 0x2C3B60 -> 0x2C3BA0 -> 0x2C3DB8 ->
+    // 0x460A28; Prologue's 0x23FAC0 -> 0x2D1C00 -> 0x2D1C90): a stream's start stops the sequence that plays, which moves
+    // its group on to the next piece, whether or not the stream is found.
+    if (active()) stop(true);
     const std::string path = stream_file(kind, code, number);
     if (number == -1 && kind == "pcm") draw(1); // (the draw stream_file() looked at is taken)
     if (path.empty() || !streams_.play) return false;

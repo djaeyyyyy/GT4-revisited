@@ -354,6 +354,10 @@ float needle_angle(float value, float min, float max, float a0, float a1) {
     const float a = a0 + (a1 - a0) * (value - min) / std::max(max - min, 1e-6f);
     return std::clamp(a, a0, a1 + 2.0f) + 90.0f;
 }
+DisplayPlace boost_gauge_place(bool nitrous) {
+    constexpr int C = 320, B = 452; // (the driver's panel's middle and bottom)
+    return {0x964, C + 175 + (nitrous ? 8 : 0), B - 21, 54, 54, 0, 1};
+}
 
 std::string format_lap_time(s64 ms) {
     if (ms < 0 || ms > 359999998) return "\x7F'\x7F\x7F.\x7F\x7F\x7F";
@@ -367,6 +371,25 @@ float rev_bar_fraction(float rpm, float red_line) {
     if (red_line <= 0) return 0;
     return std::floor(40.0f * std::clamp(0.7f * rpm / red_line, 0.0f, 1.0f)) / 40.0f;
 }
+
+Blinker::Blinker(float period_s, float duty_share, float rise_s, float fall_s)
+    : period(period_s), duty(duty_share), rise(1.0f / rise_s), fall(1.0f / fall_s) {}
+
+void Blinker::step(float dt) {
+    bool lit = on;
+    if (count != 0) {
+        phase += dt;
+        if (phase > period) {
+            phase -= std::floor(phase / period) * period;
+            if (count > 0) --count;
+        }
+        lit = phase < duty * period;
+    }
+    level = std::clamp(level + (lit ? rise : -fall) * dt, 0.0f, 1.0f);
+}
+
+Blinker suggested_gear_blinker() { return Blinker(0.15f, 0.33f, 0.02f, 0.06f); }
+Blinker shift_lamp_blinker() { return Blinker(0.15f, 0.2f, 0.02f, 0.15f); }
 
 int odometer_figure(u32 meters, bool miles) {
     const u32 tenths = std::min<u32>(meters / (miles ? 160u : 100u), 999'999'999);

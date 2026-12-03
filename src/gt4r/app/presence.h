@@ -20,9 +20,8 @@ namespace gt4r {
 
 class App;
 
-// GT4 Revisited's Discord application (its name is the "Playing ..." line, its "logo" art asset the picture). ❓ Not made yet:
-// empty, so the status stays off until it is filled in or config.ini names one ([discord] app_id).
-inline constexpr const char* kDiscordAppId = "";
+// GT4 Revisited's Discord application: its name is the "Playing ..." line, and its "logo" art asset the picture.
+inline constexpr const char* kDiscordAppId = "1577735861234049085";
 
 using net::PresenceText;
 
