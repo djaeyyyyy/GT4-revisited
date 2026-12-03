@@ -95,6 +95,7 @@ reads from v1.01 it reads from v2.00 the same, and both keep their saves in `BAS
 | `crs/` | 348 | courses, their driving lines (`MDLS`) and `.ad` files |
 | `bgm/`, `narration/` | 260 | `SShd` streams, `MADS` index, `BMRK` markers |
 | `mpeg/` | 67 | MPEG-2 movies, `ipua` stills |
+| `description/` | 1 or 2 | the cars' descriptions in Japanese (`JP/`) and Korean (`KR/`): texts in `gpb2` packs ([formats/menu.md](formats/menu.md)) |
 | others | | fonts, music sequences, race display pictures, cameras, icons |
 
 ## Formats

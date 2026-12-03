@@ -1,5 +1,7 @@
 #include "gt4r/menu/faces_tooltip.h"
 
+#include <cmath>
+
 namespace gt4r::menu {
 
 namespace {
@@ -20,8 +22,9 @@ void ToolTipScroll::start(float text_w, float face_w, float face_h) {
     state_ = 1;
 }
 
-void ToolTipScroll::step() {
-    switch (state_) {
+void ToolTipScroll::step(bool hold) {
+    const bool held = hold && (state_ == 10 || state_ == 11) && std::fabs(y_ - shown_y_) < 0.1f;
+    switch (held ? 0 : state_) {
     case 1: // the wait before it rises
         if (--wait_ < 0) state_ = 2;
         break;

@@ -44,6 +44,11 @@ Vec3 apply(const Mat4& m, const Vec3& v, float w) {
 // The car standing in the model's frame `model`: its axes and its wheels at rest, so that the
 // body is drawn with its origin (the middle of the wheelbase on its underside) at the frame's.
 // `hang`: how far each axle's wheels hang below the body (the jack's lift).
+// The stage's thrown shadow: how much lower each point of a throw lies per meter it stands above the floor, so that the depth
+// test keeps one surface over each point (Shadow::height_drop). The tallest body (about 1.5 m) spreads 0.22 mm, a tire 0.1 mm:
+// within the 0.25 mm between a layer's body and its tires and the 0.5 mm between layers.
+constexpr float kStageShadowDrop = 1.5e-4f;
+
 race::CarState rest_state(const Mat4& model, const race::CarSpec& spec, const std::array<float, 2>& hang = {0, 0}) {
     race::CarState s;
     s.position = cv(apply(model, {0, 0, 0}, 1));
@@ -207,14 +212,18 @@ void MenuCars::load_stage() {
             }
         }
         if (const std::optional<Bytes> f = app_.vfs()->read("menu/select/tire.mdl")) {
-            // A cylinder of radius 1 and length 1 about x, drawn black with the thrown shadows only.
+            // A cylinder of radius 1 and length 1 about x, drawn black with the thrown shadows only: blended over what the
+            // depth-only copy left on top (the stage's shadow below).
             gt3r::scene::Model tire = mdls::build_model(*f, mdls::Options{}, "tire");
             for (gt3r::scene::Mesh& mesh : tire.meshes) {
                 for (gt3r::scene::Vertex& v : mesh.vertices) v.color = 0xFF000000u;
                 for (gt3r::scene::Primitive& p : mesh.primitives)
-                    p.texture = -1, p.flags = gt3r::scene::kUnlit | gt3r::scene::kDoubleSided;
+                    p.texture = -1, p.flags = gt3r::scene::kUnlit | gt3r::scene::kDoubleSided | gt3r::scene::kAlphaBlend | gt3r::scene::kNoDepthWrite;
             }
             stage_tire_ = std::make_unique<render::GpuModel>(*app_.gpu(), tire);
+            for (gt3r::scene::Mesh& mesh : tire.meshes)
+                for (gt3r::scene::Primitive& p : mesh.primitives) p.flags = gt3r::scene::kDepthOnly | gt3r::scene::kDoubleSided;
+            stage_tire_depth_ = std::make_unique<render::GpuModel>(*app_.gpu(), tire);
         }
         if (const std::optional<Bytes> f = app_.vfs()->read("menu/select/camera.mot"))
             camera_motion_ = std::make_unique<menu::StageMotion>(menu::StageMotion::parse(*f));
@@ -781,6 +790,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         stage_shadow.on = true;
         stage_shadow.alpha = std::round(bottom * 64) / 64;
         stage_shadow.light_factor = 1 / stage_shadow.alpha; // (the thrown shape whole: its layers weigh it)
+        stage_shadow.depth_pass = true, stage_shadow.height_drop = kStageShadowDrop;
         stage_dark = dark, stage_blur = std::max(light_motion_->named_at("shadowBlur0", stage_time_, 0.0f), 0.0f);
     }
     menu_face3d::light(lit, o);
@@ -850,8 +860,10 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         // light tilted sideways by the blur, weighing 1/2, 1/4 .. 1/32 (the alpha bits they
         // write), all the samples averaged. Here each is a layer over the last, at the alpha that
         // leaves the sum where they all cover; each is the body's shape and the four tires' (tire.mdl at each wheel's width
-        // and radius, 0x452808), no part of it twice: the tires first, a hair above the body's, which the depth test keeps
-        // off them. ❓ Not the half resolution it is made at.
+        // and radius, 0x452808), drawn once where it covers, as a bit of the mask is set once however many of the shape's
+        // triangles land there: the layer's shapes go to the depth buffer first, each point of them lower by kStageShadowDrop
+        // per meter it stands above the floor and the tires a hair above the body, then in color, which the depth test lets
+        // through only from the top surface over each point. ❓ Not the half resolution it is made at.
         std::vector<render::DrawItem> thrown;
         c->visual->set_shadow_shear(shear);
         c->visual->add_shadow_items(thrown, state);
@@ -876,10 +888,11 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
                     one[0].alpha = w / (1 - before);
                     one[0].in_order = true;
                     const float height = 0.0005f * float(layer++); // (each layer over the last)
+                    std::vector<render::DrawItem> tires;
                     if (stage_tire_) {
                         // Onto the floor along the light.
                         Mat4 flat;
-                        flat.m = {1, 0, 0, 0, -l.x / l.y, 0, -l.z / l.y, 0, 0, 0, 1, 0, 0, height + 0.00025f, 0, 1};
+                        flat.m = {1, 0, 0, 0, -l.x / l.y, -kStageShadowDrop, -l.z / l.y, 0, 0, 0, 1, 0, 0, height + 0.00025f, 0, 1};
                         for (int k4 = 0; k4 < 4; ++k4) {
                             const int axle = k4 / 2;
                             const float width = c->spec.tire_width[axle], radius = c->spec.tire_radius[axle];
@@ -890,10 +903,22 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
                                        at_w.y - right.y * width / 2, at_w.z - right.z * width / 2, 1};
                             render::DrawItem tire{stage_tire_.get(), flat * wheel, 0};
                             tire.alpha = one[0].alpha, tire.in_order = true;
-                            items_.push_back(tire);
+                            tires.push_back(tire);
                         }
                         one[0].transform = render::translate({0, height - 0.02f, 0}) * one[0].transform;
                     }
+                    // The layer's depth: its shapes' top surfaces (the tires', a hair above the body's, where they cover).
+                    if (const render::GpuModel* body_depth = c->visual->shadow_depth_model(); body_depth && stage_tire_depth_) {
+                        render::DrawItem d{body_depth, one[0].transform, 0};
+                        d.in_order = true;
+                        items_.push_back(d);
+                        for (const render::DrawItem& t : tires) {
+                            render::DrawItem td{stage_tire_depth_.get(), t.transform, 0};
+                            td.in_order = true;
+                            items_.push_back(td);
+                        }
+                    }
+                    items_.insert(items_.end(), tires.begin(), tires.end());
                     items_.push_back(one[0]);
                     before += w;
                 }

@@ -2,7 +2,8 @@
 
 // A menu page's files (.gpb, "gpb0" / "gpb1" / "gpb2"): the pictures its widgets name
 // ("image/boot/lang_bg_4.png" is a texture set here), and models and layouts the same way;
-// docs/formats/menu.md.
+// docs/formats/menu.md. The cars' descriptions are texts in such a pack too
+// (description/<language>/<language>_description.gpb).
 
 #include "gt4r/base/types.h"
 
@@ -29,6 +30,8 @@ public:
     const Entry* find(std::string_view name) const;
     // An entry's file, unpacked when it is stored packed.
     Bytes read(const Entry& e) const;
+    // An entry read as text (UTF-8): up to its first NUL, less a character the file cuts off at its end.
+    std::string text(const Entry& e) const;
 
 private:
     ByteSpan file_;

@@ -559,7 +559,11 @@ brake state, the per-wheel values and the lamp level into the model; drawing is:
   of `Env0` for them (+0xA60 colour, +0xA6C alpha, +0xA70 / +0xA74 / +0xA78 direction and
   length) and for model 1's second factor the lit shade factor +0xAB0 over the picture's scale
   +0x38 (2.0 / 2.0 on Tsukuba: taken at face value the shadow comes out solid black) 🔎 by eye.
-  Here the plane is the one through the four tire contacts, lifted 0.02 m, and the projection change is made by drawing
+  Here the plane is the one through the ground under the four wheels (`race::wheel_ground`): under each tire's lowest
+  point, at the simulation's ground height for the wheel (`WheelState::ground`, its ground record's height, kept from
+  the last find while the record misses), as the game's frame takes them. A state without them (a replay file, the
+  rail simulation, a film) takes the road's height there (the highest surface at or below the wheel's center), and
+  the tire's lowest point where no road lies under it. So a car in the air leaves its shadow on the road; lifted 0.02 m, and the projection change is made by drawing
   the shadows scaled toward the eye by n / (n + 0.008) (`CarVisual::ShadowView`): the same picture with the depth of
   the projection's change when its far plane is far away, n the view's near plane (the mirror's 0.1 m); they are drawn
   in the list's order, after the course and before the cars, so a car covers them. ✔ Motegi West, the car stopped on
@@ -629,8 +633,8 @@ morph weight (0x35 / 0x4C: the render state's +0xC30) to 6 t − int(6 t), clamp
   the race picture's scale of 2.
 - Both models' programs set the blend to ALPHA 0x48 (Cs × As + Cd): the flame and the glow add to what is behind.
 - (The race view here: the flames are stepped by each car's sound (`CarSound`, once a 1/60 s step, and again from their
-  start in a replay of the run, from its recorded inputs), so the flame drawn is the one heard; the glow's ground frame is the plane through
-  the tires' contacts that the shadows take; the morph weight in 8 steps; the course's color multiplies the vertex
+  start in a replay of the run, from its recorded inputs), so the flame drawn is the one heard; the glow's ground frame is the plane on the road under
+  the wheels that the shadows take; the morph weight in 8 steps; the course's color multiplies the vertex
   colors. ✔ By picture: the Camaro LM Race Car's two side exits and the M3 GTR's right one at Tsukuba, on upshifts at
   full throttle, the flame and its glow on the road for about 0.15 s. Not compared with the original's picture.)
 

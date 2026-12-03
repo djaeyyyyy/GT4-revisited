@@ -50,13 +50,20 @@ std::vector<GridEntry> grid_for(const db::RaceEvents& events, const menu::RaceRe
     return grid_for(events, request, r);
 }
 
+std::vector<size_t> scripted_entries(const menu::RaceRequest& request) {
+    std::vector<size_t> out;
+    const size_t last = std::min(request.entries.size(), size_t(std::max(request.overwrite_enemy_num, 0)) + 1);
+    for (size_t i = 1; i < last; ++i)
+        if (!request.entries[i].empty() && request.entries[i] != "nil") out.push_back(i);
+    return out;
+}
+
 std::vector<GridEntry> grid_for(const db::RaceEvents& events, const menu::RaceRequest& request, RaceRandom& random) {
     std::vector<GridEntry> out;
     // The scripts' entry table: entry 0 is the player's car (arcade's doGame shifts it for the
     // course like the others), entries 1 to overwrite_enemy_num the opponents they chose.
-    if (request.overwrite_enemy_num > 0 && request.entries.size() > 1) {
-        for (size_t i = 1; i < request.entries.size() && i <= size_t(request.overwrite_enemy_num); ++i) {
-            if (request.entries[i].empty() || request.entries[i] == "nil") continue;
+    if (const std::vector<size_t> chosen = scripted_entries(request); !chosen.empty()) {
+        for (const size_t i : chosen) {
             GridEntry g;
             g.car = request.entries[i];
             out.push_back(g);

@@ -187,9 +187,10 @@ public:
     bool key_repeated() const { return key_repeated_; } // of the key being dealt with
     // The pad as it is held now (the program's mask) and its sticks (-1 .. 1: right x, right y, left x, left y): once a
     // picture. What the scripts ask of it (getPadButtonState, getPadAnalogChannel); a button let go queues its key release.
+    // The bits are the menu port's ("GameMenuPortGT4PS2-1", its table at 0x64D2A0 read by 0x55FCB0; docs/formats/menu.md).
     struct Pad {
-        static constexpr u32 kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kTriangle = 0x10, kCircle = 0x20, kSquare = 0x40, kCross = 0x80, kL1 = 0x100,
-                             kL2 = 0x200, kR1 = 0x800, kR2 = 0x1000, kStart = 0x4000;
+        static constexpr u32 kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kTriangle = 0x10, kCross = 0x20, kSquare = 0x40, kCircle = 0x80, kL1 = 0x100,
+                             kL2 = 0x200, kL3 = 0x400, kR1 = 0x800, kR2 = 0x1000, kR3 = 0x2000, kStart = 0x4000, kSelect = 0x8000;
         u32 buttons = 0;
         float sticks[4] = {};
     };

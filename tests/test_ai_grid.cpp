@@ -66,3 +66,18 @@ TEST(ai_disc_grid_drawn_as_the_original) {
     std::printf("; word %08X\n", r.state());
     CHECK(r.state() == 0x9FD59BA6u);
 }
+
+// The opponents the scripts chose: entries 1 to overwrite_enemy_num with a car. None when an event page leaves
+// overwrite_enemy_num 0, though the table still holds an earlier race's entries.
+TEST(ai_scripted_entries) {
+    menu::RaceRequest q;
+    q.entries = {"ka_01", "s2000_01", "", "rs200_84", "nil", "m3_04"};
+    q.overwrite_enemy_num = 0;
+    CHECK(sim::ai::scripted_entries(q).empty());
+    q.overwrite_enemy_num = 3;
+    CHECK((sim::ai::scripted_entries(q) == std::vector<size_t>{1, 3}));
+    q.overwrite_enemy_num = 9;
+    CHECK((sim::ai::scripted_entries(q) == std::vector<size_t>{1, 3, 5}));
+    q.overwrite_enemy_num = -1;
+    CHECK(sim::ai::scripted_entries(q).empty());
+}

@@ -885,8 +885,9 @@ bool ModCarBuilder::add(const ModCarDef& d, ModCarStatus& st) {
         out.car_files_[u64(car_id)] = std::move(f);
     }
 
-    // The names (CAR_NAME_<language>: four string numbers of <language>_StrDB, +0x00 the name, +0x08 the short one) and the
-    // paints (CAR_VARIATION_<language>: {u32 the car's rows of VARIATION<language>, u32 42}).
+    // The names (CAR_NAME_<language>: three string numbers of <language>_StrDB, +0x00 the name, +0x08 the short one, then
+    // +0x0C the number of the car's description, 0: none) and the paints (CAR_VARIATION_<language>: {u32 the car's rows of
+    // VARIATION<language>, u32 42}).
     const u32 group = new_id(d.label, "VARIATION", 0);
     std::map<std::string, std::vector<u32>> paint_names; // [paints]' names in each VARIATION<language>'s pool
     const std::string group_label = label_of("VARIATIONamerican", body_group);
@@ -895,7 +896,7 @@ bool ModCarBuilder::add(const ModCarDef& d, ModCarStatus& st) {
             const std::string lang = t.substr(9);
             const u32 i = pool_index(lang + "_StrDB", d.name);
             Bytes b(16, 0);
-            for (size_t k = 0; k < 4; ++k) put32(b, 4 * k, i);
+            for (size_t k = 0; k < 3; ++k) put32(b, 4 * k, i);
             out.rows_[t].emplace_back(car_id, std::move(b));
             out.labels_[t].emplace_back(d.label, car_id);
         } else if (t.rfind("CAR_VARIATION_", 0) == 0) {
@@ -1110,10 +1111,12 @@ bool ModCarBuilder::import(const ModCarDef& d, ModCarStatus& st) {
         } else if (table == "ARCADEINFO_NORMAL") {
             for (size_t e = 0; e < 8 && 8 * e + 8 <= b.size(); ++e) put32(b, 8 * e, map_id(named_table(get32(b, 8 * e + 4)), get32(b, 8 * e)));
         } else if (p == "CAR_NAME_") {
-            for (size_t k = 0; k < 4; ++k) {
+            for (size_t k = 0; k < 3; ++k) {
                 const std::string* t = rec->text(lang_from + "_StrDB", get32(b, 4 * k));
                 put32(b, 4 * k, pool_index(lang_to + "_StrDB", !d.name.empty() && k == 0 ? d.name : t ? *t : d.name));
             }
+            // The description stays the car's while the mod keeps its name (every release's packs number them alike).
+            if (!d.name.empty()) put32(b, 0x0C, 0);
         } else if (p == "CAR_VARIATION_") {
             put32(b, 0, group);
         } else if (p == "VARIATION") {

@@ -185,8 +185,16 @@ A key press (mRootWindow, 0x235680): the page's `onKeyPress(context, event)` cha
 The pad's buttons as key numbers (table at 0x6192A0): up 0xFF52, down 0xFF54, left 0xFF51,
 right 0xFF53, accept 0xFF0D, cancel 0xFF1B, start 0xFF8D, select 0xFF63, and 0xFFC8, 0xFFC9,
 0xFFD2, 0xFFD3, 0xFFFF, 0xFF13, 0xFF61 for the pad masks 0x100, 0x200, 0x800, 0x1000, 0x40000,
-0x80000, 0x100000. ❓ Which buttons those masks are is not read: taken as L1, R1, L2, R2 for
-the first four.
+0x80000, 0x100000. The masks are the menus' buttons (`mUpdateContextPS2::vf59` 0x214AC0 makes them
+from the menu port, "GameMenuPortGT4PS2-1", whose table at 0x64D2A0 names the pad's button of
+each): 1, 2, 4, 8 the directions, 0x10 Triangle, 0x20 Cross, 0x40 Square, 0x80 Circle, 0x100 L1,
+0x200 L2, 0x400 L3, 0x800 R1, 0x1000 R2, 0x2000 R3, 0x4000 Start, 0x8000 Select, 0x10000 accept,
+0x20000 cancel (the table's entries are {u8 how, u8 source, u8 the menus' button, 0}, `how` 1 .. 6
+and, or, xor and the three with the source inverted, 7 .. 12 the same on a menus' button made
+before; the sources 16 .. 31 the pad's buttons in libpad's order); 0x40000 L1 and R1 held
+together; 0x80000 and 0x100000 three or four buttons held at once. The scripts that read the
+held mask (`getPadButtonState`: the photo pages, the slide show, the list box) test Cross and
+Circle together.
 
 `setFocus` changes only the page's focus reference; each picture the page's focus is
 compared with the one its last picture had, and an `onFocusLeave` for the old and an
@@ -952,6 +960,21 @@ program's text, `GetPriceMagnification` 100 for "jp", see "Money" below), `MNetw
 `MGpb` (`context.loadGpb(folder, name)` adds `<folder>/<LANG>/<name>.gpb` to the pictures;
 `existGpbBinary(path)` whether a loaded pack has the picture: the event halls' rows and the dealers' lists pick theirs by it).
 
+**The cars' descriptions** (a few paragraphs on each car's history and character): texts in a
+`gpb2` pack, `description/JP/JP_description.gpb` (490 entries, the same on the Japanese and US
+discs) and `description/KR/KR_description.gpb` (677, on the US, European and Korean discs).
+Entry `%08d` of the car's description number is its text: packed like a disc file (`C5 EE F7 FF`),
+UTF-8, up to its first NUL; four Japanese texts end cut inside their last character. The number is
+`MCarData.GetDescriptionID(car)` (0x12FEA8): the last word of the car's name row
+([database.md](database.md)), 0 for a car with none. `MGpb(path)` (0x29DBA8; also `load(path)`,
+`unload()`) holds a pack, and `get(name)` (0x29D9D0) is an entry's text, or nil when it has none
+or the text is empty. Gran Turismo mode's `onLoad` makes the pack: the Japanese disc always the
+Japanese one; the others by `MSystem.GetRegionCode()`, "jp" the Japanese, "kr" the Korean, else
+none. The text goes into the page's tool tip (`Common::ToolTip::tip`'s `value`), where it scrolls
+across: on the dealer's page (`BuyCarRoot`'s `set_car_desc`) for a used car as it is chosen and for
+a new car once its color is; in the garage (`CarViewRoot`'s `onInitialize`), which also sets the
+tip's `lock` so that moving the focus does not take the text away.
+
 A project's script names files of the disc's top beside its own (gtmode's
 `usedcar/US_used0000` is `usedcar/US_used0000.adc`; ❓ the program's search is not read).
 
@@ -1095,7 +1118,12 @@ rises (10,000 units a second with +0x10C set: at once); one that fits stays; a l
 waits width x 0.4 / 80 seconds, goes left at 8 x 10 = 80 units a second until it has gone by
 its whole width, waits a second, comes back 5 % in below, waits a second and rises again. It
 is drawn eased toward that place (0x57B088): across by 0.1, up by 0.3 a picture; cut to the
-face. ❓ The pad's button test that holds it (0x24A8C0) is not done.
+face. While L3 is held (the menus' button 0x400 on the first or second pad, as the context's
++0x6E8 bits 0 and 1 allow, 0x24A8C0) the motion stops, once the text has risen (its height within
+0.1 of its place) and in the states from the scroll on (4 and up). A script's `lock` (+0x108)
+keeps the tip's text when the focus moves: both setters (0x249B70, 0x249EE8) leave a locked tip
+as it is; a script's own `value` is still taken. A tip has no `multiline`, so a line end in its
+text does nothing (0x490760): a description's paragraphs run on as one line.
 
 **The cursor** (0x230B68, 0x230CF8, 0x230378, drawn 0x230558): a pointer that travels to a
 point of the focused widget chosen by its `cursor_align` (default 8; table 0x6987E0), two
@@ -1405,7 +1433,9 @@ n.x), phi = (i + 0.125) / n + T[p] / 8, T = (-1, 1, -2, 2, -3, 3); pass p writes
 7 - p of a half-size mask (so 1/2, 1/4 .. 1/32 for p = 1..5), the mask times `shadowDarkness0` darkens
 the background, the samples are averaged. Here the twenty throws are layers one over another, each at
 the alpha that leaves that sum where they all cover; each the body's shape and the four tires' (tire.mdl, a unit cylinder at
-each wheel's width and radius, 0x452808), no part of it twice. ❓ Not the mask's half size.
+each wheel's width and radius, 0x452808), drawn once where it covers as the mask's bit is set once: a layer's shapes go to
+the depth buffer first, each point lower by 0.15 mm per meter of its height and the tires 0.25 mm above the body, then in
+color, which only the top surface over each point passes. ❓ Not the mask's half size.
 
 **The soft focus** (0x1D56B0) of the backdrops' picture: a copy at half the frame's size, a running average over 7 pixels
 across and then down (weights exp(-j^2 / (2 x 2.5^2)), each shifted copy laid over the last at its part of the sum so far in

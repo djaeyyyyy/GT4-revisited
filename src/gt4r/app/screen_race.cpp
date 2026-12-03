@@ -412,19 +412,17 @@ void draw_grid(App& app, Setup& setup, const menu::RaceRequest& q) {
     try {
         gt3r::Vfs* vfs = app.vfs();
         const db::RaceEvents events(*sdb, [vfs](const std::string& path) { return vfs->read(path); });
-        // The scripts' entry table: entry 0 the player's car, the opponents 1 .. overwrite_enemy_num
-        // ("" none), their paints in entry_paints.
+        // The opponents the scripts chose (sim::ai::scripted_entries: none when an event page leaves overwrite_enemy_num 0,
+        // whatever an earlier race left in the table), their paints in entry_paints.
         menu::RaceRequest asked = q;
         std::vector<int> paints;
         std::vector<std::string> rows; // an entry's ENEMY_CARS row (Arcade's dirt and snow versions, MCarData.ShiftCarCode)
         asked.entries.clear();
-        const size_t last = q.overwrite_enemy_num > 0 ? std::min(q.entries.size(), size_t(q.overwrite_enemy_num) + 1) : q.entries.size();
-        for (size_t i = 1; i < last; ++i)
-            if (!q.entries[i].empty() && q.entries[i] != "nil") {
-                asked.entries.push_back(q.entries[i]);
-                paints.push_back(i < q.entry_paints.size() ? q.entry_paints[i] : -1);
-                rows.push_back(i < q.entry_enemies.size() ? q.entry_enemies[i] : std::string());
-            }
+        for (const size_t i : sim::ai::scripted_entries(q)) {
+            asked.entries.push_back(q.entries[i]);
+            paints.push_back(i < q.entry_paints.size() ? q.entry_paints[i] : -1);
+            rows.push_back(i < q.entry_enemies.size() ? q.entry_enemies[i] : std::string());
+        }
         // (grid_for reads the table as the scripts leave it: entry 0 the player's, the opponents from 1)
         if (!asked.entries.empty()) {
             asked.entries.insert(asked.entries.begin(), q.car);
@@ -2733,12 +2731,14 @@ public:
     }
 
     // The replay cameras' shot this step (once a step: their dampers and springs move a step at a
-    // time); a cut with a dissolve starts it.
+    // time); a cut with a dissolve starts it. They run on under the car's own cameras in a replay, whose
+    // view their cuts leave alone: the camera still moves between steps with the cars, and no dissolve.
     void step_tv(const race::CarState& car, size_t index = 0) {
         const render::Mat4 body = world_->visual(index).body_matrix(car);
         tv_valid_ = replay_camera_.pose(replay_script_, car, body, tv_pose_, [&](const render::Mat4& view) { return world_->nearest_depth(index, car, view); });
-        view_cut_ = view_cut_ || replay_camera_.cut() || tv_valid_ != tv_prev_valid_;
-        if (const float d = replay_camera_.cut_dissolve(); d > 0) begin_dissolve(int(std::lround(d * 60)));
+        const bool shown = !(viewing() && view_.ride_on());
+        view_cut_ = view_cut_ || (shown && (replay_camera_.cut() || tv_valid_ != tv_prev_valid_));
+        if (const float d = replay_camera_.cut_dissolve(); d > 0 && shown) begin_dissolve(int(std::lround(d * 60)));
         step_dissolve();
         // GT4R_LENS_LOG=<n>: the replay camera's place and lens every n steps.
         if (const char* every = SDL_getenv("GT4R_LENS_LOG"); every && std::atoi(every) > 0 && tv_valid_ && ++lens_steps_ % size_t(std::atoi(every)) == 0)
@@ -5421,6 +5421,9 @@ private:
         menu::GameState& g = menus_->game();
         menu::RaceRequest q = g.race;
         LOG_INFO("Drive: NEXT_RACE in the %s sequence after %s", sequence_.c_str(), q.race.c_str());
+        // The next race's laps: its own row's. They stay out of the menus' request, whose laps are the scripts' (none in
+        // Gran Turismo mode): a later event's race takes its own row's laps, not this race's.
+        int laps = 0;
         if (sequence_ == "championship") {
             if (g.series.race_count <= 0 || g.series.races_run >= g.series.race_count) return false;
             // The series' next race (the series' label with the race's number): its course and laps.
@@ -5431,7 +5434,7 @@ private:
             const std::optional<db::RaceEvent> e = events.event(championship_race());
             if (!e || e->course.empty()) return false;
             q.course = e->course;
-            if (e->laps > 0) q.laps = e->laps;
+            laps = e->laps;
         } else if (sequence_ == "license") {
             if (!menu::next_license_request(*menus_, q)) {
                 LOG_WARN("Drive: no test after %s: the sequence ends", q.race.c_str());
@@ -5441,6 +5444,7 @@ private:
                 LOG_WARN("Drive: the next test %s has no %s: the sequence ends", q.race.c_str(), q.course.empty() ? "course" : "car");
                 return false;
             }
+            laps = std::exchange(q.laps, g.race.laps); // (a Prologue test's are its row's: menu::complete_race_request)
             // The test's own run loop ends here (0x11CB38 puts its day, 0x110800); the next test's starts afresh (its best,
             // its day).
             g.end_race_sequence();
@@ -5454,7 +5458,7 @@ private:
         // The race again on the new course: a championship's with the same entrants, a test with its own car and field.
         report();
         setup_.course = q.course, setup_.race = q.race;
-        if (q.laps > 0) setup_.laps = db::event_laps(q.laps);
+        if (laps > 0) setup_.laps = db::event_laps(laps);
         if (sequence_ == "license") {
             setup_.car = q.car, setup_.paint = u32(std::max(0, q.paint)), setup_.player_equipment.reset(), setup_.player_condition.reset(), test_car(app, setup_, q);
             // The next test's own field, not the last test's: a pace car test's cars from its pool, else the player's car alone.

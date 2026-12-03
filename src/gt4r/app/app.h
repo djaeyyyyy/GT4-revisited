@@ -8,6 +8,7 @@
 #include "app/ui.h"
 #include "audio/audio_engine.h"
 #include "base/config.h"
+#include "gt4r/app/performance_hint.h"
 #include "gt4r/app/pipeline_warm.h"
 #include "gt4r/video/video_recorder.h"
 #include "gt4r/audio/app_sound.h"
@@ -306,6 +307,7 @@ private:
     settings::RunMode run_;
     bool scripted_ = false; // run_'s
     double frame_limit_ = 0;
+    PerformanceHint performance_hint_;
     gt3r::render::DynamicScale dynamic_;
     bool dynamic_on_ = false;
     std::unique_ptr<gt3r::render::GammaPass> gamma_pass_;

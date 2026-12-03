@@ -15,7 +15,7 @@
 #include "gt4r/app/texture_dump.h"
 #include "gt4r/input/player_controls.h"
 #include "gt4r/settings/mod_files.h"
-#include "gt4r/settings/pcsx2_pack.h"
+#include "formats/pcsx2_textures.h"
 
 #include "base/file.h"
 #include "base/log.h"
@@ -158,7 +158,7 @@ public:
         hint += (hint.empty() ? "" : "  ") + std::string(on_tabs_ ? "" : "{L1} {R1}: page  ") + (mod_.empty() ? "{Triangle}: back" : "{Triangle}: the list");
         ui.footer(hint);
         if (job_ && (job_->stage() == InstallJob::Stage::Reading || job_->stage() == InstallJob::Stage::Installing)) work(ui, job_->stage() == InstallJob::Stage::Reading ? "Reading the archive" : "Installing", job_->progress());
-        if (dump_.running()) work(ui, dump_.converting() ? std::string("Converting the PCSX2 texture pack") : "Saving the textures (" + std::to_string(dump_.saved()) + ")", dump_.progress(), "{Triangle}: stop");
+        if (dump_.running()) work(ui, "Saving the textures (" + std::to_string(dump_.saved()) + ")", dump_.progress(), "{Triangle}: stop");
         if (question_.open()) question_.render(ui);
     }
 
@@ -401,6 +401,7 @@ private:
     }
 
     void poll_music_pick(App& app) {
+        if (pack_picking_) return;
         // (also a picker left open by an earlier Settings page: answered here)
         const std::optional<gt3r::platform::FolderAnswer> answer = gt3r::platform::take_folder_pick();
         if (!answer) return;
@@ -643,7 +644,7 @@ private:
         if (!m.files.empty()) add(count_text(m.files.size(), "file", "files"));
         if (!m.makers.empty()) add(count_text(m.makers.size(), "maker", "makers"));
         if (!m.cars.empty()) add(count_text(m.cars.size(), "car", "cars"));
-        if (!m.textures.empty()) add(count_text(m.textures.size(), "texture", "textures"));
+        if (m.texture_count() != 0) add(count_text(m.texture_count(), "texture", "textures"));
         return out.empty() ? "nothing this game reads" : out;
     }
 
@@ -663,11 +664,15 @@ private:
             question_.ask("Save the game's textures?", {"Every car's, course's and figure's texture as a PNG picture,", "a few minutes and about a gigabyte, into", Ui::elide(dump_dir(*a), 340)}, "Save", "Cancel",
                           [this, a] { dump_.start(*a, dump_dir(*a)); });
         });
-        if (!gt3r::platform::is_mobile()) // (PCSX2's packs are on computers)
-            rows_.action("Convert a PCSX2 texture pack", "into a mod", "choose its folder", [this, a] {
-                question_.ask("Convert a PCSX2 texture pack?", {"Choose the pack's folder in PCSX2's textures folder (" + a->disc()->info().key + "),", "with its replacements folder (PCSX2's dumps are not needed).", "The pictures become a mod; reading the disc takes a few minutes."}, "Choose folder", "Cancel",
-                              [this, a] { pack_.open_folder(*a); });
-            });
+        rows_.action("Add a PCSX2 texture pack", "use its existing folder", "choose its folder", [this, a] {
+            if (pack_picking_) return;
+            if (a->scripted()) {
+                if (const char* path = SDL_getenv("GT4R_DIALOG")) register_pack(*a, path);
+                return;
+            }
+            pack_picking_ = gt3r::platform::start_folder_pick(a->window(), "", gt3r::platform::FolderUse::Saves);
+            if (!pack_picking_) say("A folder picker could not be shown.", true);
+        });
         if (!app.vfs() || app.vfs()->mods().empty()) return;
         rows_.heading("The upper one wins where two change the same file");
         for (const settings::ModPlace& place : places(app))
@@ -805,13 +810,16 @@ private:
         job_ = std::make_unique<InstallJob>(path, app.mods_dir(), app.data_dir() + "mods-staging");
     }
 
-    void convert_pack(App& app, const std::string& picked) {
-        if (job_ || dump_.running() || !app.disc()) return;
-        const std::string pack = settings::pcsx2_pack_folder(picked, app.disc()->info().key);
-        if (pack.empty()) return say("That folder has no replacements folder. Choose the game's folder in PCSX2's textures folder.", true);
-        say("");
-        const std::string base = pack.substr(pack.find_last_of("/\\") + 1);
-        dump_.convert(app, pack, app.mods_dir() + "/" + settings::pcsx2_mod_id(pack), "PCSX2 texture pack (" + base + ")");
+    void register_pack(App& app, const std::string& picked) {
+        if (job_ || dump_.running() || !app.disc() || !app.vfs()) return;
+        std::string error;
+        const auto serial = gt3r::texture_pack::pcsx2_serial(app.disc()->info().serial);
+        const auto id = gt3r::texture_pack::register_pcsx2_pack(app.mods_dir(), picked, serial, error);
+        if (id.empty()) return say(error, true);
+        app.config().set(app.vfs()->mods_section(), id, "on");
+        app.save_config();
+        app.rescan_mods();
+        say("Texture pack added.");
     }
 
     static std::string dump_dir(App& app) { return app.data_dir() + "textures/" + app.disc()->info().key; }
@@ -826,20 +834,18 @@ private:
             if (!error.empty()) say(error, true);
             else if (!path.empty()) use_save_folder(app, path);
         }
-        if (pack_.take(path, error)) {
-            if (!error.empty()) say(error, true);
-            else if (!path.empty()) convert_pack(app, path);
+        if (pack_picking_) {
+            if (const auto answer = gt3r::platform::take_folder_pick()) {
+                pack_picking_ = false;
+                using Kind = gt3r::platform::FolderAnswer::Kind;
+                if (answer->kind == Kind::Picked) register_pack(app, answer->path);
+                else if (answer->kind != Kind::Cancelled) say("Could not keep access to the selected folder.", true);
+            }
         }
         if (dump_.finished()) {
             std::string message = dump_.message();
             const bool ok = dump_.ok();
-            const std::string id = dump_.converted();
             dump_.close(app);
-            if (!id.empty()) { // converting = wanting it
-                app.rescan_mods();
-                app.set_mod_enabled(id, true);
-                if (!app.video().texture_packs) message += " Choose the mods' textures above to see it.";
-            }
             say(message, !ok);
         }
         if (!job_) return;
@@ -892,7 +898,8 @@ private:
     UiRect tabs_[kPages];
     PageQuestion question_;
     std::vector<Known> discs_;
-    FileWindow archive_, folder_, pack_;
+    FileWindow archive_, folder_;
+    bool pack_picking_ = false;
     std::unique_ptr<InstallJob> job_;
     TextureDump dump_;
     std::string install_, message_, mod_;

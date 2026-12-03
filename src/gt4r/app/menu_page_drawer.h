@@ -5,6 +5,7 @@
 // drawn by `draw_live`, called in their place in the page's order.
 
 #include "gt4r/app/app.h"
+#include "formats/pcsx2_textures.h"
 #include "gt4r/app/kanji_cells.h"
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/mod_car_pictures.h"
@@ -103,6 +104,7 @@ public:
     // set: what the mouse and fingers are over (menu/pointer.h). The caller empties it.
     std::vector<menu::DrawnBox>* boxes = nullptr;
     u64 menu_frame = 0; // the menus' picture count (Runtime::frame()): the flash faces' clock
+    bool tip_hold = false; // L3 held (Runtime::Pad::kL3): the tool tips' scrolling stops (menu/faces_tooltip.h)
     // A face whose content is not the layout's pictures and text (a movie, a 3D view): drawn by
     // this in its place in the page (`at`: the page's 640 x 480; `dst`: on the screen).
     // `project`, `page`: where its pictures are.
@@ -132,7 +134,7 @@ public:
         std::string s = d.text("text");
         if (s.empty()) s = d.text("value");
         menu::TextStyle st = style_of(d);
-        st.one_line = d.type == "TextFace" && d.number("multiline") == 0;
+        st.one_line = (d.type == "TextFace" || d.type == "ToolTipFace") && d.number("multiline") == 0;
         w = h = 0;
         if (!st.font || s.empty()) return;
         // (A face without a rectangle of its own fills its parent's.)
@@ -344,8 +346,15 @@ private:
                 const gt3r::Tex1 set = gt3r::Tex1::parse(*data);
                 if (!set.textures.empty()) {
                     gt3r::GsMemory gs;
-                    set.upload(fonts_.count("hn_14") ? *data : menu::Project::face_alpha(set, *data), gs);
-                    slot = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
+                    set.upload(*data, gs);
+                    if (auto replacement = gt3r::texture_pack::pcsx2_ui_picture(set, gs, 0)) {
+                        if (!fonts_.count("hn_14"))
+                            for (u32& c : replacement->rgba) c = (c & 0x00ffffffu) | ((c >> 24) * 63 / 128) << 24;
+                        slot = std::make_unique<gt3r::Tex1::Image>(std::move(*replacement));
+                    } else {
+                        if (!fonts_.count("hn_14")) set.upload(menu::Project::face_alpha(set, *data), gs);
+                        slot = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
+                    }
                 }
             }
             if (!data) // a mod car's (mod_car_pictures.h)
@@ -736,7 +745,8 @@ private:
         gt3r::text::FontVariant variant = gt3r::text::FontVariant::Plain;
         menu::TextStyle st = style_of(w, &variant);
         if (!st.font) return;
-        st.one_line = w.type == "TextFace" && w.number("multiline") == 0;
+        // (A text face's or tool tip's line ends do nothing without `multiline`, 0x490760: the cars' descriptions run on one line.)
+        st.one_line = (w.type == "TextFace" || w.type == "ToolTipFace") && w.number("multiline") == 0;
         // adjustScale(): drawn narrower when it would pass the face's width; abbreviate(): cut
         // there and ended in dots.
         if (at.w > 0) {
@@ -781,7 +791,7 @@ private:
                 tip.scroll.start(tw, at.w, at.h);
                 tip.stepped = menu_frame;
             }
-            for (int n = 0; tip.stepped < menu_frame && n < 600; ++n, ++tip.stepped) tip.scroll.step();
+            for (int n = 0; tip.stepped < menu_frame && n < 600; ++n, ++tip.stepped) tip.scroll.step(tip_hold);
             tip.stepped = menu_frame;
             tip.seen = menu_frame;
             x = at.x + tip.scroll.x(), y = at.y + tip.scroll.y();

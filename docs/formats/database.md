@@ -47,7 +47,7 @@ japanese, korean, big5) holds the names; `UnistrDB` the units and short specific
 | Table | Rows x bytes | Contents |
 |---|---|---|
 | `GENERIC_CAR` | 722 x 24 | The cars; labels like `_117_coupe_68`. +0x00 the car's parts as sold {u32 row id, u32 table id 36}, +0x0C u16 model year, +0x11 u8 a kind the spec's byte +0x120 is made from, +0x13 u8 the car's category (2: a rally car, raised on loose courses; 2 .. 4 clear two spec bytes), +0x14 u8 copied into the spec ❓ the rest |
-| `CAR_NAME_<language>` | 804 x 16 | Per car id: four string numbers, the first the car's name |
+| `CAR_NAME_<language>` | 804 x 16 | Per car id: three string numbers of `<language>_StrDB`, the first the car's name, then +0x0C u32 the number of the car's description (the same in every language's table; 0 on 33 cars of the US disc: none; cars of one body share one, the Mitsubishi Eclipse GT '95 and the Eagle Talon ESi '97 number 5; [menu.md](menu.md) "The cars' descriptions") |
 | `CAR_VARIATION_<language>` | 722 x 8 | Per car id: the id of its rows in the paint table |
 | `VARIATION<language>` | 3,849 x 52 | A row per paint of a car, the rows of a car sharing an id; labelled `<model>_<n>`, where `<model>` names the car's files (`car/lod/<model>`, `car/menu/<model>`) |
 | `COURSE` / `COURSE_NAME_<language>` | 23 x 4 | The courses; the label is the course file's name (`capri` is "Amalfi") |

@@ -312,6 +312,12 @@ TEST(mod_car_added_later) {
     for (const db::CarEntry& e : sdb.cars())
         if (e.label == "gt4r_test_alfa_26") named = e.name == "Alfa Test `26" && e.paints > 0;
     CHECK(named);
+    // No description (the name row's +0x0C, MCarData.GetDescriptionID): a mod car is not its donor.
+    for (const char* label : {"gt4r_test_alfa_26", "gt4r_test_coupe_26"}) {
+        const std::optional<db::CarParts> p = db::car_parts(sdb, label);
+        const ByteSpan row = p ? names->row(p->car_id) : ByteSpan{};
+        CHECK(row.size() == 16 && rd32(row, 12) == 0);
+    }
     // As a database made with both at once has it.
     db::SpecDb both = open_db(*disc, *list);
     const std::optional<db::CarParts> alfa2 = db::car_parts(both, "gt4r_test_alfa_26");

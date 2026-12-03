@@ -66,4 +66,18 @@ Bytes ImagePack::read(const Entry& e) const {
     return Bytes(stored.begin(), stored.end());
 }
 
+// Four of the Japanese descriptions end in the first bytes of a character (the disc's text stops there).
+std::string ImagePack::text(const Entry& e) const {
+    const Bytes b = read(e);
+    std::string s(b.begin(), std::find(b.begin(), b.end(), u8(0)));
+    size_t lead = s.size();
+    while (lead > 0 && (u8(s[lead - 1]) & 0xC0) == 0x80) --lead; // back over continuation bytes to the last character's start
+    if (lead > 0 && u8(s[lead - 1]) >= 0xC0) {
+        const u8 c = u8(s[lead - 1]);
+        const size_t length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
+        if (s.size() - (lead - 1) < length) s.resize(lead - 1);
+    }
+    return s;
+}
+
 } // namespace gt4r::menu

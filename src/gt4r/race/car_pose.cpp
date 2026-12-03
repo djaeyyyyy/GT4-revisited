@@ -116,6 +116,7 @@ CarState blend_states(const CarState& a, const CarState& b, float t) {
         o.steer = p.steer + (q.steer - p.steer) * t;
         o.spin = p.spin + (q.spin - p.spin) * t;
         o.travel = p.travel + (q.travel - p.travel) * t;
+        if (p.ground_given && q.ground_given) o.ground = p.ground + (q.ground - p.ground) * t;
     }
     s.course_v = a.lap == b.lap ? a.course_v + (b.course_v - a.course_v) * t : b.course_v;
     return s;

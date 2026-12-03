@@ -7,6 +7,7 @@
 
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/menu/game_internal.h"
+#include "gt4r/menu/image_pack.h"
 #include "gt4r/formats/db/race_labels.h"
 #include "gt4r/menu/earlier_saves.h"
 #include "gt4r/menu/game_network.h"
@@ -1957,7 +1958,16 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
             const u8 surface = row.size() > 0x10 ? row[0x10] : 0;
             return surface == 2 || surface == 3 ? version(a, surface == 2 ? 6 : 7) : text(a[0].to_string());
         });
-        static_fn(*cls, "GetDescriptionID", [](Vm&, const Value&, Args a) { return a.empty() ? text("") : text(a[0].to_string()); });
+        // GetDescriptionID(car) (0x12FEA8): the number of the car's description, its name row's last word (CAR_NAME_<language>
+        // +0x0C: the same in every language's table; 0 for a car with none); 0 for a car the database does not have.
+        static_fn(*cls, "GetDescriptionID", [d, n](Vm&, const Value&, Args a) {
+            db::SpecDb* db = d->get(n->config);
+            const db::Labels* labels = db ? db->labels("GENERIC_CAR") : nullptr;
+            const db::Table* names = db ? db->table("CAR_NAME_" + d->language) : nullptr;
+            const std::optional<u32> id = labels && names ? labels->id(arg_text(a, 0)) : std::nullopt;
+            const ByteSpan row = id ? names->row(*id) : ByteSpan{};
+            return number(row.size() >= 16 ? s32(r32(row, 12)) : 0);
+        });
         // PickUpEnemyCars(car, list, offset, range, count, dirt) (0x1308C8; game_opponents.h): [[car, paint], ...].
         GameNatives* np = n.get();
         static_fn(*cls, "PickUpEnemyCars", [d, np](Vm&, const Value&, Args a) {
@@ -2122,9 +2132,40 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
         p->set("threshold_pattern_base", Value::number(0));
         return object_value(p);
     };
-    make_class(menu, "MGpb")->construct = [](Vm&, Args) {
+    // A pack of texts (MGpb, 0x29DBA8): MGpb(path) and load(path) read description/<language>/<language>_description.gpb
+    // (Gran Turismo mode's onLoad), unload() lets it go, get(name) is an entry's text ("%08d" of the car's description
+    // number) or nil when there is none or it is empty (0x29D9D0).
+    make_class(menu, "MGpb")->construct = [r = &rt](Vm&, Args a) {
+        struct Pack {
+            Bytes file;
+            std::optional<ImagePack> pack;
+        };
+        auto pack = std::make_shared<Pack>();
+        auto load = [r, pack](const std::string& path) {
+            pack->pack.reset();
+            pack->file.clear();
+            std::optional<Bytes> f = path.empty() ? std::nullopt : r->reader()(path);
+            if (!f || !ImagePack::is_pack(*f)) return;
+            pack->file = std::move(*f);
+            try {
+                pack->pack = ImagePack::parse(pack->file);
+            } catch (const FormatError&) {
+                pack->file.clear();
+            }
+        };
+        if (!a.empty()) load(a[0].to_string());
         auto p = std::make_shared<Object>("MGpb");
-        for (const char* nothing : {"load", "unload", "get"}) p->method(nothing, [](Vm&, const Value&, Args) { return Value{}; });
+        p->method("load", [load](Vm&, const Value&, Args a) { return load(arg_text(a, 0)), Value{}; });
+        p->method("unload", [pack](Vm&, const Value&, Args) { return pack->pack.reset(), pack->file.clear(), Value{}; });
+        p->method("get", [pack](Vm&, const Value&, Args a) {
+            const ImagePack::Entry* e = pack->pack ? pack->pack->find(arg_text(a, 0)) : nullptr;
+            std::string s;
+            try {
+                if (e) s = pack->pack->text(*e);
+            } catch (const FormatError&) {
+            }
+            return s.empty() ? Value{} : text(s);
+        });
         return object_value(p);
     };
 }

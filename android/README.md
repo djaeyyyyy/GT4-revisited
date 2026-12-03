@@ -58,6 +58,12 @@ on-screen controls' settings (steering by drag, tilt or buttons, the pedals, opa
 left-handed layout, each control's place and size in **Layout**) and phone vibration are in **Settings › Controls**. Phones and tablets start
 with dynamic resolution on and 2x anti-aliasing (devices without 2x get 4x).
 
+On Android 13 and later the game tells the system, every frame, how long the game thread's work
+took against three quarters of a frame at the rate the frames are shown (`src/gt4r/app/performance_hint.h`),
+so the CPU's clocks are raised when frames run late and lowered when they have time to spare.
+`gt4r.log` says which: "Performance hint: … ms of the game thread's work a frame", or "not offered
+by this system".
+
 The user data folder (settings, saves, mods, screenshots, `gt4r.log`) is the app's own storage;
 the Files app shows it as "GT4 Revisited".
 

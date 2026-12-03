@@ -3,6 +3,7 @@
 // A tool tip's text in motion (mToolTipFace, update 0x24A840 / 0x24A2F8, docs/formats/menu.md
 // "Tool tips"): a new text rises into the face; one that fits 95 % of the face's width stays in
 // the middle, a longer one waits, scrolls left until it is gone and comes back from the start.
+// Holding L3 stops a scrolling text where it is.
 
 namespace gt4r::menu {
 
@@ -10,8 +11,9 @@ class ToolTipScroll {
 public:
     // A new text `text_w` wide in a face `face_w` x `face_h` (page units).
     void start(float text_w, float face_w, float face_h);
-    // One picture of the menus (1/60 s).
-    void step();
+    // One picture of the menus (1/60 s). `hold`: L3 is held (the menus' button 0x400 on the first or second pad, 0x24A8C0):
+    // once the text has risen (its height within 0.1 of its place), a scrolling one, or one waiting to come back, stays.
+    void step(bool hold = false);
     // Where the text's left and top stand in the face (eased as the program draws them).
     float x() const { return shown_x_; }
     float y() const { return shown_y_; }

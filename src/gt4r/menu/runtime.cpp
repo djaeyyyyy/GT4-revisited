@@ -37,8 +37,8 @@ constexpr const char* kCommonProject = "cursor"; // the cursor and the dialogs e
 
 // The program's key table (US 1.01: 0x6192A0, pairs of pad mask and code). The codes of the
 // buttons other than the directions, accept, cancel and start are named for what the scripts
-// do with them. 0x100 L1, 0x200 L2, 0x800 R1, 0x1000 R2 (the photo page's help names what they do, the
-// photo preview's "L1 R1 Zoom" reads 0x100 and 0x800); ❓ which buttons give 0x40000 and 0x80000.
+// do with them. 0x100 L1, 0x200 L2, 0x800 R1, 0x1000 R2 (the menu port's table, 0x64D2A0; the photo preview's "L1 R1 Zoom"
+// reads 0x100 and 0x800); 0x40000 is L1 and R1 held together, 0x80000 and 0x100000 hold three or four buttons at once.
 struct KeyCode {
     Key key;
     const char* name;

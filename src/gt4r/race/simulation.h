@@ -51,7 +51,11 @@ struct WheelState {
     float slip_angle = 0, slip_ratio = 0; // the tire's (radians; 1: locked or spinning), for the in-car view's shake
     float brake_heat = 0; // the brake's heat (the simulation's wheel +0xA4): its disc glows by its square
     bool on_ground = true;
-    u8 surface = 0;       // the flags byte of the road triangle under it (Runway::Triangle::kind)
+    // The simulation's ground height under the wheel (course y; the wheel's ground record, kept from its last find while
+    // the record misses), where `ground_given`: where the shadows and a wet road's reflection lie (race::wheel_ground).
+    float ground = 0;
+    bool ground_given = false;
+    u8 surface = 0;      // the flags byte of the road triangle under it (Runway::Triangle::kind)
     u8 material = 0;      // the road's material under it (the triangle's byte +6, bits 0-4)
     float smoke = -1;     // the simulation's smoke and dust (the wheel's +0xBC, 0 .. 1); below 0 where it gives none
 };

@@ -628,6 +628,7 @@ private:
             Affine grown;
             grown.a = grown.d = tp.page_scale, grown.e = 320 * (1 - tp.page_scale), grown.f = 240 * (1 - tp.page_scale);
             live_drawer_->menu_frame = runtime_->frame();
+            live_drawer_->tip_hold = (runtime_->pad().buttons & menu::Runtime::Pad::kL3) != 0;
             // A transition that shows an earlier picture (blocks, a trail) and the capture loading page need the pages as a
             // picture: then they are drawn into one of their own, in the screen's pixels.
             const bool hold = loading_ && !loading_->active() && runtime_->game().loading_mode == "capture" && !runtime_->finished();
@@ -1013,6 +1014,7 @@ public:
         Affine grown;
         grown.a = grown.d = tp.page_scale, grown.e = 320 * (1 - tp.page_scale), grown.f = 240 * (1 - tp.page_scale);
         drawer_.menu_frame = rt.frame();
+        drawer_.tip_hold = (rt.pad().buttons & menu::Runtime::Pad::kL3) != 0;
         drawer_.beside = scale > 0 ? x / scale : 0;
         cars_.begin_frame(rt.frame()), models_.begin_frame();
         boxes_.clear(), drawer_.boxes = &boxes_, x_ = x, scale_ = scale; // (what the pointer is over)
@@ -1052,9 +1054,10 @@ menu::Runtime::Pad menu_runtime_pad(const gt3r::PadState& p) {
     using Pad = menu::Runtime::Pad;
     static const std::pair<PadButton, u32> bits[] = {
         {PadButton::Up, Pad::kUp},         {PadButton::Down, Pad::kDown},         {PadButton::Left, Pad::kLeft},     {PadButton::Right, Pad::kRight},
-        {PadButton::L1, Pad::kL1},         {PadButton::L2, Pad::kL2},             {PadButton::R1, Pad::kR1},         {PadButton::R2, Pad::kR2},
+        {PadButton::L1, Pad::kL1},         {PadButton::L2, Pad::kL2},             {PadButton::L3, Pad::kL3},         {PadButton::R1, Pad::kR1},
+        {PadButton::R2, Pad::kR2},
         {PadButton::Cross, Pad::kCross},   {PadButton::Circle, Pad::kCircle},     {PadButton::Triangle, Pad::kTriangle}, {PadButton::Square, Pad::kSquare},
-        {PadButton::Start, Pad::kStart},
+        {PadButton::R3, Pad::kR3},         {PadButton::Start, Pad::kStart},       {PadButton::Select, Pad::kSelect},
     };
     Pad out;
     for (const auto& [b, bit] : bits)

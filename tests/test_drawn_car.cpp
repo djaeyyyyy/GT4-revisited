@@ -7,6 +7,7 @@
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/race/car_pose.h"
 #include "gt4r/race/car_spec.h"
+#include "gt4r/race/car_visual.h"
 #include "gt4r/race/rail_simulation.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/session.h"
@@ -70,4 +71,49 @@ TEST(drawn_car_rides_its_suspension) {
         CHECK(std::fabs(sits) < 0.005);
         CHECK(worst_across < 0.1);
     }
+}
+
+// The ground the shadows lie on is the road under the wheels, a car in the air too: the simulation's ground heights where
+// the state gives them, else the highest surface at or below each wheel's center, else the tire's lowest point
+// (race::wheel_ground; docs/formats/model.md "A car in a race").
+TEST(drawn_car_shadow_stays_on_the_road) {
+    // A level road at height 3 (x -10 .. 10, z 0 .. 20) under a bridge at height 9.
+    course::Runway road;
+    auto quad = [&](float x0, float x1, float z0, float z1, float y) {
+        const u16 b = u16(road.vertices.size());
+        for (const auto& [x, z] : {std::pair{x0, z0}, std::pair{x1, z0}, std::pair{x1, z1}, std::pair{x0, z1}}) {
+            course::Runway::Vertex v;
+            v.pos = {x, y, z};
+            road.vertices.push_back(v);
+        }
+        road.triangles.push_back({{b, u16(b + 2), u16(b + 1)}, 0, 0, 0});
+        road.triangles.push_back({{b, u16(b + 3), u16(b + 2)}, 0, 0, 0});
+    };
+    quad(-10, 10, 0, 20, 3);
+    quad(-10, 10, 0, 20, 9);
+    const float radius[2] = {0.3f, 0.32f};
+    // Level, its tires' lowest points 2 m over the road: wheels at x = +-0.8, z = 9 and 11.
+    race::CarState s;
+    for (int w = 0; w < 4; ++w) {
+        s.wheels[w].center = {(w & 1) ? 0.8f : -0.8f, 5 + radius[w / 2], w < 2 ? 11.0f : 9.0f};
+        s.wheels[w].on_ground = false;
+    }
+    gt3r::render::Vec3 g[4];
+    race::wheel_ground(s, radius, &road, g);
+    for (int w = 0; w < 4; ++w) {
+        CHECK(std::fabs(g[w].y - 3) < 1e-4f);
+        CHECK(std::fabs(g[w].x - s.wheels[w].center.x) < 1e-5f && std::fabs(g[w].z - s.wheels[w].center.z) < 1e-5f);
+    }
+    // Without a road (the menus' stage), and off the road's edge: the tires' lowest points.
+    race::wheel_ground(s, radius, nullptr, g);
+    for (int w = 0; w < 4; ++w) CHECK(std::fabs(g[w].y - 5) < 1e-4f);
+    s.wheels[1].center.x = 30;
+    race::wheel_ground(s, radius, &road, g);
+    CHECK(std::fabs(g[0].y - 3) < 1e-4f && std::fabs(g[1].y - 5) < 1e-4f);
+    // The simulation's own ground heights where it gives them (a wheel over the gap keeps its last one), road or none.
+    for (int w = 0; w < 4; ++w) s.wheels[w].ground = 2.5f, s.wheels[w].ground_given = true;
+    race::wheel_ground(s, radius, &road, g);
+    for (int w = 0; w < 4; ++w) CHECK(std::fabs(g[w].y - 2.5f) < 1e-5f);
+    race::wheel_ground(s, radius, nullptr, g);
+    CHECK(std::fabs(g[1].y - 2.5f) < 1e-5f);
 }

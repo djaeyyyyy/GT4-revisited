@@ -364,7 +364,7 @@ the full scenery.
   Valley's is one model and a slot 50 sky.
 - Mirrored cars (flag bit 16) and lamp streaks (bit 17, the picture of slot 40) go in, then the
   blur passes (+0xC2C). The race view mirrors each car (but the in-car view's own) in the plane
-  through its tires' contacts (`CarVisual::add_mirror_items`, as the shared engine's).
+  of the road under its wheels (`CarVisual::add_mirror_items`, the shadows' plane without the lift).
 - The buffer is put on the road with the blend mode +0xC20 and the color (+0xC10, +0xC14,
   +0xC18) x +0xC1C (gain 0.5 on 74 courses; dry Tsukuba 1 1 1 x 0.5, wet Tsukuba 0.9 0.9 0.85
   x 1.0 with mode 0x54).
@@ -634,7 +634,9 @@ The draw rules are the shared engine's (read in this program, 0x3B88C8 with 0x49
 when its gain and size are over 0 and it is further than 1 m, in its colour x attenuation x the halo gain x 0.5 (**not** D
 or I), depth-tested; a bar lamp only the halo, drawn through the 2 x 2 matrix with columns H (x, y) and H b / |x| (-y, x) of
 its projected axis x (scaled (a - b) + b / |x|), as Gran Turismo 3's. The glows are depth-tested at full visibility in the
-several-view draw (race +0xA30) and weighed by the occlusion queries otherwise. ❓ The engine draws the bar halo as an ellipse
+several-view draw (race +0xA30) and weighed by the occlusion queries otherwise. Here the occlusion box is a grid of rays
+against the scenery and the bodies of the cars the view draws (`CarVisual::occluder`: the body's opaque triangles at its
+nearest level), so a car hides the lamps behind it. ❓ The engine draws the bar halo as an ellipse
 along the screen's axes (its own note), not turned with the lamp's axis. See "The picture's scale" for their strength.
 
 ## Cones and boards: `GDGT` (slot 47) and the road's gadget records

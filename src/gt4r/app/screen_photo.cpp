@@ -99,6 +99,7 @@ public:
         ui_ = &ui;
         const menu::TransitionPicture tp = menu::transition_picture(rt_.vm().attribute(rt_.context(), "transition"));
         drawer_.menu_frame = rt_.frame();
+        drawer_.tip_hold = (rt_.pad().buttons & menu::Runtime::Pad::kL3) != 0;
         for (const auto& page : rt_.open_pages())
             if (menu::Project* project = rt_.project_of(*page)) drawer_.draw(*project, *page, x, 0, scale, 0, {}, tp.page_opacity);
         cursor_.draw(rt_, drawer_, x, scale);

@@ -367,7 +367,8 @@ shadows, odometer, shift lamp, the two dials, boost gauge, gear, suggested gear,
 speed, tire wear, signs, unit, G meter, bars.
 
 The race display draws the signs, the shift lamp, the G meter and the odometer at these places
-(`RaceHud::Impl::draw_small_parts`); ❓ judged: the signs stay unlit (a third of their color: the
+(`RaceHud::Impl::draw_small_parts`; in the driver's views the odometer and the shift lamp come before the dials,
+`draw_odometer` and `draw_shift_lamp`, so the speedometer's needle passes over the odometer); ❓ judged: the signs stay unlit (a third of their color: the
 simulation does not say when an aid works), the lamp lights past 97 % of the red line. The odometer shows the car's
 (`RaceOdometer` in "Other parts"; a run off Gran Turismo 4's rules, whole miles or kilometers of the
 race). The boost gauge is drawn too (`RaceHud::Impl::draw_driver_panel`, "Boost gauge" below).

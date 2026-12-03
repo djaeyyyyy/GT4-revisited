@@ -1,4 +1,5 @@
 #include "gt4r/menu/project.h"
+#include "formats/pcsx2_textures.h"
 
 #include "formats/gs_memory.h"
 
@@ -65,10 +66,16 @@ const gt3r::Tex1::Image* decode(std::optional<ImagePack>& pack, std::map<std::st
         if (!gt3r::Tex1::is_tex1(data)) return nullptr;
         const gt3r::Tex1 set = gt3r::Tex1::parse(data);
         if (set.textures.empty()) return nullptr;
-        if (face_alpha) data = Project::face_alpha(set, std::move(data));
         gt3r::GsMemory gs;
         set.upload(data, gs);
-        slot = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
+        if (auto replacement = gt3r::texture_pack::pcsx2_ui_picture(set, gs, 0)) {
+            if (face_alpha)
+                for (u32& c : replacement->rgba) c = (c & 0x00ffffffu) | ((c >> 24) * 63 / 128) << 24;
+            slot = std::make_unique<gt3r::Tex1::Image>(std::move(*replacement));
+        } else {
+            if (face_alpha) set.upload(Project::face_alpha(set, std::move(data)), gs);
+            slot = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
+        }
     } catch (const FormatError&) {
         slot.reset();
     }

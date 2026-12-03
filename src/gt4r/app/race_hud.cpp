@@ -1,4 +1,5 @@
 #include "gt4r/app/race_hud.h"
+#include "formats/pcsx2_textures.h"
 #include "gt4r/app/kanji_cells.h"
 #include "gt4r/menu/kanji_font.h"
 #include "gt4r/app/game_area.h"
@@ -199,9 +200,10 @@ struct RaceHud::Impl {
                     if (!tex.textures.empty()) {
                         gt3r::GsMemory gs;
                         tex.upload(set, gs);
-                        const gt3r::Tex1::Image img = tex.decode(gs, 0);
+                        auto replacement = gt3r::texture_pack::pcsx2_ui_picture(tex, gs, 0);
+                        const gt3r::Tex1::Image img = replacement ? std::move(*replacement) : tex.decode(gs, 0);
                         p.texture = make_texture(img);
-                        p.w = float(img.width), p.h = float(img.height);
+                        p.w = float(img.layout_width()), p.h = float(img.layout_height());
                     }
                 } catch (const std::exception& e2) {
                     LOG_WARN("Race display: picture %s: %s", name.c_str(), e2.what());
@@ -219,7 +221,9 @@ struct RaceHud::Impl {
         if (straight) c.r = u8(tint & 0xFF), c.g = u8((tint >> 8) & 0xFF), c.b = u8((tint >> 16) & 0xFF);
         SDL_SetTextureColorMod(p.texture, c.r, c.g, c.b);
         SDL_SetTextureAlphaMod(p.texture, c.a);
-        const SDL_FRect src{0, 0, p.w * part, p.h};
+        float w = 0, h = 0;
+        SDL_GetTextureSize(p.texture, &w, &h);
+        const SDL_FRect src{0, 0, w * part, h};
         const SDL_FRect dst = to_ui({at.x, at.y, at.w * part, at.h});
         SDL_RenderTexture(r, p.texture, &src, &dst);
     }
@@ -347,6 +351,8 @@ struct RaceHud::Impl {
                    float a1, float red_from, float& last_angle, float opacity);
     void draw_gear(const DisplayRect& box, const HudState& s);
     void draw_small_parts(const HudState& s, bool driver);
+    void draw_shift_lamp(const HudState& s, bool driver);
+    void draw_odometer(const HudState& s);
     void draw_bspec(const HudState& s, const std::string& help);
     void draw_fuel(const HudState& s, const DisplayPlace& place);
     void draw_level(const DisplayPlace& place, float level, u32 tint, float opacity);
@@ -469,9 +475,10 @@ void RaceHud::set_course_logo(ByteSpan set) {
         if (tex.textures.empty()) return;
         gt3r::GsMemory gs;
         tex.upload(set, gs);
-        const gt3r::Tex1::Image img = tex.decode(gs, 0);
+        auto replacement = gt3r::texture_pack::pcsx2_ui_picture(tex, gs, 0);
+        const gt3r::Tex1::Image img = replacement ? std::move(*replacement) : tex.decode(gs, 0);
         m.course_logo.texture = m.make_texture(img);
-        m.course_logo.w = float(img.width), m.course_logo.h = float(img.height);
+        m.course_logo.w = float(img.layout_width()), m.course_logo.h = float(img.layout_height());
     } catch (const std::exception& e) {
         LOG_WARN("Race display: the course's logo: %s", e.what());
     }
@@ -1087,20 +1094,7 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
             draw_picture(p, race::place_rect(places[k], p.w, p.h, true), tint, o, 1, true);
         }
     }
-    // The shift lamp (RaceShiftTimingLampDisplay, vf11 0x3A72F0 and vf5 0x3A7360): blinking while the lamp's state is set,
-    // else going out; its picture under red 0xFF x 1.5 x the blinker's level, black when out.
-    {
-        const int h = s.half & 1;
-        race::Blinker& blink = lamp_blinkers[h];
-        blink.step(since(s.time, lamp_time[h]));
-        blink.set(s.shift_lamp ? -1 : 0, false);
-        const u32 tint = 0x80000000u | u32(std::clamp(255.0f * 1.5f * blink.level, 0.0f, 255.0f));
-        if (driver) draw_at("timing_lamp", {0, C + 103, B - 62, 8, 8, 2, 2}, tint, o);
-        else {
-            const GroupScale group(lower_shrink[1]);
-            draw_at("timing_lamp", {0, form.R - 142, B - 28, 8, 8, form.right(), 0}, tint, o);
-        }
-    }
+    if (!driver) draw_shift_lamp(s, false);
     // The sideways G meter: its base, and its point moved along it (none side by side).
     if (!form.side) {
         const DisplayRect base = draw_at("g_meter_base", {0, C, B, 214, 24, 2, u8(driver ? 2 : 1)}, kNeutral, o);
@@ -1113,14 +1107,7 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
             draw_picture(pt, {cx - pt.w / 2, cy - pt.h / 2, pt.w, pt.h}, kNeutral, o);
         }
     }
-    if (driver) {
-        // The odometer, six digits: the car's (race::odometer_figure); without one, the miles or kilometers of this race.
-        char buf[16];
-        const int whole = s.odometer_m ? race::odometer_figure(*s.odometer_m, mph) : int(s.trip_m / (mph ? 1609.344f : 1000.0f));
-        std::snprintf(buf, sizeof buf, "%06d", std::clamp(whole, 0, 999999));
-        draw_text(font("GT4meter", 60, 1), float(C - 103), float(B - 45), kCentered, kMeterBlue, o, buf);
-        return;
-    }
+    if (driver) return; // (the driver's views' shift lamp and odometer go under the dials: draw_driver_panel)
     const GroupScale group(lower_shrink[0]);
     // The pedals (RaceABMonitor: vf4 0x3A54F8, vf5): the picture, the brake's bar 4 x 56 at (x + 1, y + 4) red and the
     // throttle's at x + w - 5 in the meters' blue, from the bottom (RaceSimpleBarMeter).
@@ -1142,6 +1129,33 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
     // The fuel gauge: the empty bar, the full one over it by what is left.
     draw_fuel(s, {0, L + at_fuel, B - 30, 86, 11, left, 1});
     if (s.nitrous) draw_level({0, L + at_fuel, B - 42, 86, 11, left, 1}, *s.nitrous, 0x800000F0u, s.opacity);
+}
+
+// The shift lamp (RaceShiftTimingLampDisplay, vf11 0x3A72F0 and vf5 0x3A7360): blinking while the lamp's state is set,
+// else going out; its picture under red 0xFF x 1.5 x the blinker's level, black when out.
+void RaceHud::Impl::draw_shift_lamp(const HudState& s, bool driver) {
+    const float o = s.opacity;
+    const PanelForm form = driver ? PanelForm{0, 640, 320, 452, false} : panel_form(s);
+    const int C = form.C, B = form.B;
+    const int h = s.half & 1;
+    race::Blinker& blink = lamp_blinkers[h];
+    blink.step(since(s.time, lamp_time[h]));
+    blink.set(s.shift_lamp ? -1 : 0, false);
+    const u32 tint = 0x80000000u | u32(std::clamp(255.0f * 1.5f * blink.level, 0.0f, 255.0f));
+    if (driver) draw_at("timing_lamp", {0, C + 103, B - 62, 8, 8, 2, 2}, tint, o);
+    else {
+        const GroupScale group(lower_shrink[1]);
+        draw_at("timing_lamp", {0, form.R - 142, B - 28, 8, 8, form.right(), 0}, tint, o);
+    }
+}
+
+// The driver's views' odometer, six digits: the car's (race::odometer_figure); without one, the miles or kilometers of this race.
+void RaceHud::Impl::draw_odometer(const HudState& s) {
+    const int C = 320, B = 452;
+    char buf[16];
+    const int whole = s.odometer_m ? race::odometer_figure(*s.odometer_m, mph) : int(s.trip_m / (mph ? 1609.344f : 1000.0f));
+    std::snprintf(buf, sizeof buf, "%06d", std::clamp(whole, 0, 999999));
+    draw_text(font("GT4meter", 60, 1), float(C - 103), float(B - 45), kCentered, kMeterBlue, s.opacity, buf);
 }
 
 // A round meter: the red zone behind the face (from `red_from` in the value's units; past the
@@ -1192,6 +1206,9 @@ void RaceHud::Impl::draw_driver_panel(const HudState& s) {
     const int C = 320, B = 452;
     const float o = s.opacity;
     draw_at("panel_base", {0, C, B, 336, 102, 2, 1}, kNeutral, o);
+    // Under the dials, so the speedometer's needle passes over the odometer.
+    draw_odometer(s);
+    draw_shift_lamp(s, true);
     const float unit = mph ? 2.2369363f : 3.6f;
     // The speedometer's face: by the car's top speed, in steps of 80 km/h or 50 mph, two to four.
     const int steps = std::clamp(int(s.top_speed * 1.1f / 22.2222f) + 1, 2, 4);
@@ -1234,7 +1251,10 @@ void RaceHud::Impl::draw_bars(const HudState& s, float x, float y) {
         const Rgba8 c = race::gs_color(tint, o);
         SDL_SetTextureColorMod(p.texture, u8(tint & 0xFF), u8((tint >> 8) & 0xFF), u8((tint >> 16) & 0xFF));
         SDL_SetTextureAlphaMod(p.texture, c.a);
-        const SDL_FRect src{0, p.h - h, p.w, h};
+        float tw = 0, th = 0;
+        SDL_GetTextureSize(p.texture, &tw, &th);
+        const float crop = p.h > 0 ? h * th / p.h : 0;
+        const SDL_FRect src{0, th - crop, tw, crop};
         const SDL_FRect dst = to_ui({x0, top, w, h});
         SDL_RenderTextureRotated(r, p.texture, &src, &dst, 0, nullptr, mirrored ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
     };

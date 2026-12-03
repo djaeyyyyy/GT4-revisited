@@ -145,4 +145,19 @@ TEST(menu_tooltip_scrolls_as_the_program) {
     CHECK(tip.x() > -1000);
 }
 
+// L3 held: a scrolling text stops where it is and goes on when let go; it does not keep a text from rising.
+TEST(menu_tooltip_holds_on_l3) {
+    menu::ToolTipScroll tip;
+    tip.start(1000, 640, 34);
+    for (int i = 0; i < 30; ++i) tip.step(true); // risen while held
+    CHECK(std::fabs(tip.y()) < 0.01f);
+    for (int i = 0; i < 192 + 60; ++i) tip.step(); // the wait, then a second across
+    for (int i = 0; i < 120; ++i) tip.step(true); // held: the drawing catches up and stays
+    const float held = tip.x();
+    for (int i = 0; i < 60; ++i) tip.step(true);
+    CHECK(std::fabs(tip.x() - held) < 0.01f);
+    for (int i = 0; i < 60; ++i) tip.step();
+    CHECK(tip.x() < held - 40);
+}
+
 } // namespace menu_draw3_test

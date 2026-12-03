@@ -44,6 +44,11 @@ RaceRandom& race_random();
 // The pace settings of an event's row.
 Pace pace_for(const db::RaceEvent& e);
 
+// The opponents the scripts chose: the entry table's places 1 to overwrite_enemy_num (entry 0 is the player's), those with a
+// car ("" and "nil" none). None when overwrite_enemy_num is 0, as an event page sets it: the table may still hold an earlier
+// race's entries.
+std::vector<size_t> scripted_entries(const menu::RaceRequest& request);
+
 // The grid of a race request, in grid order: the opponents the scripts chose (request.entries 1 to
 // overwrite_enemy_num; entry 0 is the player's), else those drawn from
 // the event's pool (request.race) for the event's grid less one (the request's max_entry when the event has none),

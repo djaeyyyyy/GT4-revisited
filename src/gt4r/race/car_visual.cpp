@@ -488,6 +488,8 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
                 if (mesh.lod >= 0 && mesh.lod < int(triangles.size())) triangles[size_t(mesh.lod)] += mesh.indices.size() / 3;
             }
             for (size_t l = 0; l < triangles.size(); ++l) body_shown_[l] = draws_body(int(triangles[l]), int(triangles[0]));
+            occluder_.add(m);
+            occluder_.build();
         }
         // The band: a model of its own (the body's pictures it draws with), drawn at rest without a Motion.
         if (moving_ && !moving_->band[size_t(brake)].meshes.empty()) {
@@ -966,6 +968,16 @@ bool CarVisual::upload_one() {
 
 void CarVisual::set_shadow(const Shadow& s) {
     shadow_look_ = s;
+    shadow_depth_.reset();
+    if (s.on && s.depth_pass && !shadow_src_[0].meshes.empty()) {
+        scene::Model m = shadow_src_[0];
+        for (scene::Mesh& mesh : m.meshes)
+            for (scene::Primitive& p : mesh.primitives) {
+                p.flags |= scene::kDepthOnly | scene::kDoubleSided;
+                p.flags &= ~u32(scene::kNoDepthWrite | scene::kAlphaBlend | scene::kAdditive | scene::kEnvironmentMap | scene::kAlphaTest);
+            }
+        shadow_depth_ = std::make_unique<render::GpuModel>(*ctx_, m);
+    }
     const u32 rgb = u32(std::clamp(s.rgb[0], 0.0f, 1.0f) * 255) | u32(std::clamp(s.rgb[1], 0.0f, 1.0f) * 255) << 8 | u32(std::clamp(s.rgb[2], 0.0f, 1.0f) * 255) << 16;
     for (size_t k = 0; k < 3; ++k) {
         shadow_[k].reset();
@@ -1117,12 +1129,22 @@ void CarVisual::add_loose_wheel(std::vector<render::DrawItem>& items, int wheel,
     items.push_back({wheels_[w][0].get(), hub * render::translate({-0.5f * spec_.tire_width[w / 2], 0, 0}) * render::scale({r, r, r}), 0});
 }
 
+void wheel_ground(const CarState& s, const float (&tire_radius)[2], const course::Runway* road, render::Vec3 (&out)[4]) {
+    for (int w = 0; w < 4; ++w) {
+        const render::Vec3 center = v3(s.wheels[w].center);
+        out[w] = center - v3(s.up) * tire_radius[w / 2];
+        // The game's shadow frame takes its tilts and height from the wheels' ground heights, not the tires: a wheel off
+        // the ground leaves the shadow on the road (docs/formats/model.md, "A car in a race"). The simulation's own
+        // heights where it gives them; else the road's under the tire.
+        if (s.wheels[w].ground_given) out[w].y = s.wheels[w].ground;
+        else if (float y; road && road->height_at(out[w].x, out[w].z, center.y, y)) out[w].y = y;
+    }
+}
+
 bool CarVisual::road_mirror(const CarState& s, Mat4& out) const {
     render::Vec3 c[4], p{0, 0, 0};
-    for (int w = 0; w < 4; ++w) {
-        c[w] = v3(s.wheels[w].center) - v3(s.up) * spec_.tire_radius[w / 2];
-        p = p + c[w] * 0.25f;
-    }
+    wheel_ground(s, spec_.tire_radius, road_, c);
+    for (int w = 0; w < 4; ++w) p = p + c[w] * 0.25f;
     const render::Vec3 ahead = (c[0] + c[1]) - (c[2] + c[3]), side = (c[1] + c[3]) - (c[0] + c[2]);
     if (!(render::length(ahead) > 0.5f) || !(render::length(side) > 0.5f)) return false;
     const render::Vec3 n = render::normalize(render::cross(side, ahead));
@@ -1146,13 +1168,11 @@ bool CarVisual::add_mirror_items(std::vector<render::DrawItem>& items, const Car
 }
 
 bool CarVisual::ground_matrix(const CarState& s, Mat4& out) const {
-    // On the road under the car: the plane through the tires' contacts, lifted 2 cm.
+    // On the road under the car: the plane through the ground under the four wheels, lifted 2 cm.
     render::Vec3 contact{0, 0, 0};
     render::Vec3 c[4];
-    for (int w = 0; w < 4; ++w) {
-        c[w] = v3(s.wheels[w].center) - v3(s.up) * spec_.tire_radius[w / 2];
-        contact = contact + c[w] * 0.25f;
-    }
+    wheel_ground(s, spec_.tire_radius, road_, c);
+    for (int w = 0; w < 4; ++w) contact = contact + c[w] * 0.25f;
     const render::Vec3 ahead = render::normalize((c[0] + c[1]) - (c[2] + c[3]));
     render::Vec3 side = render::normalize((c[1] + c[3]) - (c[0] + c[2]));
     const render::Vec3 normal = render::normalize(render::cross(side, ahead));
@@ -1178,7 +1198,8 @@ void CarVisual::add_shadow_items(std::vector<render::DrawItem>& items, const Car
             if (alpha < 0.01f) return;
             const float sx = render::dot(shear, side), sz = render::dot(shear, back);
             Mat4 flat;
-            flat.m = {1, 0, 0, 0, sx, 0, sz, 0, 0, 0, 1, 0, sx * q, 0, sz * q, 1};
+            const float drop = shadow_look_.height_drop;
+            flat.m = {1, 0, 0, 0, sx, -drop, sz, 0, 0, 0, 1, 0, sx * q, -drop * q, sz * q, 1};
             render::DrawItem it{shadow_[0].get(), ground * flat, 0};
             it.alpha = std::min(alpha, 1.0f);
             items.push_back(it);

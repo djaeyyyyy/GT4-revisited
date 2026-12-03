@@ -170,7 +170,7 @@ std::optional<CarRecords> collect_car_records(SpecDb& db, const std::string& lab
             } else if (table == "ARCADEINFO_NORMAL" && b.size() >= 0x40) {
                 for (size_t e = 0; e < 8; ++e) add(table_name(rd32(b, 8 * e + 4)), rd32(b, 8 * e));
             } else if (table.rfind("CAR_NAME_", 0) == 0 && b.size() >= 16) {
-                for (size_t p = 0; p < 4; ++p) text(table.substr(9) + "_StrDB", rd32(b, 4 * p));
+                for (size_t p = 0; p < 3; ++p) text(table.substr(9) + "_StrDB", rd32(b, 4 * p)); // (+0x0C: the description's number)
             } else if (table.rfind("CAR_VARIATION_", 0) == 0 && b.size() >= 4) {
                 add("VARIATION" + table.substr(14), rd32(b, 0));
             } else if (table.rfind("VARIATION", 0) == 0 && b.size() >= 0x10) {
