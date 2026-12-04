@@ -3412,23 +3412,20 @@ public:
                 arcade_tires(app, setup_, q);
                 if (sequence_ == "single_race") apply_arcade_options(setup_);
                 if (sequence_ == "photo_develop") develop_setup();
-                // A request without laps: the event's (its RACE row), else the arcade's option (race_laps, a new
-                // game's 2). (An Arcade single race's request carries race_laps already: menu::complete_race_request.)
+                // A request without laps (menu::laps_without_request): Arcade's single race the Options' Race laps, not
+                // its row's; any other race its event's row's (a test one run).
                 if (q.laps <= 0) {
-                    int laps = 0;
+                    int row_laps = 0;
                     if (db::SpecDb* sdb = app.db(); sdb && !q.race.empty()) {
                         gt3r::Vfs* vfs = app.vfs();
                         try {
                             const db::RaceEvents events(*sdb, [vfs](const std::string& path) { return vfs->read(path); });
-                            if (const std::optional<db::RaceEvent> e = db::find_event(events, q.race, region_of(app))) laps = e->laps;
+                            if (const std::optional<db::RaceEvent> e = db::find_event(events, q.race, region_of(app))) row_laps = e->laps;
                         } catch (const std::exception& e) {
                             LOG_WARN("Drive: the event's laps: %s", e.what());
                         }
                     }
-                    if (laps <= 0 && sequence_ == "single_race")
-                        if (const auto it = setup_.options.find("race_laps"); it != setup_.options.end())
-                            if (const s32* v = std::get_if<s32>(&it->second)) laps = *v;
-                    if (laps <= 0 && (is_license(sequence_) || sequence_ == "mission")) laps = 1; // (a test: one run)
+                    const int laps = menu::laps_without_request(menus_->game(), sequence_, app.db() && app.db()->prologue(), row_laps);
                     if (laps > 0) setup_.laps = db::event_laps(laps);
                 }
             }

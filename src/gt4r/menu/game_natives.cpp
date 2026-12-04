@@ -1427,6 +1427,12 @@ std::string course_attribute(Database& d, const std::string& course) {
     return units->at(u32(r[8]) | u32(r[9]) << 8 | u32(r[10]) << 16 | u32(r[11]) << 24);
 }
 
+int laps_without_request(const GameState& g, const std::string& sequence, bool prologue, int row_laps) {
+    if (!prologue && sequence == "single_race") return std::clamp(g.option_int("race_laps", 2), 1, 99);
+    if (row_laps > 0) return row_laps;
+    return sequence == "license" || sequence == "license_race" || sequence == "mission" ? 1 : 0;
+}
+
 void complete_race_request(Runtime& rt, RaceRequest& r) {
     const std::shared_ptr<GameNatives> n = g_natives_of(rt).lock();
     if (!n) return;
@@ -1458,7 +1464,7 @@ void complete_race_request(Runtime& rt, RaceRequest& r) {
     }
     // Gran Turismo 4's Arcade single race runs the Options' Race laps (race_laps), not its row's laps (sample_entry_6: 2);
     // its scripts do not set the laps. docs/formats/menu.md "Options".
-    if (!prologue && r.sequence == "single_race" && r.laps <= 0) r.laps = std::clamp(s.option_int("race_laps", 2), 1, 99);
+    if (!prologue && r.sequence == "single_race" && r.laps <= 0) r.laps = laps_without_request(s, r.sequence, false, 0);
     // The B-spec driver's book and the course's marks (0x468690: a label ending in "24" is looked up without it;
     // 0x433C10 finds the course's record, none: no marks).
     // The race's course flag (cond + 0xCBE7, 0x468A40; set by 0x34C7E0 from the course's attribute text, 0x447F08: its

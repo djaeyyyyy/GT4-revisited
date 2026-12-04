@@ -293,6 +293,21 @@ TEST(menu_money_text_japan) {
     }
 }
 
+// A race whose request carries no laps (#248): Arcade's single race runs the Options' Race laps whatever its row's
+// (sample_entry_6: 2); every other race, Prologue's arcade included, its row's; a test with none one run.
+TEST(menu_laps_without_request) {
+    menu::GameState g;
+    g.option_defaults("us");
+    CHECK(menu::laps_without_request(g, "single_race", false, 2) == 2);
+    g.options["race_laps"] = 20;
+    CHECK(menu::laps_without_request(g, "single_race", false, 2) == 20);
+    CHECK(menu::laps_without_request(g, "single_race", true, 2) == 2);
+    CHECK(menu::laps_without_request(g, "solo_event", false, 3) == 3);
+    CHECK(menu::laps_without_request(g, "solo_event", false, 5) == 5);
+    CHECK(menu::laps_without_request(g, "license", false, 0) == 1 && menu::laps_without_request(g, "mission", false, 0) == 1);
+    CHECK(menu::laps_without_request(g, "solo_event", false, 0) == 0);
+}
+
 TEST(menu_game_state) {
     menu::GameState g;
     g.option_defaults("us");

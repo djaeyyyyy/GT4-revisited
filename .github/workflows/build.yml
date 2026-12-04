@@ -1,12 +1,14 @@
 name: build
 
 on:
-  # Branches build once, through their pull request; a push runs only for master and tags.
+  # Branches build once, through their pull request; a push runs only for master and tags (a tag's run builds the
+  # packages and reads the checks from its commit's push run: job `checked`).
   # While the repository is private (no Actions minutes), pushes to master build nothing; tags and manual runs still do.
   push:
     branches: [master]
     tags: ['v*']
   pull_request:
+    types: [opened, synchronize, reopened, closed] # closed: cancels the pull request's run (no jobs run)
   # The nightly build (job `nightly`; docs/BUILDING.md "Nightly builds"), every day at 08:47 UTC.
   schedule:
     - cron: '47 8 * * *'
@@ -26,15 +28,20 @@ on:
         default: ''
         type: string
 
-# A newer run of the same branch or tag cancels the one still running (Windows minutes count double).
-# A nightly run is apart from master's push runs: neither cancels the other.
+# A pull request's newer run, or its merge or close, cancels its run still in progress. Other runs
+# (master's push runs, tags, the nightly, manual runs) are never cancelled: a release's tag reads its
+# commit's push run (job `checked`), and the nightly takes the newest master commit whose push run
+# passed.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || inputs.nightly) && 'nightly' || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 # Desktop: build the app, gt4tool and the unit tests on macOS, Linux and Windows and run the
 # tests that need no disc image (the tests that read game data skip without GT4R_DISC).
 # Android: build the debug APK (arm64-v8a + x86_64) with the pinned NDK.
+# These checks (desktop, android, ios) run once per commit: in its pull request and in its push to
+# master. A version tag's run doesn't run them again; its job `checked` waits for the commit's run
+# that passed them (tools/release/checks-passed.sh), and job `release` needs it.
 #
 # Needs: GitHub's hosted runners only. Secrets: only the release APKs' signing key (jobs
 # package-android and package-quest: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD; docs/BUILDING.md "Making a
@@ -49,7 +56,8 @@ concurrency:
 #
 # Making a release (docs/BUILDING.md, "Making a release"): push the tag, e.g.
 #   git tag v0.1.0 && git push origin v0.1.0
-# Job `draft` creates a draft GitHub Release for the tag (or reuses that tag's draft), each
+# Job `draft` creates a draft GitHub Release for the tag (or reuses that tag's draft) with the
+# version's section of docs/RELEASE_NOTES.md as its notes (tools/release/release-notes.sh), each
 # `package` job uploads its file to it under a stable name (gt4r-macos-arm64.zip,
 # gt4r-linux-x86_64.tar.gz, gt4r-windows-x64.zip, gt4r-windows-x64-vr.zip, job `package-android` gt4r-android.apk and
 # job `package-quest` gt4r-quest.apk: .../releases/latest/download/<name> always fetches the newest), and job `release` adds SHA256SUMS
@@ -71,7 +79,7 @@ concurrency:
 
 jobs:
   desktop:
-    if: github.event_name != 'schedule' && !inputs.nightly && (github.event_name != 'push' || !github.event.repository.private) && (github.event_name != 'workflow_dispatch' || inputs.platforms != 'android')
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'push' || !github.event.repository.private) && (github.event_name != 'workflow_dispatch' || inputs.platforms != 'android')
     strategy:
       fail-fast: false
       matrix:
@@ -100,7 +108,7 @@ jobs:
   # are kept in GRADLE_USER_HOME=.gradle-home in the workspace, cached from master (Maven Central answers busy CI addresses
   # with HTTP 429).
   android:
-    if: github.event_name != 'schedule' && !inputs.nightly && (github.event_name != 'push' || !github.event.repository.private) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'android')
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'push' || !github.event.repository.private) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'android')
     runs-on: ubuntu-24.04
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
@@ -148,7 +156,7 @@ jobs:
   # iPhone and iPad (docs/BUILDING.md "iOS"): the app built unsigned with the Xcode generator, as a check that it builds. No
   # artifact: an unsigned app installs nowhere, and each player builds and signs their own.
   ios:
-    if: github.event_name != 'schedule' && !inputs.nightly && (github.event_name != 'push' || !github.event.repository.private) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos')
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'push' || !github.event.repository.private) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -232,6 +240,12 @@ jobs:
     outputs:
       tag: ${{ steps.draft.outputs.tag }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            docs/RELEASE_NOTES.md
+            tools/release/release-notes.sh
+          sparse-checkout-cone-mode: false
       - name: Draft release
         id: draft
         env:
@@ -240,16 +254,43 @@ jobs:
           TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
         run: |
           case "$TAG" in v*) ;; *) echo "::error::release tag '$TAG' does not start with v"; exit 1 ;; esac
+          # The version's notes from docs/RELEASE_NOTES.md; GitHub's generated ones when it has none.
+          tools/release/release-notes.sh "$TAG" "$GH_REPO" > notes.md
+          if [ -s notes.md ]; then notes=(--notes-file notes.md); else
+            echo "::warning::docs/RELEASE_NOTES.md has no section for ${TAG#v}: the draft has GitHub's generated notes"
+            notes=(--generate-notes)
+          fi
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             if [ "$draft" != "true" ]; then echo "::error::$TAG already has a published release; nothing changed"; exit 1; fi
             echo "draft release $TAG exists: the packages go to it"
           elif [ "$GITHUB_REF_TYPE" = tag ]; then
-            gh release create "$TAG" --draft --verify-tag --generate-notes --title "GT4 Revisited $TAG"
+            gh release create "$TAG" --draft --verify-tag "${notes[@]}" --title "GT4 Revisited $TAG"
           else
             # No git tag: publishing a draft creates its tag; a test draft is deleted unpublished.
-            gh release create "$TAG" --draft --target "$GITHUB_SHA" --generate-notes --title "GT4 Revisited $TAG"
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" "${notes[@]}" --title "GT4 Revisited $TAG"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  # A version tag's run: the checks passed on the tag's commit, in another run (normally its push to
+  # master, which may still be going: this waits for it). A run that ended without passing them
+  # fails this job, which names the runs to re-run; re-running this job after them lets `release`
+  # finish. The packages don't wait for it.
+  checked:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private # (private: no push runs to read)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      actions: read       # the commit's runs and their jobs
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/release/checks-passed.sh
+          sparse-checkout-cone-mode: false
+      - name: The commit's checks passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/checks-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID"
 
   package:
     needs: [nightly, draft]
@@ -635,11 +676,13 @@ jobs:
   # SHA256SUMS of the files the package jobs uploaded, and (public repository only) their
   # attestations. Re-run this job alone after the repository is made public to attest a release
   # made before: it checks the repository's visibility when it runs. A job that was not asked for
-  # (a manual run for one platform) is skipped; any that failed stops it.
+  # (a manual run for one platform) is skipped; any that failed stops it, and so does a failed `checked`
+  # (the commit's checks).
   release:
-    needs: [draft, package, package-android, package-quest]
+    needs: [draft, checked, package, package-android, package-quest]
     if: >-
       !cancelled() && needs.draft.result == 'success' &&
+      (needs.checked.result == 'success' || needs.checked.result == 'skipped') &&
       (needs.package.result == 'success' || needs.package.result == 'skipped') &&
       (needs.package-android.result == 'success' || needs.package-android.result == 'skipped') &&
       (needs.package-quest.result == 'success' || needs.package-quest.result == 'skipped') &&

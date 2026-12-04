@@ -365,15 +365,21 @@ The key's certificate fingerprint (SHA-256) is in the job's log; it is the same 
 
 1. Set the version in the top-level `CMakeLists.txt` (`project(GT4Revisited VERSION x.y.z)`); the
    app and the APK take it from there (the APK's version code is `x*10000 + y*100 + z`: 0.1.0 is
-   100). Push the version's tag from the commit to release: `git tag v0.1.0 && git push origin v0.1.0`.
+   100). Write the version's notes in `docs/RELEASE_NOTES.md`, under the heading
+   `# GT4 Revisited 0.1.0`. Once that is merged, push the version's tag from the commit to release:
+   `git tag v0.1.0 && git push origin v0.1.0`. There is no need to wait for the commit's CI.
 2. The tag's run (Actions, workflow `build`): job `draft` creates a draft release `v0.1.0`
-   (title "GT4 Revisited v0.1.0"; its notes are GitHub's generated ones, only a "Full Changelog"
-   link when no pull requests were merged since the last release); the four `package` jobs build
+   (title "GT4 Revisited v0.1.0", notes the version's section of `docs/RELEASE_NOTES.md`, its links
+   pointing at the tag; GitHub's generated notes, with a warning, when the file has no section for
+   it: `tools/release/release-notes.sh v0.1.0` prints what the draft will get). The tag's run doesn't
+   run the checks (desktop, Android, iOS) again: job `checked` waits for the commit's push to master
+   to pass them. If that run failed or was cancelled, `checked` fails and names it; re-run its failed
+   jobs (`gh run rerun <id> --failed`), then re-run `checked`. The four `package` jobs build
    and upload `gt4r-macos-arm64.zip`, `gt4r-linux-x86_64.tar.gz`, `gt4r-windows-x64.zip` and the PC VR
    package `gt4r-windows-x64-vr.zip` to it, job `package-android` builds, signs and uploads
    `gt4r-android.apk`, job `package-quest` the Meta Quest app `gt4r-quest.apk` (the same key); job
-   `release` adds `SHA256SUMS` of those files.
-3. On the Releases page, open the draft, check its seven files, write the notes, then publish.
+   `release` adds `SHA256SUMS` of those files once they and `checked` passed.
+3. On the Releases page, open the draft, check its seven files and the notes, then publish.
 
 The files keep the same names in every release, so
 `https://github.com/<owner>/<repository>/releases/latest/download/gt4r-macos-arm64.zip` (and the
