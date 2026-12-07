@@ -114,8 +114,8 @@ void contact(NearExtra& xa, const ex::Car& b, F gap, F rate);
 // cells, the codes, the contacts (unless the rule block's byte +0x02 is 6: the cars let go), the slipstreams; then each
 // car's slipstream target (F + 0x59C, ex::Car::slip_target) the sum of its row of `pairs.slip`, at most 1, and each car's
 // follow chain. `lap`: the course's lap length (0x34C230). `japan`: SCPS-17001 v1.05's phase (0x3ED338), the contacts only
-// of cars less than 50 m apart (the others let go).
-void proximity(std::span<const NearCar> cars, NearPairs& pairs, F lap, u8 rule_kind, bool japan = false);
+// of cars less than 50 m apart (the others let go). `simplified_chinese`: SCCS-60002 v1.00's (0x3F4090), cars that are not near let go too.
+void proximity(std::span<const NearCar> cars, NearPairs& pairs, F lap, u8 rule_kind, bool japan = false, bool simplified_chinese = false);
 
 // ---- phase 15 ----------------------------------------------------------------------------------------------------
 
@@ -132,6 +132,11 @@ F speed_part_share(const NearExtra& x, F v);
 // 2 km/h. The states (F + 0x594, ChassisExtra::speed_part_state, and kind 4's F + 0x598) move toward their targets at the
 // rate P + 0x1080 a second (the second at twice it).
 void speed_part(ex::Car& c, NearExtra& x, u8 kind, F& state);
+// 0x3F2E10 (RaceCarParamSponsor's virtual 26, for the car model's callbacks 6 and 42-45): how far part `part` is out, by the
+// kind's parts (1, 2, 5, 6: one; 3: two; 4: four; others none): -1 past them; kind 4 from the state s (F + 0x594) and the
+// second state s2 (F + 0x598, -1 .. 1): max(-s2, 0), max(s2, 0), min(s + max(-s2, 0), 1), min(s + max(s2, 0), 1); the
+// other kinds part 0 s, part 1 s2.
+F speed_part_value(u8 kind, F state, F state2, int part);
 
 // The damping rows of the part that changes with speed (0x622268, 0x20 bytes a row), built at the race's start (the
 // conductor's virtual 26, 0x3F2390) from the program's bytes at 0x622240 (8 a row): five rows.

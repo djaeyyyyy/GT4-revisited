@@ -322,6 +322,13 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
                 else if (key == "lower_mm") {
                     if (const auto n = num()) d.model_lower_mm = float(*n);
                 } else known = false;
+            } else if (sn == "lamps") {
+                std::string e;
+                const int r = gt3r::race::parse_lamps_key(d.lamps, key, v, &e);
+                if (r < 0) return fail(e);
+                if (r == 0 && key.size() > 5 && key.compare(key.size() - 5, 5, "_size") == 0)
+                    warn("[lamps] " + key + ": now " + key.substr(0, key.size() - 5) + "_scale, a size against the course's lamp (1 = normal), not metres");
+                else known = r > 0;
             } else if (sn == "paints") {
                 std::string hex = v;
                 if (!hex.empty() && hex[0] == '#') hex = hex.substr(1);

@@ -90,18 +90,24 @@ DriverModels::DriverModels(render::GpuContext& ctx, ByteSpan set, const std::str
         for (size_t k = 0; k < 2; ++k) std::memcpy(&level_size_[k], d.data() + 4 * k, 4);
     models_.resize(parts_.size());
     stored_.resize(parts_.size());
+    bound_.resize(parts_.size());
     if (!bones_.empty()) skin_ = mdls::SkinTable::of(set);
+    if (parts_.empty()) return;
+    mdls::Converted converted(set, mdls::Scene{});
     for (size_t i = 0; i < parts_.size(); ++i) {
         gt3r::gtm1::Options o;
         o.node = int(parts_[i].model);
         o.program_alpha_test = true;
         o.weighted_reflection = true;
         o.gs_mip_levels = true;
-        gt3r::scene::Model m = mdls::build_model(set, o, mdls::Scene{}, name + "/driver");
+        gt3r::scene::Model m = converted.build(o, name + "/driver");
         bool any = false;
         for (const gt3r::scene::Mesh& mesh : m.meshes) any |= !mesh.indices.empty();
         if (!any) continue;
-        if (parts_[i].skinned) stored_[i] = m;
+        if (parts_[i].skinned) {
+            stored_[i] = m;
+            if (parts_[i].node < 0 && !skin_.empty()) bound_[i] = mdls::BoundSkin(m.meshes, skin_);
+        }
         if (keep) keep->emplace_back(&models_[i], std::move(m));
         else models_[i] = std::make_unique<render::GpuModel>(ctx, m);
     }
@@ -127,14 +133,23 @@ void DriverFigure::skin() {
     for (const mdls::Bone& b : models_.bones_)
         for (int n = 0; n < posture::kNodes; ++n)
             if (b.name == posture::kNodeNames[n]) palette[b.index] = node_matrix(skeleton_[n]) * b.inverse_bind;
+    // The figure as it stands (a car at rest, a straight with the wheel still): its geometry already made.
+    const auto same = [](const mdls::Palette& a, const mdls::Palette& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (a[i].m != b[i].m) return false;
+        return true;
+    };
+    if (!posed_.empty() && same(palette, palette_)) return;
+    palette_ = palette;
     posed_.resize(models_.parts_.size());
+    meshes_.resize(models_.parts_.size());
     for (size_t i = 0; i < models_.parts_.size(); ++i) {
         const DriverPart& p = models_.parts_[i];
         if (!p.skinned || p.node >= 0 || !models_.models_[i]) continue;
-        std::vector<gt3r::scene::Mesh> meshes;
-        mdls::pose(models_.stored_[i].meshes, models_.skin_, palette, meshes);
+        models_.bound_[i].pose(palette, meshes_[i]);
         if (!posed_[i]) posed_[i] = std::make_unique<render::GpuModel>(models_.ctx_, *models_.models_[i]);
-        if (!posed_[i]->update_geometry(meshes)) posed_[i].reset();
+        if (!posed_[i]->update_geometry(meshes_[i])) posed_[i].reset(), palette_.clear();
     }
 }
 

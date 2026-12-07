@@ -5,6 +5,7 @@
 
 #include "base/ee_float.h"
 #include "formats/gs_memory.h"
+#include "formats/pcsx2_textures.h"
 
 #include <algorithm>
 #include <array>
@@ -426,8 +427,9 @@ CourseMap CourseMap::parse(ByteSpan d) {
         gt3r::GsMemory gs;
         set.upload(sub, gs);
         m.image = set.decode(gs, 0);
+        if (auto replacement = gt3r::texture_pack::pcsx2_ui_picture(set, gs, 0)) m.shown = std::move(*replacement);
     } catch (const std::exception&) {
-        m.image = {};
+        m.image = {}, m.shown = {};
     }
     return m;
 }

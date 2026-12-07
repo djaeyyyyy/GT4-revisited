@@ -2,6 +2,7 @@
 
 #include "base/log.h"
 #include "gt4r/formats/model/mdls.h"
+#include "render/deferred_uploads.h"
 
 #include <algorithm>
 #include <cmath>
@@ -425,7 +426,8 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
     for (Animated& a : models_)
         for (Key& key : a.keys)
             if (key.first.vertices.size() != key.second.vertices.size() || key.first.indices.size() != key.second.indices.size()) key.second = key.first;
-    restart();
+    // (Every script draws from one generator of random numbers, the main thread's.)
+    if (!gt3r::render::DeferredUploads::current()) restart();
     LOG_INFO("Animated models: %zu of the set's, %d key shapes at most, %zu poses decoded", models_.size(), most_cases, meshes);
 }
 

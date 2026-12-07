@@ -182,6 +182,9 @@ Rgba8 gs_color(u32 abgr, float opacity = 1);
 // place of the course on it.
 struct CourseMap {
     gt3r::Tex1::Image image;
+    // A texture pack's picture of it (formats/pcsx2_textures.h), empty when none: drawn in its
+    // place at the disc picture's size.
+    gt3r::Tex1::Image shown;
     float center_x = 0, center_z = 0; // the course's point at the picture's middle
     float scale = 1;                  // picture pixels per metre
     float rotation = 0;               // degrees

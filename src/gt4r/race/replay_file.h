@@ -1,18 +1,21 @@
 #pragma once
-
-// A run kept for showing again (Save Replay): the course, the cars and every step's states, the way
-// the race view shows a replay (the cars' states, nothing of the simulation). The program keeps the
-// drivers' controls on the memory card and runs the race again (Serialize::ReplayData); this file
-// is the rebuild's own: "GT4RRPL1", then a deflated body (docs/formats/race_flow.md "Saved
-// replays").
+// A run kept for showing again (Save Replay): the course, the cars, and the race's record (the race world's log: its set-up
+// and every step's inputs and changes), from which the race is built again and run to the same states. "GT4RRPL2", then a
+// deflated body (docs/formats/race_flow.md "Saved replays"). Files that kept the cars' states instead ("GT4RRPL1") are
+// refused (ReplayTooOld).
 
 #include "gt4r/base/types.h"
 #include "gt4r/race/simulation.h"
-
 #include <string>
 #include <vector>
 
 namespace gt4r::race {
+
+// A replay file of the states' layout, which this version does not play.
+struct ReplayTooOld : FormatError {
+    using FormatError::FormatError;
+};
+inline constexpr const char* kReplayTooOld = "This replay was saved by an older version and cannot be played.";
 
 struct ReplayFile {
     struct Car {
@@ -23,7 +26,6 @@ struct ReplayFile {
     std::string sequence, race; // what was run ("single_race", the event's label)
     int laps = 0;
     std::vector<Car> cars;
-    std::vector<std::vector<CarState>> steps; // a step's states, one per car
     // The Replay Theater's row (a tagged section "INFO" after the steps, "PICT" the picture): the title the player gave, the
     // run's time (0: none), whether the B-spec driver drove it, the race's mode by the program's name (0x6A0020:
     // "GTMODE_EVENT_RACE") and its number within it (-1 none), and a 64 x 64 picture (RGBA8; empty: none).
@@ -36,17 +38,21 @@ struct ReplayFile {
 
     // The program's own recording of the run (race/race_recording.h: a card's replay file), in a section "RPLD".
     static constexpr u32 kRecording = 0x444C5052;
-    const Bytes* recording() const {
-        for (const auto& [tag, b] : other)
-            if (tag == kRecording) return &b;
+    const Bytes* recording() const { return section(kRecording); }
+    // The race's record (app/world_record.h), in a section "WREC": what the replay plays.
+    static constexpr u32 kWorldRecord = 0x43455257;
+    const Bytes* world_record() const { return section(kWorldRecord); }
+    const Bytes* section(u32 tag) const {
+        for (const auto& [t, b] : other)
+            if (t == tag) return &b;
         return nullptr;
     }
 
-
     Bytes encode() const;
-    // Throws FormatError.
+    // Throws FormatError (ReplayTooOld: a file of the states' layout).
     static ReplayFile decode(ByteSpan file);
-    static bool is_replay(ByteSpan d) { return d.size() >= 16 && std::string(reinterpret_cast<const char*>(d.data()), 8) == "GT4RRPL1"; }
+    // A file of this layout or of the states' (which decode refuses).
+    static bool is_replay(ByteSpan d);
 };
 
 } // namespace gt4r::race

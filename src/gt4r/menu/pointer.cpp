@@ -103,6 +103,7 @@ PointerHit hit_in(Runtime& rt, const std::vector<DrawnBox>& drawn, const std::ve
                 const bool reachable = !rows.empty() && can.count(rows[size_t(std::clamp(up->index(), 0, int(rows.size()) - 1))].get());
                 if (!reachable) continue;
                 out.kind = PointerHit::Kind::SelectRow, out.box = up->self(), out.row = row_in(*up, *w);
+                if (out.row != up->index() && up->row_disabled(out.row)) return PointerHit{}; // (one the keys pass over)
                 out.widget = const_cast<LiveWidget*>(w)->self();
                 return out;
             }

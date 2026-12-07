@@ -68,6 +68,7 @@ private:
     std::vector<std::unique_ptr<render::GpuModel>> models_; // per part
     std::vector<gt3r::scene::Model> stored_;                // the skinned parts' stored pose
     mdls::SkinTable skin_;
+    std::vector<mdls::BoundSkin> bound_; // per part: the skinned parts' vertices bound to skin_
     std::vector<mdls::Bone> bones_;
     // 0x3B1750: the parts' size on screen below which the figure takes its second and third level of
     // detail (extension record 0x800001).
@@ -90,6 +91,8 @@ private:
     posture::Skeleton skeleton_;
     void skin(); // the skinned parts by the skeleton
     std::vector<std::unique_ptr<render::GpuModel>> posed_; // per part
+    std::vector<std::vector<gt3r::scene::Mesh>> meshes_; // per part: its posed geometry
+    mdls::Palette palette_; // the bones the posed geometry was made by (a pose that moves none: nothing to do)
 };
 
 } // namespace gt4r::race

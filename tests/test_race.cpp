@@ -341,6 +341,56 @@ TEST(race_display_disc) {
     if (!ran) SKIP("no Gran Turismo 4 US disc");
 }
 
+#include "base/file.h"
+#include "formats/pcsx2_textures.h"
+#include "formats/png_writer.h"
+#include "formats/texture_pack.h"
+
+#include <cstring>
+#include <filesystem>
+
+// A PCSX2 texture pack's picture of a course's map, named as PCSX2 names it: the map keeps the
+// disc picture (its size places the cars) and shows the pack's.
+TEST(course_map_texture_pack_picture) {
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (!disc && d->info().game == Game::GT4) disc = d;
+    if (!disc) SKIP("set GT4R_DISC to Gran Turismo 4's disc");
+    const gt3r::Volume::Entry* e = disc->volume().find("crs/tsukuba");
+    CHECK(e != nullptr);
+    if (!e) return;
+    const Bytes data = disc->volume().read(*e);
+    const course::CourseFile file = course::CourseFile::parse(data);
+    const ByteSpan gtcm = file.section(data, course::kSlotMiniMap);
+    const race::CourseMap plain = race::CourseMap::parse(gtcm);
+    CHECK(plain.valid() && !plain.shown.width);
+    if (!plain.valid()) return;
+
+    u32 at = 0;
+    std::memcpy(&at, gtcm.data() + 0x28, 4);
+    const ByteSpan sub = gtcm.subspan(at);
+    const gt3r::Tex1 set = gt3r::Tex1::parse(sub);
+    gt3r::GsMemory gs;
+    set.upload(sub, gs);
+    const gt3r::texture_pack::Pcsx2Name n = gt3r::texture_pack::pcsx2_name(set, gs, 0);
+    CHECK(!n.name.empty());
+    if (n.name.empty()) return;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-test-map-pcsx2-pack";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::string png = (dir / (n.name + ".png")).string();
+    const u32 w = n.part.width * 3, h = n.part.height * 3;
+    CHECK(gt3r::write_host_file(png, gt3r::encode_png(w, h, std::vector<u32>(size_t(w) * h, 0x80FFFFFFu))));
+    auto pack = std::make_shared<gt3r::texture_pack::Pack>();
+    CHECK(pack->add_pcsx2_file(n.name, png, "test"));
+    gt3r::texture_pack::set_pack(pack);
+    const race::CourseMap packed = race::CourseMap::parse(gtcm);
+    gt3r::texture_pack::set_pack(nullptr);
+    CHECK(packed.image.width == plain.image.width && packed.image.rgba == plain.image.rgba);
+    CHECK(packed.shown.width == plain.image.width * 3 && packed.shown.height == plain.image.height * 3);
+    CHECK(packed.shown.layout_width() == plain.image.width && packed.shown.layout_height() == plain.image.height);
+}
+
 // --- A car's draw program settled for the race view, its sizes, its parts' places, the views ---
 
 #include "formats/model/gtm1.h"
@@ -514,6 +564,7 @@ TEST(drive_camera_view_type) {
     CHECK(std::string(DriveCamera::option(DriveCamera::kChase)) == "OVERLOOK" && std::string(DriveCamera::option(DriveCamera::kRoof)) == "BONNET");
     CHECK(std::string(DriveCamera::option(DriveCamera::kInCar)) == "SUBJECTIVE" && DriveCamera::of_option("anything") == DriveCamera::kInCar);
     CHECK(std::string(DriveCamera::option(DriveCamera::kFarChase)) == "OVERLOOK");
+    for (int v : DriveCamera::kPrologueViews) CHECK(DriveCamera::prologue_view(DriveCamera::of_option(DriveCamera::option(v))) == v);
     CHECK(std::string(DriveCamera::option(DriveCamera::kInCarNoMirror)) == "SUBJECTIVE" && std::string(DriveCamera::option(DriveCamera::kBumper)) == "SUBJECTIVE");
 }
 
@@ -573,6 +624,67 @@ TEST(drive_camera) {
             CHECK(p.eye.z - body.at(2, 3) < -5); // (the car looks along -z: in front of it)
         }
     }
+}
+
+// Prologue's driving views: each looks ahead, the third from 7 m behind and 2.7 m above, 15 degrees down, with the car's own
+// heading at once; the chase view follows a turn more slowly than Gran Turismo 4's; the in-car view does not nod.
+TEST(drive_camera_prologue) {
+    race::CarSpec spec;
+    race::CarState s = standing_car(spec, false);
+    std::vector<race::CameraMount> mounts(20);
+    mounts[0] = {{0, 1.0f, 0.2f}, 0, 0, 0, 1.4352f, 0xD};
+    mounts[1] = {{0, 1.5f, 6.0f}, 0, 0, 0, 1.4352f, 0xA};
+    mounts[6] = {{0.89f, 0.4f, -3.68f}, 0, 202, 0, 1.5f, 2};
+    race::DriveCamera cam, gt4;
+    cam.set_prologue(true);
+    cam.reset(s), gt4.reset(s);
+    gt3r::render::Mat4 body = race::body_matrix(s, spec);
+    const gt3r::render::Vec3 far{body.at(0, 3) + s.forward.x * 500, body.at(1, 3), body.at(2, 3) + s.forward.z * 500};
+    for (int v : race::DriveCamera::kPrologueViews) {
+        const race::ViewPose p = cam.pose(s, body, mounts, v, false);
+        const gt3r::render::Vec3 at = p.view.transform_point(far);
+        CHECK(at.z < -400 && std::fabs(at.x) < 1);
+        CHECK(cam.pose(s, body, mounts, v, true).view.transform_point(far).z > 400); // (looking back)
+    }
+    race::ViewPose p = cam.pose(s, body, mounts, race::DriveCamera::kHighChase, false);
+    CHECK(std::fabs(p.eye.x - (body.at(0, 3) + 7)) < 1e-4f && std::fabs(p.eye.y - (body.at(1, 3) + 2.7f)) < 1e-4f && !p.body_hidden && !p.heard_in_car);
+    const float d15 = 15 * 3.14159265f / 180;
+    const gt3r::render::Vec3 down = p.view.transform_point({p.eye.x - 10 * std::cos(d15), p.eye.y - 10 * std::sin(d15), p.eye.z});
+    CHECK(std::fabs(down.x) < 1e-3f && std::fabs(down.y) < 1e-3f && std::fabs(down.z + 10) < 1e-3f);
+    const gt3r::render::Vec3 seat = cam.pose(s, body, mounts, race::DriveCamera::kInCar, false).eye;
+    // A quarter turn at once.
+    s.forward = {0, 0, -1}, s.right = {1, 0, 0};
+    s.nod_given = true, s.nod = 0.1f;
+    body = race::body_matrix(s, spec);
+    for (int i = 0; i < 15; ++i) cam.step(s, 1.0f / 60), gt4.step(s, 1.0f / 60);
+    p = cam.pose(s, body, mounts, race::DriveCamera::kHighChase, false);
+    CHECK(std::fabs(p.eye.z - (body.at(2, 3) + 7)) < 1e-3f);
+    const float slow = cam.pose(s, body, mounts, race::DriveCamera::kChase, false).eye.z, quick = gt4.pose(s, body, mounts, race::DriveCamera::kChase, false).eye.z;
+    CHECK(slow > body.at(2, 3) + 0.5f && slow < quick - 0.5f);
+    cam.set_shake(false);
+    p = cam.pose(s, body, mounts, race::DriveCamera::kInCar, false);
+    CHECK(std::fabs(p.view.at(2, 1)) < 1e-4f && std::fabs(p.eye.y - seat.y) < 1e-3f);
+}
+
+// Gran Turismo 4's high chase view (view 20, which its replays put on): 6.5 m behind the car and 2.4 m above it, 9 degrees down,
+// the car drawn and heard from outside, the chase view's lens; looking back turns it half round.
+TEST(drive_camera_high_chase) {
+    race::CarSpec spec;
+    race::CarState s = standing_car(spec, false);
+    std::vector<race::CameraMount> mounts(25);
+    mounts[1] = {{0, 1.7f, 6.0f}, 8, 0, 0, 2.699f, 2};
+    race::DriveCamera cam;
+    cam.reset(s);
+    const gt3r::render::Mat4 body = race::body_matrix(s, spec);
+    const race::ViewPose p = cam.pose(s, body, mounts, race::DriveCamera::kHighChase, false);
+    CHECK(std::fabs(p.eye.x - (body.at(0, 3) + 6.5f)) < 1e-4f && std::fabs(p.eye.y - (body.at(1, 3) + 2.4f)) < 1e-4f);
+    CHECK(std::fabs(p.eye.z - body.at(2, 3)) < 1e-4f && !p.body_hidden && !p.heard_in_car);
+    CHECK(p.fov == cam.pose(s, body, mounts, race::DriveCamera::kChase, false).fov);
+    const float d9 = 9 * 3.14159265f / 180;
+    const gt3r::render::Vec3 down = p.view.transform_point({p.eye.x - 10 * std::cos(d9), p.eye.y - 10 * std::sin(d9), p.eye.z});
+    CHECK(std::fabs(down.x) < 1e-3f && std::fabs(down.y) < 1e-3f && std::fabs(down.z + 10) < 1e-3f);
+    const race::ViewPose b = cam.pose(s, body, mounts, race::DriveCamera::kHighChase, true);
+    CHECK(std::fabs(b.eye.x - (body.at(0, 3) - 6.5f)) < 1e-4f);
 }
 
 // Which body a race draws (car/open or car/lod): kind 2 always open; kind 1 open in a race of at most two cars on a course
@@ -638,6 +750,19 @@ TEST(car_spec_disc) {
         if (mounts.size() == 25) {
             CHECK(std::fabs(mounts[1].pos.y - 1.7f) < 1e-3f && std::fabs(mounts[1].pos.z - 6.0f) < 1e-3f && mounts[1].flags == 2);
             CHECK(mounts[0].flags == 5 && mounts[0].pos.y > 0.8f && mounts[0].pos.y < 1.3f && (mounts[6].flags & 2));
+            // The places beside the wheels look in at the car: 14 on its left turned right, 15 on its right turned left, so a
+            // point 5 m ahead on its centre line is near the middle of the picture (x is stored to the car's left).
+            CHECK(mounts[14].pos.x < -1 && mounts[14].yaw > 5 && mounts[15].pos.x > 1 && mounts[15].yaw < -5);
+            race::CarSpec spec;
+            const race::CarState s = standing_car(spec, false);
+            const gt3r::render::Mat4 body = race::body_matrix(s, spec);
+            race::DriveCamera cam;
+            cam.reset(s);
+            const gt3r::render::Vec3 ahead{body.at(0, 3) + s.forward.x * 5, body.at(1, 3), body.at(2, 3) + s.forward.z * 5};
+            for (int m : {14, 15}) {
+                const gt3r::render::Vec3 at = cam.pose(s, body, mounts, m, false).view.transform_point(ahead);
+                CHECK(at.z < -4 && std::fabs(at.x / at.z) < 0.05f);
+            }
         }
         ++ran;
     }

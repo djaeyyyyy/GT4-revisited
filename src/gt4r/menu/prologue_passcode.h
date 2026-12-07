@@ -40,8 +40,9 @@ struct PassLayout {
 
 class PassCoder {
 public:
-    // The key from the program's image (Prologue's, loaded at `load`); none when it cannot be read.
-    static std::optional<PassCoder> from_program(ByteSpan image, u32 load);
+    static constexpr u32 kKey = 0x55CAD0; // 0x1A2FA8's key, two halves of 8 bytes (SCPS-15055 v1.01's place: sim::PrologueProgram::at)
+    // The key at `key` in the program's image (Prologue's, loaded at `load`); none when it cannot be read.
+    static std::optional<PassCoder> from_program(ByteSpan image, u32 load, u32 key = kKey);
     PassCoder(const std::array<u8, 8>& key_a, const std::array<u8, 8>& key_b, PassLayout layout = PassLayout::prologue());
     // 0x1A31A0: the 30 digits. `seed` the program's word 0x5057C0.
     std::string encode(const PassFields& f, u32 seed = 0) const;

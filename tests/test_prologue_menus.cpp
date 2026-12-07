@@ -14,7 +14,9 @@
 #include "gt4r/race/strobe.h"
 #include "race/hud_layout.h"
 
+#include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace {
 
@@ -84,7 +86,7 @@ TEST(disc_prologue_menu_flow) {
     Disc* disc = prologue_menu_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     {
-        Flow f(*disc, "JP");
+        Flow f(*disc, disc->info().language);
         f.rt->game().card.connected = false;
         f.rt->boot();
         f.rt->start_project("prologue");
@@ -115,7 +117,7 @@ TEST(disc_prologue_menu_flow) {
         CHECK(f.clean());
     }
     {
-        Flow f(*disc, "JP");
+        Flow f(*disc, disc->info().language);
         f.rt->game().card.connected = false;
         f.rt->boot();
         f.rt->start_project("prologue_arcade");
@@ -141,7 +143,15 @@ TEST(disc_prologue_menu_flow) {
         f.press({menu::Key::Accept});
         for (int i = 0; i < 120; ++i) f.rt->update();
         CHECK(f.page() == "SettingPopup");
-        f.focus_on("OK");
+        // It opens on its first row; up and down go round the rows the car has (its script's focusUp, focusDown).
+        const auto row = [&] { return f.rt->focused() && f.rt->focused()->parent_widget() ? f.rt->focused()->parent_widget()->name : std::string(); };
+        CHECK(row() == "TransMission");
+        f.press({menu::Key::Down});
+        CHECK(row() == "DrivingAssist");
+        f.press({menu::Key::Up});
+        CHECK(row() == "TransMission");
+        f.press({menu::Key::Up});
+        CHECK(f.focus() == "OK");
         f.press({menu::Key::Accept});
         for (int i = 0; i < 60; ++i) f.rt->update();
         const std::optional<menu::RaceRequest> race = f.rt->race_request();
@@ -150,6 +160,69 @@ TEST(disc_prologue_menu_flow) {
             CHECK(race->sequence == "single_race" && race->course == "tsukuba" && race->car == "fairlady_240zg_71");
             CHECK(race->race == "gt4p_dirt" && race->max_entry == 1 && race->laps == 2);
         }
+        CHECK(f.clean());
+    }
+}
+
+// The arcade's car page: the keys pass over the cars that are locked or not for the course (makeDisableList), and on Grand
+// Canyon the race has the chosen car as its dirt version (the ENEMY_CARS row "gt4p_md_" + the car).
+TEST(disc_prologue_arcade_car_page) {
+    Disc* disc = prologue_menu_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
+    std::string first;
+    for (int moves : {0, 1, 2}) {
+        Flow f(*disc, "JP");
+        f.rt->game().card.connected = false;
+        f.rt->boot();
+        f.rt->start_project("prologue_arcade");
+        f.rt->settle();
+        f.press({menu::Key::Accept});
+        for (int i = 0; i < 120; ++i) f.rt->update();
+        CHECK(f.page() == "CrsSelectionRoot");
+        f.press({menu::Key::Right, menu::Key::Right}); // (Tsukuba, New York, Grand Canyon)
+        for (int i = 0; i < 60; ++i) f.rt->update();
+        f.press({menu::Key::Accept});
+        for (int i = 0; i < 150; ++i) f.rt->update();
+        CHECK(f.page() == "CarSelectionRoot");
+        if (f.page() != "CarSelectionRoot") return;
+        const auto scroll = f.rt->current_page()->child("CarScroll");
+        const auto bar = scroll ? scroll->child("CarSelectBar") : nullptr;
+        CHECK(bar && bar->disabled_rows.size() > 2);
+        if (!bar) return;
+        const int rows = int(bar->disabled_rows.size()), off = int(std::count(bar->disabled_rows.begin(), bar->disabled_rows.end(), true));
+        CHECK(off > 0 && off < rows);
+        if (moves == 0) {
+            // Along the whole bar and back: every stop is a car that can be chosen, and all of them are stops.
+            std::set<int> stops;
+            for (const menu::Key k : {menu::Key::Right, menu::Key::Left})
+                for (int i = 0; i < rows + 2; ++i) {
+                    const int before = bar->index();
+                    f.press({k});
+                    if (bar->index() == before) break;
+                    CHECK(!bar->row_disabled(bar->index()));
+                    stops.insert(bar->index());
+                }
+            std::printf("  %d cars, %d passed over, %d stops\n", rows, off, int(stops.size()));
+            CHECK(int(stops.size()) == rows - off);
+        }
+        for (int i = 0; i < moves || (i < rows && bar->row_disabled(bar->index())); ++i) f.press({menu::Key::Right});
+        CHECK(!bar->row_disabled(bar->index()));
+        for (int i = 0; i < 60; ++i) f.rt->update();
+        for (int i = 0; i < 2; ++i) {
+            f.press({menu::Key::Accept});
+            for (int k = 0; k < 120; ++k) f.rt->update();
+        }
+        CHECK(f.page() == "SettingPopup");
+        f.focus_on("OK");
+        f.press({menu::Key::Accept});
+        for (int i = 0; i < 60; ++i) f.rt->update();
+        const std::optional<menu::RaceRequest> race = f.rt->race_request();
+        CHECK(race.has_value());
+        if (!race) return;
+        std::printf("  %s as %s at %s, tires %s\n", race->car.c_str(), race->car_enemy.c_str(), race->course.c_str(), race->tire_type.c_str());
+        CHECK(race->course == "grandcanyon" && race->car_enemy == "gt4p_md_" + race->car && race->tire_type == "unselectable");
+        CHECK(race->car != first);
+        first = race->car;
         CHECK(f.clean());
     }
 }
@@ -238,7 +311,7 @@ TEST(prologue_license_points) {
 TEST(disc_prologue_license_record) {
     Disc* disc = prologue_menu_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
-    Flow f(*disc, "JP");
+    Flow f(*disc, disc->info().language);
     f.rt->game().card.connected = false;
     f.rt->boot();
     script::Vm& vm = f.rt->vm();
@@ -369,7 +442,7 @@ TEST(disc_prologue_model_streams) {
 TEST(disc_prologue_school_lessons) {
     Disc* disc = prologue_menu_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
-    Flow f(*disc, "JP");
+    Flow f(*disc, disc->info().language);
     f.rt->game().card.connected = false;
     f.rt->boot();
     f.rt->start_project("prologue");
@@ -488,7 +561,7 @@ TEST(disc_prologue_school_lessons) {
     CHECK(call(lic, "getDetailCount", {script::Value::string("bronze")}).i == 46);
     // The record saved and read back into a new game: every lesson still passed and its sign open.
     const std::vector<u8> bytes = menu::prologue_license_units(*vm.lookup("game").as<menu::Object>());
-    Flow again(*disc, "JP");
+    Flow again(*disc, disc->info().language);
     again.rt->game().card.connected = false;
     again.rt->boot();
     script::Vm& vm2 = again.rt->vm();
@@ -515,7 +588,7 @@ TEST(disc_prologue_school_lessons) {
 TEST(disc_prologue_title_timeout) {
     Disc* disc = prologue_menu_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
-    Flow f(*disc, "JP");
+    Flow f(*disc, disc->info().language);
     f.rt->game().card.connected = false;
     f.rt->boot();
     f.rt->start_project("prologue");

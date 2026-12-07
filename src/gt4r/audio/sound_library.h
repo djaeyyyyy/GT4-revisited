@@ -80,7 +80,8 @@ public:
     // The file of piece `number` of a group ("bgm/us/photo_01.ads"); `intro`: its short
     // version ("bgm/us/i_photo_01.ads"). Empty when the group has no such piece.
     std::string stream_file(int group, int number, bool intro = false);
-    // A narration's file ("narration/us/<code>.ads").
+    // A narration's file: the one narration/<region>/narration.inf names for the code (Prologue's "l0p0001":
+    // "narration/jp/l0p0001p.ads"), else the code's own ("narration/us/l0p0001e.ads").
     std::string narration_file(const std::string& code);
 
 private:
@@ -101,6 +102,7 @@ private:
     std::string bank_file_;
     MusicBank bank_;
     std::optional<sound::MusicIndex> streams_;
+    std::optional<sound::MusicIndex> narrations_;
 };
 
 } // namespace gt4r::audio

@@ -2,7 +2,9 @@
 
 #include "disc/core_image.h"
 
+#include <algorithm>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 namespace gt4r::menu {
@@ -34,14 +36,21 @@ struct Finder {
         number = int(n);
         return !name.empty();
     }
-    // The whole list around one entry that names `anchor`.
-    std::map<int, std::string> list_with(const std::string& anchor, const std::string& must_have, const std::string& must_not_have) const {
+    // What a list must name, and what it must not ("": nothing).
+    struct Want {
+        std::string must_have, must_not_have;
+    };
+    // For each want, the whole list (4 entries or more) around the first entry that names `anchor` in a list that names its
+    // must_have and not its must_not_have; empty when none does. One walk over the program for all of them.
+    std::vector<std::map<int, std::string>> lists_with(const std::string& anchor, const std::vector<Want>& wants) const {
+        std::vector<std::map<int, std::string>> found(wants.size());
+        size_t left = wants.size();
         std::vector<u8> needle(anchor.begin(), anchor.end());
         needle.push_back(0);
-        for (size_t s = 1; s + needle.size() <= image.size(); ++s) {
+        for (size_t s = 1; left && s + needle.size() <= image.size(); ++s) {
             if (image[s - 1] != 0 || std::memcmp(image.data() + s, needle.data(), needle.size()) != 0) continue;
             const u32 address = base + u32(s);
-            for (size_t p = 4; p + 4 <= image.size(); p += 4) {
+            for (size_t p = 4; left && p + 4 <= image.size(); p += 4) {
                 if (word(p) != address) continue;
                 size_t first = p - 4;
                 int number;
@@ -49,16 +58,22 @@ struct Finder {
                 if (!entry(first, number, name)) continue;
                 while (first >= 8 && entry(first - 8, number, name)) first -= 8;
                 std::map<int, std::string> list;
-                bool has = must_have.empty(), has_not = false;
-                for (size_t at = first; entry(at, number, name); at += 8) {
-                    list.emplace(number, name);
-                    has = has || name == must_have;
-                    has_not = has_not || (!must_not_have.empty() && name == must_not_have);
+                std::vector<std::string> names; // (every entry's, also a number given twice)
+                for (size_t at = first; entry(at, number, name); at += 8) list.emplace(number, name), names.push_back(name);
+                if (list.size() < 4) continue;
+                for (size_t i = 0; i < wants.size(); ++i) {
+                    if (!found[i].empty()) continue;
+                    const Want& w = wants[i];
+                    const bool has = w.must_have.empty() || std::find(names.begin(), names.end(), w.must_have) != names.end();
+                    const bool has_not = !w.must_not_have.empty() && std::find(names.begin(), names.end(), w.must_not_have) != names.end();
+                    if (has && !has_not) found[i] = list, --left;
                 }
-                if (list.size() >= 4 && has && !has_not) return list;
             }
         }
-        return {};
+        return found;
+    }
+    std::map<int, std::string> list_with(const std::string& anchor, const std::string& must_have, const std::string& must_not_have) const {
+        return std::move(lists_with(anchor, {{must_have, must_not_have}})[0]);
     }
 };
 
@@ -68,13 +83,23 @@ ProgramTables ProgramTables::find(ByteSpan image, u32 load_address) {
     const Finder f{image, load_address};
     ProgramTables t;
     // Both the makers' and the tuners' lists name the car makers; only the tuners' has the
-    // tuning shops.
-    t.tuners = f.list_with("renault", "hks", {});
-    t.makers = f.list_with("renault", "polyphony", "hks");
+    // tuning shops. Both are found in one walk.
+    std::vector<std::map<int, std::string>> lists = f.lists_with("renault", {{"hks", {}}, {"polyphony", "hks"}});
+    t.tuners = std::move(lists[0]), t.makers = std::move(lists[1]);
     t.countries = f.list_with("JP", "US", {});
     for (auto it = t.countries.begin(); it != t.countries.end();) it = it->second.size() == 2 ? std::next(it) : t.countries.erase(it);
     t.categories = f.list_with("CONCEPT", "TUNING", {}); // another list has NORMAL and RACING too (with DIRT and SNOW)
     return t;
+}
+
+ProgramTables ProgramTables::of(const std::shared_ptr<const gt3r::CoreImage>& image) {
+    // The last image searched, held weakly: the lists of an image let go are not returned for another image.
+    static std::mutex mutex;
+    static std::weak_ptr<const gt3r::CoreImage> searched;
+    static ProgramTables found;
+    std::lock_guard lock(mutex);
+    if (searched.lock() != image) found = find(image->program, image->load_address), searched = image;
+    return found;
 }
 
 ProgramTables ProgramTables::from_core(ByteSpan core_file) {

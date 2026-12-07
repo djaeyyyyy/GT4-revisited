@@ -32,6 +32,25 @@ By folder: `sound/` 1,121, `car/` 416, `projects/` 335, `specdb/` 192, `replay/`
 
 `gt4tool prologue <disc> survey` prints these counts from the disc.
 
+### The Traditional Chinese release (SCAJ-20066 v1.00)
+
+Its own program and 2,797 files. Elsewhere on this page the addresses are SCPS-15055 v1.01's.
+
+- **Region**: the program's is "tw" (0x475400), its language TW, its card folder "BI" + "SCAJ-20066" (0x475408, 0x475420).
+- **Program**: load 0x100000, entry 0x106950, 3,841,324 bytes. The five routines that tell the build have the same code at
+  0x32B1F0, 0x32B898, 0x32B908, 0x32DCB0 and 0x32E0F0. Its tables are v1.01's values at other places, v1.01's address less 0xDFA70
+  (0x5031D8 .. 0x506720), 0xF3830 (the race display's 0x5711C0) or 0xF3820 (0x571C78 .. 0x573A98): 17 of 17 equal but for the
+  addresses in them, and the license tests' rules 36 of 36 (`PrologueProgram::at`). The pass codes' key is at 0x478160, the switch
+  buttons' colors are made by 0x236878 (the objects from 0x609618).
+- **Database**: the disc has Japan's `specdb/GT4_PROLOGUE1000/` and its own `specdb/GT4_PROLOGUE_TW1000/` (45 tables: with
+  `CAR_NAME_big5`, `CAR_VARIATION_big5`, `COURSE_NAME_big5`), and `config/config-prologue.adc` takes its own for the region "tw".
+  The texts are UTF-8 (`big5` is only the names' word for the language); the cars' names are in Latin letters.
+- **Files by language**: `projects/*/TW`, `rtext/TW.rt2`, `rtext/raceTW.rt2`, `race/TW/display/display.imgs`, `font/big5.kf` with
+  Japan's `font/system.fnt`, and the race movies `menu/TW/*.strb` (0x2C7888: `menu/<name>` for Japanese, else
+  `menu/<language>/<name>`). The recorded runs are `replay/JP/` here too (0x477CC8).
+- ✔ The 46 lessons' recordings end as on Japan's disc, each at its recorded time but for lessons 2, 3, 26 and 36.
+- ❓ The interpreter has no address map for this program, so its step is not compared with ours routine by routine.
+
 ## The car database ✅
 
 `specdb/GT4_PROLOGUE1000/` has Gran Turismo 4's files: a `.dbt` table, an `.idi` label list per
@@ -120,6 +139,10 @@ are over the road; every triangle is found in its cell; the first place faces al
 checkpoints on 55 courses (the three gymkhanas' and Laguna Seca's face against their order, Las
 Vegas's lies before the first checkpoint, two photo stages have 3 and 8 checkpoints).
 
+**The flags, people and color animations** are stepped by one routine (0x2CF920 in SCAJ-20066: the clock, then each set's colors
+and tick scripts), called by the race's step (0x2A4350) without asking about the start's hold: they run through
+the countdown, as Gran Turismo 4's ([course.md](course.md) "When they run").
+
 ## The drivers ✅
 
 No `.ad` files: the computer drivers read the course file's slot 31 (Gran Turismo 3's line
@@ -143,7 +166,8 @@ node 1 the body's shape thrown along the light, node 6 the shadow under the car,
 headlamps' light on the road (the shared engine's race takes the same three). They are drawn by
 the race view's shadow pass with the course's look; their y = 0 is the road (Gran Turismo 4's
 models' is the ride height), so the thrown shape is sheared from the road up. The lamps are the
-info block's three lists (`gt3r::race::CarLampSet`). Pictures: `~/gt4re-out/prologue/r4/v1.png`.
+info block's three lists (`gt3r::race::CarLampSet`). The glows' meshes are the disc's `race/flare.bin` (0x2BC960 in
+SCAJ-20066; a disc and three rays, the six-point star), the courses' slot 37 being a driver set here. Pictures: `~/gt4re-out/prologue/r4/v1.png`.
 **Brake parts** ✔ (`race/brake.bin`, 45,488 bytes, loaded by 0x4126B8 into [0x50573C]): Gran Turismo 3's file and rule, drawn by
 Prologue's own copy of Gran Turismo 3's tire packet (RaceTirePacket, vtable 0x53ADA0): the rotor 0x4130C8 (the same constants as
 Gran Turismo 3's 0x2227E0), the caliper 0x413588 (Gran Turismo 3's 0x222CE0: 5 mm outward, the corners turned by the record's
@@ -155,11 +179,22 @@ has both axles' parts; 149 axles a caliper, 150 a glowing rotor (test `disc_prol
 parts in each wheel's frame (`CarVisual::build_gt3`), drawn while the eye is outboard of the wheel's face on levels 0 and 1, the
 glow at FIX = 128 x heat^2 x the course's gain (🔎 the gain the race gives Gran Turismo 4's cars, Env0 +0x4C / +0x38: Prologue's
 own source of it not followed). Picture: `~/gt4re-out/prologue8/shots/cmpwb.png` (the Impreza's front wheel without and with).
+**Showroom wheels in races** (ours, [model.md](model.md)): the nearest level's rims and tires are those of the car's showroom file
+(`car/menu/<model>`, its `GTTW` and `GTTR`), built by the shared engine (`CarModelOptions::showroom_car`; `race::gt3_near_wheels`)
+and drawn as Gran Turismo 4's are, blurred as they turn; the farther levels keep the race's. They keep their own colors: the
+race wheel's colors are not laid over them as they are over Gran Turismo 4's (`race/rim_texture_transfer.h`). A rim has about 1,610 triangles for the race's
+153. The brake parts are moved in behind a rim deeper than the race's (`brake_record_behind_rim`). `toyt0030`'s showroom file
+has no wheels: it keeps the race's.
 **Camera mounts** ✔: the info block's +0x68 count and +0x6C offset, 0x40 bytes each (20 on every car looked at), their first 0x20
-bytes Gran Turismo 4's mount record (the place with y down and z forward, pitch, yaw, roll in degrees, the lens 1.4352, the
+bytes Gran Turismo 4's mount record (the place with x to the left (so mount 6 looks at the car; Gran Turismo 4's the same, [camera.md](camera.md)), y down and z forward, pitch, yaw, roll in degrees, the lens 1.4352, the
 flags: mount 0 the in-car view 0xD, 1 the chase view 0xA, 2 unused, 3 .. the replay's on-board places 0xF); the program's
 camera system reads them so (0x3D2BF8: a mount chosen by its flags, bit 1 the car drawn; CameraOnBoard 0x3D24D8: the place of
-mount n from mount 3 on, else its own table 0x572078). Ours: `CarVisual::mounts()` from them. The in-car view at Tsukuba's grid
+mount n from mount 3 on, else its own table 0x572078). The x is to the car's left: the program moves the view by the place as
+stored and then turns it by the yaw (0x3D2750, Gran Turismo 4's 0x37B580 the same), which puts the eye on the side opposite to the
+one a positive yaw turns toward. The places that come in pairs look in at the car only so (alfa0001: 14 / 15 at x 1.27 / -1.27,
+yaw 23 / -23; 16 / 17 at x 1.27 / -1.27, yaw 157 / -157; mount 6 at x -0.89, 3.68 m ahead, yaw 202), and a held Right puts on
+mount 11, yaw 90 (0x5046D0). Pitch, yaw and roll turn as Gran Turismo 4's do. Mount 0's x is 0 on all of the disc's 208 car files
+but hond0014's (-0.16). Ours: `CarVisual::mounts()` from them. The in-car view at Tsukuba's grid
 against the original's (`14-prologue/19_start_banner_nose_view.png`): the stand, the lights and the grid's lines in the same
 places (`~/gt4re-out/prologue8/shots/m_cmp.png`). The car's shadows go with its body, as for GT4's cars ([camera.md](camera.md) "In-car view"): the
 in-car view's own car has none (the original's grid shows none; with mount 0's place ours showed its front edge).
@@ -207,7 +242,7 @@ the race start's constants and the effects block 0x504930, the stock tires' labe
 tables 0x506510, the race display's 0x5711C0, the spec's defaults and the view follower's gains 0x571C78), each a struct with
 named fields packed into its bytes, pinned by a hash (the test `prologue_tables_values`). `sim::Program` serves them on every
 Prologue disc, a recognized build or not (never Gran Turismo 4's or the shared engine's); the disc's program is compared with them
-once and logged (17 of 17 equal on SCPS-15055 v1.01, the test `disc_prologue_tables_equal_the_disc`); a read outside them is the
+once and logged (17 of 17 equal on SCPS-15055 v1.01 and SCAJ-20066 v1.00, the test `disc_prologue_tables_equal_the_disc`); a read outside them is the
 image's and logged (each 256 bytes once). The license tests' rules, which the program makes in code (0x3E1C20's switch on the
 test's number, its table 0x572CC0), and the penalty's cap (the constant 0x3C5B48 loads, 50 km/h) are values too
 (`prologue_lesson_rules`), the test decoding the disc's code at test time: 36 of 36 equal.
@@ -699,7 +734,11 @@ dials, gear, small panel, cups, logo and count in the same places and colors. Th
 the guide (RaceABMonitor 0x391110), the Prius's panel (0x3930D8) and energy monitor (0x393718, its arrows by palette), the cones'
 count (0x394028; ❓ its place is judged), the wrong-way sign (0x38A890: blinking at 0.2 s, lit 0.06), the seconds of a lead
 (KeepLeader), AUTO DRIVE's word. An event's times have no label. (The steering's monitor is in the program, but nothing puts it in
-the list of parts drawn.) A replay's display (with the display asked for: its replay mode's
+the list of parts drawn.) **Square in a replay or a demonstration** (SCAJ-20066's 0x2A85A0: the pad's word 0x400, play modes 1 and 2) goes
+through three displays (RaceDisplay::vf38 0x2B4738, its mode + 0x7904, the parts shown + 0x7900 by vf39 0x2B4790): 0 none, 1
+the display (0xD: 0x1 the meters and the messages, 0x4 the times, 0x8 the rank and the laps), 2 the display with the
+pedals' monitor (0x40; 0x4D). The camera stays as it is: there is no Dive. A replay starts with none.
+A replay's display (with the display asked for: its replay mode's
 "Display") shows the followed car's name, part 23 (0x38D260: RaceDisplay + 0xF20, a message in `sw_20#1*75,75`, 0x80C0C0C0), its
 text the database's short name (0x38B620 / 0x4087A8: table 35's row by the car's id, +0x04; the database's language is the first
 of its list, `japanese`, index 0 at the database object + 4 in the saved states: CAR_NAME_japanese, whose short names are the
@@ -834,6 +873,18 @@ event (`l0p0001`: `demio_sport_03` on `L_20r60r2`, one car, one lap). A license 
 menus are the project `quick` (`LicenseRoot`: Start, Replay, Guide, Records, Load and Save
 Replay, Exit; `MQuickWork.dispGuidePage` 0 opens it there, 1 on the test's guide film).
 
+**The Replay Theater**: the item asks for the sequence `load_replay`, which on this disc is the project `memcard` with the
+argument `MODE_LOAD_REPLAY` (the program's 0x10A388; there is no `labomode`): its page `FileSelector` lists the card's
+replays (`FileReplayFull`, `FileReplayLicense`: the time, date, size, title and car), asks before it loads one (No focused)
+and ends. A replay loaded is played and the page comes again; with none loaded (Cancel) the title comes, its cursor on the item again. The page never
+sets the card manager's action, as Gran Turismo 4's does. The script puts a row for a new file before the files when
+`isUseNewFile` says so; its load takes the row's index as the file's, so a load mode has none. No script gives the list the
+focus, and its rows are made after the page has opened: the box has the focus once it has rows (`widget_children_changed`).
+Here the list is the data folder's `replays/`, those of a race of this disc (its event, course and cars), with the course's
+name for a title; it runs without a card too. Save Replay writes the file at once, without the page. ❓ Load Replay in a
+race's menus (`MODE_LOAD_BESTLAP_REPLAY`) opens the page with nothing to list: Prologue's ghosts are not kept. Test:
+`disc_prologue_replay_theater`.
+
 **Arcade** (`prologue_arcade`): `TopRoot` (Start / Option / Exit over the film), the course page
 (the course's film, logo, map and five pictures from the store house), the car page (the 3D car on
 the cloud studio, maker and model logos, the spec pills in the region's units: Japan's PS and
@@ -843,6 +894,12 @@ kgf.m), the paint balls, the settings popup (Transmission, Driving assist, Tire 
 set. With the option page's opponents on ("筑波、富士、NYに敵車を出現させる") the car's own event (`car.race_code`,
 `_h`, `_p` by the difficulty): six cars from its pool, the grid page listing them (`grid1CarName` ..). The option page's
 `getDeviceConfig("CHEETAH")` counts from 1 (❓ the device's default).
+
+The car page's bar has a row for each of the list's cars; those not acquired yet (`isSelectable`) or not for the course
+(`isDirtRunnable`, `isRoadRunnable`) are disabled (`makeDisableList`, menu.md "SelectBox"): the keys pass over them, so they are
+not seen. On a dirt course the script's `car_code` is `gt4p_md_` + the car, an `ENEMY_CARS` row: the car with its dirt parts (35
+rows; the request keeps the car and the row, `RaceRequest::car_enemy`), and the tire grip is `unselectable`. Test
+`disc_prologue_arcade_car_page`.
 
 Pictures (under `~/gt4re-out/prologue/r4/`, not kept): the title ring (`d1.png`), the arcade
 pages (`f2`, `f3`, `h4`, `h5`, `i6`), the pre-race page (`m1`), the race with its display
@@ -854,9 +911,29 @@ target times (the `RACE` rows hold none; not located), the dialogs' Japanese tex
 
 ## The cameras of a race ✅
 
+- **The driving views** (CameraSys::CameraOnBoard; addresses of SCAJ-20066 v1.00): the change-view button steps through 0x424BF8:
+  **0, 1, 20** — the in-car view, the chase view and a higher chase view. (Gran Turismo 4's third, mount 6, is a place ahead of the
+  car that looks back at it here.) The pad gives the camera the step and the look back, nothing else (0x2F8EA8).
+  - **In-car and chase** (0x2F8FC0): the car's mounts 0 and 1 (1.5 m up and 6 m behind on nearly every car). The in-car view has the
+    shake of Gran Turismo 4's, and neither its nod nor the hits' jolt. The chase view's heading follows the car's through a spring of
+    30 / 10 (0x47E478, 0x47E480, stepped at 0x2DACE0; Gran Turismo 4's 120 / 15: the car turns further in the picture), its pitch
+    20 / 10 as there.
+  - **View 20** (0x2F9460): 7 m behind the car's point and 2.7 m above it, 15 degrees down, with the car's heading at once; no pitch
+    or roll of the car's.
+  - SCPS-15055 v1.01 the same: the view list 0x504668 (0, 1, 20); CameraOnBoard::vf9 0x3D2000 takes views 0 and 1 to 0x3D24D8
+    (the mount's place, the car's turn), view 20 to 0x3D2978 (2.7 m up, 7 m behind, 15 degrees down; looking back turned half
+    round about the car) and every other to 0x3D2750 (the mount's whole record).
+  - **The replay's places on the car** (CameraRideOn, SCPS-15055): Gran Turismo 4's tables, 0x504680 ahead 0, 1, 20, 7, 5 and
+    0x5046A8 back 0, 1, 20, 8, 9 (the first three turned back); held Right 11, Left 10, R2 4, L2 3 (0x5046D0). Its vf9 is
+    CameraOnBoard's, so the third place is view 20, the high chase view (looking back in the second table), not a mount of the car.
+  - Ours: `DriveCamera::set_prologue`, `kPrologueViews`, `kHighChase` (view 20 in the race and the replay). The program has no view
+    option; the last race's view is kept as Gran Turismo 4's is, the third as BONNET. Test `drive_camera_prologue`.
 - **The opening** (CameraSys::CameraStarting, 0x3D3A90; `race/start_camera_prologue.*`): the last record of the course's REP4 in
   slot 45 (a race) or 46 (a replay), its eye (+0x34) and look-at (+0x40) curves in the followed car's frame (x to the left, z
-  ahead), at t = 1 - n / 1,200 with n the start's count less 60 steps (a race) or plus 60 (a replay); below n = 59 the view stays.
+  ahead; whatever the record's kind: L_fisco7's replay has 0), the picture upright in that frame. A car on an odd place of the
+  grid (its +0x3FA8, from 0) has left and right changed over (0x2FA6A0 in SCAJ-20066): the player's in a race of six, the last
+  place. At t = 1 - n / 1,200 with n the start's count less 60 steps (a race) or plus 60 (a replay). A race's path runs
+  to n = 0; in a replay the view stands where it is below n = 59 and the car drives out of it (0x2FA688 in SCAJ-20066).
   A race's ends 1 s before the start, with dissolves of half a second 2, 1 and 0 s before its end; a replay's 1 s after the start.
   Tsukuba's race: the approach, the tail, the nose; its replay: the nose rising, then one shot a second (tail, side, above, nose).
   Test `disc_prologue_start_camera`.

@@ -196,6 +196,8 @@ public:
             return;
         }
         Page& p = pages_.back();
+        if (p.kind == Page::Setup) build_ahead(app);
+        if (p.kind == Page::Custom) app.course_ahead().want(app.vfs(), app.gpu(), custom_.course);
         build(p);
         p.rows.update(app);
         if (go_) {
@@ -205,7 +207,7 @@ public:
         }
         if (app.menu().pressed(PadButton::Triangle)) {
             if (pages_.size() > 1) pages_.pop_back();
-            else app.pop();
+            else app.course_ahead().drop(), app.pop();
         }
     }
 
@@ -683,6 +685,7 @@ private:
     // Arcade's single race (its race row sample_entry_6: its start, tires and drivers) with the custom race's cars and places.
     void start_custom(App& app) {
         if (custom_.course.empty() || !cars_->find(custom_.car.label)) return;
+        app.course_ahead().want(app.vfs(), app.gpu(), custom_.course);
         try {
             std::unique_ptr<menu::Runtime> rt = new_menus(app);
             rt->start_project("arcade");
@@ -832,13 +835,24 @@ private:
         if (level == 1) race += "_h";
         if (level == 2) race += "_p";
         q.race = race, q.course = e.course, q.max_entry = e.grid, q.paint = car_.paint;
-        q.car = dirt ? vm.lookup("main::prologue::DIRT_PREFIX").to_string() + car_.label : car_.label;
+        const std::string car = dirt ? vm.lookup("main::prologue::DIRT_PREFIX").to_string() + car_.label : car_.label;
+        vm.member(vm.lookup("main::game"), "car_code")->set(vm, Value::string(car)); // (the dirt version's row kept beside its car)
         rt.game().options["difficulty"] = s32(level);
         if (laps_ > 0) q.laps = laps_;
     }
 
+    // The event's course read and built while the rest goes on; not a license test's or a mission's, which has its road section's
+    // own cones.
+    void build_ahead(App& app) {
+        if (event_ < 0) return;
+        const QuickEvent& e = events_[size_t(event_)];
+        if (e.kind == Kind::Mission || (e.kind == Kind::License && !free_run_)) return;
+        app.course_ahead().want(app.vfs(), app.gpu(), e.course);
+    }
+
     void start(App& app) {
         if (event_ < 0) return;
+        build_ahead(app);
         const QuickEvent& e = events_[size_t(event_)];
         try {
             std::unique_ptr<menu::Runtime> rt = new_menus(app);

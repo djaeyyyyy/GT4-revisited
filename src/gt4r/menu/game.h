@@ -212,6 +212,9 @@ struct DayEvent {
 // bytes; and a course's unit has its course's code.
 constexpr size_t kLicenseUnit = 0x1F8, kLicenseUnits = 125, kCourseUnit = 0x238, kCourseUnits = 128, kMachineUnits = 4;
 
+// The zone of a program's region (MOption::setGameZoneDefault): its car lists' name ("CN_carlist").
+std::string game_zone_of(const std::string& region);
+
 struct GameState {
     // Which project and page the menus go to and came from (MGame's attributes).
     std::string major_menu_project, major_menu_page, major_menu_widget;

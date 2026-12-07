@@ -95,6 +95,9 @@ public:
     void step(PitCar& c, const PitInputs& in, const PitLine& line, std::vector<PitAction>& out, const std::function<u16()>& service) const;
     // 0x35ACD8: the pit message `code` (held for its time when the table gives one; else only once the last has run out).
     void message(PitCar& c, int code) const;
+    // 0x35ACB0 (phase 4, every step before the pass): the message's time down by one, unless 0 or 0xFF (held). Run out,
+    // the pass's next message without a time (0: none) replaces it.
+    static void count_down(PitCar& c);
 
     std::array<u8, 16> message_time{}; // 0x6207E4 + 8 k
 

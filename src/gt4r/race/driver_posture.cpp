@@ -249,6 +249,21 @@ F pedaling(F x) {
 
 } // namespace
 
+ModelBlock model_block(const Cockpit& c, const DriverRecord& r, bool co_driver, bool by_class) {
+    ModelBlock b;
+    b.wheel_angle = r.at(0x34);
+    const FigureClass cls = by_class ? figure_class(c.kind) : FigureClass::Whole;
+    if (co_driver || c.handlebars || cls == FigureClass::Board || c.style == 5) return b;
+    const LeverMotion m = lever_motion(c.style, r);
+    F s1, c1, s0, c0;
+    ee::sincos(m.across, s1, c1);
+    ee::sincos(m.along, s0, c0);
+    const F zero = f(0), one = f(1), ns1 = -s1;
+    b.lever = true;
+    b.lever_matrix = {c1, c0 * ns1, ns1 * ns1, zero, s1, c0 * c1, c1 * -s0, zero, zero, s0, c0, zero, zero, zero, zero, one};
+    return b;
+}
+
 PostureInput driving_posture(const Cockpit& c, const DriverRecord& r, V3 pos, V3 angles, bool co_driver, bool by_class) {
     const F zero = f(0), one = f(1);
     PostureInput in;

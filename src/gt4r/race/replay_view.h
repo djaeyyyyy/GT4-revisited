@@ -6,8 +6,9 @@
 
 namespace gt4r::race {
 
-// The playback mode: with the race's display, without it, or Dive (the director's cameras, cut to the music).
-enum class ReplayStyle { Display, Plain, Dive };
+// The playback mode: with the race's display, without it, or Dive (the director's cameras, cut to the music). Prologue has no
+// Dive: its modes are the display's alone, off, on, and on with the pedals' monitor.
+enum class ReplayStyle { Display, Plain, Dive, Pedals };
 
 // The pad this step: `held` as they are, the others as they go down.
 struct ReplayPad {
@@ -19,6 +20,8 @@ class ReplayView {
 public:
     // A replay's start: the style by the options (0x372970: Dive by "replay_mode", else by "replay_display_enable").
     void begin(ReplayStyle style, bool ride_on = false);
+    // Prologue's: the display off (its RaceDisplay + 0x7904 is 0 as it is made), Square its steps.
+    void begin_prologue();
 
     struct Events {
         int select_car = 0;      // -1 the car ahead in the race's order, +1 the one behind
@@ -32,6 +35,9 @@ public:
 
     ReplayStyle style() const { return style_; }
     // The car's own cameras (the manager's mode 2); else the course's (mode 1), or Dive's.
+    // The race's display shown, and (Prologue's) the pedals' monitor in it.
+    bool display() const { return style_ == ReplayStyle::Display || style_ == ReplayStyle::Pedals; }
+    bool pedals() const { return style_ == ReplayStyle::Pedals; }
     bool ride_on() const { return ride_on_ && style_ != ReplayStyle::Dive; }
     int mount() const;
     bool look_back() const;
@@ -41,6 +47,7 @@ public:
 
 private:
     ReplayStyle style_ = ReplayStyle::Plain;
+    bool prologue_ = false;
     bool ride_on_ = false, fast_ = false;
     int place_ = 0, side_ = 0, wheel_ = 0; // of the table 0x621200; held left / right; L2 / R2
     bool back_ = false;

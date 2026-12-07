@@ -101,3 +101,32 @@ TEST(sim_near_speed_part_equal_in_the_step) {
         CHECK(!run.damping || damping > 1000);
     }
 }
+
+// The part's values the car model's callbacks 6 and 42-45 take (RaceCarParamSponsor's virtual 26 → 0x3F2E10), by kind,
+// part and both states, against the program's routine.
+TEST(sim_near_speed_part_value_for_the_model) {
+    Disc* disc = full_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    db::SpecDb sdb = diff::open_db(*disc);
+    diff::Ee ee;
+    diff::boot(ee, *disc, sdb);
+    const u32 car = ee.alloc(0x800), p = ee.alloc(0x1100);
+    ee.w32(car + 0x10, p);
+    const float states[] = {0.0f, 0.25f, 0.8f, 1.0f}, seconds[] = {-1.0f, -0.4f, 0.0f, 0.3f, 1.0f};
+    size_t calls = 0, equal = 0;
+    for (u8 kind = 0; kind <= 8; ++kind)
+        for (int part = 0; part <= 5; ++part) // (the slots hold parts 0 .. 3)
+            for (float s : states)
+                for (float s2 : seconds) {
+                    const sim::rules::F state(s), state2(s2);
+                    ee.w8(p + 0x1077, kind);
+                    ee.w32(car + 0x104 + 0x594, state.bits), ee.w32(car + 0x104 + 0x598, state2.bits);
+                    const auto r = ee.call(0x3F2E10, {diff::Arg::ptr(car), diff::Arg::integer(part), diff::Arg::fbits(0)});
+                    const sim::rules::F ours = sim::rules::speed_part_value(kind, state, state2, part);
+                    ++calls;
+                    if (r.f0 == ours.bits) ++equal;
+                    else std::printf("  kind %u part %d (%g, %g): theirs %08x, ours %08x\n", kind, part, s, s2, r.f0, ours.bits);
+                }
+    std::printf("  %zu calls, %zu equal\n", calls, equal);
+    CHECK(equal == calls);
+}

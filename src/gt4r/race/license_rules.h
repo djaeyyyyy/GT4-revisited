@@ -119,6 +119,9 @@ int license_fail_mode(const LicenseRules& r, LicenseFail fail, bool japan = fals
 // Where a license test's results page (result_license.strb) is looked for, in order: the menus' language's folder (`chosen`,
 // the options' language: Europe's player's choice), the disc's own language's ("JP" on the Japanese disc: menu/JP/), then
 // menu/US/. Every Gran Turismo 4 disc also has menu/result_license.strb, Prologue's page: only Prologue's disc reads it.
+// A race movie's files, the first there is the disc's: menu/common/<name> (Gran Turismo 4), Prologue's menu/<language>/<name> for any
+// language but Japanese (0x2C7888 in SCAJ-20066), then its menu/<name>.
+std::vector<std::string> race_movie_paths(const std::string& name, const std::string& disc_language, bool prologue);
 std::vector<std::string> license_results_paths(const std::string& chosen, const std::string& disc_language, bool prologue);
 
 } // namespace gt4r::race

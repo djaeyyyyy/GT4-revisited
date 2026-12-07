@@ -22,6 +22,13 @@ ReplayEffectSettings ReplayEffectSettings::load(const gt3r::IniDocument& config)
     return s;
 }
 
+std::string describe(const ReplayEffectSettings& s) {
+    using D = ReplayEffectSettings::DepthOfField;
+    const auto on = [](bool b) { return std::string(b ? "on" : "off"); };
+    return "heat_haze " + on(s.haze) + ", replay_vignette " + on(s.vignette) + ", replay_trail " + on(s.trail) + ", depth_of_field " +
+           (s.depth_of_field == D::Off ? "off" : s.depth_of_field == D::Standard ? "standard" : "high");
+}
+
 void ReplayEffects::setup(const gt3r::race::SunParams& env) {
     haze_.setup(env);
     haze_on_ = env.has_env && env.haze, vignette_ = env.has_env && env.vignette;

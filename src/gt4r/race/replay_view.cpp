@@ -22,6 +22,11 @@ void ReplayView::begin(ReplayStyle style, bool ride_on) {
     style_ = style, ride_on_ = ride_on;
 }
 
+void ReplayView::begin_prologue() {
+    begin(ReplayStyle::Plain);
+    prologue_ = true;
+}
+
 ReplayView::Events ReplayView::step(const ReplayPad& pad) {
     Events e;
     e.music = pad.circle && style_ != ReplayStyle::Dive; // (Dive's cuts follow the music: 0x33C658)
@@ -32,9 +37,14 @@ ReplayView::Events ReplayView::step(const ReplayPad& pad) {
         ride_on_ = !ride_on_;
         e.view = true;
     }
-    if (pad.square) {
+    if (pad.square && prologue_) {
+        // (SCAJ-20066's 0x2A85A0, 0x2B4738: the display's parts alone, 0, 0xD, 0x4D; the camera goes on)
+        style_ = style_ == ReplayStyle::Plain ? ReplayStyle::Display : style_ == ReplayStyle::Display ? ReplayStyle::Pedals : ReplayStyle::Plain;
+    } else if (pad.square) {
         style_ = style_ == ReplayStyle::Display ? ReplayStyle::Plain : style_ == ReplayStyle::Plain ? ReplayStyle::Dive : ReplayStyle::Display;
         e.style = true;
+        // Dive leaves the car's own cameras: the modes after it start on the course's.
+        if (style_ == ReplayStyle::Dive) ride_on_ = false;
         e.view = e.view || style_ == ReplayStyle::Dive || style_ == ReplayStyle::Display;
     }
     if (style_ != ReplayStyle::Dive && pad.up != pad.down) e.select_car = pad.up ? -1 : 1;

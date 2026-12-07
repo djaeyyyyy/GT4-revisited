@@ -5,6 +5,7 @@
 #include "test_framework.h"
 #include "menu_run_flow.h"
 
+#include "disc/core_image.h"
 #include "gt4r/menu/faces_car.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/program_tables.h"
@@ -16,6 +17,8 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <memory>
 
 using namespace gt4r;
 using script::Value;
@@ -75,7 +78,8 @@ const char* kLayout = R"(Project {
 } // namespace
 
 // A select box places its rows as the program does: the chosen row in the middle of the box,
-// the others a row apart, the chosen one active; the scroll box around it lights its arrows.
+// the others a row apart; the rows' active flags stay the scripts' (a favorite's mark), where a
+// select bar with the focus makes its chosen row active; the scroll box around it lights its arrows.
 TEST(menu_select_box_places_rows) {
     menu::Runtime rt(no_files());
     const std::shared_ptr<menu::LiveWidget> project = rt.start_layout(menu::parse_layout(std::string_view(kLayout)));
@@ -86,10 +90,12 @@ TEST(menu_select_box_places_rows) {
     auto y = [&](size_t i) { return box->children[i]->data.rect("geometry")->y; };
     // Four rows of 24 in a box of 36: the first is centered at 6, the next a row below.
     CHECK(y(0) == 6 && y(1) == 30 && y(3) == 78 && box->children[0]->data.rect("geometry")->x == 64);
-    CHECK((box->children[0]->state & menu::kActive) && !(box->children[1]->state & menu::kActive));
+    auto active = [](const menu::LiveWidget& b, size_t i) { return (b.children[i]->state & menu::kActive) != 0; };
+    CHECK(!active(*box, 0) && !active(*box, 1));
+    assign(vm, menu::widget_value(box->children[1]), "active", Value::integer(1));
     // A script's own setting of the index puts the rows in place at once.
     assign(vm, menu::widget_value(box), "index", Value::integer(3));
-    CHECK(y(3) == 6 && y(0) == -66 && (box->children[3]->state & menu::kActive));
+    CHECK(y(3) == 6 && y(0) == -66 && !active(*box, 3) && active(*box, 1));
     // With the focus in the box, the keys along it move the index, and the rows slide there.
     rt.open_page(top, true);
     rt.set_focus(*top, box->children[3]);
@@ -99,7 +105,7 @@ TEST(menu_select_box_places_rows) {
     CHECK(y(2) > -18 && y(2) < 6); // on its way from -18 to 6
     rt.settle();
     for (int i = 0; i < 60; ++i) rt.update();
-    CHECK(y(2) == 6 && y(3) == 30);
+    CHECK(y(2) == 6 && y(3) == 30 && !active(*box, 2) && active(*box, 1));
     // The arrows: rows before and after the box's ends.
     CHECK((top->child("Scroll")->child("dec_arrow")->state & menu::kActive) && (top->child("Scroll")->child("inc_arrow")->state & menu::kActive));
     // At the end the key is not the box's: nothing moves.
@@ -116,6 +122,28 @@ TEST(menu_select_box_places_rows) {
     const Value row = call(vm, menu::widget_value(top->child("Left")), "doCopy");
     call(vm, menu::widget_value(box), "appendChild", {rt.context(), row});
     CHECK(box->children.size() == 1 && box->item_w == 80 && box->item_h == 30 && y(0) == 3); // one row of 30 centered in 36
+    // The same rows in a select bar: no row is active until the bar has the focus; then the chosen one is, and it
+    // stays active when the focus leaves.
+    std::string layout = kLayout;
+    layout.replace(layout.find("SelectBox"), 9, "SelectBar");
+    menu::Runtime bars(no_files());
+    const std::shared_ptr<menu::LiveWidget> bar_top = bars.start_layout(menu::parse_layout(std::string_view(layout)))->child("Top");
+    const std::shared_ptr<menu::LiveWidget> bar = bar_top->child("Scroll")->child("Box");
+    CHECK(bar->is("SelectBar") && !active(*bar, 0) && !active(*bar, 1));
+    assign(bars.vm(), menu::widget_value(bar), "index", Value::integer(3));
+    bars.update();
+    CHECK(!active(*bar, 0) && !active(*bar, 3));
+    bars.open_page(bar_top, true);
+    bars.set_focus(*bar_top, bar->children[3]);
+    bars.update();
+    CHECK(!active(*bar, 0) && active(*bar, 3));
+    bars.key(menu::Key::Up);
+    bars.settle();
+    bars.update();
+    CHECK(bar->index() == 2 && active(*bar, 2) && !active(*bar, 3));
+    bars.set_focus(*bar_top, bar_top->child("Left"));
+    for (int i = 0; i < 4; ++i) bars.update();
+    CHECK(!(bar->state & menu::kFocus) && active(*bar, 2) && !active(*bar, 3));
 }
 
 // The event thread: a key goes to the focused widget and up its parents; a handler that waits
@@ -367,10 +395,12 @@ TEST(menu_game_state) {
     CHECK(call(vm, manager, "isConnect").i == 0 && call(vm, manager, "isFormat").i == 0);
 }
 
-// The program's name lists are found by what they are.
-TEST(menu_program_tables_found) {
-    // A made-up image: names, then a list of {number, name address} entries among other data.
-    const u32 base = 0x100000;
+namespace {
+
+// A made-up program: names, then the makers', the tuners', the countries' and the categories' lists
+// of {number, name address} entries among other data (the tuners' first with `tuners_first`), then
+// a later list with the tuners' names under other numbers; `hks` is the tuners' number for "hks".
+Bytes made_up_program(u32 base, u32 hks, bool tuners_first = false) {
     Bytes image(0x400, 0);
     auto put_name = [&](size_t at, const char* s) { std::memcpy(image.data() + at, s, std::strlen(s)); };
     auto put32 = [&](size_t at, u32 v) { std::memcpy(image.data() + at, &v, 4); };
@@ -378,17 +408,136 @@ TEST(menu_program_tables_found) {
     put_name(0x40, "JP"), put_name(0x44, "US"), put_name(0x48, "DE"), put_name(0x4C, "FR");
     put_name(0x50, "NORMAL"), put_name(0x58, "RACING"), put_name(0x60, "TUNING"), put_name(0x68, "CONCEPT");
     const std::pair<u32, u32> makers[] = {{32, 0x10}, {31, 0x28}, {52, 0x38}, {1, 0x10}};
-    const std::pair<u32, u32> tuners[] = {{34, 0x10}, {76, 0x20}, {33, 0x28}, {56, 0x38}};
+    const std::pair<u32, u32> tuners[] = {{34, 0x10}, {hks, 0x20}, {33, 0x28}, {56, 0x38}};
     const std::pair<u32, u32> countries[] = {{2, 0x40}, {3, 0x44}, {5, 0x48}, {6, 0x4C}};
     const std::pair<u32, u32> categories[] = {{0, 0x50}, {1, 0x58}, {2, 0x60}, {3, 0x68}};
+    const std::pair<u32, u32> later[] = {{100, 0x10}, {101, 0x20}, {102, 0x28}, {103, 0x38}};
     size_t at = 0x100;
-    for (const auto* list : {makers, tuners, countries, categories}) {
+    for (const auto* list : {tuners_first ? tuners : makers, tuners_first ? makers : tuners, countries, categories, later}) {
         for (int i = 0; i < 4; ++i) put32(at, list[i].first), put32(at + 4, base + list[i].second), at += 8;
         put32(at, 0xFFFFFFFFu), at += 0x20; // what follows a list is no entry
     }
-    const menu::ProgramTables t = menu::ProgramTables::find(image, base);
+    return image;
+}
+
+bool same_tables(const menu::ProgramTables& a, const menu::ProgramTables& b) {
+    return a.makers == b.makers && a.tuners == b.tuners && a.countries == b.countries && a.categories == b.categories;
+}
+
+// A copy of the search of one list by a walk of its own, to compare the one walk's lists with: the
+// first list of 4 entries or more around an entry that names `anchor`, that names `must_have` and
+// not `must_not_have`.
+std::map<int, std::string> list_searched_alone(ByteSpan image, u32 base, const std::string& anchor, const std::string& must_have,
+                                               const std::string& must_not_have) {
+    auto word = [&](size_t at) { u32 v; std::memcpy(&v, image.data() + at, 4); return v; };
+    auto name_at = [&](u32 address) -> std::string {
+        if (address < base || address - base >= image.size()) return {};
+        std::string s;
+        for (size_t at = address - base; at < image.size(); ++at) {
+            if (image[at] == 0) return s;
+            if (image[at] < 0x20 || image[at] > 0x7E || s.size() >= 31) return {};
+            s += char(image[at]);
+        }
+        return {};
+    };
+    auto entry = [&](size_t at, int& number, std::string& name) {
+        if (at + 8 > image.size() || word(at) >= 4096) return false;
+        number = int(word(at)), name = name_at(word(at + 4));
+        return !name.empty();
+    };
+    const std::string needle = anchor + '\0';
+    for (size_t s = 1; s + needle.size() <= image.size(); ++s) {
+        if (image[s - 1] != 0 || std::memcmp(image.data() + s, needle.data(), needle.size()) != 0) continue;
+        for (size_t p = 4; p + 4 <= image.size(); p += 4) {
+            if (word(p) != base + u32(s)) continue;
+            size_t first = p - 4;
+            int number;
+            std::string name;
+            if (!entry(first, number, name)) continue;
+            while (first >= 8 && entry(first - 8, number, name)) first -= 8;
+            std::map<int, std::string> list;
+            bool has = must_have.empty(), has_not = false;
+            for (size_t at = first; entry(at, number, name); at += 8) {
+                list.emplace(number, name);
+                has = has || name == must_have;
+                has_not = has_not || (!must_not_have.empty() && name == must_not_have);
+            }
+            if (list.size() >= 4 && has && !has_not) return list;
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+// The program's name lists are found by what they are.
+TEST(menu_program_tables_found) {
+    const u32 base = 0x100000;
+    const menu::ProgramTables t = menu::ProgramTables::find(made_up_program(base, 76), base);
     CHECK(t.makers.size() == 4 && t.makers.at(52) == "isuzu" && t.tuners.size() == 4 && t.tuners.at(76) == "hks");
     CHECK(t.countries.size() == 4 && t.countries.at(2) == "JP" && t.categories.at(3) == "CONCEPT");
+}
+
+// The tuners' and the makers' lists found in one walk, with either list first in the program and a
+// later list that names the tuners' names too: the lists each found by a walk of its own.
+TEST(menu_program_tables_one_walk_made_up) {
+    const u32 base = 0x100000;
+    for (const bool tuners_first : {false, true}) {
+        const Bytes program = made_up_program(base, 76, tuners_first);
+        const menu::ProgramTables t = menu::ProgramTables::find(program, base);
+        CHECK(t.tuners == list_searched_alone(program, base, "renault", "hks", {}));
+        CHECK(t.makers == list_searched_alone(program, base, "renault", "polyphony", "hks"));
+        CHECK(t.makers.size() == 4 && t.makers.count(52) && t.tuners.size() == 4 && t.tuners.count(76) && t.tuners.count(56));
+    }
+}
+
+// The same on each disc's program.
+TEST(disc_menu_program_tables_one_walk) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::discs()) {
+        const std::shared_ptr<const gt3r::CoreImage> image = disc->program_image();
+        const menu::ProgramTables t = menu::ProgramTables::find(image->program, image->load_address);
+        CHECK(t.tuners == list_searched_alone(image->program, image->load_address, "renault", "hks", {}));
+        CHECK(t.makers == list_searched_alone(image->program, image->load_address, "renault", "polyphony", "hks"));
+        if (disc->info().game == Game::GT4) CHECK(!t.makers.empty() && !t.tuners.empty() && t.makers != t.tuners);
+    }
+}
+
+namespace {
+
+std::shared_ptr<const gt3r::CoreImage> made_up_image(u32 hks) {
+    auto image = std::make_shared<gt3r::CoreImage>();
+    image->load_address = 0x100000, image->program = made_up_program(image->load_address, hks);
+    return image;
+}
+
+} // namespace
+
+// The lists of unpacked programs asked for in turn: each program's own, also after the program
+// asked for before was let go.
+TEST(menu_program_tables_shared_per_program_made_up) {
+    auto hks_of = [](const std::shared_ptr<const gt3r::CoreImage>& image) {
+        const menu::ProgramTables t = menu::ProgramTables::of(image);
+        for (const auto& [number, name] : t.tuners)
+            if (name == "hks") return number;
+        return -1;
+    };
+    const std::shared_ptr<const gt3r::CoreImage> a = made_up_image(76), b = made_up_image(77);
+    CHECK(hks_of(a) == 76 && hks_of(b) == 77 && hks_of(a) == 76);
+    for (const u32 hks : {78u, 79u}) CHECK(hks_of(made_up_image(hks)) == int(hks)); // (each let go after it is asked for)
+}
+
+// Each disc's program: the lists found by a search of their own, also asked for again after another
+// program's.
+TEST(disc_menu_program_tables_shared_per_program) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::discs()) {
+        const std::shared_ptr<const gt3r::CoreImage> image = disc->program_image();
+        const menu::ProgramTables searched = menu::ProgramTables::find(image->program, image->load_address);
+        CHECK(same_tables(menu::ProgramTables::of(image), searched) && same_tables(menu::ProgramTables::of(image), searched));
+        CHECK(menu::ProgramTables::of(made_up_image(76)).tuners.size() == 4);
+        CHECK(same_tables(menu::ProgramTables::of(image), searched));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -479,8 +628,11 @@ TEST(disc_menu_arcade_to_race) {
     f.press({menu::Key::Right});
     const int course_index = f.rt->focused()->parent_widget()->index();
     f.press({menu::Key::Accept});
+    CHECK(f.page() != "CourseRoot" || menu::chosen_course(*f.rt).empty());
     if (f.page() == "CourseRoot") f.press({menu::Key::Accept}); // the direction (forward) when the course has both
     CHECK(f.page() == "MakerRoot");
+    const std::string ahead = menu::chosen_course(*f.rt); // (what the race's load starts on)
+    CHECK(!ahead.empty());
     {
         // Each maker's logo at half its picture's size, its own shape: the item takes its picture's
         // size (a composite's adjustSize) before the script halves it.
@@ -502,7 +654,10 @@ TEST(disc_menu_arcade_to_race) {
     CHECK(f.page() == "MakerRoot" && f.rt->focused() && f.rt->focused()->name != "Maker");
     const std::string maker = f.focus();
     f.press({menu::Key::Accept});
-    CHECK(f.page() == "CarRoot" && f.rt->focused() && f.rt->focused()->is("ListBox"));
+    // The car list holds the focus: the US disc's is a ListBox, which takes it itself; the Japanese disc's a SelectBox,
+    // whose car (a MiniItem) takes it.
+    CHECK(f.page() == "CarRoot" && f.rt->focused() &&
+          (f.rt->focused()->is("ListBox") || (f.focus() == "MiniItem" && f.rt->focused()->parent_widget()->is("SelectBox"))));
     const std::shared_ptr<menu::LiveWidget> car_page = f.rt->open_pages().back();
     const std::shared_ptr<menu::LiveWidget> name = car_page->child("CarScroll")->child("Name");
     const std::string first_car = name->data.text("text");
@@ -528,7 +683,7 @@ TEST(disc_menu_arcade_to_race) {
     CHECK(race.has_value());
     if (race) {
         CHECK(race->sequence == "single_race" && race->car == car_code && race->paint == (paints > 1 ? 1 : 0));
-        CHECK(!race->course.empty() && f.rt->game().available_courses.count(race->course) && race->max_entry >= 2);
+        CHECK(race->course == ahead && f.rt->game().available_courses.count(race->course) && race->max_entry >= 2);
         CHECK(race->difficulty == "NORMAL" && race->manual == 0 && race->assist_tcs == 1);
         // The entry table the scripts read and wrote: entry 0 is the player's car, never "nil".
         CHECK(std::find(race->entries.begin(), race->entries.end(), "nil") == race->entries.end());
@@ -798,6 +953,52 @@ TEST(disc_menu_buy_a_car) {
     if (cars) std::printf("  the garage: %s\n", cars->data.text("text").c_str());
 }
 
+// A showroom's car row slides off the bottom of the page when a car is chosen and its colors slide up: the page clips,
+// so what lies off it is no candidate for the focus. Down on the colors stays on them (the cars cannot be changed or
+// chosen again, which would add the car's colors a second time).
+TEST(disc_menu_showroom_colors_keep_the_focus) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc);
+    menu::GameState& game = f.rt->game();
+    game.card.has_game_data = true;
+    game.username = "Player", game.money = 500000;
+    f.rt->boot();
+    f.rt->start_project(f.rt->first_project());
+    f.rt->settle();
+    f.press({menu::Key::Start});
+    CHECK(f.rt->finished() && f.rt->advance());
+    f.rt->settle();
+    f.press({menu::Key::Down, menu::Key::Accept});
+    CHECK(f.rt->finished() && f.rt->advance());
+    f.rt->settle();
+    f.map_focus("DealerItaly");
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "NationRoot" && f.focus_on("alfaromeo"));
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "DealerRoot" && f.focus_on("New"));
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "BuyCarRoot" && f.focus() == "CarItem");
+    std::function<int(const menu::LiveWidget&)> chips = [&](const menu::LiveWidget& w) {
+        int n = w.is("ColorChipFace") ? 1 : 0;
+        for (const auto& c : w.children) n += chips(*c);
+        return n;
+    };
+    const std::shared_ptr<menu::LiveWidget> cars = f.rt->current_page()->child("CarScroll")->child("SelectBox");
+    f.press({menu::Key::Accept}); // the car
+    CHECK(f.focus().compare(0, 7, "ColItem") == 0);
+    const int shown = chips(*f.rt->current_page());
+    f.press({menu::Key::Right, menu::Key::Right});
+    const std::string color = f.focus();
+    f.press({menu::Key::Down});
+    CHECK(f.focus() == color);
+    f.press({menu::Key::Right});
+    CHECK(f.focus().compare(0, 7, "ColItem") == 0 && f.focus() != color && cars->index() == 0);
+    f.press({menu::Key::Accept}); // the paint
+    CHECK(f.focus() == "Buy" && chips(*f.rt->current_page()) == shown && f.clean());
+    std::printf("  %d chips, the focus %s\n", shown, f.focus().c_str());
+}
+
 // A new game is saved on the memory card's folder under the data folder as the game's own
 // files; the next start finds it, loads it and goes to the title with it.
 TEST(disc_menu_game_saved_and_loaded) {
@@ -898,6 +1099,10 @@ TEST(disc_menu_gt_mode_places) {
         l.map_focus("License");
         l.press({menu::Key::Accept});
         CHECK(l.page() == "LicenseRoot" && l.focus() == "l0b");
+        // The page comes in through GT mode's cross transition; the focus's events (the cone's hop starts on its
+        // onFocusEnter) wait until it is in.
+        for (int i = 0; i < 120 && menu::transition_phase(l.rt->vm().attribute(l.rt->context(), "transition")) >= 0; ++i) l.rt->update();
+        CHECK(menu::transition_phase(l.rt->vm().attribute(l.rt->context(), "transition")) < 0);
         // The focused license's cone hops (its chase actor, 8 degrees a picture: up 16 x |sin| from its place),
         // the others stand.
         {
@@ -915,7 +1120,7 @@ TEST(disc_menu_gt_mode_places) {
                 lowest = std::min(lowest, cone("l0b")), highest = std::max(highest, cone("l0b"));
                 CHECK(cone("l0a") == at_rest);
             }
-            CHECK(highest == -28 && lowest < -28 - 15 && lowest >= -28 - 16);
+            CHECK(highest <= -28 && highest > -28 - 2 && lowest < -28 - 15 && lowest >= -28 - 16); // (back near its place each half turn)
         }
         l.press({menu::Key::Accept, menu::Key::Accept});
         race = l.rt->race_request();
@@ -1020,6 +1225,7 @@ TEST(disc_menu_gt_mode_places) {
     h.map_focus("Home");
     h.press({menu::Key::Accept});
     CHECK(h.page() == "HomeRoot");
+    h.frames(30); // the buttons slide in from off the page
     h.press({menu::Key::Right, menu::Key::Accept});
     CHECK(h.page() == "StatusRoot");
     h.press({menu::Key::Cancel});
@@ -1118,7 +1324,7 @@ TEST(disc_menu_course_directions) {
     int courses = 0;
     while (course != last && courses < 40) {
         f.press({menu::Key::Down, menu::Key::Up, menu::Key::Up, menu::Key::Accept});
-        CHECK(f.focus() == "FreeRun");
+        CHECK(f.focus() == "FreeRun" && !menu::chosen_course(*f.rt).empty());
         f.press({menu::Key::Cancel});
         CHECK(f.focus() == course);
         ++courses, last = course;

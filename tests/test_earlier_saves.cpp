@@ -224,6 +224,7 @@ struct StatusFlow : Flow {
     bool to_status() {
         map_focus("Home");
         press({menu::Key::Accept});
+        frames(30); // the buttons slide in from off the page
         press({menu::Key::Right, menu::Key::Accept});
         return page() == "StatusRoot";
     }
@@ -272,6 +273,12 @@ TEST(disc_earlier_gt3_transfer_on_the_status_page) {
     CHECK(f.rt->game().money == money + 100'000 && f.rt->game().withdrawn && f.rt->game().withdrawn_gt4p);
     // Every B and A test opened as passed ("red", 12), the license's kind (1).
     CHECK((f.unit("l0b0001") & 0xFFF) == 0xCC1 && (f.unit("l0b0016") & 0xFFF) == 0xCC1 && (f.unit("l0a0016") & 0xFFF) == 0xCC1 && (f.unit("l0ib0001") & 0xF) == 0);
+    // B and A held: an event asking for either can be driven (0x110498), one asking for IB not.
+    {
+        menu::Database& d = menu::natives_of(*f.rt)->db();
+        const menu::GameState& s = f.rt->game();
+        CHECK(menu::event_aspec_allowed(d, s, 1) && menu::event_aspec_allowed(d, s, 2) && !menu::event_aspec_allowed(d, s, 3));
+    }
     const std::vector<std::string> seen = f.dialogs;
     CHECK(std::find(seen.begin(), seen.end(), "Licenses have now been transferred.") != seen.end() && std::find(seen.begin(), seen.end(), "Credits have been transferred.") != seen.end());
     // Once each: Start again says so, and asks for nothing.

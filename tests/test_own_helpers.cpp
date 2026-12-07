@@ -28,7 +28,7 @@ using gt3r::ee::F;
 
 Disc* disc_of(Game game) {
     for (Disc* d : test::reference_discs())
-        if (d->info().game == game && (game != Game::GT4 || d->info().serial == "SCUS_973.28")) return d;
+        if (d->info().game == game && d->info().serial == (game == Game::GT4 ? "SCUS_973.28" : "SCPS_150.55")) return d;
     return nullptr;
 }
 
@@ -172,7 +172,9 @@ TEST(disc_prologue_conductors_pit_rule) {
 // A Prologue race on Grand Canyon is on a dirt course (its spec's dirt rule, core_spec: the course's kind 2, as the program's
 // builder is handed it).
 TEST(disc_prologue_grand_canyon_is_dirt) {
-    Disc* disc = disc_of(Game::Prologue);
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (d->info().game == Game::Prologue) disc = d;
     if (!disc) SKIP("needs the Prologue disc (GT4R_DISC)");
     const std::string cars[] = {"civic_r_98"};
     const auto s = sim::Session::open(*disc, "grandcanyon", cars);

@@ -44,6 +44,41 @@ TEST(replay_view_styles) {
     CHECK(v.step(pad).director && !v.ride_on());
 }
 
+// Display -> Normal Replay keeps the car's cameras; through Dive the next modes start on the course's.
+TEST(replay_view_dive_leaves_the_car) {
+    ReplayView v;
+    v.begin(ReplayStyle::Display);
+    ReplayPad square, cross;
+    square.square = cross.cross = true;
+    v.step(cross);
+    CHECK(v.ride_on());
+    v.step(square);
+    CHECK(v.style() == ReplayStyle::Plain && v.ride_on());
+    v.step(square);
+    CHECK(v.style() == ReplayStyle::Dive && !v.ride_on());
+    v.step(square);
+    CHECK(v.style() == ReplayStyle::Display && !v.ride_on());
+    v.step(square);
+    CHECK(v.style() == ReplayStyle::Plain && !v.ride_on());
+}
+
+// Prologue's Square: the display off, on, on with the pedals; never Dive, and the view goes on uncut.
+TEST(replay_view_prologue_display) {
+    ReplayView v;
+    v.begin_prologue();
+    ReplayPad square, cross;
+    square.square = cross.cross = true;
+    CHECK(!v.display() && !v.pedals());
+    v.step(cross);
+    for (int round = 0; round < 2; ++round) {
+        for (const auto& [display, pedals] : {std::pair{true, false}, std::pair{true, true}, std::pair{false, false}}) {
+            const ReplayView::Events e = v.step(square);
+            CHECK(!e.style && !e.view && !e.director);
+            CHECK(v.display() == display && v.pedals() == pedals && v.ride_on());
+        }
+    }
+}
+
 TEST(replay_view_ride_on) {
     ReplayView v;
     v.begin(ReplayStyle::Plain);
@@ -129,6 +164,7 @@ TEST(replay_effect_settings) {
     gt3r::IniDocument d;
     const race::ReplayEffectSettings s = race::ReplayEffectSettings::load(d);
     CHECK(!s.haze && s.vignette && s.trail && s.depth_of_field == race::ReplayEffectSettings::DepthOfField::High);
+    CHECK_EQ(race::describe(s), std::string("heat_haze off, replay_vignette on, replay_trail on, depth_of_field high"));
     d.set("video", "heat_haze", "on"), d.set("video", "replay_vignette", "off"), d.set("video", "depth_of_field", "standard");
     const race::ReplayEffectSettings t = race::ReplayEffectSettings::load(d);
     CHECK(t.haze && !t.vignette && t.depth_of_field == race::ReplayEffectSettings::DepthOfField::Standard);

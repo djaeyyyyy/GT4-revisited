@@ -960,8 +960,8 @@ by the routines that address them).
 
 ### The releases
 
-Three Gran Turismo 4 programs are told apart, each by the raw code of the three routines above as it has them
-(`sim::release_of`): **SCUS-97328 v1.01** (NTSC-U/C), **SCES-51719 v1.00** (PAL) and **SCPS-17001 v1.05** (NTSC-J). Each
+Four Gran Turismo 4 programs are told apart, each by the raw code of the three routines above as it has them
+(`sim::release_of`): **SCUS-97328 v1.01** (NTSC-U/C), **SCES-51719 v1.00** (PAL), **SCPS-17001 v1.05** (NTSC-J) and **SCCS-60002 v1.00** (Simplified Chinese). Each
 is served its own tables: v1.01's with that release's own values written over them, every table still named by its
 v1.01 address (`program_tables.cpp`, `own_values`, `kGaps`, `kRates`; each release's tables pinned by a hash). Another GT4
 build is served v1.01's and its differences are logged. **Korea's SCKA-30001 v1.00** is such a build: v1.01's code and data
@@ -1007,6 +1007,40 @@ v1.01's rules. `gt4tool tables <disc>` shows the check, and
   classes). Europe's are read in full: the 50 Hz conversions (every changed constant or step count is v1.01's x 5/6 or
   x 6/5, rounded), field offsets, and the rules above. Japan's are read routine by routine, checked through Japan's own program
   (below), and listed under "Japan's rules" as they are ported.
+
+### The Simplified Chinese release's rules (SCCS-60002 v1.00)
+
+The Simplified Chinese program is a later build of v1.01's: 27,657 of v1.01's 27,795 routines are paired with one of its own, and about 35 of the
+5,800 in the race's part changed. Its tables are v1.01's values. Four of them are not in one piece there (`program_tables.cpp`,
+`kParts`): the race globals (0x623108, 0x623198), the car globals (0x623320, 0x62326C, 0x623524), the drivers' pace and on (0x623090,
+0x624DA8, 0x624DC8), the tire curve and materials (0x6250D8, 0x623138, 0x6250E8). It has no bytes for the special cars' rows
+(0x6205C8) nor the two-wheelers' lean (0x620730 on).
+
+What changed in the race, from the programs' code side by side:
+
+- ✔ **Which cars are near which** (0x3F4090, v1.01 0x3F4638): two cars that are not near (more than 100 m apart, one of them on
+  the pit lane, a ghost) let go of each other; v1.01's keep whom they follow. `rules::proximity`, `Field::proximity`.
+- The special cars (category 6) and the two-wheelers (wheel layout 1) have no code: their parts of the input (0x353238), the
+  tires (0x35C0A0), the body (0x3668F8, 0x366B38, 0x373EA8, 0x3747C0) and the converter (0x36B0B0) are gone. No car of the US,
+  Japanese or Simplified Chinese disc is one, so nothing here differs for them.
+- A four wheel drive system 9 (layout 11, 0x355560, with its own center coupling in the axle step 0x376CB0) is new. No car of
+  the Simplified Chinese disc has it (systems 0 .. 5), and it is not written here.
+- The converter gives a car of no track width (P +0x1C) no load transfer instead of dividing by it. No car has none.
+- The place on a driving line a car starts from (0x46A650, v1.01 0x46ADE8) is looked for at most 3 m further on (v1.01: until
+  found).
+
+❓ The interpreter has no address map for this program, so its races are not compared with ours step by step.
+
+### The Traditional Chinese release (SCAJ-30007 v1.01)
+
+Its program is another build of Japan's (SCPS-17001 v1.05), its data 0x80 bytes before: `Release::Japan` serves it
+(`traditional_chinese_build` tells it apart where a place in the program matters). With the two programs' instructions lined up, about a
+dozen places differ. None is a rule of the race: the language it starts in (0x102760), the network's set of frames, the streaming
+of pictures, a few routines compiled in another order. The search for a place on a driving line (0x45CD58, Japan's 0x45CE68) does
+not start its result at the car's own place; the result is written before it is read, so it is the same. The tables are Japan's,
+every byte.
+
+❓ The interpreter has no address map for this program, so its races are not compared with ours step by step.
 
 ### Japan's rules (SCPS-17001 v1.05)
 

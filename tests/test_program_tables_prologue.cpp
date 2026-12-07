@@ -81,7 +81,7 @@ TEST(disc_prologue_tables_equal_the_disc) {
     const sim::Program p = sim::Program::load(*disc);
     CHECK(p.prologue_values());
     CHECK(sim::PrologueProgram::locate(p).recognized());
-    const sim::TableCheck c = sim::check_prologue_tables(p.image(), p.base(), true);
+    const sim::TableCheck c = sim::check_prologue_tables(p.image(), p.base(), sim::PrologueProgram::locate(p));
     for (const auto& r : c.rows) {
         if (r.differing || !r.found) std::printf("  %s (0x%06X): %s, %u bytes differ\n", r.table->what, r.table->address, r.how, r.differing);
         CHECK(r.found && r.differing == 0);
@@ -89,12 +89,14 @@ TEST(disc_prologue_tables_equal_the_disc) {
     std::printf("  %zu areas equal to the disc's\n", c.rows.size());
     for (const sim::ProgramTable& t : sim::prologue_tables())
         for (u32 k = 0; k < t.bytes.size(); ++k) CHECK(p.b(t.address + k) == t.bytes[k]);
-    // The penalty's cap: 50, the immediate the program loads at 0x3C5B48.
-    const u32 w = word(p, 0x3C5B48);
-    CHECK((w >> 16) == 0x2403 && (w & 0xFFFF) == sim::kProloguePenaltyCap);
+    const sim::PrologueProgram build = sim::PrologueProgram::locate(p);
+    if (build.build() == sim::PrologueProgram::Build::Scps15055) { // The penalty's cap: 50, the immediate the program loads at 0x3C5B48.
+        const u32 w = word(p, 0x3C5B48);
+        CHECK((w >> 16) == 0x2403 && (w & 0xFFFF) == sim::kProloguePenaltyCap);
+    }
     int equal = 0;
     for (u32 test = 1; test <= 36; ++test) {
-        const std::array<u8, 0x80> b = run_case(p, word(p, 0x572CC0 + 4 * (test - 1)));
+        const std::array<u8, 0x80> b = run_case(p, word(p, build.at(0x572CC0) + 4 * (test - 1)));
         const sim::PrologueLessonRule& k = sim::prologue_lesson_rules()[test - 1];
         bool same = b[0x42] == k.speed_cap && b[0x45] == k.mileage;
         for (size_t j = 1; j < 6; ++j)

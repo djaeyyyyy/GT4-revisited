@@ -116,7 +116,8 @@ private:
 // A question over a page: two answers, the mouse, the pad and the keyboard.
 class PageQuestion {
 public:
-    void ask(std::string title, std::vector<std::string> lines, std::string yes, std::string no, std::function<void()> on_yes);
+    void ask(std::string title, std::vector<std::string> lines, std::string yes, std::string no,
+             std::function<void()> on_yes, std::function<void()> on_no = {});
     bool open() const { return open_; }
     void update(App& app);
     void render(gt3r::Ui& ui);
@@ -125,7 +126,7 @@ private:
     bool open_ = false, on_yes_button_ = false;
     std::string title_, yes_, no_;
     std::vector<std::string> lines_;
-    std::function<void()> yes_action_;
+    std::function<void()> yes_action_, no_action_;
     gt3r::UiRect yes_r_{}, no_r_{};
 };
 

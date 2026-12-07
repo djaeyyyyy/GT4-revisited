@@ -178,6 +178,7 @@ TEST(updates_presence_text) {
     CHECK(net::menu_presence("arcade", "CourseRoot").details == "Arcade");
     CHECK(net::menu_presence("gtmode", "GTTopRoot").details == "Gran Turismo mode");
     CHECK(net::menu_presence("labomode", "ReplayTheaterRoot").details == "Replay Theater");
+    CHECK(net::menu_presence("memcard", "FileSelector").details == "Replay Theater");
     CHECK(net::menu_presence("labomode", "PhotoRoot").details == "Photo Lab");
     CHECK(net::menu_presence("network", "x").details == "Multi-LAN Race");
     CHECK(net::menu_presence("", "").details.empty());

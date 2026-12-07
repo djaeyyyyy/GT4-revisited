@@ -138,6 +138,22 @@ TEST(disc_gtauto_mechanic_skinned_and_walking) {
         CHECK(nodes.size() == 20);
         std::vector<gt3r::scene::Mesh> posed;
         CHECK(mdls::pose(model.meshes, table, menu::palette(bones, nodes), posed) == vertices);
+        // Bound once and posed with the host's floats: the same vertices to within a float's rounding.
+        const mdls::BoundSkin bound(model.meshes, table);
+        CHECK(bound.skinned() == vertices);
+        std::vector<gt3r::scene::Mesh> fast;
+        bound.pose(menu::palette(bones, nodes), fast);
+        bound.pose(menu::palette(bones, nodes), fast); // (again into its own meshes)
+        float worst_p = 0, worst_n = 0;
+        CHECK(fast.size() == posed.size());
+        for (size_t mi = 0; mi < std::min(fast.size(), posed.size()); ++mi)
+            for (size_t vi = 0; vi < posed[mi].vertices.size(); ++vi)
+                for (int r = 0; r < 3; ++r) {
+                    worst_p = std::max(worst_p, std::fabs(fast[mi].vertices[vi].pos[r] - posed[mi].vertices[vi].pos[r]));
+                    worst_n = std::max(worst_n, std::fabs(fast[mi].vertices[vi].normal[r] - posed[mi].vertices[vi].normal[r]));
+                }
+        std::printf("  t %.0f: bound pose off by %g m, normals %g\n", double(t), double(worst_p), double(worst_n));
+        CHECK(worst_p < 1e-5f && worst_n < 1e-5f);
         float plo = 1e9f, phi = -1e9f;
         for (const gt3r::scene::Mesh& m : posed)
             for (const gt3r::scene::Vertex& v : m.vertices) plo = std::min(plo, v.pos[1]), phi = std::max(phi, v.pos[1]);

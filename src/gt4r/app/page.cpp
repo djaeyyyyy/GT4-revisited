@@ -312,27 +312,29 @@ std::string PageRows::hint() const {
 
 // --- a question ---
 
-void PageQuestion::ask(std::string title, std::vector<std::string> lines, std::string yes, std::string no, std::function<void()> on_yes) {
+void PageQuestion::ask(std::string title, std::vector<std::string> lines, std::string yes, std::string no,
+                       std::function<void()> on_yes, std::function<void()> on_no) {
     open_ = true, on_yes_button_ = false;
     title_ = std::move(title), lines_ = std::move(lines), yes_ = std::move(yes), no_ = std::move(no);
-    yes_action_ = std::move(on_yes);
+    yes_action_ = std::move(on_yes), no_action_ = std::move(on_no);
     yes_r_ = no_r_ = {};
 }
 
 void PageQuestion::update(App& app) {
     const MenuInput& m = app.menu();
-    int answer = 0; // 1 yes, -1 no
+    int answer = 0; // 1 yes, -1 no, -2 cancel
     if (m.horizontal() || m.vertical()) on_yes_button_ = !on_yes_button_;
     if (m.pressed(gt3r::PadButton::Cross)) answer = on_yes_button_ ? 1 : -1;
-    if (m.pressed(gt3r::PadButton::Triangle) || m.pressed(gt3r::PadButton::Circle)) answer = -1;
+    if (m.pressed(gt3r::PadButton::Triangle) || m.pressed(gt3r::PadButton::Circle)) answer = -2;
     for (const Pointer& a : app.pointer()) {
         if (a.kind == Pointer::Kind::Hover) on_yes_button_ = yes_r_.contains(a.x, a.y) || (on_yes_button_ && !no_r_.contains(a.x, a.y));
         if (a.kind == Pointer::Kind::Click) answer = yes_r_.contains(a.x, a.y) ? 1 : no_r_.contains(a.x, a.y) ? -1 : answer;
     }
     if (!answer) return;
     open_ = false;
-    const std::function<void()> act = std::move(yes_action_);
-    if (answer > 0 && act) act();
+    auto yes = std::move(yes_action_), no = std::move(no_action_);
+    if (answer == 1 && yes) yes();
+    if (answer == -1 && no) no();
 }
 
 void PageQuestion::render(Ui& ui) {

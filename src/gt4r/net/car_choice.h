@@ -38,7 +38,8 @@ struct CarChoice {
     bool operator==(const CarChoice& o) const;
 };
 void write_choice(gt3r::net::Writer& w, const CarChoice& c);
-bool read_choice(gt3r::net::Reader& r, CarChoice& c);
+// `next`: a byte after the record that is no section of it, read past (the tag of the next section; 0: none).
+bool read_choice(gt3r::net::Reader& r, CarChoice& c, u8* next = nullptr);
 
 // Why an equipment's settings are none the settings pages give ("" : they are): each the default of its fitted part or within
 // the page's range (the part's row: 0x1490B0 on, menu/game_car.cpp), the numbers no page sets as the program's set-car leaves
@@ -66,6 +67,11 @@ public:
     // The menus' figures of the car as raced: its power (PS) and weight (kg); 0 when it cannot be built.
     int power(const CarChoice& c) const;
     int weight(const CarChoice& c) const;
+    // The car's tire kinds as raced on a paved course, front and rear (sim::tire_kind; -1: none or no such car).
+    std::array<int, 2> tires(const CarChoice& c) const;
+    // The kinds an arcade car can be put on (CarChoice::tire), in order: those of which the car has a part on either axle
+    // (its CARS file). A garage car races on its own: its kinds alone.
+    std::vector<int> tire_choices(const CarChoice& c) const;
     db::SpecDb& db() const { return db_; }
 
 private:

@@ -60,6 +60,8 @@ struct LiveWidget : script::Module {
     bool list_redraw = false;                                                 // postRedraw: every row in range enters again
     float scroll = 0, scroll_target = 0; // of a scroll window or list: how far its content is moved
     float item_w = 16, item_h = 16;      // a select box's: the size of its rows (its first row's)
+    std::vector<bool> disabled_rows;     // a select box's: the rows its keys pass over (makeDisableList), by their number
+    bool row_disabled(int row) const { return row >= 0 && size_t(row) < disabled_rows.size() && disabled_rows[size_t(row)]; }
     // A model face's turning (menu/faces_model.h): the rotation drawn, the model set it started
     // from, and whether stopRotate() asks it to stop at home.
     struct ModelTurn {
@@ -184,6 +186,8 @@ public:
     unsigned directions_held = 0; // what the app's directions were last frame (bits: up, down, left, right): a press of one still held is a repeat
     // `repeat`: the key is held since an earlier press of it.
     void key(Key k, bool repeat = false);
+    // A press of `k` queued and not yet dealt with taken back: whether there was one.
+    bool take_key(Key k);
     bool key_repeated() const { return key_repeated_; } // of the key being dealt with
     // The pad as it is held now (the program's mask) and its sticks (-1 .. 1: right x, right y, left x, left y): once a
     // picture. What the scripts ask of it (getPadButtonState, getPadAnalogChannel); a button let go queues its key release.
@@ -207,6 +211,8 @@ public:
 
     // After the scripts ended the project (`context.finish()`):
     bool finished() const { return finished_; }
+    // the sequence of menus running ("boot", "menu", "load_replay": the Replay Theater, ...),
+    const std::string& sequence() const { return sequence_; }
     // the project asked for next ("" : none),
     std::string wanted_project() const;
     // or the race they asked for (`main::game.next_sequence` set to a race's).
@@ -231,6 +237,9 @@ public:
     LiveWidget* cursor_widget();
     // Gran Turismo 4 Prologue's disc (its configuration script config-prologue).
     bool is_prologue();
+    // The Replay Theater asked for as the menus' next project: labomode at ReplayTheaterRoot (0x10CA50); Prologue's the project
+    // memcard with MODE_LOAD_REPLAY (its 0x10A388).
+    void ask_replay_theater();
     // The pages shown, the lowest first.
     const std::vector<std::shared_ptr<LiveWidget>>& open_pages() const { return pages_; }
     // The page of the common project that draws the cursor, when the scripts show it.
@@ -238,6 +247,10 @@ public:
     script::Vm& vm() { return *vm_; }
     GameState& game() { return *game_; }
     u64 frame() const { return frame_; }
+    // The pictures the car faces' model motions (their camera motion and model sets) are stepped by: frame() less those
+    // while a cross transition runs, so what a page plays starts once the page is in (as in a recording of the original's
+    // GT Auto: its camera's move and the mechanic's walk). ❓ The program's mechanism is not read.
+    u64 motion_frame() const { return motion_frame_; }
     // What happened, newest last: pages opened, sounds asked for, script errors.
     const std::deque<std::string>& log() const { return log_; }
     // Every sound call, in order (also noted in the log). `on_sound` is called with each.
@@ -361,6 +374,7 @@ private:
     FileReader read_;
     Config config_;
     bool saves_asked_ = false, autosave_due_ = false;
+    bool warmed_ = false; // warm_while_idle has nothing more to do
     std::unique_ptr<GameState> game_;
     std::unique_ptr<script::Vm> vm_;
     bool booted_ = false;
@@ -378,13 +392,22 @@ private:
     u64 watchers_turn_ = ~u64(0); // the frame whose loop turn has stepped the watchers
     std::deque<std::string> log_;
     std::vector<SoundCall> sounds_;
-    u64 frame_ = 0, last_input_frame_ = 0;
+    u64 frame_ = 0, last_input_frame_ = 0, motion_frame_ = 0;
     bool key_repeated_ = false;
     std::weak_ptr<LiveWidget> entered_; // the widget the cursor last went into (its onEnter)
     bool finished_ = false;
-    std::string sequence_ = "boot"; // the part of the game running: "boot", then "menu"
+    std::string sequence_ = "boot"; // the part of the game running: "boot", then "menu" (sequence())
     int pumping_ = 0;
     std::vector<std::shared_ptr<void>> kept_;
+
+public:
+    // Whether a transition that has covered the page (panOutIn's wait) may start coming in; none: at once. The
+    // menus' screen holds it until the next page has been drawn once out of sight (its models, pictures and movies
+    // read), as the program comes in only once the page is built.
+    std::function<bool()> transition_ready;
+    // Whether the pages have been drawn since a transition started going out; none: at once. A cross or block transition
+    // holds the picture of the page it leaves, so the next page (startPage waits for the out half) opens only after it.
+    std::function<bool()> transition_shown;
 };
 
 } // namespace gt4r::menu

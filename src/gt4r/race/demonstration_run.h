@@ -30,6 +30,7 @@ struct DemonstrationRun {
     int ended_ms = -1;      // the run's time (-1: it did not end timed)
     int fail = 0;           // the judge's failure (LicenseFail; 0 none)
     size_t steps = 0;       // the steps run
+    bool own_car = false;   // a recorded car this disc's database does not build ran as the test's own (sim::ai::builds_on)
     bool exact() const { return ended_ms >= 0 && ended_ms == recorded_ms; }
 };
 

@@ -101,16 +101,18 @@ std::vector<std::string> kanji_font_paths(std::string_view language) {
     if (language == "JP") return {"font/jp_menu.kf", "font/unicode.kf"};
     if (language == "TW") return {"font/tw_menu.kf", "font/big5.kf"};
     if (language == "KR") return {"font/kr_menu.kf"};
+    if (language == "CN") return {"font/cn_menu.kf"};
     return {};
 }
 
 std::string race_kanji_font_path(std::string_view region) {
-    if (region == "jp" || region == "kr" || region == "tw") return "font/" + std::string(region) + "_race.kf";
+    if (region == "jp" || region == "kr" || region == "tw" || region == "cn") return "font/" + std::string(region) + "_race.kf";
     return {};
 }
 
-std::string system_font_path(std::string_view region) {
-    if (region == "kr" || region == "tw") return "font/" + std::string(region) + "_system.fnt";
+std::string system_font_path(std::string_view region, bool prologue) {
+    if (prologue) return "font/system.fnt";
+    if (region == "kr" || region == "tw" || region == "cn") return "font/" + std::string(region) + "_system.fnt";
     return "font/system.fnt";
 }
 

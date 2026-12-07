@@ -20,6 +20,7 @@ scripts, and the reference card with one photo (Times Square, a Ford GT). ❓ no
 | The printer | `menu/photo_natives.cpp` | as the original with no printer: its driver loads, no printer opens, `scanPrinter` answers `no_printer` (0x1CA878) and the print page says "Printer not connected." |
 | The USB memory | `menu/photo_natives.cpp` | the data folder's `photos/` stands for it: `img0001.jpg` on, the photo's JPEG (the program's `/GT4/img%04d.jpg`) |
 | The photo pause (its cameras, pad, steps, movie, finder, photo) | `race/photo_pause.*`, `app/race_photo.*` | Gran Turismo 4's; the random cameras' numbers ours 🔎 |
+| The free photo mode (R3 over a held replay, the photo pause or the race's pause, never online) | `app/race_free_photo.*`, the shared engine's `race/photo_camera.h` | ours: no part of Gran Turismo 4 |
 | Films: their data, saving, developing | `photo/film.*`, `save/photo_file.*`, `app/race_photo.*`, `screen_race.cpp` (sequence `photo_develop`) | Gran Turismo 4's chunks and card files, byte for byte on the original's film; a car's parameters from our drawn state (the ones the drawing does not use written as 0 🔎); the cones and boards (GDGT) as the program writes them, ✔ the same bytes as the original's film at Tsukuba; no particle emitter written (PTCL empty: the race's smoke is the shared engine's); the drivers' figures written and developed (DRVR / NAVI), skid marks not written (SMOK's marks: read and kept, not drawn) |
 
 ## The sequence
@@ -27,7 +28,8 @@ scripts, and the reference card with one photo (Times Square, a Ford GT). ❓ no
 `photo_shoot` (0x1C79A8): the course of the request loads, the project `photo_shoot` runs on its
 pages over the scene (the class `RacePhotoMode`), and the day of the diary is a course run of kind 5
 (travel) at the location: type 8, b3 5, b1 15, b2 14, no time. The car is the scripts' `car_code`
-when they set one, else the garage's driven car.
+when they set one, else the garage's driven car. Photo Travel's scripts name the driven car: ours takes that garage car,
+with its parts (a fitted wheel, its paint).
 
 ### The car
 
@@ -218,6 +220,10 @@ race screen's `open_photo` / `update_photo`.
   and the camera aimed at the place again (0x36EA98, 0x36EA50); the photo's pictures take the camera's view between the two at
   their time (CameraManager::vf2 -> CameraVariable::vf16 0x3796C8): a panning shot, the car sharp, ✔ ours by picture against the
   plain shutter's; without a focused place it is the plain shutter); L2 the white balance; R1 the aperture; R2 the shutter speed.
+  Cross alone is the plain shutter with or without a focused place: the camera still over the step, the moving cars streaked
+  and the scenery sharp (the pad's +0x55 sets only the camera's shutter byte +0x1BA; the carrying asks +0x1BB, which only
+  L1 + Cross's +0x56 sets, with +0x6F the manual focus and +0x70 a place found). A replay run again from its record has the
+  step after the one shown run when the pause opens (the photo's cars between the two, the carrying, a film's second frame).
 - **A step of the camera** (`CameraShot::vf10` 0x37FFB0; begun by vf39 0x37FBE0): the eye's height by up to 0.05 m a step
   (faster over 30 steps, 0x36F6A0); the zoom by the right stick up and down, up to 5 % a step (18 steps), between the closest view
   (2 atan(0.35 / d): a 0.7 m stretch, at least 2 degrees, set once a camera) and 83.2 degrees; the check of the new view (0x380C50 ->

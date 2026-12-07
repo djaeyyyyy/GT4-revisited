@@ -1,4 +1,5 @@
 #include "gt4r/menu/runtime.h"
+#include "gt4r/menu/faces_car.h"
 #include "gt4r/menu/stand_ins.h"
 #include "gt4r/photo/film.h"
 
@@ -546,8 +547,8 @@ void Runtime::start_project(const std::string& asked, const std::string& languag
     boot();
     std::string name = asked;
     // Prologue's card project (its boot's check and load, its save and load pages) without a card: the game there is loaded, the
-    // pages are the saved games' (no_card.h), and the title comes.
-    if (name == "memcard" && !config_.console_card && is_prologue()) {
+    // pages are the saved games' (no_card.h), and the title comes. Its page of replays (an argument MODE_...) runs.
+    if (name == "memcard" && !config_.console_card && is_prologue() && game_->next_menu_arg.rfind("MODE_", 0) != 0) {
         if (game_->next_menu_arg.empty()) load_saved_game(*this);
         else if (game_->next_menu_arg == "save_game" || game_->next_menu_arg == "load_game") saves_asked_ = true;
         const Value top = vm_->lookup("TopProject");
@@ -633,10 +634,9 @@ bool Runtime::advance() {
     // The program's load_replay sequence (0x10CA50): the next menu argument becomes the page
     // ReplayTheaterRoot (0x42FC98) and the project labomode runs (0x10B290); its card manager in
     // MODE_LOAD_REPLAY lists the replays.
-    if (game_->next_sequence == "load_replay") {
-        game_->next_menu_project = "labomode", game_->next_menu_arg = "ReplayTheaterRoot";
-        game_->card_action = 0, game_->replay_file.clear();
-    }
+    if (game_->next_sequence == "load_replay") ask_replay_theater(), game_->replay_file.clear();
+    // (Prologue's plays whatever its page loaded: nothing is loaded as the page comes again)
+    if (sequence_ == "load_replay" && is_prologue()) game_->replay_file.clear();
     // The photo_labo sequence (0x1C7A88): the project labomode, no page named.
     if (game_->next_sequence == "photo_labo") {
         game_->next_menu_project = "labomode", game_->next_menu_arg.clear();
@@ -680,13 +680,17 @@ void Runtime::finish() {
     // The Replay Theater ended its project without asking for anything: a replay loaded and the
     // action set (labomode's Play: load, setAction(1), the page closed) is shown, then the theater
     // again (the sequence's loop, 0x10CA50).
-    if (sequence_ == "load_replay" && game_->next_sequence.empty() && game_->next_menu_project.empty()) {
+    if (sequence_ == "load_replay" && is_prologue() && game_->next_sequence.empty() && game_->next_menu_project.empty()) {
+        // Prologue's (its 0x10A388): the replay its page loaded, if any, then the page again; none loaded, the title (whose
+        // script puts its cursor on the item by last_sequence).
+        if (!game_->replay_file.empty()) game_->next_sequence = "replay", ask_replay_theater();
+        else game_->next_sequence = "menu", game_->next_menu_project = "prologue";
+    } else if (sequence_ == "load_replay" && game_->next_sequence.empty() && game_->next_menu_project.empty()) {
         // (a demo replay is a path on the disc: replay/<name>/<name>)
         if (game_->card_action == 1 && !game_->replay_file.empty()) game_->next_sequence = "replay";
         // (its PlayList folder's Play: menu_result "list", the card's play list one replay after another)
         else if (game_->card_action == 1 && game_->menu_result == "list") play_list_next(*this, true);
-        game_->next_menu_project = "labomode", game_->next_menu_arg = "ReplayTheaterRoot";
-        game_->card_action = 0;
+        ask_replay_theater();
     }
     // A film loaded for its development (Photo Lab's "develop", 0x1C7BF8): the race of its course and cars (the race screen's
     // sequence photo_develop: the photo taken again, then photo_save), then the lab again.
@@ -800,6 +804,12 @@ void Runtime::queue_function(const Value& callee, std::vector<Value> args, std::
 bool Runtime::is_prologue() {
     if (prologue_ < 0) prologue_ = read_("config/config-prologue.adc") && !read_("config/config-main.adc") ? 1 : 0;
     return prologue_ == 1;
+}
+
+void Runtime::ask_replay_theater() {
+    const bool prologue = is_prologue();
+    game_->next_menu_project = prologue ? "memcard" : "labomode", game_->next_menu_arg = prologue ? "MODE_LOAD_REPLAY" : "ReplayTheaterRoot";
+    game_->card_action = 0;
 }
 
 LiveWidget* Runtime::cursor_widget() {
@@ -935,30 +945,38 @@ bool Runtime::idle() const {
 }
 
 void Runtime::step_frame_objects() {
+    // A transition held covered while the next page is made ready (transition_ready) holds the pages' movement too
+    // (transition_holds_pages): what the page starts moves as it comes in.
+    const script::Value transition = vm_->attribute(render_context_, "transition");
+    const bool ready = !transition_ready || transition_ready();
+    const bool held = transition_holds_pages(transition, ready);
     for (size_t i = 0; i < actors_.size();) {
-        const std::shared_ptr<script::Heap> held = actors_[i].lock();
-        if (!held) {
+        const std::shared_ptr<script::Heap> actor = actors_[i].lock();
+        if (!actor) {
             actors_.erase(actors_.begin() + std::ptrdiff_t(i));
             continue;
         }
-        step_actor(*held);
+        if (!held) step_actor(*actor);
         ++i;
     }
-    step_transition(vm_->attribute(render_context_, "transition"));
+    step_transition(transition, ready, !transition_shown || transition_shown());
     for (const auto& page : pages_) {
-        step_widgets(*this, *page);
+        if (!held) step_widgets(*this, *page);
         pack_page(*page);
     }
 }
 
 void Runtime::update() {
     ++frame_;
+    if (!transition_defers_focus(vm_->attribute(render_context_, "transition"))) ++motion_frame_;
     step_frame_objects();
-    queue_focus_events();
+    if (!transition_defers_focus(vm_->attribute(render_context_, "transition"))) queue_focus_events();
     pump();
     if (autosave_due_ && running_.empty() && events_.empty()) {
         autosave_due_ = false;
         if (!config_.console_card) autosave(*this);
+    } else if (!warmed_ && running_.empty() && events_.empty()) {
+        warmed_ = warm_while_idle(*this);
     }
 }
 
@@ -1009,6 +1027,28 @@ void Runtime::open_page(const std::shared_ptr<LiveWidget>& page, bool replace, s
     pages_.push_back(page);
     autosave_due_ = true;
     note("page " + page->name);
+    // A page opened again has its focus entered again, though the focus is the widget it had when it closed: the license
+    // tests' page, opened for another license, fills in that license's title and car on its first test's focus enter
+    // (❓ the program's mechanism is not read).
+    page->focus_seen.reset();
+    // A page opened again starts its car faces afresh: the car stands and fades in again as it stood in its first picture,
+    // and what the page plays (its camera motion, its model sets' motions) plays from its start (a recording of the
+    // original's GT Auto entered twice; ❓ the program's mechanism is not read). A page that set its car turning and turned
+    // it to its first angle when it first showed it does not do so again: the license tests' car, entered again, turns
+    // from the same angle as before.
+    const std::function<void(LiveWidget&)> fresh_cars = [&](LiveWidget& w) {
+        if (w.is("CarFace"))
+            if (const auto it = w.extras.find("car_model"); it != w.extras.end())
+                if (const auto cell = std::dynamic_pointer_cast<script::Variable>(it->second))
+                    if (const auto model = cell->value.as<CarModelObject>()) {
+                        if (model->first_picture) model->m = *model->first_picture;
+                        else model->m.placed_car.clear();
+                        model->m.clock.running = false, model->m.clock.since = 0, model->m.clock.base = 0;
+                    }
+        for (const auto& c : w.children)
+            if (c) fresh_cars(*c);
+    };
+    fresh_cars(*page);
     // A page that names its music: the same as the scripts' keepMusic of it.
     if (page->data.has("bgm")) {
         const Value group = Value::string(page->data.text("bgm"));
@@ -1180,6 +1220,13 @@ void Runtime::key(Key k, bool repeat) {
     e.kind = Event::Kind::Key, e.key = k, e.repeat = repeat;
     events_.push_back(std::move(e));
     last_input_frame_ = frame_;
+}
+
+bool Runtime::take_key(Key k) {
+    const auto it = std::find_if(events_.begin(), events_.end(), [k](const Event& e) { return e.kind == Event::Kind::Key && e.key == k && !e.release; });
+    if (it == events_.end()) return false;
+    events_.erase(it);
+    return true;
 }
 
 // A key press goes to the focused widget and then to each parent up to the page until one

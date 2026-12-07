@@ -27,8 +27,8 @@ All of it is optional.
 ## Discs
 
 Gran Turismo 4 `SCUS-97328` v1.01 and v2.00 (NTSC-U/C), `SCES-51719` v1.00 (PAL: English, French, German,
-Italian and Spanish, chosen at each start as on the console), `SCPS-17001` v1.05 (NTSC-J) and `SCKA-30001` v1.00
-(Korea), and Gran Turismo 4 Prologue `SCPS-15055` v1.01 (NTSC-J). Every disc races at 60 frames a second, the PAL one too. Each release keeps its own
+Italian and Spanish, chosen at each start as on the console), `SCPS-17001` v1.05 (NTSC-J), `SCKA-30001` v1.00
+(Korea), `SCCS-60002` v1.00 (China, Simplified Chinese) and `SCAJ-30007` v1.01 (Asia, Traditional Chinese), and Gran Turismo 4 Prologue `SCPS-15055` v1.01 (NTSC-J) and `SCAJ-20066` v1.00 (Asia, Traditional Chinese). Every disc races at 60 frames a second, the PAL one too. Each release keeps its own
 saved games. The Japanese release's own driving rules are still being added (it races on the US release's for now).
 
 ## Installing

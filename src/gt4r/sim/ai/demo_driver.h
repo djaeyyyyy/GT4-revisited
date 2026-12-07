@@ -71,4 +71,11 @@ struct DemoRun {
     std::array<u8, 6> mail(size_t step) const;
 };
 
+// Whether a recorded entry's car is built from this disc's database: its parts' rows give the car a weight and an engine (the
+// session's test). A recording names its car by the database's row numbers, and a release's database may file the same car
+// under other numbers: the US disc's B-8 (usl0b0008) names the Japanese database's rows of its Roadster (car 498, chassis
+// 1858, engine 1828), which the US database keeps as miata_j_lim_91 (car 631, chassis 1991, engine 1961). A car not built
+// this way runs as the test's own car (the event's), the recording's place, gearbox and aids kept.
+bool builds_on(db::SpecDb& db, const Program& program, const Equipment& eq);
+
 } // namespace gt4r::sim::ai

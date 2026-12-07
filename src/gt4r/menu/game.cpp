@@ -58,19 +58,26 @@ const Default kDefaults[] = {
 
 } // namespace
 
+std::string game_zone_of(const std::string& region) {
+    return region == "us" ? "US" : region == "uk" ? "EU" : region == "kr" ? "KR" : region == "cn" ? "CN" : "JP";
+}
+
 void GameState::option_defaults(const std::string& region) {
     options.clear();
     for (const Default& d : kDefaults) options[d.name] = d.value;
     // MOption::setGameZoneDefault (0x435D48): the zone by the program's region, by its name
-    // (0 UNDEF, 1 JP, 2 US, 3 UK, 4 EU, 5 KR; table 0x622DA8).
-    options["game_zone"] = std::string(region == "us" ? "US" : region == "uk" ? "EU" : region == "kr" ? "KR" : "JP");
+    // (0 UNDEF, 1 JP, 2 US, 3 UK, 4 EU, 5 KR; table 0x622DA8; the Simplified Chinese program
+    // adds 6 CN, 0x625A08 in SCCS-60002).
+    options["game_zone"] = game_zone_of(region);
     // Miles and horsepower where the game is sold with them (the option pages' own names).
     const bool imperial = region == "us" || region == "uk";
     options["unit_velocity"] = std::string(imperial ? "MPH" : "KMPH");
     options["unit_power"] = std::string(region == "us" ? "HP" : region == "uk" ? "BHP" : "PS");
     options["unit_torque"] = std::string(region == "us" || region == "uk" ? "FTLB" : "KGFM");
-    // Japan's reset (0x42EEC0): language_for_unit the console's language, the units by it.
-    if (!unit_language.empty()) options["language_for_unit"] = unit_language, units_by_language(unit_language);
+    // Japan's reset (0x42EEC0): the language (+0x0C) and language_for_unit (+0x10) both the console's language (the
+    // program's language 0x61BEC8), the units by it. The language picks the race display's pictures and words
+    // (race_display/gt4/<language>/display.gpb): on Japan's disc only JP's pack has every dial face.
+    if (!unit_language.empty()) options["language"] = options["language_for_unit"] = unit_language, units_by_language(unit_language);
 }
 
 namespace {

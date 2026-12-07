@@ -535,6 +535,7 @@ std::shared_ptr<script::Reference> common_member(const W& w, const std::string& 
     if (n == "appendChild") // (context, widget) or (widget)
         return fn([w](Vm&, const Value&, Args a) {
             if (const W c = widget_arg(a)) w->append(c);
+            if (w->runtime) widget_children_changed(*w->runtime, *w);
             return Value{};
         });
     if (n == "insertChild") // (widget, before) or (context, widget, before)
@@ -620,12 +621,14 @@ std::shared_ptr<script::Reference> LiveWidget::member(Vm& vm, const Value& self_
 // name (the scripts ask `w["label"] != nil` of every widget of a page), and a value assigned
 // to it stays.
 std::shared_ptr<script::Reference> LiveWidget::dotted(Vm& vm, const Value& self_value, const std::string& n) {
-    if (n == "popup" && runtime && is("ScaleBar"))
-        if (std::shared_ptr<script::Reference> r = widget_class_member(*runtime, self(), n)) return r;
-    // A list box's callbacks are its own attributes before its script's names: the music list's
+    // The class's own methods and attributes come before the script's names (Prologue's SCAJ-20066: 0x281480 -> 0x250F80):
+    // Prologue's settings page has a function setFocus(index) that calls `SettingPopup.setFocus(widget)`, and the music list's
     // `list_box.visible_callback = visible_callback` gives the box the function of the same name.
-    if ((n == "visible_callback" || n == "update_callback" || n == "focus_callback") && runtime && is("ListBox"))
-        if (std::shared_ptr<script::Reference> r = widget_class_member(*runtime, self(), n)) return r;
+    if (find(n)) {
+        if (std::shared_ptr<script::Reference> r = common_member(self(), n)) return r;
+        if (runtime)
+            if (std::shared_ptr<script::Reference> r = widget_class_member(*runtime, self(), n)) return r;
+    }
     return member(vm, self_value, n);
 }
 

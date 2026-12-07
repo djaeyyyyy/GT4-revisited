@@ -4,7 +4,11 @@
 #include "base/log.h"
 #include "formats/pcsx2_textures.h"
 
+#include <SDL3/SDL_iostream.h>
+
 #include <cctype>
+#include <cstdio>
+#include <cstring>
 
 namespace gt4r::settings {
 
@@ -92,6 +96,30 @@ Pcsx2Conversion convert_pcsx2_pack(const std::vector<std::string>& paths, const 
     if (!r.failed.empty()) out.message += " " + std::to_string(r.failed.size()) + " failed.";
     if (!r.unmatched.empty() || !r.no_dump.empty() || !r.failed.empty()) out.message += " The mod's pcsx2-import.txt lists them.";
     return out;
+}
+
+bool squeezed_for_16_9(const std::vector<std::pair<std::string, std::string>>& pictures) {
+    size_t sized = 0, squeezed = 0;
+    for (const auto& [name, path] : pictures) {
+        // "<texels>[-<palette>]-r<w>x<h>-<format>": the disc's texture size.
+        unsigned w = 0, h = 0;
+        for (size_t at = name.find("-r"); at != std::string::npos; at = name.find("-r", at + 2))
+            if (std::sscanf(name.c_str() + at, "-r%ux%u-", &w, &h) == 2) break;
+        if (!w || !h) continue;
+        u8 head[24];
+        SDL_IOStream* f = SDL_IOFromFile(path.c_str(), "rb");
+        if (!f) continue;
+        const bool read = SDL_ReadIO(f, head, sizeof head) == sizeof head;
+        SDL_CloseIO(f);
+        if (!read || std::memcmp(head + 12, "IHDR", 4) != 0) continue;
+        const auto be = [&](int at) { return u32(head[at]) << 24 | u32(head[at + 1]) << 16 | u32(head[at + 2]) << 8 | u32(head[at + 3]); };
+        const double pw = be(16), ph = be(20);
+        if (pw <= 0 || ph <= 0) continue;
+        ++sized;
+        const double r = (pw / w) / (ph / h);
+        if (r > 1.2 && r < 1.45) ++squeezed;
+    }
+    return squeezed >= 20 && squeezed * 10 >= sized;
 }
 
 } // namespace gt4r::settings

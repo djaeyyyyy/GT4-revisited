@@ -31,7 +31,26 @@ std::string ModCarBody::key() const {
     std::snprintf(b, sizeof b, "%s|%.0f %.0f %.0f %.0f|%.3f %.3f %.3f|%.3f", glb_path.c_str(), fit ? fit->to_length : 0.0, fit ? fit->to_wheelbase : 0.0,
                   fit ? fit->to_width : 0.0, fit ? fit->to_height : 0.0, paint ? (*paint)[0] : -1.0, paint ? (*paint)[1] : -1.0, paint ? (*paint)[2] : -1.0,
                   double(lower));
-    return b;
+    // (its [lamps]: two cars of one body may place them apart)
+    std::string k = b;
+    for (size_t l = 0; l < 3; ++l) {
+        char t[48];
+        if (lamps.scale[l]) std::snprintf(t, sizeof t, "|s%zu %.4g %.4g", l, double((*lamps.scale[l])[0]), double((*lamps.scale[l])[1])), k += t;
+        if (!lamps.lists[l]) continue;
+        k += "|" + std::to_string(l) + ":";
+        for (const gt3r::race::LampSpec& s : *lamps.lists[l]) {
+            auto add = [&](const float* v, size_t n) {
+                for (size_t i = 0; i < n; ++i) std::snprintf(t, sizeof t, " %.4g", double(v[i])), k += t;
+            };
+            add(s.pos.data(), 3);
+            for (const auto* o : {&s.faces, &s.across, &s.test, &s.color}) k += *o ? (add((*o)->data(), 3), "v") : "-";
+            if (s.scale) add(s.scale->data(), 2);
+            std::snprintf(t, sizeof t, ";%d %d %d %d %.4g,", s.power.value_or(-1), s.fade ? int(*s.fade) : -1, s.spoiler ? int(*s.spoiler) : -1,
+                          s.flash ? s.flash->first : -1, s.flash ? double(s.flash->second) : 0.0);
+            k += t;
+        }
+    }
+    return k;
 }
 
 std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label, bool menu, int time_of_day, int paint) {
@@ -43,6 +62,7 @@ std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label,
             out.glb = std::make_shared<const Bytes>(std::move(*f));
             out.glb_path = path;
             out.lower = d->model_lower_mm * 0.001f;
+            out.lamps = d->lamps;
             if (!d->paints.empty()) {
                 const std::array<u8, 3>& c = d->paints[size_t(std::max(paint, 0)) % d->paints.size()].second;
                 out.paint = std::array<float, 3>{c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f};

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 
 namespace gt4r::audio {
@@ -29,9 +30,15 @@ StreamVoices::~StreamVoices() { stop(); }
 s16 StreamVoices::voice_level(float level) { return s16(std::clamp(int(std::max(level, 0.0f) * 16384.0f), 0, 0x3FFF)); }
 
 void StreamVoices::join() {
-    if (cancel_) cancel_->store(true);
+    if (cancel_) {
+        {
+            std::lock_guard<std::mutex> lock(cancel_->m);
+            cancel_->on = true;
+        }
+        cancel_->cv.notify_all(); // (a loader waiting ahead of the voices ends at once)
+    }
     if (loader_.joinable()) loader_.join();
-    cancel_.reset();
+    cancel_.reset(), held_.reset(), read_.reset();
 }
 
 void StreamVoices::stop() {
@@ -114,12 +121,33 @@ bool StreamVoices::play(const std::string& path, bool repeat, float level) {
     // The rest ahead of the voices. Each chunk is handed over through the mixer's lock (playing()), which
     // the mixer takes before it renders a block.
     if (first < blocks) {
-        cancel_ = std::make_shared<std::atomic<bool>>(false);
-        loader_ = std::thread([this, from = *s, load, first, blocks, cancel = cancel_, path] {
+        cancel_ = std::make_shared<Cancel>();
+        held_ = std::make_shared<std::atomic<bool>>(false);
+        read_ = std::make_shared<std::atomic<size_t>>(first);
+        blocks_per_second_ = per_second / double(il);
+        std::function<double()> clock = clock_ ? clock_ : [] {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        };
+        const double started = clock();
+        loader_ = std::thread([this, from = *s, load, first, blocks, blocks_per_second = blocks_per_second_, clock = std::move(clock),
+                               started, cancel = cancel_, held = held_, read = read_, path] {
+            double played = 0, last = started; // seconds the voices have played (not while paused)
             try {
-                for (size_t k = first; k < blocks && !cancel->load(); k += kChunk) {
-                    load(from, k, std::min(blocks, k + kChunk));
+                for (size_t k = first; k < blocks && !cancel->on.load();) {
+                    const double now = clock();
+                    if (!held->load()) played += now - last;
+                    last = now;
+                    const size_t due = size_t(std::ceil((played + kAhead) * blocks_per_second));
+                    if (k >= due) {
+                        std::unique_lock<std::mutex> lock(cancel->m);
+                        cancel->cv.wait_for(lock, std::chrono::milliseconds(100), [&cancel] { return cancel->on.load(); });
+                        continue;
+                    }
+                    const size_t k1 = std::min({blocks, k + kChunk, due});
+                    load(from, k, k1);
                     (void)mixer_.playing(voice_[0]);
+                    k = k1;
+                    read->store(k);
                 }
             } catch (const std::exception& e) {
                 LOG_WARN("Sound: cannot read %s: %s", path.c_str(), e.what());
@@ -132,6 +160,7 @@ bool StreamVoices::play(const std::string& path, bool repeat, float level) {
 void StreamVoices::pause(bool paused) {
     if (paused == paused_ || !sides_) return;
     paused_ = paused;
+    if (held_) held_->store(paused);
     for (int c = 0; c < sides_; ++c) {
         if (!voice_[c].valid()) continue;
         if (paused) {
@@ -143,6 +172,8 @@ void StreamVoices::pause(bool paused) {
         }
     }
 }
+
+double StreamVoices::read_seconds() const { return read_ ? double(read_->load()) / blocks_per_second_ : 0.0; }
 
 bool StreamVoices::playing() const {
     for (int c = 0; c < sides_; ++c)

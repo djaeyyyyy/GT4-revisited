@@ -62,6 +62,9 @@ std::string next_license_test(const std::string& code);
 // a test's car and grid): menu::Runtime::race_request (runtime_internal.h).
 struct RaceRequest;
 void complete_race_request(Runtime& rt, RaceRequest& request);
+// The course of the race being set up, once the player has chosen it and before the menus ask for the race ("" until then): on
+// Arcade's pages after the course's, on Gran Turismo mode's event and course pages. Reads only.
+std::string chosen_course(Runtime& rt);
 // The laps a race runs when its request carries none (the scripts set none outside the online project): Gran Turismo 4's
 // Arcade single race the Options' Race laps (race_laps, a new game's 2) whatever its row's (sample_entry_6: 2); any other race
 // its event's row's (`row_laps`, RACE +0x43), a license test or mission one run when that is 0. 0: no number of laps.

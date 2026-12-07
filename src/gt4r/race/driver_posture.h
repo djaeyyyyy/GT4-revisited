@@ -68,4 +68,19 @@ PostureInput still_posture(const Cockpit& c);
 // `by_class`: false, every part moved whatever the figure (the program's posture called with its record flag clear).
 PostureInput driving_posture(const Cockpit& c, const DriverRecord& r, V3 pos, V3 angles, bool co_driver, bool by_class = true);
 
+// What the posture gives the car's model (0x3B1DB0's block, RaceCarModel +0xDC0 for the driver's seat, which RaceCarModel::vf31
+// 0x391068 hands to the model when the car has a driver, +0x1670): the steering wheel's angle (+0x04, the record's +0x34;
+// the model takes its negative, CarModel +0x60, for callback 8) and, once the lever has been moved, the lever's turn (+0x08
+// set, +0x14 its matrix; CarModel +0x578, the identity as made, for callback 9). The matrix is 0x3B21D8's, which the posture
+// makes where it moves the lever (not the co-driver, not handlebars, not a board figure), in row vectors: with a, b the
+// block's +0x10 and +0x0C turns, rows (cos a, -cos b sin a, sin a sin a, 0), (sin a, cos b cos a, -sin b cos a, 0), (0, sin b,
+// cos b, 0), (0, 0, 0, 1) (the first row's third as the program has it). Style 5 (the column lever, 0x3B1FA8 through a
+// quaternion) is left out: its three cars have no driver steps (cockpit kind 0).
+struct ModelBlock {
+    F wheel_angle{};
+    bool lever = false;
+    std::array<F, 16> lever_matrix{};
+};
+ModelBlock model_block(const Cockpit& c, const DriverRecord& r, bool co_driver, bool by_class = true);
+
 } // namespace gt4r::race::posture

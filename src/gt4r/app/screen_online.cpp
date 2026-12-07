@@ -2,7 +2,8 @@
 //
 // config.ini [online] (the lobby's, screen_online_lobby.cpp): `server` the relay server (online_server: the offered one
 // until the player chooses another or none), `port` the local network's, `name`, `course`, `laps`, `ghost_ms`, and the
-// host's rules `tire_wear`, `boost`, `max_power`, `garage_cars`, `any_car`; our car `car`, `paint`, `gearbox`, `asm`, `tcs`.
+// host's rules `tire_wear`, `boost`, `max_power`, `garage_cars`, `any_car`, `allowed_tires` (a mask of the tire kinds); our
+// car `car`, `paint`, `tire` (its tire kind, -1 its own), `gearbox`, `asm`, `tcs`.
 // GT4R_NET_LOOPBACK=1: nothing but this machine is asked or told (tests).
 //
 // GT4R_ONLINE="host,players=2,course=tsukuba,laps=2,car=<label>" / "join=127.0.0.1,car=<label>,name=Two" with
@@ -108,6 +109,8 @@ bool online_setup(App& app) {
         const std::optional<sim::CourseRow> row = sim::course_row(*sdb, course);
         return b->raced(c, row ? row->kind : 0);
     };
+    l.tires_of = [b](const net::CarChoice& c) { return b->tires(c); };
+    l.tire_choices = [b](const net::CarChoice& c) { return b->tire_choices(c); };
     online_mod_cars(app, l);
     return true;
 }

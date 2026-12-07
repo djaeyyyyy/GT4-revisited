@@ -57,24 +57,26 @@ TEST(program_tables_per_release) {
     CHECK(sim::gt4_release_bytes(sim::Release::Us) == 0);
     CHECK(sim::gt4_release_bytes(sim::Release::Europe) == 0);
     CHECK(sim::gt4_release_bytes(sim::Release::Japan) == 7);
+    CHECK(sim::gt4_release_bytes(sim::Release::SimplifiedChinese) == 0);
     auto byte = [](u32 a, sim::Release r) { const sim::ProgramTable* t = sim::gt4_table_at(a, r); return t ? t->bytes[a - t->address] : u8(0); };
     CHECK(byte(sim::Program::kStatic + 0xD7, sim::Release::Us) == 60 && byte(sim::Program::kStatic + 0xD7, sim::Release::Japan) == 50);
     CHECK(byte(sim::Program::kStatic + 0x155, sim::Release::Europe) == 4 && byte(sim::Program::kStatic + 0x155, sim::Release::Japan) == 0);
-    for (sim::Release r : {sim::Release::Us, sim::Release::Europe, sim::Release::Japan})
+    for (sim::Release r : {sim::Release::Us, sim::Release::Europe, sim::Release::Japan, sim::Release::SimplifiedChinese})
         std::printf("  %s: hash 0x%016llx\n", sim::release_name(r), (unsigned long long)sim::gt4_tables_hash(r));
     CHECK(sim::gt4_tables_hash(sim::Release::Europe) == sim::gt4_tables_hash(sim::Release::Us));
     CHECK(sim::gt4_tables_hash(sim::Release::Japan) == 0x4a2afa3e246d8568ull);
 }
 
 // Every Gran Turismo 4 disc of GT4R_DISC: its program is the release it says (by its code) and its tables are that release's
-// own, found by their routines, every byte equal (address words its own, Europe's step counts at 50 a second).
+// own, found by their routines (the Simplified Chinese release's parts at their places), every byte equal (address words its own, Europe's step counts
+// at 50 a second).
 TEST(disc_program_tables_per_release) {
     size_t ran = 0;
     for (const std::unique_ptr<Disc>& d : test::discs()) {
         if (d->info().game != Game::GT4) continue;
         const sim::Program p = sim::Program::load(*d);
         const std::string serial = d->info().serial;
-        const sim::Release want = serial == "SCES_517.19" ? sim::Release::Europe : serial == "SCPS_170.01" ? sim::Release::Japan : sim::Release::Us;
+        const sim::Release want = serial == "SCES_517.19" ? sim::Release::Europe : serial == "SCPS_170.01" || serial == "SCAJ_300.07" ? sim::Release::Japan : serial == "SCCS_600.02" ? sim::Release::SimplifiedChinese : sim::Release::Us;
         const bool named = serial != "SCKA_300.01"; // (Korea's: another build, v1.01's tables)
         CHECK(p.release_known() == named && p.release() == want);
         const std::shared_ptr<const gt3r::CoreImage> core = d->program_image();
@@ -83,7 +85,7 @@ TEST(disc_program_tables_per_release) {
         CHECK(c.release == (named ? std::optional<sim::Release>(want) : std::nullopt) && c.not_found() == 0 && c.differ() == 0);
         u32 scaled = 0, gap = 0;
         for (const sim::TableCheck::Row& r : c.rows) scaled += r.scaled, gap += r.gap;
-        CHECK(scaled == (want == sim::Release::Europe ? 13u : 0u) && gap == (want == sim::Release::Japan ? 8u : 0u));
+        CHECK(scaled == (want == sim::Release::Europe ? 13u : 0u) && gap == (want == sim::Release::Japan ? 8u : want == sim::Release::SimplifiedChinese ? 536u : 0u));
         ++ran;
     }
     if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");

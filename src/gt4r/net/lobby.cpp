@@ -26,6 +26,10 @@ std::string limits_problem(const CarBuilder& builder, const CarChoice& c, const 
         auto text = [&](int v) { return std::to_string(int(float(v) * unit)) + " " + unit_name; };
         if (ps > int(limits.max_power)) return "the car has " + text(ps) + ": the host's limit is " + text(limits.max_power);
     }
+    if ((limits.tires & kAllTires) != kAllTires) {
+        for (int k : builder.tires(c))
+            if (k >= 0 && !((limits.tires >> k) & 1)) return "the host does not allow its tires";
+    }
     return {};
 }
 
@@ -49,6 +53,8 @@ Bytes encode_member(const Member& m, bool host) {
         w.u16_(m.limits.max_power), w.u8_(u8((m.limits.garage_cars ? 1 : 0) | (m.limits.any_car ? 2 : 0)));
     }
     if (m.choice) write_choice(w, *m.choice);
+    // The host's tire rule after the rest (a reader that knows none stops before it): u8 'T', u16 the kinds allowed.
+    if (host && m.limits.tires != kAllTires) w.u8_('T'), w.u16_(m.limits.tires);
     return w.data;
 }
 
@@ -74,11 +80,15 @@ std::optional<Member> decode_member(ByteSpan data) {
         const u8 l = r.u8_();
         m.limits.garage_cars = l & 1, m.limits.any_car = l & 2;
     }
+    u8 next = 0;
     if (flags & 2) {
         CarChoice c;
-        if (!read_choice(r, c)) return std::nullopt;
+        if (!read_choice(r, c, &next)) return std::nullopt;
         m.choice = c;
+    } else if (r.ok() && r.remaining() > 0) {
+        next = r.u8_();
     }
+    if (next == 'T' && (flags & 1)) m.limits.tires = u16(r.u16_() & kAllTires);
     if (!r.ok()) return std::nullopt;
     return m;
 }
@@ -151,6 +161,9 @@ void Lobby::poll() {
     }
     publish(); // (a guest's record goes out once the host accepted it)
     refresh();
+    // A guest enters the barrier as it joins, before the host's record (its round) has come: joining a session past its
+    // first race, it takes the host's round once that record is here, or the host would wait for it forever.
+    if (!host() && heard(0) && mine_.sync > 0 && mine_.sync < round()) change([r = round()](Member& m) { m.sync = r; });
     fetch_packages();
     if (!host()) return;
     // The host: no more players than the pages hold, none while the menus of this round are over.

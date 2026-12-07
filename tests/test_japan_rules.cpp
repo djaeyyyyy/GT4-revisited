@@ -12,14 +12,19 @@
 
 #include <cstdio>
 #include <utility>
+#include <vector>
 
 using namespace gt4r;
 
-TEST(japan_demonstrations_on_japan_rules_disc) {
-    Disc* disc = nullptr;
+// The discs whose programs have Japan's rules: Japan's and the Traditional Chinese (SCAJ-30007 v1.01, another build of it).
+static std::vector<Disc*> japan_rules_discs() {
+    std::vector<Disc*> out;
     for (const std::unique_ptr<Disc>& d : test::discs())
-        if (d->info().serial.rfind("SCPS_170.01", 0) == 0) disc = d.get();
-    if (!disc) SKIP("needs the Japanese Gran Turismo 4 disc (SCPS-17001) in GT4R_DISC");
+        if (d->info().serial == "SCPS_170.01" || d->info().serial == "SCAJ_300.07") out.push_back(d.get());
+    return out;
+}
+
+static void demonstrations_on_japan_rules(Disc* disc) {
     CHECK(sim::Program::load(*disc).release() == sim::Release::Japan);
     gt3r::Volume* vol = &disc->volume();
     db::SpecDb sdb(
@@ -39,11 +44,7 @@ TEST(japan_demonstrations_on_japan_rules_disc) {
 // Japan's program in the interpreter ends on them: races whose drivers' lines, arc speeds, spread and decisions are Japan's.
 // Japan's files keep a laps word of 0 or 4: the time is the laps crossed within the recording (Rdemo3's last lap is crossed
 // in the step another car's is).
-TEST(japan_replay_theater_races_disc) {
-    Disc* disc = nullptr;
-    for (const std::unique_ptr<Disc>& d : test::discs())
-        if (d->info().serial.rfind("SCPS_170.01", 0) == 0) disc = d.get();
-    if (!disc) SKIP("needs the Japanese Gran Turismo 4 disc (SCPS-17001) in GT4R_DISC");
+static void replay_theater_races(Disc* disc) {
     gt3r::Volume* vol = &disc->volume();
     const sim::Program program = sim::Program::load(*disc);
     db::SpecDb sdb(
@@ -82,4 +83,16 @@ TEST(japan_replay_theater_races_disc) {
         std::printf("  %s: %lld ms (the program's %lld)\n", name, race.laps().empty() ? -1LL : (long long)race.laps().front(), (long long)ms);
         CHECK(!race.laps().empty() && race.laps().front() == ms);
     }
+}
+
+TEST(japan_demonstrations_on_japan_rules_disc) {
+    const std::vector<Disc*> discs = japan_rules_discs();
+    if (discs.empty()) SKIP("needs Gran Turismo 4 (Japan), SCPS-17001, or (Traditional Chinese), SCAJ-30007 (GT4R_DISC)");
+    for (Disc* d : discs) demonstrations_on_japan_rules(d);
+}
+
+TEST(japan_replay_theater_races_disc) {
+    const std::vector<Disc*> discs = japan_rules_discs();
+    if (discs.empty()) SKIP("needs Gran Turismo 4 (Japan), SCPS-17001, or (Traditional Chinese), SCAJ-30007 (GT4R_DISC)");
+    for (Disc* d : discs) replay_theater_races(d);
 }

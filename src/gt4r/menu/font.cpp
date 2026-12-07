@@ -1,6 +1,8 @@
 #include "gt4r/menu/font.h"
 
 #include "formats/gs_memory.h"
+#include "formats/texture_pack.h"
+#include "formats/pcsx2_textures.h"
 
 #include <algorithm>
 #include <map>
@@ -24,8 +26,9 @@ gt3r::text::FontFile read_fonts(ByteSpan d) {
     if (layout != 1 || count > 256 || size_t(font_table) + count * 4 > d.size() || size_t(set_table) + count * 4 > d.size())
         throw FormatError("FT01: bad header");
 
-    // A font's glyph picture: one texture per palette (0 outlined, 1 plain).
-    auto read_atlas = [&](u32 i) {
+    // A font's glyph picture: one texture per palette (0 outlined, 1 plain), and a texture pack's
+    // picture of it (pack_atlas) where the pack has one.
+    auto read_atlas = [&](u32 i, LatinFont& font) {
         const u32 set_at = rd32(d, set_table + i * 4);
         if (set_at >= d.size()) throw FormatError("FT01: texture set outside the file");
         const ByteSpan sub = d.subspan(set_at);
@@ -33,10 +36,14 @@ gt3r::text::FontFile read_fonts(ByteSpan d) {
         const gt3r::Tex1 set = gt3r::Tex1::parse(sub);
         gt3r::GsMemory gs;
         set.upload(sub, gs);
-        std::array<gt3r::Tex1::Image, gt3r::text::kFontVariants> atlas;
-        for (int v = 0; v < gt3r::text::kFontVariants && v < int(set.textures.size()); ++v) atlas[size_t(v)] = set.decode(gs, size_t(v));
-        if (set.textures.size() == 1) atlas[1] = atlas[0];
-        return atlas;
+        for (int v = 0; v < gt3r::text::kFontVariants && v < int(set.textures.size()); ++v) {
+            font.atlas[size_t(v)] = set.decode(gs, size_t(v));
+            if (std::optional<gt3r::Tex1::Image> p = gt3r::texture_pack::pcsx2_ui_picture(set, gs, size_t(v)))
+                font.pack_atlas[size_t(v)] = std::move(*p);
+            else if (std::optional<gt3r::texture_pack::Image> r = gt3r::texture_pack::replacement(sub, size_t(v)))
+                font.pack_atlas[size_t(v)] = {r->width, r->height, std::move(r->rgba)};
+        }
+        if (set.textures.size() == 1) font.atlas[1] = font.atlas[0], font.pack_atlas[1] = font.pack_atlas[0];
     };
 
     gt3r::text::FontFile file;
@@ -75,10 +82,23 @@ gt3r::text::FontFile read_fonts(ByteSpan d) {
             glyph.left_profile = profile(rd32(d, g + 12)), glyph.right_profile = profile(rd32(d, g + 16));
             font.glyphs.push_back(glyph);
         }
-        font.atlas = read_atlas(i);
+        read_atlas(i, font);
         file.fonts.push_back(std::move(font));
     }
     return file;
+}
+
+const gt3r::Tex1::Image& shown_atlas(const LatinFont& font, int variant) {
+    const size_t v = size_t(std::clamp(variant, 0, gt3r::text::kFontVariants - 1));
+    return font.pack_atlas[v].width ? font.pack_atlas[v] : font.atlas[v];
+}
+
+std::array<float, 2> atlas_scale(const LatinFont& font, int variant) {
+    const size_t v = size_t(std::clamp(variant, 0, gt3r::text::kFontVariants - 1));
+    const gt3r::Tex1::Image& img = font.atlas[v];
+    const gt3r::Tex1::Image& shown = shown_atlas(font, variant);
+    if (!img.width || !img.height) return {1, 1};
+    return {float(shown.width) / float(img.width), float(shown.height) / float(img.height)};
 }
 
 } // namespace gt4r::menu

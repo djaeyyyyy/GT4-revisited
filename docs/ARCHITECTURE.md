@@ -59,19 +59,31 @@ car's parts placed from a state), `drive_camera.*` and `replay_script.*` (the vi
 lists, the billboards, the lamp glows, the sun and the smoke are the shared engine's layouts
 and go to its own code as they are. `rail_simulation.*` is a stand-in that runs the cars along
 the road's line. The app's part is `app/screen_race.cpp` (the *Drive* screen) and
-`app/race_hud.*` (the display's drawing).
+`app/race_hud.*` (the display's drawing). A replay is the race run again: `app/race_world.*` logs every step's inputs and
+every change made to the race (`race/race_log.*`), `app/world_record.*` keeps that with what the race was built from, and a
+replay restarts the race from it and steps it by the log (docs/formats/race_flow.md "Saved replays").
 
 ## Loading a race
 
-`app/race_world.cpp` reads the cars' files, then decodes their shapes on threads
-(`CarVisual::make_unuploaded`: a few cars ahead, the first of them while the course is read)
-and hands them to the GPU on the main thread, a car's equal pictures once. What several parts
+`app/race_world.cpp` reads the cars' files; a few threads decode their shapes
+(`CarVisual::make_unuploaded`), each car's from when its own files are read, while the main
+thread goes on to the course; every car may be decoded before the first is handed over. The
+main thread hands them to the GPU, a car's equal pictures once, and decodes cars too while the
+one it needs is not ready. The course's triangles for the
+sight tests are sorted on a thread of their own (`CourseScene::occluder`). What several parts
 of a race read is worked out once: the program unpacked (`Disc::program_image`, begun on a
 thread as the disc opens; every `sim::Program` of a disc holds that one image), the sound banks
 of the race's cars (`audio::EngineBanks`), the triangles of a road by cells of the ground for
 the heights beside it (`course::Runway::Cells`). A course's animated models are decoded a key of
 all of them at a time (`race/animated_models.cpp`). A `gtm1::Gtm1` points into the block it was
 parsed from: the block has to outlive it.
+
+The course itself is read and built while the menus are still up, from when the player has
+chosen it (`menu::chosen_course`: Arcade's pages after the course's, Gran Turismo mode's event
+and course pages; Quick race's setup page): `race::CourseAhead` builds the scene on a thread,
+its uploads kept for the main thread, and the race takes it when its disc, course and road
+section are the same (a license test and a mission build their own). It must be forgotten
+before the disc, its mods or the texture packs change.
 
 ## What comes from the shared engine
 

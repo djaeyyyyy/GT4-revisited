@@ -8,6 +8,8 @@
 
 #include "gt4r/race/car_visual.h"
 
+#include "base/log.h"
+#include "formats/course/course_model.h"
 #include "formats/model/brake_model.h"
 #include "formats/model/car_model.h"
 #include "gt4r/race/car_pose.h"
@@ -33,7 +35,45 @@ Bytes with_info_named(ByteSpan file) {
     return b;
 }
 
+constexpr const char* kWheel[4] = {"wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"};
+
 } // namespace
+
+void gt3_hub_to_wheel(scene::Model& m, bool right, float width, float rim_radius) {
+    for (scene::Mesh& mesh : m.meshes)
+        for (scene::Vertex& v : mesh.vertices) {
+            if (right) v.pos[0] = -v.pos[0], v.pos[2] = -v.pos[2], v.normal[0] = -v.normal[0], v.normal[2] = -v.normal[2];
+            v.pos[0] = (v.pos[0] + 0.5f * width) / rim_radius, v.pos[1] /= rim_radius, v.pos[2] /= rim_radius;
+        }
+}
+
+Gt3NearWheels gt3_near_wheels(ByteSpan car_file, ByteSpan menu_file, const gt3r::WheelSpec& spec, const std::string& name) {
+    Gt3NearWheels out;
+    const Bytes file = with_info_named(car_file), menu = with_info_named(menu_file);
+    if (!gt3r::CarFile::is_car(menu)) return out;
+    gt3r::CarModelOptions o;
+    o.lod = 0, o.body = false, o.resolve_paint = false;
+    o.wheel_spec = spec;
+    const scene::Model race = gt3r::load_car_model(file, o, name);
+    o.showroom_car = menu;
+    o.even_menu_rim_light = true; // (the rims turn here: their painted light evened out)
+    const scene::Model near = gt3r::load_car_model(file, o, name);
+    for (int w = 0; w < 4; ++w) {
+        const int axle = w / 2;
+        // (the hub is at (+-track / 2, R, -+wheelbase / 2))
+        const float cx = ((w & 1) ? 0.5f : -0.5f) * spec.track[axle], cy = spec.radius[axle], cz = (axle == 0 ? -0.5f : 0.5f) * spec.wheelbase;
+        const auto part = [&](const scene::Model& all, const std::string& mesh_name) {
+            scene::Model m = scene::extract(all, [&](const scene::Mesh& mesh) { return mesh.name == mesh_name; });
+            for (scene::Mesh& mesh : m.meshes)
+                for (scene::Vertex& v : mesh.vertices) v.pos[0] -= cx, v.pos[1] -= cy, v.pos[2] -= cz;
+            return m;
+        };
+        out.rim[size_t(w)] = part(near, kWheel[w]);
+        out.tire[size_t(w)] = part(near, std::string(kWheel[w]) + "_tyre");
+        out.race_rim[size_t(w)] = part(race, kWheel[w]);
+    }
+    return out;
+}
 
 bool CarVisual::is_gt3_car(ByteSpan file) { return gt3r::CarFile::is_car(file) || gt3r::CarFile::is_car(with_info_named(file)); }
 
@@ -46,7 +86,7 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
     } catch (const std::exception&) {
     }
     // The camera mounts: the info block's +0x68 count, +0x6C offset, 0x40 bytes each, their first 0x20 bytes Gran Turismo 4's
-    // record (the place with y down and z forward, pitch, yaw, roll, the lens, the flags); its cameras read them so
+    // record (the place with x to the left, y down and z forward, pitch, yaw, roll, the lens, the flags); its cameras read them so
     // (CameraSys 0x3D2BF8: a mount by its flags, bit 1 the car drawn; CameraOnBoard 0x3D24D8: the place, from mount 3 on).
     try {
         const ByteSpan g = gt3r::CarFile::parse(file).info;
@@ -59,7 +99,7 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
                 return v;
             };
             CameraMount m;
-            m.pos = {f(0), -f(4), -f(8)};
+            m.pos = {-f(0), -f(4), -f(8)};
             m.pitch = f(12), m.yaw = f(16), m.roll = f(20), m.zoom = f(24), m.flags = rd32(g, o + 28);
             mounts_.push_back(m);
         }
@@ -75,7 +115,6 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
         // (The engine's rim is at R - 0.75 x the sidewall: the database's rim.)
         ws.sidewall[a] = std::max(0.01f, (spec_.tire_radius[a] - spec_.rim_radius[a]) / 0.75f);
     }
-    static const char* const kWheel[4] = {"wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"};
     for (int brake = 0; brake < 2; ++brake) {
         gt3r::CarModelOptions o;
         o.lod = -1;
@@ -84,6 +123,7 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
         o.brake = brake != 0;
         o.wheel_spec = ws;
         o.effects = brake == 0; // (the shadows' nodes)
+        o.even_menu_rim_light = true; // (a menus' rim stood in turns with the wheel: its painted light evened out)
         scene::Model all = gt3r::load_car_model(file, o, name);
         if (brake == 0) {
             static const char* const kNodes[3] = {"node1", "node6", "node5"};
@@ -122,6 +162,7 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
             min_ = {body.bounds_min[0], body.bounds_min[1], body.bounds_min[2]};
             max_ = {body.bounds_max[0], body.bounds_max[1], body.bounds_max[2]};
             for (const scene::Mesh& mesh : body.meshes) lods_ = std::max(lods_, mesh.lod + 1);
+            if (!opt.showroom_car.empty()) occluder_.add(body), occluder_.build(); // (the rims the body hides: rim_hidden)
             for (int w = 0; w < 4; ++w) {
                 if (wheels[size_t(w)].meshes.empty()) continue;
                 wheels[size_t(w)].name = name + "/wheel";
@@ -132,6 +173,31 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
         }
         to_gpu(body_[size_t(brake)], body);
     }
+    // Showroom wheels (ours): the nearest level's rim and tire from the showroom file.
+    Gt3NearWheels near;
+    if (!opt.showroom_car.empty()) try {
+            near = gt3_near_wheels(file, opt.showroom_car, ws, name);
+            for (int w = 0; w < 4; ++w) {
+                if (near.rim[size_t(w)].meshes.empty()) continue;
+                const int axle = w / 2;
+                scene::Model rim = near.rim[size_t(w)], tire = near.tire[size_t(w)], both;
+                both.name = name + "/showroom_wheel";
+                for (scene::Model* m : {&rim, &tire}) gt3_hub_to_wheel(*m, (w & 1) != 0, ws.width[axle], spec_.rim_radius[axle]);
+                // The spin blur's filter masks, half a centimeter beyond the rim (as Gran Turismo 4's cars').
+                const gt3r::race::RimDisc disc = gt3r::race::rim_disc(rim);
+                const gt3r::race::TyreRing ring = gt3r::race::tyre_inner_ring(tire);
+                scale_wheel_normals(rim, spec_.rim_radius[axle]), scale_wheel_normals(tire, spec_.rim_radius[axle]);
+                gt3r::course::append_model(both, std::move(tire));
+                gt3r::course::append_model(both, std::move(rim));
+                to_gpu(showroom_wheels_[size_t(w)], std::move(both));
+                rim_discs_[size_t(w)] = disc;
+                if (disc.radius > 0)
+                    for (int face = 0; face < 2; ++face)
+                        to_gpu(spin_masks_[size_t(w)][size_t(face)], gt3r::race::spin_mask_shape(disc, ring, face == 0, 0.005f / spec_.rim_radius[axle]));
+            }
+        } catch (const std::exception& e) {
+            LOG_WARN("Car %s: the showroom wheels: %s", name.c_str(), e.what());
+        }
     // The brake parts (race/brake.bin's rotor and caliper pictures by the info block's two records, and the rotor's
     // glow): the shared engine's, made in the hub's frame and moved to the wheel's frame here (its outer face).
     if (!opt.brake_parts.empty() && gt3r::BrakeParts::is_brake_bin(opt.brake_parts)) try {
@@ -152,6 +218,15 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
                 if (!parts.meshes.empty()) to_gpu(brakes_[size_t(w)], to_wheel(std::move(parts)));
                 scene::Model glow = gt3r::build_brake_glow(bin, records[size_t(w / 2)], right);
                 if (!glow.meshes.empty()) to_gpu(glows_[size_t(w)], to_wheel(std::move(glow)));
+                // A showroom rim can be deeper than the race rim the record places the parts for: they are moved in behind it.
+                if (!showroom_wheels_[size_t(w)]) continue;
+                const gt3r::BrakeRecord in = gt3r::brake_record_behind_rim(bin, records[size_t(w / 2)], near.rim[size_t(w)], near.race_rim[size_t(w)],
+                                                                           right, 0.5f * ws.width[w / 2] - 0.01f);
+                if (in.offset == records[size_t(w / 2)].offset) continue;
+                parts = gt3r::build_brake_parts(bin, in, right, shininess);
+                if (!parts.meshes.empty()) to_gpu(showroom_brakes_[size_t(w)], to_wheel(std::move(parts)));
+                glow = gt3r::build_brake_glow(bin, in, right);
+                if (!glow.meshes.empty()) to_gpu(showroom_glows_[size_t(w)], to_wheel(std::move(glow)));
             }
         } catch (const std::exception&) {
         }

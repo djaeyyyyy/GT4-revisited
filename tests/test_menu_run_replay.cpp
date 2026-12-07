@@ -17,11 +17,10 @@
 
 namespace {
 
-void write_replay(const std::filesystem::path& p, const std::string& course, const std::string& car) {
+void write_replay(const std::filesystem::path& p, const std::string& course, const std::string& car, const std::string& race = "sample_entry_6") {
     race::ReplayFile f;
-    f.course = course, f.sequence = "single_race", f.race = "sample_entry_6", f.laps = 2;
+    f.course = course, f.sequence = "single_race", f.race = race, f.laps = 2;
     f.cars.push_back({car, 0});
-    f.steps.assign(10, std::vector<race::CarState>(1));
     const Bytes b = f.encode();
     std::ofstream out(p, std::ios::binary);
     out.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
@@ -82,6 +81,73 @@ TEST(disc_menu_replay_theater) {
     CHECK(f.page() == "TopRoot");
     std::printf("  back at %s\n", pages(f).c_str());
     CHECK(f.clean());
+}
+
+// Prologue's: the title's item runs the project memcard on its list of replays (MODE_LOAD_REPLAY), with the game's own saves
+// (no card) too. The list holds Prologue's replays alone; a replay chosen and loaded is shown, then the list again; Cancel
+// returns to the title.
+TEST(disc_prologue_replay_theater) {
+    Disc* disc = nullptr;
+    for (const std::unique_ptr<Disc>& d : test::discs())
+        if (d->info().game == Game::Prologue) disc = d.get();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-menu-test-prologue-replays";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "replays");
+    Flow f(*disc, disc->info().language, dir.string(), false);
+    f.rt->boot();
+    f.rt->start_project("prologue");
+    f.rt->settle();
+    CHECK(f.page() == "SchoolRoot");
+    auto theater = [&f] {
+        f.rt->game().next_sequence = "load_replay"; // (as the item ReplayTheater)
+        f.rt->finish();
+        CHECK(!f.rt->race_request() && f.rt->advance());
+        f.rt->settle();
+        CHECK(f.rt->project()->name() == "memcard" && f.page() == "FileSelector");
+    };
+    auto title = [&f] {
+        CHECK(f.rt->finished() && !f.rt->race_request() && f.rt->advance());
+        f.rt->settle();
+        std::printf("  back at %s of %s\n", pages(f).c_str(), f.rt->project()->name().c_str());
+        CHECK(f.rt->project()->name() == "prologue" && f.page() == "SchoolRoot" && f.rt->sequence() == "menu");
+        CHECK(f.focus() == "SelectBar" && f.rt->focused()->index() == 5); // (the item again)
+    };
+    // No replay: the page says so, and Cancel leaves it.
+    theater();
+    std::printf("  no replay: %s\n", pages(f).c_str());
+    CHECK(f.rt->current_page()->child("message")->data.number("visible", 1) == 1);
+    f.press({menu::Key::Accept, menu::Key::Cancel});
+    title();
+    // A replay of this disc's and one of a car that is not on it.
+    menu::Database& db = menu::natives_of(*f.rt)->db();
+    const std::filesystem::path own = dir / "replays" / "own.gt4rrep";
+    CHECK(!db.courses.empty() && !db.cars.empty());
+    write_replay(own, db.courses[0].label, db.cars[0].label, "");
+    write_replay(dir / "replays" / "other.gt4rrep", db.courses[0].label, "no_such_car", "");
+    write_replay(dir / "replays" / "event.gt4rrep", db.courses[0].label, db.cars[0].label, "no_such_event");
+    theater();
+    const std::shared_ptr<menu::LiveWidget> list = f.rt->current_page()->child("info")->child("FileList");
+    std::printf("  one replay: %s, %zu rows\n", pages(f).c_str(), list->children.size());
+    CHECK(list->children.size() == 1);
+    const std::string title_text = list->children[0]->child("title")->data.text("text");
+    std::printf("  its title %s, its car %s\n", title_text.c_str(), list->children[0]->child("car")->data.text("text").c_str());
+    CHECK(title_text == db.courses[0].name);
+    // Chosen: the page asks first, No focused (its script's choice).
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "YesNoDialog" && f.focus() == "No");
+    f.press({menu::Key::Left, menu::Key::Accept});
+    const std::optional<menu::RaceRequest> replay = f.rt->race_request();
+    CHECK(f.rt->finished() && replay && replay->sequence == "replay" && replay->replay_file == own.string());
+    // Shown (the app's part), the list again with nothing loaded; Cancel: the title.
+    f.rt->game().next_sequence.clear(), f.rt->game().last_sequence = "replay";
+    CHECK(f.rt->advance());
+    f.rt->settle();
+    CHECK(f.page() == "FileSelector");
+    f.press({menu::Key::Cancel});
+    title();
+    CHECK(f.clean());
+    std::filesystem::remove_all(dir);
 }
 
 // The Demo tab: its list, a demo chosen and played: the race side shows the disc's recorded race, then the theater comes back.

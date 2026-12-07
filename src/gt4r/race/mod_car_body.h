@@ -8,9 +8,12 @@
 #include "formats/model/car_model.h"
 
 #include <array>
+#include "race/car_lamp_list.h"
+
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace gt4r::db {
 class SpecDb;
@@ -24,6 +27,7 @@ struct ModCarBody {
     std::string glb_path;
     std::optional<std::array<float, 3>> paint;    // its paint materials' color (0..1): the paint chosen of [paints]
     float lower = 0;                              // m: [model] lower_mm
+    gt3r::race::ModLamps lamps; // [lamps]: the body of its own's lamp glows (race/car_lamp_list.h)
     // What tells two bodies apart (the race keeps one model of each).
     std::string key() const;
 };

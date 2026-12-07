@@ -18,7 +18,7 @@ TEST(disc_race_display_points_rows) {
         const race::DisplayPlace* title = l.find(race::element::kPointsTitle);
         const race::DisplayPlace* line = l.find(race::element::kPointsLine);
         std::printf("  %s: %zu rows, the points' rows %s\n", d->info().product.c_str(), l.places.size(), title && line ? "there" : "none");
-        if (d->info().region == "jp") CHECK(title && line && title->x == 320 && title->y == 264 && line->x == 320 && line->y == 304);
+        if (d->info().region == "jp" || d->info().region == "tw") CHECK(title && line && title->x == 320 && title->y == 264 && line->x == 320 && line->y == 304);
         else CHECK(!title && !line);
         ++checked;
     }

@@ -126,13 +126,13 @@ bool StartCamera::step() {
     return left_ > 0;
 }
 
-bool StartCamera::pose(ViewPose& out, const gt3r::render::Mat4* car_body) const {
-    if (prologue_.active()) return car_body && prologue_.pose(*car_body, out);
+bool StartCamera::pose(ViewPose& out, const gt3r::render::Mat4* car_body, int grid_place) const {
+    if (prologue_.active()) return car_body && prologue_.pose(*car_body, out, grid_place);
     if (!active() || clip_ < 0) return false;
     const MotionClip& clip = motion_->clips[size_t(clip_)];
     const MotionPose m = motion_pose(clip, t_);
-    // The anchor: the long clip at the grid's first place, the others at the followed car.
-    const bool at_grid = clip_ == 0;
+    // The anchor: the race's long clip at the grid's first place; its other clips and all the replay's at the followed car.
+    const bool at_grid = clip_ == 0 && !replay_;
     const RVec origin = rv(at_grid ? grid_pos_ : car_pos_);
     const float h = at_grid ? grid_heading_ : car_heading_;
     const RVec ahead{std::sin(h), 0, std::cos(h)}, up_axis{0, 1, 0};

@@ -40,6 +40,10 @@ void PitFlow::message(PitCar& c, int code) const {
     if (t != 0 || c.status_time == 0) c.status_time = t, c.status = u8(code);
 }
 
+void PitFlow::count_down(PitCar& c) {
+    if (c.status_time != 0 && c.status_time != 0xFF) --c.status_time;
+}
+
 void PitFlow::step(PitCar& c, const PitInputs& in, const PitLine& line, std::vector<PitAction>& out, const std::function<u16()>& service) const {
     if (in.race_over || in.counting) return;
     if (in.crossed) {

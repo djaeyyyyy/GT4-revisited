@@ -194,6 +194,21 @@ std::string SoundLibrary::stream_file(int group, int number, bool intro) {
     return "bgm/" + region_ + "/" + (intro ? "i_" : "") + g[size_t(number) % g.size()].file;
 }
 
-std::string SoundLibrary::narration_file(const std::string& code) { return "narration/" + region_ + "/" + code + ".ads"; }
+std::string SoundLibrary::narration_file(const std::string& code) {
+    std::lock_guard lock(mutex_);
+    const std::string dir = "narration/" + region_ + "/";
+    if (!narrations_) {
+        narrations_.emplace();
+        try {
+            if (const auto d = read(dir + "narration.inf"); d && d->size() >= 0x14) narrations_ = sound::MusicIndex::parse(*d);
+        } catch (const std::exception& e) {
+            LOG_WARN("%snarration.inf: %s", dir.c_str(), e.what());
+        }
+    }
+    for (const auto& g : narrations_->groups)
+        for (const sound::MusicRecord& r : g)
+            if (r.name == code) return dir + r.file;
+    return dir + code + ".ads";
+}
 
 } // namespace gt4r::audio

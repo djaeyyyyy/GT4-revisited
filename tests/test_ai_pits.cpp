@@ -59,6 +59,27 @@ TEST(ai_pits_pure) {
     CHECK(sim::ai::lap_state(ls) == 0);
     ls.back = 0;
     CHECK(sim::ai::lap_state(ls) == 1);
+    // A timed pit message (9: the pit lane passed without service) holds for its time, a step at a time (0x35ACB0), then the
+    // pass's message 0 takes it off the display; 0xFF holds.
+    sim::ai::PitFlow flow;
+    flow.message_time[9] = 120;
+    sim::ai::PitCar m;
+    flow.message(m, 9);
+    sim::ai::PitInputs in; // (off the line, no driver lines: the pass's message 0 alone)
+    sim::ai::PitLine line;
+    std::vector<sim::ai::PitAction> out;
+    const auto none = [] { return u16(0); };
+    int shown = 0;
+    for (int k = 0; k < 200; ++k) {
+        sim::ai::PitFlow::count_down(m);
+        flow.step(m, in, line, out, none);
+        shown += m.status == 9;
+    }
+    CHECK(shown == 119 && m.status == 0 && m.status_time == 0);
+    m.status_time = 0xFF, m.status = 13;
+    sim::ai::PitFlow::count_down(m);
+    flow.step(m, in, line, out, none);
+    CHECK(m.status == 13 && m.status_time == 0xFF);
 }
 
 TEST(ai_pits_equal_to_the_program) {

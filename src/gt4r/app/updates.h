@@ -15,6 +15,9 @@
 // - Download update (this platform's package), Later, and Release notes.
 // - At startup it shows once per release, over the home screen or the game's title: Later remembers the release ([online]
 //   update_dismissed). Settings opens it too.
+// A game started by a launcher that installs its releases (started_by_launcher, app.h) checks the same way and tells only
+// that online play needs a newer version (prompt(): Required or None): the dialog's one button is OK, and there is no
+// Download update. The launcher brings the update.
 
 #include "app/ui.h"
 #include "gt4r/net/version_check.h"

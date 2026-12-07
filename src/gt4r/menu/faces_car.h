@@ -126,6 +126,8 @@ struct CarMotion {
 struct CarModelObject : Object {
     CarModelObject();
     CarMotion m;
+    // The car as it stood in its first picture: its page opened again starts from it.
+    std::optional<CarMotion> first_picture;
     std::function<u64()> now; // the menus' picture count (the motions' clock)
 };
 std::shared_ptr<CarModelObject> make_car_model_object(std::function<u64()> now = {});

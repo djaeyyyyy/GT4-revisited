@@ -3,6 +3,7 @@
 #include "test_framework.h"
 
 #include "gt4r/app/app_identity.h"
+#include "gt4r/app/launcher.h"
 #include "gt4r/net/identity.h"
 #include "game/gt_save.h"
 #include "net/session.h"
@@ -31,4 +32,18 @@ TEST(app_folder_beside_the_bundle) {
     CHECK(gt3r::game::app_bundle_folder("/Users/me/build/").empty());        // a plain executable's folder
     CHECK(gt3r::game::app_bundle_folder("C:\\Games\\GT4R\\").empty());
     CHECK(gt3r::game::app_bundle_folder(".app/Contents/Resources/").empty());
+}
+
+// A launcher that installs the game's releases (app/launcher.h): RECOMPLAUNCHER=1 says it started the game, and the folder it
+// keeps for the game (RECOMPLAUNCHER_DATA) is the data folder unless GT4R_DATA_DIR names one.
+TEST(app_launcher_data_folder) {
+    CHECK(gt4r::launcher_flag("1"));
+    CHECK(!gt4r::launcher_flag(nullptr));
+    CHECK(!gt4r::launcher_flag(""));
+    CHECK(!gt4r::launcher_flag("0"));
+    CHECK(gt4r::named_data_dir(nullptr, "/games/gt4r/recompdata") == "/games/gt4r/recompdata");
+    CHECK(gt4r::named_data_dir("", "C:\\Games\\GT4R\\recompdata") == "C:\\Games\\GT4R\\recompdata");
+    CHECK(gt4r::named_data_dir("/d", "/games/gt4r/recompdata") == "/d");
+    CHECK(gt4r::named_data_dir(nullptr, "").empty());
+    CHECK(gt4r::named_data_dir(nullptr, nullptr).empty());
 }

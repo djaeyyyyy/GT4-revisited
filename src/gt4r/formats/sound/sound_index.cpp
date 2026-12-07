@@ -87,7 +87,7 @@ size_t MusicIndex::records() const {
 
 MusicIndex MusicIndex::parse(ByteSpan d) {
     const bool streams = gt3r::has_magic(d, "MADS");
-    if ((!streams && !gt3r::has_magic(d, "MSEQ")) || d.size() < 0x14) throw FormatError("music index: wrong magic");
+    if ((!streams && !gt3r::has_magic(d, "MSEQ") && !gt3r::has_magic(d, "NARR")) || d.size() < 0x14) throw FormatError("music index: wrong magic");
     MusicIndex index;
     index.version = rd32(d, 4);
     if (index.version != 1 && index.version != 2) throw FormatError("music index: unknown version " + std::to_string(index.version));

@@ -107,9 +107,9 @@ void page_ecc(const u8* page, u8* spare) {
 } // namespace
 
 std::optional<Bytes> replace_in_card(ByteSpan image, const std::string& folder, const std::string& file, ByteSpan data, std::string* why) {
-    if (!gt3r::ps2::is_card_image(image)) return set_why(why, "not a memory card image"), std::nullopt;
+    const size_t stride = gt3r::ps2::card_page_stride(image);
+    if (!stride) return set_why(why, "not a memory card image"), std::nullopt;
     Bytes d(image.begin(), image.end());
-    const size_t stride = d.size() == gt3r::ps2::kCardSizeEcc ? kPage + kSpare : kPage;
     const u8* s = d.data();
     if ((s[0x28] | s[0x29] << 8) != int(kPage) || (s[0x2A] | s[0x2B] << 8) != 2) return set_why(why, "a card of another layout"), std::nullopt;
     const u32 alloc = get32(s + 0x34), root = get32(s + 0x3C);

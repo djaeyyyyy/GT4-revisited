@@ -10,6 +10,7 @@
 #include "base/log.h"
 #include "disc/core_image.h"
 #include "formats/gs_memory.h"
+#include "formats/pcsx2_textures.h"
 #include "formats/tex1.h"
 #include "gt4r/app/app.h"
 #include "gt4r/app/loading_timing.h"
@@ -142,6 +143,7 @@ private:
         if (set.textures.size() <= index) return std::nullopt;
         gt3r::GsMemory gs;
         set.upload(data, gs);
+        if (auto replacement = gt3r::texture_pack::pcsx2_ui_picture(set, gs, index)) return replacement; // (drawn in the same boxes)
         return set.decode(gs, index);
     }
     void load() {

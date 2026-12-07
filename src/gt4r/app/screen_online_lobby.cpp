@@ -1,7 +1,8 @@
 // The online lobby (online.h): the shared engine's lobby (app/online_lobby.h) with Gran Turismo 4's side on our lobby records
 // (net/lobby.h, docs/specs/net.md "The lobby"). The courses are every course of the disc's lists that has a course file; the
-// cars the disc's (the app's car picker) and the saved game's garage; the rules the host's: laps, ghost cars, tire wear,
-// boost, and which cars may race (a power limit, garage cars, every car or each player's favorites).
+// cars the disc's (the app's car picker) and the saved game's garage, an arcade car on the tires its player chooses; the
+// rules the host's: laps, ghost cars, tire wear, boost, which cars may race (a power limit, garage cars, every car or each
+// player's favorites) and the tire kinds allowed.
 //
 // A machine's readiness is its record's sequence (8: ready, with its car); the host's Start is its own record at 8 and the
 // course wanted (Lobby::want_race): the race loads once every player is ready and every car races on every machine.
@@ -18,11 +19,13 @@
 #include "gt4r/menu/game_network.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/save_editor.h"
+#include "gt4r/menu/text_table.h"
 #include "gt4r/net/identity.h"
 #include "gt4r/net/presence_text.h"
 #include "net/socket.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <set>
 
@@ -52,14 +55,16 @@ public:
         auto number = [&](const char* key, int otherwise) { return std::atoi(cfg.get("online", key).value_or(std::to_string(otherwise)).c_str()); };
         limits_.max_power = u16(std::clamp(number("max_power", 0), 0, 1500));
         limits_.garage_cars = number("garage_cars", 1) != 0, limits_.any_car = number("any_car", 1) != 0;
+        limits_.tires = u16(number("allowed_tires", net::kAllTires) & net::kAllTires);
         rules_.tire_wear = number("tire_wear", 0) != 0;
         rules_.boost = std::clamp(number("boost", 0), 0, 2);
         choice_.label = cfg.get("online", "car").value_or(cars_ && !cars_->cars().empty() ? cars_->cars().front().label : std::string());
         choice_.paint = u8(std::clamp(number("paint", 0), 0, 127));
         choice_.automatic = cfg.get("online", "gearbox").value_or("at") != "mt";
         choice_.asm_on = number("asm", 1) != 0, choice_.tcs_on = number("tcs", 1) != 0;
+        choice_.tire = std::clamp(number("tire", -1), -1, net::kTireKinds - 1);
         menu::driving_aids(rt.game(), choice_);
-        if (cars_ && !cars_->find(choice_.label) && !cars_->cars().empty()) choice_.label = cars_->cars().front().label, choice_.paint = 0;
+        if (cars_ && !cars_->find(choice_.label) && !cars_->cars().empty()) choice_.label = cars_->cars().front().label, choice_.paint = 0, choice_.tire = -1;
         search_.search(loopback_only());
         if (!available_) status("This disc has no online races", true);
     }
@@ -92,12 +97,14 @@ public:
 
 private:
     struct Page {
-        enum : int { Courses = kFirstSidePage, CarRules };
+        enum : int { Courses = kFirstSidePage, CarRules, Tires };
     };
     // Our rows of the lobby page.
-    enum Row { kWear, kBoost, kCarRules, kCar, kColor, kGearbox, kAsm, kTcs };
+    enum Row { kWear, kBoost, kCarRules, kAllowedTires, kCar, kColor, kTires, kGearbox, kAsm, kTcs };
     // The car rules' page.
     enum RulesRow { kRPower, kRGarage, kRAnyCar, kRBack, kRRows };
+    // The allowed tires' page: a row per kind, then these.
+    enum TiresRow { kTAll = net::kTireKinds, kTBack, kTRows };
     // Garage cars on the Change car row: their place in garage_, or -1 for the disc car.
     static constexpr int kDiscCar = -1;
 
@@ -110,6 +117,13 @@ private:
             LOG_WARN("Online: the cars: %s", e.what());
         }
         garage_ = menu::garage_choices(rt_);
+        // The tires' names: the race's words in the game's language (rtext/race<language>.rt2, as the race display's).
+        if (gt3r::Vfs* vfs = app.vfs())
+            for (const std::string& region : {app.disc()->info().language, std::string("US"), std::string("GB"), std::string("JP")})
+                if (const std::optional<Bytes> t = vfs->read("rtext/race" + region + ".rt2"); t && menu::TextTable::is_table(*t)) {
+                    words_.emplace(menu::TextTable::parse(*t));
+                    break;
+                }
         favorites_ = rt_.game().favorite_cars;
         // Every course of the disc's lists that has a course file (Quick race's Arcade list), whatever the saved game has open.
         std::vector<gt3r::LobbyCourse> courses;
@@ -199,6 +213,14 @@ private:
             a.players = l.count(), a.limit = net::kMaxLobbyPlayers, a.open = l.session().in_lobby();
             discovery_.poll(a);
         }
+        // The host's tire rule changed: our car onto tires it allows, when it has some.
+        if (l.active() && l.heard(0)) {
+            const u16 mask = l.host_member().limits.tires;
+            if (mask != tires_rule_seen_) {
+                tires_rule_seen_ = mask;
+                if (onto_allowed_tires()) announce();
+            }
+        }
         // (Scripted runs: GT4R_LOBBY_CODEFILE=<file> gets the host's code.)
         if (static const char* code_file = std::getenv("GT4R_LOBBY_CODEFILE"); code_file && *code_file && !code_written_ && l.host() &&
                                                                                !l.session().code().empty()) {
@@ -230,7 +252,7 @@ private:
         return u16(net::lobby().host() ? ghost_ms_ : net::lobby().host_member().rules.ghost_ping_ms);
     }
 
-    Layout lobby_layout() const override { return {{}, {kWear, kBoost, kCarRules}, {kCar, kColor, kGearbox, kAsm, kTcs}}; }
+    Layout lobby_layout() const override { return {{}, {kWear, kBoost, kCarRules, kAllowedTires}, {kCar, kColor, kTires, kGearbox, kAsm, kTcs}}; }
 
     gt3r::LobbyRow lobby_row(int id) override {
         net::Lobby& l = net::lobby();
@@ -246,6 +268,11 @@ private:
         case kCarRules:
             r = gt3r::lobby_row_of(kCarRules, "Car rules", limits_text(host ? limits_ : l.host_member().limits), true, false,
                                    host ? "{Cross}: edit car rules" : "{Cross}: view car rules");
+            r.opens = true;
+            break;
+        case kAllowedTires:
+            r = gt3r::lobby_row_of(kAllowedTires, "Allowed tires", tire_rule_text(host ? limits_.tires : l.host_member().limits.tires), true, false,
+                                   host ? "{Cross}: choose the tires allowed" : "{Cross}: view the tires allowed");
             r.opens = true;
             break;
         case kCar: {
@@ -268,6 +295,20 @@ private:
                                            std::to_string(paints ? paints->size() : 1),
                                        !ready_, !ready_);
             r.indent = 26;
+            break;
+        }
+        case kTires: {
+            const std::array<int, 2> t = our_tires();
+            std::string value = t[0] >= 0 ? tire_name(t[0]) : "-";
+            if (t[1] >= 0 && t[1] != t[0]) value += " / " + tire_name(t[1]) + " (rear)";
+            const bool allowed = tires_allowed(t, l.host_member().limits.tires);
+            const bool open = !ready_ && !choice_.garage;
+            r = gt3r::lobby_row_of(kTires, "Tires", value, open, open,
+                                   choice_.garage ? "A garage car races on the tires it has"
+                                   : !allowed     ? "The host does not allow these tires"
+                                   : ready_       ? "Unready to change your tires"
+                                                  : "{Left/Right}: the tires the host allows for your car");
+            r.hint_color = allowed ? colors::kDim : colors::kBad;
             break;
         }
         case kGearbox: r = gt3r::lobby_row_of(kGearbox, "Transmission", choice_.automatic ? "Automatic" : "Manual", true, true); break;
@@ -297,6 +338,11 @@ private:
             rules_sel_ = 0;
             open_page(Page::CarRules);
             break;
+        case kAllowedTires:
+            if (!cross) return;
+            tires_sel_ = 0;
+            open_page(Page::Tires);
+            break;
         case kCar: {
             if (ready_) return;
             if (cross) return open_car_picker();
@@ -320,6 +366,18 @@ private:
             choice_.paint = u8((choice_.paint + (h > 0 ? 1 : -1) + n) % n);
             disc_paint_ = choice_.paint;
             announce();
+            break;
+        }
+        case kTires: {
+            if (ready_ || choice_.garage || !h) return;
+            const std::vector<int> ok = allowed_tire_choices(l.host_member().limits.tires);
+            if (ok.empty()) return status("The host allows none of this car's tires", true);
+            const int now = our_tires()[0];
+            int k = int(std::find(ok.begin(), ok.end(), now) - ok.begin());
+            k = k >= int(ok.size()) ? (h > 0 ? 0 : int(ok.size()) - 1) : (k + (h > 0 ? 1 : -1) + int(ok.size())) % int(ok.size());
+            choice_.tire = ok[size_t(k)];
+            announce();
+            remember();
             break;
         }
         case kGearbox:
@@ -417,10 +475,12 @@ private:
 
     void side_page_update(MenuInput& m) override {
         if (page() == Page::Courses) update_courses(m);
+        else if (page() == Page::Tires) update_tires(m);
         else update_rules(m);
     }
     void side_page_render(Ui& ui) override {
         if (page() == Page::Courses) render_courses(ui);
+        else if (page() == Page::Tires) render_tires(ui);
         else render_rules(ui);
     }
 
@@ -530,13 +590,71 @@ private:
                              {{"{Triangle}: back to the lobby", 0}}, hits_, kHitFooter, pointer_);
     }
 
+    void update_tires(MenuInput& m) {
+        bool back = false;
+        row_pointer(tires_sel_, [&](int row, int h, bool cross) {
+            if (row < 0) row = kTBack, cross = true;
+            tires_action(row, h, cross);
+            return page() == Page::Tires;
+        }, kTRows, &back);
+        if (page() != Page::Tires) return;
+        tires_sel_ = (tires_sel_ + m.vertical() + kTRows) % kTRows;
+        if (back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return tires_action(kTBack, 0, true);
+        const int h = m.horizontal();
+        const bool cross = m.pressed(PadButton::Cross);
+        if (h || cross) tires_action(tires_sel_, h, cross);
+    }
+    void tires_action(int row, int h, bool cross) {
+        if (row == kTBack) {
+            if (cross) back_to_lobby(kAllowedTires);
+            return;
+        }
+        if (!net::lobby().host() || (!h && !cross)) return;
+        if (row == kTAll) {
+            if (!cross) return;
+            limits_.tires = net::kAllTires;
+        } else if (row >= 0 && row < net::kTireKinds) {
+            limits_.tires ^= u16(1u << row);
+        } else {
+            return;
+        }
+        settings_changed();
+        remember();
+    }
+    void render_tires(Ui& ui) {
+        net::Lobby& l = net::lobby();
+        const bool host = l.host();
+        const u16 mask = host ? limits_.tires : l.host_member().limits.tires;
+        ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
+        themed_header(ui, "ALLOWED TIRES", host ? "Which tires players may race on" : "The host sets them", kRed);
+        ui.text(24, 30, "Both axles' tires must be allowed. Dirt and snow courses put every car on dirt or snow tires.", colors::kDim);
+        const std::array<int, 2> mine = our_tires();
+        const std::vector<int> choices = tire_choices();
+        for (int i = 0; i < kTRows; ++i) {
+            const float y = 46 + float(i) * 16 + (i >= kTAll ? 6 : 0);
+            std::string label, value, hint;
+            if (i < net::kTireKinds) {
+                label = tire_name(i), value = (mask >> i) & 1 ? "Allowed" : "Not allowed";
+                if (i == mine[0] || i == mine[1]) hint = "On your car";
+                else if (!choice_.label.empty() && std::find(choices.begin(), choices.end(), i) == choices.end()) hint = "Not for your car";
+            } else {
+                label = i == kTAll ? "Allow all tires" : "Back to the lobby";
+            }
+            draw_row(ui, i, y, i == tires_sel_, label, value, host || i == kTBack, host && i < net::kTireKinds, 250, 620, 0, hint);
+        }
+        gt3r::footer_actions(ui, host ? "{Up/Down}: choose   {Left/Right} or {Cross}: allow or not" : "{Up/Down}: choose",
+                             {{"{Triangle}: back to the lobby", 0}}, hits_, kHitFooter, pointer_);
+    }
+
     void remember_side(gt3r::IniDocument& cfg) override {
         cfg.set("online", "max_power", std::to_string(limits_.max_power));
         cfg.set("online", "garage_cars", limits_.garage_cars ? "1" : "0");
         cfg.set("online", "any_car", limits_.any_car ? "1" : "0");
+        cfg.set("online", "allowed_tires", std::to_string(limits_.tires));
         cfg.set("online", "tire_wear", rules_.tire_wear ? "1" : "0");
         cfg.set("online", "boost", std::to_string(rules_.boost));
         if (!choice_.garage) cfg.set("online", "car", choice_.label), cfg.set("online", "paint", std::to_string(choice_.paint));
+        if (!choice_.garage) cfg.set("online", "tire", std::to_string(choice_.tire));
         cfg.set("online", "gearbox", choice_.automatic ? "at" : "mt");
         cfg.set("online", "asm", choice_.asm_on ? "1" : "0");
         cfg.set("online", "tcs", choice_.tcs_on ? "1" : "0");
@@ -564,9 +682,9 @@ private:
         const bool automatic = choice_.automatic, asm_on = choice_.asm_on, tcs_on = choice_.tcs_on;
         if (at == kDiscCar) {
             choice_.garage = false, choice_.equipment = {}, choice_.condition = {};
-            choice_.label = disc_label_.empty() ? choice_.label : disc_label_, choice_.paint = disc_paint_;
+            choice_.label = disc_label_.empty() ? choice_.label : disc_label_, choice_.paint = disc_paint_, choice_.tire = disc_tire_;
         } else {
-            if (!choice_.garage) disc_label_ = choice_.label, disc_paint_ = choice_.paint;
+            if (!choice_.garage) disc_label_ = choice_.label, disc_paint_ = choice_.paint, disc_tire_ = choice_.tire;
             choice_ = garage_[size_t(at)].choice;
         }
         garage_at_ = at;
@@ -589,8 +707,14 @@ private:
         };
         app_.push(make_car_picker(app_, cars_, o, [this](const PickedCar& c) {
             take_garage(kDiscCar);
+            const bool same = choice_.label == c.label;
             choice_.label = c.label, choice_.paint = u8(std::clamp(c.paint, 0, 127));
-            disc_label_ = choice_.label, disc_paint_ = choice_.paint;
+            if (!same) {
+                const std::vector<int> ok = tire_choices();
+                if (std::find(ok.begin(), ok.end(), choice_.tire) == ok.end()) choice_.tire = -1;
+                onto_allowed_tires();
+            }
+            disc_label_ = choice_.label, disc_paint_ = choice_.paint, disc_tire_ = choice_.tire;
             announce();
             remember();
         }));
@@ -646,6 +770,74 @@ private:
         return t;
     }
 
+    // ---- Tires.
+
+    // A kind's name: the race's word Tire_NN.
+    std::string tire_name(int kind) const {
+        char key[16];
+        std::snprintf(key, sizeof key, "Tire_%02d", kind);
+        if (words_) {
+            if (const std::string* s = words_->find("RaceDisplay", key); s && latin_text(*s)) return *s;
+            for (const std::string& page : words_->pages())
+                if (const std::string* s = words_->find(page, key); s && latin_text(*s)) return *s;
+        }
+        return "Tire kind " + std::to_string(kind);
+    }
+    std::string tire_rule_text(u16 mask) const {
+        int n = 0, one = -1;
+        for (int k = 0; k < net::kTireKinds; ++k)
+            if ((mask >> k) & 1) ++n, one = k;
+        if (n == net::kTireKinds) return "All tires";
+        if (n == 0) return "None";
+        if (n == 1) return tire_name(one) + " only";
+        return std::to_string(n) + " of " + std::to_string(net::kTireKinds) + " kinds";
+    }
+    static bool tires_allowed(const std::array<int, 2>& t, u16 mask) {
+        for (int k : t)
+            if (k >= 0 && !((mask >> k) & 1)) return false;
+        return true;
+    }
+    // Our car's tires and the kinds it can have (net::CarBuilder's), built again when the car changes.
+    std::string tire_key() const {
+        std::string k = choice_.label + '/' + std::to_string(choice_.tire) + (choice_.garage ? "/g" : "/d");
+        if (choice_.garage) k.append(reinterpret_cast<const char*>(choice_.equipment.bytes.data()), choice_.equipment.bytes.size());
+        return k;
+    }
+    std::array<int, 2> our_tires() const {
+        const net::Lobby& l = net::lobby();
+        if (choice_.label.empty() || !l.tires_of) return {-1, -1};
+        if (const std::string k = tire_key(); k != tires_key_) tires_key_ = k, tires_ = l.tires_of(choice_);
+        return tires_;
+    }
+    std::vector<int> tire_choices() const {
+        const net::Lobby& l = net::lobby();
+        if (choice_.label.empty() || !l.tire_choices) return {};
+        if (const std::string k = choice_.label + (choice_.garage ? tire_key() : std::string()); k != choices_key_)
+            choices_key_ = k, choices_ = l.tire_choices(choice_);
+        return choices_;
+    }
+    // An arcade car, not ready, whose tires the host does not allow: onto the allowed kind nearest its own (the softer of
+    // two as near; false: unchanged).
+    bool onto_allowed_tires() {
+        if (ready_ || choice_.garage || choice_.label.empty()) return false;
+        const u16 mask = net::lobby().host_member().limits.tires;
+        const std::array<int, 2> now = our_tires();
+        if (tires_allowed(now, mask)) return false;
+        const std::vector<int> ok = allowed_tire_choices(mask);
+        if (ok.empty()) return false;
+        int best = ok.front();
+        for (int k : ok)
+            if (std::abs(k - now[0]) <= std::abs(best - now[0])) best = k;
+        choice_.tire = best;
+        return true;
+    }
+    std::vector<int> allowed_tire_choices(u16 mask) const {
+        std::vector<int> out;
+        for (int k : tire_choices())
+            if ((mask >> k) & 1) out.push_back(k);
+        return out;
+    }
+
     App& app_;
     menu::Runtime& rt_;
     bool available_ = false;
@@ -659,11 +851,17 @@ private:
     net::CarChoice choice_;
     std::string disc_label_; // the disc car last chosen, while a garage car is
     u8 disc_paint_ = 0;
+    int disc_tire_ = -1;
+    u16 tires_rule_seen_ = net::kAllTires;
+    std::optional<menu::TextTable> words_;
+    mutable std::string tires_key_, choices_key_;
+    mutable std::array<int, 2> tires_{-1, -1};
+    mutable std::vector<int> choices_;
     int garage_at_ = kDiscCar;
     bool ready_ = false, starting_ = false, code_written_ = false;
     float power_factor_ = 1;
     std::string power_name_ = "PS";
-    int course_top_ = 0, course_pick_ = 0, rules_sel_ = 0;
+    int course_top_ = 0, course_pick_ = 0, rules_sel_ = 0, tires_sel_ = 0;
 };
 
 } // namespace

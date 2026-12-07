@@ -71,7 +71,7 @@ void boot(Ee& ee, Disc& disc, db::SpecDb& sdb) {
     const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
     // Only programs with an address map run (program_map.h: v1.01's own, Japan's): another build's routines are elsewhere.
     const std::optional<sim::Release> release = sim::release_of(core.program, core.load_address);
-    if (release != sim::Release::Us && release != sim::Release::Japan)
+    if ((release != sim::Release::Us && release != sim::Release::Japan) || sim::traditional_chinese_build(core.program, core.load_address))
         throw std::runtime_error(std::string("the interpreter has no address map for ") + disc.info().serial + "'s program");
     set_release(*release);
     const Segments seg = segments();

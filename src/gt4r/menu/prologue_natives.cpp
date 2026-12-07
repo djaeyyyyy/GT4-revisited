@@ -26,14 +26,18 @@ using script::Vm;
 
 namespace {
 
-constexpr u32 kColorsMaker = 0x2EBC48, kColorsMakerEnd = 0x2EC600; // the routine that makes them
-constexpr u32 kColorConstructor = 0x1D74B0;                       // (r, g, b, a) into the object at $a0
+// A build's: the routine that makes them, the constructor (r, g, b, a into the object at $a0) and the objects.
+struct ColorPlaces {
+    u32 maker, end, constructor, objects;
+};
+constexpr ColorPlaces kColors = {0x2EBC48, 0x2EC600, 0x1D74B0, 0x70C218};          // SCPS-15055 v1.01
+constexpr ColorPlaces kColorsScaj20066 = {0x236878, 0x237230, 0x181250, 0x609618}; // SCAJ-20066 v1.00
 
-// The floats each colour object gets, by its address: the routine's lui / ori / addiu / mtc1 /
+// The floats each colour object gets, by its place after the first: the routine's lui / ori / addiu / mtc1 /
 // mov.s followed in order, a constructor's call recorded with its delay slot done.
-std::map<u32, std::array<float, 4>> colors_made(ByteSpan image, u32 load) {
+std::map<u32, std::array<float, 4>> colors_made(ByteSpan image, u32 load, const ColorPlaces& places) {
     std::map<u32, std::array<float, 4>> out;
-    if (kColorsMaker < load || kColorsMakerEnd - load > image.size()) return out;
+    if (places.maker < load || places.end - load > image.size()) return out;
     std::array<std::optional<u32>, 32> gpr{};
     std::array<std::optional<float>, 32> fpr{};
     gpr[0] = 0;
@@ -59,12 +63,12 @@ std::map<u32, std::array<float, 4>> colors_made(ByteSpan image, u32 load) {
         else if ((op >= 0x18 && op <= 0x27) || op == 0x37) gpr[rt].reset(); // (loads)
         gpr[0] = 0;
     };
-    for (u32 at = kColorsMaker; at + 8 <= kColorsMakerEnd; at += 4) {
+    for (u32 at = places.maker; at + 8 <= places.end; at += 4) {
         const u32 w = word(at);
-        if ((w >> 26) == 0x03 && ((w & 0x3FFFFFF) << 2) == kColorConstructor) {
+        if ((w >> 26) == 0x03 && ((w & 0x3FFFFFF) << 2) == places.constructor) {
             step(word(at + 4)); // the delay slot
             at += 4;
-            if (gpr[4] && fpr[12] && fpr[13] && fpr[14] && fpr[15]) out[*gpr[4]] = {*fpr[12], *fpr[13], *fpr[14], *fpr[15]};
+            if (gpr[4] && fpr[12] && fpr[13] && fpr[14] && fpr[15]) out[*gpr[4] - places.objects] = {*fpr[12], *fpr[13], *fpr[14], *fpr[15]};
             continue;
         }
         step(w);
@@ -79,13 +83,15 @@ std::optional<SwitchColors> prologue_switch_colors(const RuntimeConfig& config) 
     try {
         const std::shared_ptr<const gt3r::CoreImage> image = config.image();
         const gt3r::CoreImage& core = *image;
-        if (!sim::PrologueProgram::locate(core.program, core.load_address).recognized()) return std::nullopt;
-        const std::map<u32, std::array<float, 4>> made = colors_made(core.program, core.load_address);
+        const sim::PrologueProgram build = sim::PrologueProgram::locate(core.program, core.load_address);
+        if (!build.recognized()) return std::nullopt;
+        const std::map<u32, std::array<float, 4>> made =
+            colors_made(core.program, core.load_address, build.build() == sim::PrologueProgram::Build::Scaj20066 ? kColorsScaj20066 : kColors);
         // The update's choices (0x2EB848): by the button's active (1) and insensitive (8) bits;
         // the ring's blink while it has the focus, and its colours without it.
         SwitchColors c;
         auto at = [&made](u32 address, std::array<float, 4>& into) {
-            const auto it = made.find(address);
+            const auto it = made.find(address - kColors.objects);
             if (it == made.end()) return false;
             into = it->second;
             return true;

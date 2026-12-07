@@ -34,13 +34,13 @@ struct DiscInfo {
     // The files' fingerprint: 16 hex digits of SHA-256 over CORE.GT4 and the volumes' indexes.
     std::string digest;
     std::string key; // where the disc keeps its saves and mod choices: the serial as "SCUS-97328"
-    // The release's region as its program names it (menu::MSystem::GetRegionCode: "us", "uk" for Europe, "jp", "kr"), from the
+    // The release's region as its program names it (menu::MSystem::GetRegionCode: "us", "uk" for Europe, "jp", "kr", "cn", "tw"), from the
     // serial's letters.
     std::string region = "us";
-    // Its memory card folder's product ("BASCUS-97328", "BESCES-51719", "BISCPS-17001", "BKSCKA-30001"; the folder adds
-    // "GAMEDATA").
+    // Its memory card folder's product ("BASCUS-97328", "BESCES-51719", "BISCPS-17001", "BKSCKA-30001", "BCSCCS-60002",
+    // "BISCAJ-30007"; the folder adds "GAMEDATA").
     std::string product;
-    // The menus' language it starts in ("US", "GB", "JP", "KR"; Europe's player chooses one at every start).
+    // The menus' language it starts in ("US", "GB", "JP", "KR", "CN", "TW"; Europe's player chooses one at every start).
     std::string language = "US";
 };
 

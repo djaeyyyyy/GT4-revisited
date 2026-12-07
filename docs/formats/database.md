@@ -106,7 +106,7 @@ names, 41 `CAR_VARIATION`, 42 `VARIATION`.
 | `LSD` (27) | +0x03 / +0x0F the front / rear differential's type (a letter, as in Gran Turismo 3); {least, greatest, default} at +0x04 front initial torque, +0x08 front acceleration, +0x0C front deceleration, +0x10 / +0x14 / +0x18 the rear's |
 | `ASCC` (25) | four channels at +0x03, +0x09, +0x0E, +0x14: a 2-bit mode, then steps, least, greatest, default of its gain (the first and third have a threshold byte after: +0x08, +0x13) |
 | `TCSC` (10) | +0x03, +0x04 two terms; +0x05 the gain; +0x06 steps, +0x07 least, +0x08 greatest, +0x09 default of the level, percent |
-| `RACINGMODIFY` (29) | +0x00 u16 weight, per mille; +0x02 / +0x04 u16 front / rear tread, mm; +0x0C drag coefficient x 100; +0x0D / +0x0E / +0x0F front downforce's least, greatest, default; +0x10 .. the rear's; +0x13 / +0x14 s8 front / rear wheel offset, mm (the track is the tread less twice it); +0x15, +0x16 two bytes (the spec's +0x98, +0x99); +0x17 percent of the yaw inertia; +0x18 .. +0x1C a part that changes with speed (❓ a moving wing): its kind, the two speeds it changes at (km/h), a rate and its force |
+| `RACINGMODIFY` (29) | +0x00 u16 weight, per mille; +0x02 / +0x04 u16 front / rear tread, mm; +0x0C drag coefficient x 100; +0x0D / +0x0E / +0x0F front downforce's least, greatest, default; +0x10 .. the rear's; +0x13 / +0x14 s8 front / rear wheel offset, mm (the track is the tread less twice it); +0x15, +0x16 two bytes (the spec's +0x98, +0x99); +0x17 percent of the yaw inertia; +0x18 .. +0x1C a part that changes with speed (a spoiler or air brake that rises; its shapes: model.md, the car's callbacks 6 and 42-45): its kind, the two speeds it changes at (km/h), a rate and its force |
 | `LIGHTWEIGHT` (6) | +0x00 u16 weight, per mille; +0x05 percent of the yaw inertia |
 | `PORTPOLISH`, `DISPLACEMENT`, `COMPUTER`, `MUFFLER`, `INTERCOOLER`, `SUPERCHARGER` (7) | +0x00 u16 percent of the engine's high-speed factor, +0x02 u16 percent of its low-speed factor |
 | `ENGINEBALANCE` (9) | the same two; +0x07 added to every engine speed of the curve, +0x08 to the rev limit (x 100 rpm) |
@@ -276,7 +276,7 @@ Code: `mod_cars.*` (the files: docs/PLAYING.md "Mod cars"; the menus' lists: `sr
 - `[opponent] races`: an `ENEMY_CARS` row of the car as sold (its `GENERIC_CAR` set, no settings: the pools' own cars have
   none) at the end of each named race's pool (`RACES/<35, row>`, `SpecDb::race_file`), which the race draws from as it draws
   the disc's.
-- An exported disc car (`car_export.*`, the Car database's Export): a records file of every row the car names (from its
+- An exported disc car (`car_export.*`, the Car database's Export car): a records file of every row the car names (from its
   `GENERIC_CAR` row: its sets, the parts they and its `CARS/` file name, tire sizes, compounds and force rows, the engine's
   texts, `ENEMY_CARS` and `DEFAULT_PARAM` rows of its Arcade versions, the `RACE` rows by label, its names and paints in
   every language, its `ARCADEINFO_NORMAL` and `TUNER_LIST` rows), the texts they name and its `CARS/` file. A disc without
@@ -287,3 +287,27 @@ Code: `mod_cars.*` (the files: docs/PLAYING.md "Mod cars"; the menus' lists: `sr
 - A mod installed while the game runs: its cars are worked out on the tables as they are then (their ids kept clear of the
   cars in) and added to every table, list and pool already read (`SpecDb::add_mod_cars`); the menus add them to the makers'
   lists they have read (`menu::refresh_mod_cars`).
+
+## Mod wheels
+
+Code: `mod_wheels.*` (the files: docs/PLAYING.md "Mod wheels"; the shop's lists: `src/gt4r/menu/mod_wheel_lists.cpp`).
+
+- **`WHEEL` (29)**: three bytes a row, zero on every row of the US disc (702 rows). Its labels are the wheel makers' wheels
+  (`bbs_001w`, `brdg001w`, ...) and car makers' own (`acra0001`, ...: a car model's name, its stock rim). The rims are the files
+  `wheel/lod/<label>` and `wheel/menu/<label>` (docs/formats/model.md "Fitted wheels"); the disc has them for 1,159 names, every
+  car model's stock rim among them, so most cars' stock rims have no row.
+- **The wheel shop** (gtmode's WheelShopRoot) lists the labels of the script module `GTmodeProject::WheelData`:
+  `<maker>_carlist` / `<maker>_carnum` for the wheel makers of its makers' page (bbs, bridgestone, dunlop, enkei, falken, oz, rays,
+  speedline, yokohama) and `used<NN>_carlist` / `_carnum`, NN from 00 (29 lists on the US disc), car makers' wheels, one list a
+  period (Today's Specials). Every wheel costs Cr. 500 (the page's script). A wheel maker's wheel is named by the text
+  `WheelName` of its label; a car maker's by its label: the first two letters in capitals, then four digits, the number of
+  characters 4 to 8 plus the codes of characters 2 and 3 (`acra0001`: 1 + 'r' + 'a' = 212, "AC0212"). Its tile is
+  `image/piece/wheel_mini/<label>.png`.
+- **A mod wheel** gets a row of zeros, its id `mod_row_id(label, "WHEEL", 0)` (a save keeps the fitted wheel's code), its
+  label on its maker's list (the brand's key, or its first word's), else on a list of its brand's own (`<key>_carlist`) with a
+  button for it after the disc's on WheelMakerRoot's Pane (named by the key, three to a row 191 apart and 66 down, the `used`
+  bar moved under them; the Pane made a ScrollWindow > clip > space that follows the focus), its logo
+  `image/gtmode/gtauto/logo/<key>.png` the mod's `[brand] logo`, else the name in a TextFace. The text `WheelName` of its label:
+  a car's stock wheels' (`<rim>_stock`, the rim a car model's) the car's name, else the label in capitals. Its tile: the mod's tile, else its disc rim's, else one drawn from the first texture of its showroom rim (the face; most
+  car models' stock rims have no tile on the disc). The file layer serves its rims as `wheel/lod/<label>` and `wheel/menu/<label>`
+  (`Vfs::set_wheel_dirs`), a disc rim (`disc:<rim>`) read from the disc's.

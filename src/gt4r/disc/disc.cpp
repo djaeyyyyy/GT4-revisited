@@ -28,9 +28,12 @@ constexpr KnownDisc kKnownDiscs[] = {
     {"SCUS_973.28", "1.01", Game::GT4, "Gran Turismo 4 (NTSC-U/C)", "878407142121eb90"},
     {"SCUS_973.28", "2.00", Game::GT4, "Gran Turismo 4 (NTSC-U/C)", "fbbcf3700a4a78f2"}, // v1.01's program (docs/FORMATS.md)
     {"SCPS_150.55", "1.01", Game::Prologue, "Gran Turismo 4 Prologue (NTSC-J)", "5f9c96f1934fd29e"},
+    {"SCAJ_200.66", "1.00", Game::Prologue, "Gran Turismo 4 Prologue (Asia, Traditional Chinese)", "6e8b6efd49a1aca8"},
     {"SCES_517.19", "1.00", Game::GT4, "Gran Turismo 4 (PAL)", "a8714c908d9e4490"},
     {"SCPS_170.01", "1.05", Game::GT4, "Gran Turismo 4 (NTSC-J)", "27122d15e9ba6dd7"},
     {"SCKA_300.01", "1.00", Game::GT4, "Gran Turismo 4 (Korea)", "e399cfcfafd7431d"},
+    {"SCCS_600.02", "1.00", Game::GT4, "Gran Turismo 4 (China, Simplified Chinese)", "facdb710614fab34"},
+    {"SCAJ_300.07", "1.01", Game::GT4, "Gran Turismo 4 (Asia, Traditional Chinese)", "75a1eb8db010e435"},
 };
 
 } // namespace
@@ -165,14 +168,16 @@ std::unique_ptr<Disc> Disc::open_image(const std::string& path, std::string& pro
     info.key = gt3r::short_serial(info.serial);
     if (info.key.empty()) info.key = "disc-" + info.digest.substr(0, 8);
     // The region by the serial's letters (each program names its own: "us" 0x68BB20 in SCUS-97328, "uk" in SCES-51719, "jp"
-    // in SCPS-17001, "kr" 0x68BAA0 in SCKA-30001), the card folder's letters likewise (0x1CC958: "BA", "BE", "BI"; Korea's
-    // "BK" 0x68BA78).
+    // in SCPS-17001, "kr" 0x68BAA0 in SCKA-30001, "cn" 0x68E9A0 in SCCS-60002, "tw" 0x682420
+    // in SCAJ-30007, 0x475400 in SCAJ-20066), the card folder's letters likewise (0x1CC958: "BA", "BE", "BI", both SCAJ releases' too; Korea's
+    // "BK" 0x68BA78, the Simplified Chinese release's "BC" 0x68E978).
     const std::string letters = info.serial.substr(0, 4);
-    const bool europe = letters == "SCES" || letters == "SLES", japan = letters == "SCPS" || letters == "SLPS" || letters == "SCAJ";
-    const bool korea = letters == "SCKA" || letters == "SLKA";
-    info.region = europe ? "uk" : japan ? "jp" : korea ? "kr" : "us";
-    info.language = europe ? "GB" : japan ? "JP" : korea ? "KR" : "US";
-    info.product = std::string(europe ? "BE" : japan ? "BI" : korea ? "BK" : "BA") + (gt3r::short_serial(info.serial).empty() ? "SCUS-97328" : gt3r::short_serial(info.serial));
+    const bool traditional_chinese = letters == "SCAJ";
+    const bool europe = letters == "SCES" || letters == "SLES", japan = letters == "SCPS" || letters == "SLPS" || traditional_chinese;
+    const bool korea = letters == "SCKA" || letters == "SLKA", simplified_chinese = letters == "SCCS";
+    info.region = europe ? "uk" : traditional_chinese ? "tw" : japan ? "jp" : korea ? "kr" : simplified_chinese ? "cn" : "us";
+    info.language = europe ? "GB" : traditional_chinese ? "TW" : japan ? "JP" : korea ? "KR" : simplified_chinese ? "CN" : "US";
+    info.product = std::string(europe ? "BE" : japan ? "BI" : korea ? "BK" : simplified_chinese ? "BC" : "BA") + (gt3r::short_serial(info.serial).empty() ? "SCUS-97328" : gt3r::short_serial(info.serial));
 
     disc->image_ = std::make_unique<ArchiveImage>(image, std::move(files));
     for (size_t i = 0; i < disc->image_->files().size(); ++i) disc->by_path_[disc->image_->files()[i].path] = i;

@@ -9,6 +9,7 @@
 #include "gt4r/race/sections.h"
 #include "gt4r/sim/ai/run.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -166,4 +167,40 @@ TEST(license_staff_shadow_rise) {
     const float l = std::sqrt(1.01f);
     CHECK(std::fabs(race::LicenseScene::shadow_rise({-0.1f / l, 1 / l, 0}, {1, 0, 0}) - 0.1f) < 1e-6f);
     CHECK(std::fabs(race::LicenseScene::shadow_rise({0, 1 / l, 0.1f / l}, {0, 0, 1}) + 0.1f) < 1e-6f);
+}
+
+// The trophy's picture covers the whole frame (0x3E1FF0): at rest, 2.5 m off through the 50 degree lens, the model stands about a
+// third of the frame high (the original's bronze: 150 of 480 lines, 11-license-tt b1_pass_result_live_scene.png), whatever the
+// movie's TropyPanel box (282 x 270 about its place) is.
+TEST(license_trophy_frame_size_disc) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        const gt3r::Volume::Entry* e = disc->volume().find("race/trophy.mdl");
+        CHECK(e != nullptr);
+        if (!e) continue;
+        const Bytes f = disc->volume().read(*e);
+        const gt3r::scene::Model m = mdls::build_model(f, gt3r::gtm1::Options{}, mdls::Scene{}, "trophy");
+        for (int grade = 0; grade < 3; ++grade) {
+            race::LicenseTrophy t;
+            t.start(race::LicenseTrophy::kind_for(grade));
+            for (int i = 0; i < 120 * 30; ++i) t.step(1.0f / 120);
+            const gt3r::render::Mat4 to_clip = race::LicenseTrophy::projection() * t.matrix();
+            float lo = 1e9f, hi = -1e9f;
+            for (const gt3r::scene::Mesh& mesh : m.meshes) {
+                gt3r::render::Mat4 local;
+                local.m = mesh.transform;
+                const gt3r::render::Mat4 all = to_clip * local;
+                for (const gt3r::scene::Vertex& v : mesh.vertices) {
+                    const gt3r::render::Vec3 p{v.pos[0], v.pos[1], v.pos[2]};
+                    const float w = all.at(3, 0) * p.x + all.at(3, 1) * p.y + all.at(3, 2) * p.z + all.at(3, 3);
+                    const float y = (all.at(1, 0) * p.x + all.at(1, 1) * p.y + all.at(1, 2) * p.z + all.at(1, 3)) / w;
+                    lo = std::min(lo, y), hi = std::max(hi, y);
+                }
+            }
+            const float share = (hi - lo) / 2; // of the frame's height
+            std::printf("  grade %d: %.3f of the frame high\n", grade, double(share));
+            CHECK(share > 0.27f && share < 0.36f);
+        }
+    }
 }

@@ -48,8 +48,9 @@ same folder written here goes back onto a card the same way.
 
 ## A card image
 
-An 8 MB card image (`.ps2`, `.mcd`; with or without the 16 spare bytes a page) is read and made
-by the shared engine's card layout (`formats/ps2/memcard.h`); `src/gt4r/save/card_image.*`:
+A card image (`.ps2`, `.mcd`; with or without the 16 spare bytes a page) is read at any size,
+8 MB or the 16, 32 and 64 MB cards emulators make (the superblock's cluster count gives it), and
+made as an 8 MB card, by the shared engine's card layout (`formats/ps2/memcard.h`); `src/gt4r/save/card_image.*`:
 
 - **Into the game**: `gt4tool save <disc> import <image> <data>/memorycard` copies the image's
   `BASCUS-97328GAMEDATA` folder in; or put the image itself in `<data>/memorycard/`: when that
@@ -128,7 +129,7 @@ console's card and its dialogs instead, as the original shows them: `GT4R_MENU c
   A game that cannot be read is told once, then the boot goes on as with no game: the name entry, and the new game in a folder
   of its own (the unreadable one is kept as it is). The program's own boot goes to the project
   the game was saved in (`endBoot`): Gran Turismo mode's map for a game saved there.
-- Prologue's `memcard` project is not run: its boot loads the game there and the title comes; its save and load items are the saved
+- Prologue's `memcard` project runs for its list of replays alone (prologue.md "The Replay Theater"): its boot loads the game there and the title comes; its save and load items are the saved
   games' page. It has no new game's page: its first change makes the game.
 - Saving by itself (`autosave`): at each page opened or closed, with no script running, when the bytes a save would write differ
   from those last saved or loaded (where the menus stand left out); Gran Turismo 4's option Autosave is kept (off: only the
@@ -161,7 +162,7 @@ The natives (registered at 0x17AC20: `isExistGT4pData` 0x17A300 -> 0x1D4610, `in
 `isExistGT3Data` 0x17A570 -> 0x1D4940, `inheritGT3Data` 0x17A6A8 -> 0x1D49C8; each answers a result's name, 0x1CBF40). The
 folder by the program's region string (0x68BB20: "us" in the US build, "uk" in the European one, SCES-51719 v1.00):
 
-| | "uk" | "us" | "kr" | any other ("jp") |
+| | "uk" | "us" | "kr" | any other ("jp", "cn") |
 |---|---|---|---|---|
 | licenses (0x1D4500) | BESCES-52438 (Prologue PAL) | **BASCUS-97102 (Gran Turismo 3 US)** | BKSCKA-20022 (Prologue KR) | BISCPS-15055 (Prologue JP) |
 | credits (0x1D4598) | BESCES-50294 (GT3 PAL) | BASCUS-97102 (GT3 US) | (not asked) | BISCPS-15009 (GT3 JP) |
@@ -436,6 +437,8 @@ Codes are 64-bit `{u32 row, u32 table}` of the car database: cars table 0, cours
 0x23, wheels 29, wings 30.
 
 ### Japan's game data (SCPS-17001 v1.05; N = 0x3A0A0) ✔
+
+The Traditional Chinese release (SCAJ-30007 v1.01, `BISCAJ-30007GAMEDATA`) is another build of this program and has the same layout.
 
 The European program's Status has the US sizes (Option's block 0x11C0). The Japanese program's
 Option block is 0x11D8 bytes (Option::vf2 0x42FE68, its other parts 0x18 further on in memory), so

@@ -2,6 +2,7 @@
 // pages, the asset browser.
 
 #include "gt4r/app/app.h"
+#include "gt4r/settings/wheel_choice.h"
 #include "gt4r/app/screen_saves.h"
 #include "gt4r/app/page.h"
 
@@ -83,6 +84,7 @@ public:
                 case 0: app.push(make_cars_screen(app)); break;
                 case 1: app.push(make_courses_screen(app)); break;
                 case 2: app.push(make_browser_screen()); break;
+                case 29: app.push(make_wheel_choice_screen()); break;
                 case 3: app.show_open_dialog(); break;
                 case 5: app.push(make_menu_viewer(app)); break;
                 case 6: app.push(make_race_screen(app)); break;
@@ -190,6 +192,11 @@ private:
         if (const size_t menus = menu::list_projects([&app](const std::string& f) { return app.vfs()->list_dir(f); }).size())
             items_.push_back({"Menu pages", std::to_string(menus) + " projects", "The game's menu projects, one at a time, with what their scripts do.", 5});
         items_.push_back({"Asset browser", std::to_string(app.disc()->files().size()) + " files", "The disc's files: pictures, models, sounds and tables.", 2});
+        if (cars) {
+            const size_t own = settings::load_wheel_choice(app.save_dir()).size();
+            items_.push_back({"Car wheel texture choice", own ? std::to_string(own) + " kept" : std::string(),
+                              "The cars whose showroom wheels keep their own texture in races; every other car's takes its race wheel's colors.", 29});
+        }
         items_.push_back({"Back", "", "Back to the home screen.", 24});
     }
     bool developer_ = false;

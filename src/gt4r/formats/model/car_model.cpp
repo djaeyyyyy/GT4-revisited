@@ -37,6 +37,15 @@ std::vector<SuspensionLink> suspension_links(ByteSpan d, const CarFile& c) {
     return out;
 }
 
+TireTops tire_tops(ByteSpan d, const CarFile& c) {
+    TireTops t;
+    if (!c.info || u64(c.info) + 0x60 > d.size()) return t;
+    std::memcpy(t.top, d.data() + c.info + 0x58, 8);
+    for (float& v : t.top)
+        if (!std::isfinite(v) || v < 0) v = 0;
+    return t;
+}
+
 u32 paint_count(ByteSpan pat) { return pat.size() >= 0x20 && gt3r::has_magic(pat, "Pat0") ? rd16(pat, 0x10) : 0; }
 
 Bytes apply_paint(ByteSpan set, ByteSpan pat, u32 paint) {

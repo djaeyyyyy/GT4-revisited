@@ -37,10 +37,4 @@ struct RecordMail {
 };
 replay::PadRecord mail_record(const RecordMail& m);
 
-// What a saved replay's states leave out (race/replay_file.h), in a section of its own: each step's and car's brakes' heat and
-// clutch. apply_details does nothing with another size.
-constexpr u32 kReplayDetails = 0x4C544544; // "DETL"
-Bytes replay_details(const std::vector<std::vector<CarState>>& steps);
-void apply_details(std::vector<std::vector<CarState>>& steps, ByteSpan details);
-
 } // namespace gt4r::race

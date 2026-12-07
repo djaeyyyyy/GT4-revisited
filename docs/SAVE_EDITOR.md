@@ -14,7 +14,7 @@ card image or game data file dropped on the window is opened too. A save opens o
 types its value, L1 and R1 (Q and E) turn the page, Triangle (Escape) goes back, Start (P) saves. Adding a car asks its maker,
 the car, then its paint; Triangle there goes back one list, on the one chosen in it. The mouse clicks rows, their
 arrows, the tabs and Save; the wheel scrolls; letters typed in a list go to the first name that has them. A car's
-picture is the disc's own (`piece/car_pict/<label>.img`, in the paint the disc has it in; a few cars have none).
+picture is its icon from the dealers' and Arcade's car lists (`piece/car_mini/<label>.img`; a mod car's thumbnail).
 
 | Page | What it changes |
 |---|---|

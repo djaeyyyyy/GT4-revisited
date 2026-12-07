@@ -1,9 +1,10 @@
 #pragma once
 
-// The saved game and a PlayStation 2 memory card image (an 8 MB card with or without its spare
-// bytes: the `.ps2` / `.mcd` files of emulators and card tools): the game's folder taken from
-// an image into the card folder under the data folder, and the card folder put into an image
-// (a new card, or another card's image with its other saves kept). The card's own layout is the
+// The saved game and a PlayStation 2 memory card image (a card of any size, 8 MB or the 16, 32
+// and 64 MB of emulators, with or without its spare bytes: the `.ps2` / `.mcd` files of
+// emulators and card tools): the game's folder taken from an image into the card folder under
+// the data folder, and the card folder put into an image (a new 8 MB card, or another card's
+// image with its other saves kept, on an 8 MB card). The card's own layout is the
 // shared engine's (formats/ps2/memcard.h). docs/formats/save.md "A card image".
 
 #include "gt4r/base/types.h"

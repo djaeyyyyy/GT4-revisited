@@ -37,6 +37,7 @@ public:
     };
     // `set`: the model set (a course's slot 1); `decode`: the options its still models are decoded
     // with; `color_scale`: the factor on its stored colors.
+    // On a thread with a DeferredUploads installed the set-up scripts are not run: restart() is the caller's to defer.
     AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1::Options& decode);
     AnimatedModels() = default;
 
@@ -62,6 +63,14 @@ public:
     std::vector<gt3r::scene::Mesh> meshes(std::span<const CarState> cars);
 
     const mdls::ScriptState& state() const { return state_; }
+    // Where the scripts are (their registers and time), to be put back (ours: the free photo mode animates each picture
+    // on from the moment shown, then puts the moment back).
+    struct Saved {
+        mdls::ScriptState state;
+        double time = 0;
+    };
+    Saved saved() const { return {state_, time_}; }
+    void restore(const Saved& s) { state_ = s.state, time_ = s.time; }
 
 private:
     struct Animated {

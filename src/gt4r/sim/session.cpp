@@ -119,6 +119,7 @@ Session::Session(db::SpecDb& db, const Program& program, std::shared_ptr<const c
     if (!program.known()) notes_.push_back(program.issue()); // (Prologue's: none of the shared engine's, exact_bridge.h core_program)
     data_ = std::make_shared<ex::ProgramData>(core_program(program));
     japan_ = program.known() && program.release() == Release::Japan;
+    simplified_chinese_ = program.known() && program.release() == Release::SimplifiedChinese;
 
     // The start places that stand on the road, each at the road's height.
     std::vector<course::Runway::Place> places;
@@ -374,6 +375,16 @@ void Session::set_crossings(size_t car, int n) {
 int Session::crossings(size_t car) const {
     if (car >= cars_.size()) return 0;
     return crossings_set_ ? int(cars_[car].laps) : std::max(0, states_[car].lap + 1);
+}
+
+bool Session::crossings_change(size_t car, int n) const {
+    return car < cars_.size() && (!crossings_set_ || cars_[car].laps != decltype(cars_[car].laps)(n));
+}
+
+bool Session::rank_change(size_t car, int place) const { return car < cars_.size() && cars_[car].rank != gt3r::s8(place); }
+
+bool Session::rolling_counts(size_t car) const {
+    return car < cars_.size() && gt4_rules_ && !prologue_ && gx_[car].start.rolling_steps > 0;
 }
 
 void Session::set_rank(size_t car, int place) {
@@ -1004,7 +1015,7 @@ void Session::step_once(std::span<const race::CarInput> inputs, const Decider& d
         // changes with speed.
         std::vector<rules::NearCar> near(cars_.size());
         for (size_t i = 0; i < cars_.size(); ++i) near[i] = {&cars_[i], &gx_[i].near};
-        rules::proximity(near, pairs_, F(road_->length), 0, japan_);
+        rules::proximity(near, pairs_, F(road_->length), 0, japan_, simplified_chinese_);
         for (size_t i = 0; i < cars_.size(); ++i)
             if (!posed(i)) rules::speed_part(cars_[i], gx_[i].near, gx_[i].body.speed_part_kind, gx_[i].chassis.speed_part_state);
     } else if (prologue_)
@@ -1134,6 +1145,24 @@ void Session::publish(size_t i) {
         o.surface = x.kinds[w];
         o.material = x.materials[w];
         o.smoke = std::clamp(wheel.smoke_emit.host(), 0.0f, 1.0f);
+    }
+    // The flaps by the body's wheel slot (0x3D6C18 by the layout's kind: 1 the two-wheeler's 0, 0, 1, 1; 2 0, 0, 1, 2; 3 0, 1,
+    // 2, 2; else each slot its own wheel). (The game's 0x3450A8 blends the last step's and this one's by car +0x554 for a
+    // draw between steps; a step is drawn here as it ends.)
+    {
+        static constexpr u8 kSlots[4][4] = {{0, 1, 2, 3}, {0, 0, 1, 1}, {0, 0, 1, 2}, {0, 1, 2, 2}};
+        const u8 kind = i < layouts_.size() && layouts_[i].kind < 4 ? layouts_[i].kind : 0;
+        for (size_t k = 0; k < 4; ++k) s.flaps[k] = c.w[kSlots[kind][k]].flap.host();
+        // The part that changes with speed by the same slots (RaceCarModel::vf3 0x390C90 takes RaceCarParamSponsor's virtual
+        // 26, 0x3F2E10, slot by slot until a slot's part is past the kind's: that slot and the later ones keep 0).
+        if (placed && i < gx_.size()) {
+            const sim::Extra& g = gx_[i];
+            for (size_t k = 0; k < 4; ++k) {
+                const F part = rules::speed_part_value(g.body.speed_part_kind, g.chassis.speed_part_state, g.near.speed_part_state2, kSlots[kind][k]);
+                if (part < F()) break;
+                s.speed_parts[k] = part.host();
+            }
+        }
     }
     float v = 0;
     bool along = false;
@@ -1294,7 +1323,7 @@ std::unique_ptr<Session> Session::solo(size_t car) const {
     s->tables_ = tables_, s->start_tables_ = start_tables_;
     s->start_counters_ = {start_counters_[car]};
     s->pace_kmh_ = {pace_kmh_[car]};
-    s->gt4_ready_ = gt4_ready_, s->gt4_rules_ = gt4_rules_, s->japan_ = japan_, s->pit_rule_ = pit_rule_;
+    s->gt4_ready_ = gt4_ready_, s->gt4_rules_ = gt4_rules_, s->japan_ = japan_, s->simplified_chinese_ = simplified_chinese_, s->pit_rule_ = pit_rule_;
     s->specs_ = {specs_[car]}, s->equipment_ = {equipment_[car]}, s->blocks_ = {blocks_[car]};
     s->states_ = {states_[car]};
     s->rng_ = rng_, s->random_state_ = random_state_;

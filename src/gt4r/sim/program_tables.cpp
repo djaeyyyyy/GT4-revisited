@@ -50,7 +50,7 @@ struct Store {
     std::vector<ProgramTable> tables;
 };
 
-constexpr size_t kReleases = 3;
+constexpr size_t kReleases = 4;
 
 // A release's own values over v1.01's (each at its v1.01 address; docs/specs/physics.md "The releases").
 struct Own {
@@ -73,6 +73,34 @@ struct Gap {
     u32 address, size;
 };
 constexpr Gap kGaps[] = {{Release::Japan, 0x620E26, 8}};
+// Where a release has the parts of a table it does not keep in one piece: `size` bytes from v1.01's `address` at `at`. What no
+// part covers the program lacks (the Simplified Chinese release's: the special cars' rows and the two-wheelers' lean, which it has no code for).
+struct Part {
+    Release release;
+    u32 table, address, size, at;
+};
+constexpr Part kParts[] = {
+    {Release::SimplifiedChinese, 0x620218, 0x620218, 0x30, 0x623108}, // the race globals
+    {Release::SimplifiedChinese, 0x620218, 0x620248, 0xD4, 0x623198},
+    {Release::SimplifiedChinese, 0x6203C8, 0x6203C8, 0x200, 0x623320}, // the car globals
+    {Release::SimplifiedChinese, 0x6203C8, 0x62075C, 8, 0x62326C},     // (the driver's animation's shares)
+    {Release::SimplifiedChinese, 0x6203C8, 0x6207E4, 0xCC, 0x623524},  // (the pit messages on)
+    {Release::SimplifiedChinese, 0x622080, 0x622080, 0x74, 0x623090},  // the drivers' pace on
+    {Release::SimplifiedChinese, 0x622080, 0x6220F4, 0x1C, 0x624DA8},
+    {Release::SimplifiedChinese, 0x622080, 0x622110, 0x220, 0x624DC8},
+    {Release::SimplifiedChinese, 0x622420, 0x622420, 0x10, 0x6250D8}, // tire curve B's default
+    {Release::SimplifiedChinese, 0x622420, 0x622430, 0x60, 0x623138}, // the soft materials
+    {Release::SimplifiedChinese, 0x622420, 0x622490, 0x230, 0x6250E8},
+};
+bool in_parts(Release r, u32 table) {
+    return std::any_of(std::begin(kParts), std::end(kParts), [&](const Part& p) { return p.release == r && p.table == table; });
+}
+// v1.01's address `a` of `table` in a release that has the table in parts (0: in none of them).
+u32 part_at(Release r, u32 table, u32 a) {
+    for (const Part& p : kParts)
+        if (p.release == r && p.table == table && a >= p.address && a - p.address < p.size) return p.at + (a - p.address);
+    return 0;
+}
 // Step counts (bytes) a release keeps at its own step rate: `count` of them `stride` bytes apart. Served at 60 steps a
 // second (the same in seconds; 0 and 255 are no count and for ever); the program holds them x 50 / 60.
 struct Rate {
@@ -139,7 +167,7 @@ Store build(Release release) {
 }
 
 const Store& store(Release r = Release::Us) {
-    static const std::array<Store, kReleases> s = {build(Release::Us), build(Release::Europe), build(Release::Japan)};
+    static const std::array<Store, kReleases> s = {build(Release::Us), build(Release::Europe), build(Release::Japan), build(Release::SimplifiedChinese)};
     return s[size_t(r)];
 }
 
@@ -163,12 +191,16 @@ constexpr RawRoutine kReference[] = {
 // The same routines as the other releases have them (their places in each; raw bytes).
 struct ReleaseCode {
     Release release;
+    const char* name;
     std::array<RawRoutine, 3> routines;
 };
+constexpr const char* kTraditionalChinese = "SCAJ-30007 v1.01";
 constexpr ReleaseCode kReleaseCode[] = {
-    {Release::Us, {{{0x4413C8, 0x44194C, 0x74b88b8726c105c9ull}, {0x3F3B68, 0x3F4078, 0xca526b3daf3e7935ull}, {0x361908, 0x362DF8, 0xddee4b2a031785e5ull}}}},
-    {Release::Europe, {{{0x441740, 0x441CC4, 0xbae17f389e21b0ccull}, {0x3F3E70, 0x3F43EC, 0x12aa5320befbb985ull}, {0x361B10, 0x3630A8, 0x4db9ea48a242704cull}}}},
-    {Release::Japan, {{{0x439C50, 0x43A1D4, 0x1e413c8296cb8677ull}, {0x3EC878, 0x3ECD8C, 0xb561ef2fb5d26788ull}, {0x35BEC8, 0x35D340, 0x4a682d9056b07156ull}}}},
+    {Release::Us, "SCUS-97328 v1.01", {{{0x4413C8, 0x44194C, 0x74b88b8726c105c9ull}, {0x3F3B68, 0x3F4078, 0xca526b3daf3e7935ull}, {0x361908, 0x362DF8, 0xddee4b2a031785e5ull}}}},
+    {Release::Europe, "SCES-51719 v1.00", {{{0x441740, 0x441CC4, 0xbae17f389e21b0ccull}, {0x3F3E70, 0x3F43EC, 0x12aa5320befbb985ull}, {0x361B10, 0x3630A8, 0x4db9ea48a242704cull}}}},
+    {Release::Japan, "SCPS-17001 v1.05", {{{0x439C50, 0x43A1D4, 0x1e413c8296cb8677ull}, {0x3EC878, 0x3ECD8C, 0xb561ef2fb5d26788ull}, {0x35BEC8, 0x35D340, 0x4a682d9056b07156ull}}}},
+    {Release::Japan, kTraditionalChinese, {{{0x439B40, 0x43A0C4, 0x20442727d4cfd5c1ull}, {0x3EC768, 0x3ECC7C, 0xe6c6e3708367a0bdull}, {0x35BDF0, 0x35D268, 0xa52e30a6fbf41efcull}}}},
+    {Release::SimplifiedChinese, "SCCS-60002 v1.00", {{{0x440948, 0x440ECC, 0xbd599a83e16fd7c5ull}, {0x3F35C0, 0x3F3AD4, 0x6774fb0aee821abbull}, {0x36B0B0, 0x36C538, 0x7259481e18acff88ull}}}},
 };
 
 // Where another build has each table: the routines that address it in SCUS-97328 v1.01, by the hash of their masked code
@@ -206,17 +238,28 @@ const char* release_name(Release r) {
     switch (r) {
     case Release::Europe: return "SCES-51719 v1.00";
     case Release::Japan: return "SCPS-17001 v1.05";
+    case Release::SimplifiedChinese: return "SCCS-60002 v1.00";
     default: return "SCUS-97328 v1.01";
     }
 }
 
-std::optional<Release> release_of(ByteSpan image, u32 load) {
+static const ReleaseCode* code_of(ByteSpan image, u32 load) {
     for (const ReleaseCode& c : kReleaseCode) {
         bool all = true;
         for (const RawRoutine& r : c.routines) all = all && fnv(image, load, r.from, r.to) == r.hash;
-        if (all) return c.release;
+        if (all) return &c;
     }
-    return std::nullopt;
+    return nullptr;
+}
+
+std::optional<Release> release_of(ByteSpan image, u32 load) {
+    const ReleaseCode* c = code_of(image, load);
+    return c ? std::optional<Release>(c->release) : std::nullopt;
+}
+
+bool traditional_chinese_build(ByteSpan image, u32 load) {
+    const ReleaseCode* c = code_of(image, load);
+    return c && c->name == kTraditionalChinese;
 }
 
 std::span<const ProgramTable> gt4_tables(Release r) { return store(r).tables; }
@@ -277,7 +320,7 @@ std::vector<std::string> TableCheck::lines(bool every) const {
     }
     u32 relocated = 0, scaled = 0, gap = 0;
     for (const Row& r : rows) relocated += r.relocated, scaled += r.scaled, gap += r.gap;
-    std::string who = release ? std::string(release_name(*release)) + "'s program" : std::string("another build's program (SCUS-97328 v1.01's tables)");
+    std::string who = name ? std::string(name) + "'s program" : std::string("another build's program (SCUS-97328 v1.01's tables)");
     std::snprintf(buf, sizeof buf, "%s: %zu of %zu tables equal to its own, %zu differ, %zu not found (%u address words its own, %u step counts at its step rate, %u bytes it lacks)",
                   who.c_str(), rows.size() - differ() - not_found(), rows.size(), differ(), not_found(), relocated, scaled, gap);
     out.push_back(buf);
@@ -287,7 +330,7 @@ std::vector<std::string> TableCheck::lines(bool every) const {
 TableCheck check_tables(ByteSpan image, u32 load, bool locate) {
     TableCheck c;
     c.reference = reference_build(image, load);
-    c.release = release_of(image, load);
+    if (const ReleaseCode* r = code_of(image, load)) c.release = r->release, c.name = r->name;
     const Release rel = c.release.value_or(Release::Us);
     std::unique_ptr<ProgramCode> code;
     if (!c.reference || locate) code = std::make_unique<ProgramCode>(image, load);
@@ -297,7 +340,9 @@ TableCheck check_tables(ByteSpan image, u32 load, bool locate) {
         TableCheck::Row r;
         r.table = &t;
         r.how = "not found";
-        if (!code) r.found = t.address, r.how = "v1.01's place";
+        const bool parts = in_parts(rel, t.address);
+        if (parts) r.found = part_at(rel, t.address, t.address), r.how = "its own places";
+        else if (!code) r.found = t.address, r.how = "v1.01's place";
         else
             for (const Sites& s : kSites)
                 if (s.table == t.address)
@@ -311,11 +356,14 @@ TableCheck check_tables(ByteSpan image, u32 load, bool locate) {
             for (u32 k = 0; k < t.bytes.size(); ++k) {
                 bool inside = false;
                 const u32 skip = gap_before(rel, t.address, u32(t.bytes.size()), t.address + k, &inside);
+                // Where the program has our byte (a part's own place, or the table's in one piece).
+                auto place = [&](u32 ours) { return parts ? part_at(rel, t.address, ours) : r.found + (ours - t.address) - skip; };
+                if (!place(t.address + k)) inside = true;
                 if (inside) {
                     ++r.gap;
                     continue;
                 }
-                const u32 a = r.found + k - skip;
+                const u32 a = place(t.address + k);
                 const u8 v = a >= load && a - load < image.size() ? image[a - load] : 0;
                 u8 want = t.bytes[k];
                 if (rated(rel, t.address + k) && want != 0 && want != 255) {
@@ -330,7 +378,7 @@ TableCheck check_tables(ByteSpan image, u32 load, bool locate) {
                 if (w0 >= t.address && w0 + 4 <= t.address + t.bytes.size()) {
                     const u32 ours = u32(t.bytes[w0 - t.address]) | u32(t.bytes[w0 - t.address + 1]) << 8 | u32(t.bytes[w0 - t.address + 2]) << 16 |
                                      u32(t.bytes[w0 - t.address + 3]) << 24;
-                    const u32 theirs = at(r.found + (w0 - t.address) - skip);
+                    const u32 theirs = at(place(w0));
                     if (address_word(ours) && address_word(theirs)) {
                         if (k % 4 == 0) ++r.relocated;
                         continue;

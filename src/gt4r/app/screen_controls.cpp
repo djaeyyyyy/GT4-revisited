@@ -36,6 +36,7 @@ public:
 
     void update(App& app, double dt) override {
         gt3r::InputManager& in = app.input();
+        if (note_left_ > 0 && (note_left_ -= dt) <= 0) note_.clear();
         if (test_left_ > 0) { // the motors' test
             test_left_ -= dt;
             in.set_rumble(player_, test_left_ > 0 ? gt3r::PadRumble{160, 160} : gt3r::PadRumble{});
@@ -124,8 +125,9 @@ public:
         if (!in.wheel_steering(player_) && in.race_uses_menu_pad(player_))
             for (const std::string& line : Ui::wrap("Gran Turismo 4 original: the race reads the menu buttons, shown here as each race control. Changing one makes custom race controls from Gran Turismo 4 original plus the change.", w))
                 ui.text(x, y, line, colors::kDim), y += 12;
-        if (!message_.empty())
-            for (const std::string& line : Ui::wrap(message_, w)) ui.text(x, y + 6, line, colors::kBad), y += 12;
+        for (const std::string* text : {&message_, &note_})
+            if (!text->empty())
+                for (const std::string& line : Ui::wrap(*text, w)) ui.text(x, y + 6, line, colors::kBad), y += 12;
         std::string hint = rows_.hint();
         if (selected_binding()) hint += "  {Select|Delete}: clear";
         const std::string left = std::to_string(int(std::ceil(std::max(0.0, capture_left_))));
@@ -147,6 +149,7 @@ private:
         PadTarget target;
         bool menu = false;  // the menus' binding, not the race's
         int action = -1;    // a song's control
+        bool halves = false; // a whole axis that also lists its halves' inputs (-, +)
     };
 
     // First waits for every input to be let go, so the press that chose the row is not what it binds (at most 1.5 s: a
@@ -180,9 +183,17 @@ private:
                 changed_ = true;
             } else if (in.capturing()) return;
         } else if (const auto got = in.poll_capture()) {
-            if (target_.menu) in.bind(player_, target_.target, got->source, replace_, got->rest);
-            else in.bind_race(player_, target_.target, got->source, replace_, got->rest);
-            changed_ = true;
+            const bool bound = target_.menu ? in.bind(player_, target_.target, got->source, replace_, got->rest)
+                                            : in.bind_race(player_, target_.target, got->source, replace_, got->rest);
+            if (bound) changed_ = true;
+            else { // a button or key on a whole axis
+                const gt3r::PadAxis axis = target_.target.axis;
+                note_ = target_.menu                ? "A button or key can't move a stick both ways: use the direction buttons' rows."
+                        : axis == gt3r::PadAxis::RX ? "A button or key can't look both ways: bind it to Look left or Look right."
+                        : axis == gt3r::PadAxis::RY ? "A button or key can't look both ways: bind it to Look back."
+                                                    : "A button or key can't steer both ways: bind it to Steer left or Steer right.";
+                note_left_ = 4;
+            }
         } else if (in.capturing()) return;
         end_capture(app);
     }
@@ -370,6 +381,13 @@ private:
         x.target.kind = PadTarget::Kind::Axis, x.target.axis = gt3r::PadAxis::LX, x.target.half = half;
         return x;
     }
+    // A race pad axis, by the engine's name for it.
+    static Binding axis(gt3r::InputSource::Half half, gt3r::PadAxis on) {
+        Binding x;
+        x.target.kind = PadTarget::Kind::Axis, x.target.axis = on, x.target.half = half;
+        x.label = std::string(gt3r::race_action_name(x.target));
+        return x;
+    }
 
     std::vector<Binding> bindings(const gt3r::InputManager& in) const {
         const bool wheel = in.wheel_steering(player_);
@@ -385,7 +403,14 @@ private:
             nitrous.label = "Nitrous", nitrous.target = gt3r::extra_control(input::kNitrousControl);
             out.push_back(nitrous);
         } else {
+            // The look round the car after Look back, as the shared engine's settings have it (gt3r::race_action_name): the
+            // right stick on the whole axes, buttons and keys on Look left / right (RX's halves; behind is Look back's).
+            // Look left / right lists its stick only, its halves having rows of their own; Look ahead / behind its halves too.
+            using H = gt3r::InputSource::Half;
+            Binding ahead = axis(H::Full, gt3r::PadAxis::RY);
+            ahead.halves = true;
             for (const Binding& b : {button("Shift up", PadButton::R2), button("Shift down", PadButton::L2), button("Change view", PadButton::R1), button("Look back", PadButton::L1),
+                                     axis(H::Full, gt3r::PadAxis::RX), ahead, axis(H::Negative, gt3r::PadAxis::RX), axis(H::Positive, gt3r::PadAxis::RX),
                                      button("Nitrous", PadButton::Down), button("Ghost", PadButton::Up), button("Pause", PadButton::Start)})
                 out.push_back(b);
         }
@@ -410,6 +435,8 @@ private:
         for (const gt3r::Binding& x : p.bindings)
             for (const gt3r::Binding& r : original ? input::original_race_copy(x) : std::vector<gt3r::Binding>{x})
                 if (r.target == b.target) out += (out.empty() ? "" : ", ") + in.describe(player_, r.source);
+                else if (b.halves && r.target.kind == PadTarget::Kind::Axis && r.target.axis == b.target.axis)
+                    out += (out.empty() ? "" : ", ") + std::string(r.target.half == gt3r::InputSource::Half::Positive ? "+" : "-") + in.describe(player_, r.source);
         return out.empty() ? "-" : out;
     }
 
@@ -427,6 +454,8 @@ private:
     QuestionPopup confirm_;                 // Replace your custom bindings? (guard_edit)
     gt3r::HitList hits_;                    // its answers
     std::string message_;                   // a write of the saved game that failed
+    std::string note_;                      // why the last input was not bound, for note_left_ seconds
+    double note_left_ = 0;
     input::WheelSettings wheel_;
     PageRows rows_;
     std::vector<std::optional<Binding>> bound_; // per row: what it binds

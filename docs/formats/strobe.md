@@ -103,7 +103,7 @@ index (+0x14); u16 height in twips (+0x16; 320 = 16 px); u16 ❓; u8 flags (+0x1
 loader once translated); u8 align (+0x1B; 2 in every field here: centered in the box ❓ by Flash's
 numbering 0 left, 1 right, 2 center); +0x1C..0x21 ❓ margins/indent (0); s16 leading in twips (+0x22;
 40); list ❓ (variable name, empty); list text (+0x2C; the count includes the NUL). Read by the drawing
-routine 0x479CA0.
+routine 0x479CA0 (where its text lands: "Playing" below).
 
 **Button** (0x14): u16 x4 sprite indices for the states **up, over, down, hit area**; u16 0; u16 union of
 the condition masks; list conditions (4 each: `{u16 mask, u16 action block}`; Flash's bits: 0x01 the
@@ -364,8 +364,10 @@ the callback 0x3EBE28 -> 0x3AEAE8: the race's text table, the one the race displ
   menus' fonts (`font/menu.fnt`) by the font string `name#palette*x%,y%` (palette 1, the plain
   glyphs, when none is given), the glyphs at their own pixel size (scale 1) times the font string's percentages and the
   instance's scale, laid out by Gran Turismo 4's own text layout (`menu/text_layout.h`: its pair
-  spacing and space) in the field's box less its 2-unit gutter, aligned as the field says, the first
-  line at the box's top; the words looked up in the race's text table. A picture is placed at the size the
+  spacing and space) in the field's box, aligned as the field says, the first line's baseline the font's ascent
+  below the box's top (the program's 0x479CA0 gives its text renderer the field's whole box, no margin inside it,
+  its corner, width and height each cut to a whole unit; the renderer's box mode 0x491418 places the line so; ✔ the pause rows'
+  words against their plates on the reference pictures, within a unit); the words looked up in the race's text table. A picture is placed at the size the
   movie's texture list gives (a power of two, 128 x 64), the set's texture (its own size, 99 x 34)
   at its top left: the fill matrices map the list's size.
 
@@ -427,7 +429,11 @@ light set 0x66 alone, 0x65, 0x67 and 0x68 off: ambient 0.3, diffuse 0.5, specula
 view matrix of the moment into the record's +0x60, the parameter the course's scene lights take from Env0 +0xAD0 (0x397F18):
 a light from above the trophy, whose camera sits at the origin); ✔ by picture against the original's bronze, 18-round4-gt `license_b1_whole_test_page_to_bronze_result.mp4`:
 copper, light and dark faces), through a lens 50 degrees high (0x49AC00:
-0.1 .. 100 m, the 640 x 448 picture's aspect), the whole picture then put into the panel's box; three
+0.1 .. 100 m, the 640 x 448 frame's aspect 1.4286, or 640 x 336's 1.9048 with the wide flag 0x6184F0), drawn into a
+640 x 224 picture of its own that is then laid over the whole frame (0x3E1FF0 sizes the target from the display's own width and
+height; 0x3E0FF8 draws the picture from (0, 0) to that size). The TropyPanel record's box is not used: the movie's callback
+only says when the trophy is drawn. At rest the trophy stands about a third of the frame high (✔ the original's bronze,
+11-license-tt `b1_pass_result_live_scene.png`: 150 of 480 lines; ✔ ours by picture, the same); three
 passes a frame averaged, the motion stepped half a frame between them. The motion (0x3E18D0, stepped
 by 0x3E1A80, each value v += ((target - v) x gain + rate) x dt): the place's z from -0.5 to -2.5 at
 gain 0.5 (0.35 for kinds 1, 2), the turn about y at the rate of a spin easing to 60 degrees a second

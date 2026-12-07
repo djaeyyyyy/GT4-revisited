@@ -34,11 +34,21 @@ Mat4 body_matrix(const CarState& s, const CarSpec& spec) {
     return basis(right, up, forward * -1.0f, pos + up * (lift * 0.25f));
 }
 
+render::Vec3 drawn_hub(const CarState& s, const CarSpec& spec, int w) {
+    const render::Vec3 c = v3(s.wheels[w].center);
+    const int axle = w / 2;
+    if (!(spec.tire_top[axle] > 0)) return c;
+    const Mat4 body = body_matrix(s, spec);
+    const render::Vec3 origin{body.m[12], body.m[13], body.m[14]}, up = v3(s.up);
+    const float over = render::dot(c - origin, up) - (spec.tire_top[axle] - spec.tire_radius[axle]);
+    return over > 0 ? c - up * over : c;
+}
+
 Mat4 wheel_frame(const CarState& s, const CarSpec& spec, int w) {
     const bool right_side = (w & 1) != 0;
     const WheelState& ws = s.wheels[w];
     // (A positive steering angle turns the wheel's front to the right: about +y that is a negative turn.)
-    return basis(v3(s.right), v3(s.up), v3(s.forward) * -1.0f, v3(ws.center)) * render::rotate_y(-ws.steer) *
+    return basis(v3(s.right), v3(s.up), v3(s.forward) * -1.0f, drawn_hub(s, spec, w)) * render::rotate_y(-ws.steer) *
            render::translate({(right_side ? 0.5f : -0.5f) * spec.tire_width[w / 2], 0, 0});
 }
 
@@ -65,7 +75,7 @@ std::vector<Mat4> link_frames(const CarState& s, const CarSpec& spec, const std:
     const render::Vec3 axes[3] = {{body.m[0], body.m[1], body.m[2]}, {body.m[4], body.m[5], body.m[6]}, {body.m[8], body.m[9], body.m[10]}};
     std::array<Mat4, 4> wheel;
     for (int w = 0; w < 4; ++w) {
-        const render::Vec3 c = v3(s.wheels[w].center) - origin;
+        const render::Vec3 c = drawn_hub(s, spec, w) - origin;
         wheel[size_t(w)] = render::translate({render::dot(c, axes[0]), render::dot(c, axes[1]), render::dot(c, axes[2])}) *
                            render::rotate_y(-s.wheels[w].steer) * render::translate({((w & 1) ? 0.5f : -0.5f) * spec.tire_width[w / 2], 0, 0});
     }

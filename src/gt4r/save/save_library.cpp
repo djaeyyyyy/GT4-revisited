@@ -25,7 +25,7 @@ std::time_t file_time(const fs::path& p) {
 } // namespace
 
 SaveLibrary::SaveLibrary(std::string data_dir, std::string product) : dir_(std::move(data_dir)), product_(std::move(product)) {
-    const bool region = product_.size() > 2 && product_[0] == 'B' && (product_[1] == 'A' || product_[1] == 'I' || product_[1] == 'E' || product_[1] == 'K');
+    const bool region = product_.size() > 2 && product_[0] == 'B' && (product_[1] == 'A' || product_[1] == 'I' || product_[1] == 'E' || product_[1] == 'K' || product_[1] == 'C');
     game_ = (region ? product_ : "BA" + product_) + "GAMEDATA";
 }
 

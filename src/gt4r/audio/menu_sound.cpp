@@ -162,9 +162,9 @@ bool MenuSound::start_stream(const std::string& kind, const std::string& code, i
     // The level (0x4608C8, kind -2 -> 0x460220 -> 0x45FFF8 -> 0x45FFC0): the script's volume x the mix table's
     // stream level, no option of its own. The pages that follow the menus' music option pass it themselves
     // (`option.menu_bgm_volume`, raw / 128: 0x180AA8): 0.3 x 115 / 128, the 4416 of the saved states. A volume
-    // above 1 is that option given raw (0 .. 128), as our own option object may give it.
-    const float given = volume > 1.0f ? volume / 128.0f : volume;
-    const float level = given * library_->levels().level(kStereo, sound::VolumeTable::Stream);
+    // above 1 (the jukebox's, 1.168: 149.5 of 128) is taken as it is, louder than the stream level (❓ what the program
+    // makes of such a volume is not read; read as the option given raw, / 128, it played unheard).
+    const float level = volume * library_->levels().level(kStereo, sound::VolumeTable::Stream);
     return streams_.play(path, repeat, level);
 }
 

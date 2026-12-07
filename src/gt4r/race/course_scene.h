@@ -20,6 +20,7 @@
 #include "render/view3d.h"
 
 #include <array>
+#include <future>
 #include <memory>
 #include <string>
 #include <vector>
@@ -59,6 +60,13 @@ public:
     // run's start, `countdown` the seconds of its start's hold; a step of the race, the hold's too.
     void restart_colors(float countdown);
     void animate_colors(float seconds);
+    // Where its animations and colors are, to be put back (ours: the free photo mode).
+    struct AnimationState {
+        AnimatedModels::Saved scenery, sky;
+        std::vector<gt3r::ClutPlayer> colors;
+    };
+    AnimationState animation_state() const;
+    void set_animation_state(const AnimationState& s);
 
     // The road reflection's sets (slots 9 and 13 with their lists 10 and 14) as a course file in
     // the shared engine's layout, for its own reflection pass; empty when the course has no slot 9.
@@ -90,7 +98,10 @@ public:
     // The cones and boards where the cars have left them (null: at their places); kept by the caller.
     void set_gadget_bodies(const class GadgetBodies* bodies) { gadget_bodies_ = bodies; }
     // Opaque scenery and backdrop triangles, for sight tests (the sun's glare, the lamp glows).
-    const gt3r::race::Occluder& occluder() const { return occluder_; }
+    const gt3r::race::Occluder& occluder() const {
+        if (occluder_job_.valid()) occluder_job_.wait();
+        return occluder_;
+    }
     // The sections other parts of the race view read (copies of the file's bytes; empty: none).
     ByteSpan section(int slot) const;
     // Mean colors of the sky's upper half and of the scenery: what a car's paint reflects where no
@@ -147,6 +158,7 @@ private:
     std::array<gt3r::course::Visibility, 5> vis_; // slot 1's lists per View
     gt3r::course::Visibility env_vis_;            // slot 5's
     gt3r::race::Occluder occluder_;
+    std::future<void> occluder_job_; // builds its tree; occluder() waits for it (after occluder_: it ends first)
     render::ItemLights lights_;
     bool has_lights_ = false;
     Stats stats_;

@@ -7,9 +7,11 @@
 #include "base/log.h"
 #include "formats/model/coplanar_overlays.h"
 #include "gt4r/formats/model/mdls.h"
+#include "render/deferred_uploads.h"
 
 #include <algorithm>
 #include <cstring>
+#include <system_error>
 
 namespace gt4r::race {
 
@@ -76,6 +78,7 @@ std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, in
             LOG_WARN("Course %s: its animated models stay still (%s)", label.c_str(), e.what());
             animated->models = {};
         }
+        if (render::DeferredUploads* d = render::DeferredUploads::current()) d->add([animated] { animated->models.restart(); });
         const std::vector<u32> moving = animated->models.models();
         std::erase_if(m.meshes, [&](const scene::Mesh& mesh) { return mesh.node >= 0 && std::binary_search(moving.begin(), moving.end(), u32(mesh.node)); });
         if (!animated->models.empty()) {
@@ -131,7 +134,11 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     scene::Model backdrop;
     backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, &backdrop, nullptr, true);
     occluder_.add(backdrop);
-    occluder_.build();
+    try {
+        occluder_job_ = std::async(std::launch::async, [this] { occluder_.build(); });
+    } catch (const std::system_error&) {
+        occluder_.build(); // (no thread to be had)
+    }
 
     scene::Model sky;
     sky_ = build(ctx, course::kSlotSky, name + "/sky", false, false, &sky, &animated_sky_, true);
@@ -255,6 +262,12 @@ void CourseScene::restart_animations() { animated_.models.restart(), animated_sk
 void CourseScene::animate(float seconds, std::span<const CarState> cars) { animated_.models.tick(seconds, cars), animated_sky_.models.tick(seconds, cars); }
 void CourseScene::restart_colors(float countdown) { clut_animations_.restart(countdown); }
 void CourseScene::animate_colors(float seconds) { clut_animations_.animate(seconds); }
+CourseScene::AnimationState CourseScene::animation_state() const {
+    return {animated_.models.saved(), animated_sky_.models.saved(), clut_animations_.state()};
+}
+void CourseScene::set_animation_state(const AnimationState& s) {
+    animated_.models.restore(s.scenery), animated_sky_.models.restore(s.sky), clut_animations_.set_state(s.colors);
+}
 void CourseScene::upload_animations(std::span<const CarState> cars) {
     clut_animations_.upload();
     if (animated_.gpu) {

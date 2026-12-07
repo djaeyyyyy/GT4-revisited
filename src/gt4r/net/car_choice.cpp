@@ -153,7 +153,8 @@ void write_choice(gt3r::net::Writer& w, const CarChoice& c) {
     if (!c.package.empty()) w.u8_('P'), w.str(c.package), w.u32_(c.package_size), w.str(c.donor);
 }
 
-bool read_choice(gt3r::net::Reader& r, CarChoice& c) {
+bool read_choice(gt3r::net::Reader& r, CarChoice& c, u8* next) {
+    if (next) *next = 0;
     c.label = r.str();
     c.paint = r.u8_();
     c.tire = int(r.u8_()) - 1;
@@ -169,9 +170,14 @@ bool read_choice(gt3r::net::Reader& r, CarChoice& c) {
         std::copy(cond.begin(), cond.end(), c.condition.begin());
     }
     c.package.clear(), c.package_size = 0, c.donor.clear();
-    if (r.ok() && r.remaining() > 0 && r.u8_() == 'P') {
-        c.package = r.str(), c.package_size = r.u32_(), c.donor = r.str();
-        if (c.package.size() != 64 || c.donor.size() >= 0x40) return false;
+    if (r.ok() && r.remaining() > 0) {
+        if (const u8 tag = r.u8_(); tag == 'P') {
+            c.package = r.str(), c.package_size = r.u32_(), c.donor = r.str();
+            if (c.package.size() != 64 || c.donor.size() >= 0x40) return false;
+            if (next && r.ok() && r.remaining() > 0) *next = r.u8_();
+        } else if (next) {
+            *next = tag;
+        }
     }
     return r.ok() && c.label.size() < 0x40 && c.tire <= 12 && c.driver <= 2;
 }
@@ -239,6 +245,35 @@ int CarBuilder::power(const CarChoice& c) const {
     const std::optional<sim::Equipment> eq = raced(c, 0);
     const std::optional<sim::ShowroomFigures> f = eq ? showroom_->figures(*eq) : std::nullopt;
     return f ? gt3r::ee::to_int(f->power) : 0;
+}
+
+std::array<int, 2> CarBuilder::tires(const CarChoice& c) const {
+    const std::optional<sim::Equipment> eq = raced(c, 0);
+    if (!eq) return {-1, -1};
+    std::array<int, 2> out{};
+    for (int axle = 0; axle < 2; ++axle) {
+        const u8 k = sim::tire_kind(db_, *eq, axle);
+        out[size_t(axle)] = k > 12 ? -1 : int(k);
+    }
+    return out;
+}
+
+std::vector<int> CarBuilder::tire_choices(const CarChoice& c) const {
+    std::vector<int> out;
+    if (c.garage) {
+        for (int k : tires(c))
+            if (k >= 0 && std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+    sim::Equipment stock;
+    if (!sim::stock_car(db_, program_, c.label, stock)) return out;
+    const std::vector<sim::FittingPart> fit = sim::fitting_parts(read_, db_, stock.part(sim::Equipment::Car));
+    for (int k = 0; k <= 12; ++k)
+        if (sim::fitting_part(fit, u32(db::PartTable::FrontTire), u8(k)) != db::kNoPart ||
+            sim::fitting_part(fit, u32(db::PartTable::RearTire), u8(k)) != db::kNoPart)
+            out.push_back(k);
+    return out;
 }
 
 int CarBuilder::weight(const CarChoice& c) const {

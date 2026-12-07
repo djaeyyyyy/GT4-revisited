@@ -22,6 +22,9 @@ struct CarSpec {
     float tire_width[2] = {0.2f, 0.2f};
     float tire_radius[2] = {0.31f, 0.31f}; // R: rim radius + sidewall
     float rim_radius[2] = {0.2f, 0.2f};    // r
+    // The height the top of a tire may reach in the model's frame (the car file's info +0x58 / +0x5C;
+    // 0: no limit): the drawn hub rises at most to this less R.
+    float tire_top[2] = {0, 0};
     float red_line = 7000, rev_limit = 7500; // revolutions per minute
     bool from_database = false; // false: a row was missing and the values above are stand-ins
 };

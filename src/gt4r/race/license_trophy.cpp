@@ -39,6 +39,10 @@ gt3r::render::Mat4 LicenseTrophy::matrix() const {
            gt3r::render::rotate_x(turn[0].value * kDeg) * gt3r::render::rotate_z(turn[2].value * kDeg);
 }
 
+gt3r::render::Mat4 LicenseTrophy::projection() {
+    return gt3r::render::perspective(kFovDegrees * 3.14159265358979f / 180, kAspect, kNear, kFar);
+}
+
 int LicenseTrophy::kind_for(int prize_level) { return prize_level == 0 ? 1 : prize_level == 1 ? 3 : prize_level == 2 ? 4 : 0; }
 
 int LicenseTrophy::material_for(int kind, int sets) {

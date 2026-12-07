@@ -92,6 +92,47 @@ TEST(net_lobby_records) {
     CHECK(!net::decode_member(other));
 }
 
+// The host's tire rule travels after the rest of its record; a guest's record and an all-tires rule carry none, and a
+// reader that stops after the car (an older copy) still reads the record.
+TEST(net_lobby_records_tire_rule) {
+    net::Member m;
+    m.account = "Host", m.limits.tires = u16((1u << 3) | (1u << 7));
+    for (const bool with_car : {false, true}) {
+        for (const bool with_package : {false, true}) {
+            if (!with_car && with_package) continue;
+            if (with_car) {
+                m.choice = some_choice();
+                if (with_package) m.choice->package = std::string(64, 'a'), m.choice->package_size = 1234, m.choice->donor = "nsx_r_02";
+            } else {
+                m.choice.reset();
+            }
+            const Bytes b = net::encode_member(m, true);
+            const std::optional<net::Member> back = net::decode_member(b);
+            CHECK(back && back->limits.tires == m.limits.tires && *back == m);
+            // The same record with all tires allowed: no section, and nothing else differs.
+            net::Member all = m;
+            all.limits.tires = net::kAllTires;
+            const Bytes plain = net::encode_member(all, true);
+            CHECK(plain.size() + 3 == b.size() && std::equal(plain.begin(), plain.end(), b.begin()));
+            CHECK(net::decode_member(plain) && net::decode_member(plain)->limits.tires == net::kAllTires);
+            // A guest's record has no rules.
+            CHECK(net::decode_member(net::encode_member(m, false))->limits.tires == net::kAllTires);
+            // What a reader that knows no tire rule reads of it: the car up to its package, then nothing.
+            if (with_car) {
+                gt3r::net::Writer w;
+                net::write_choice(w, *m.choice);
+                gt3r::net::Reader r(ByteSpan(b.data() + (plain.size() - w.data.size()), w.data.size() + 3));
+                net::CarChoice got;
+                CHECK(net::read_choice(r, got) && got == *m.choice);
+            }
+        }
+    }
+    // Bits past the kinds are dropped.
+    Bytes b = net::encode_member(m, true);
+    b[b.size() - 1] |= 0xE0;
+    CHECK(net::decode_member(b) && net::decode_member(b)->limits.tires == m.limits.tires);
+}
+
 TEST(net_lobby_conditions) {
     Pair p;
     CHECK(p.ok);
@@ -164,6 +205,16 @@ TEST(net_lobby_conditions) {
     CHECK(!a.lost());
     b.end();
     CHECK(pump({&p.a}, [&] { return a.lost() && a.count() == 1; }));
+    // He comes back to the host's lobby of round 2, entering the barrier as he joins (the lobby page's way), and readies:
+    // he takes the host's round, and the host's race waits for nobody.
+    std::string error;
+    CHECK(p.b.session.join("127.0.0.1:" + std::to_string(p.a.session.port()), "Two", "", 0, &error));
+    b.begin("Two");
+    b.enter_sync();
+    b.change([](net::Member& m) { m.choice = some_choice("gto_90"), m.sequence = 8; });
+    a.change([](net::Member& m) { m.choice = some_choice("nsx_r_02"), m.sequence = 8; });
+    CHECK(pump({&p.a, &p.b}, [&] { return a.count() == 2 && a.member(1).sequence == 8 && a.member(1).choice && b.heard(0); }));
+    CHECK(pump({&p.a, &p.b}, [&] { return b.mine().sync == 2 && a.member(1).sync == 2 && a.waiting_for().empty(); }));
 }
 
 TEST(net_lobby_host_leaves) {

@@ -40,7 +40,7 @@ int program(Disc& disc, bool verbose) {
     const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
     std::printf("program: load 0x%08X, entry 0x%08X, %u bytes\n", core.load_address, core.entry_point, core.image_size);
     const sim::PrologueProgram pp = sim::PrologueProgram::locate(core.program, core.load_address);
-    std::printf("Prologue's build: %s\n", pp.recognized() ? "recognized" : "not recognized");
+    std::printf("Prologue's build: %s\n", pp.recognized() ? pp.build_name() : "not recognized");
     for (const sim::PrologueProgram::Place& p : pp.places()) std::printf("  %-40s 0x%08X  %s\n", p.what, p.address, p.how);
     const ProgramData pd = ProgramData::load(core.program, core.load_address, core.entry_point);
     std::printf("the shared engine's (Gran Turismo 3's) tables in this program:\n");
@@ -54,15 +54,17 @@ int program(Disc& disc, bool verbose) {
     // Prologue's own tables (program_prologue.h) against Gran Turismo 3's values.
     std::printf("Prologue's tables (its values / the bytes equal to Gran Turismo 3's):\n");
     for (const sim::PrologueProgram::TablePlace& t : sim::PrologueProgram::tables()) {
+        const u32 place = pp.at(t.address);
+        if (place < core.load_address || place - core.load_address + t.size > core.program.size()) continue;
         size_t same = 0;
-        for (u32 i = 0; i < t.size; ++i) same += core.program[t.address + i - core.load_address] == pd.b(t.table, t.offset + i);
+        for (u32 i = 0; i < t.size; ++i) same += core.program[place + i - core.load_address] == pd.b(t.table, t.offset + i);
         std::printf("  %-36s +0x%02X 0x%03X bytes at 0x%08X (addressed by %s): %zu equal\n", ProgramData::what(t.table), t.offset, t.size,
-                    t.address, t.addressed_by, same);
+                    place, t.addressed_by, same);
     }
     // A table the locator does not find: where in the program's data its Gran Turismo 3 values are
     // most alike (the bytes equal at the best place), a lead for mapping it by hand.
     const ByteSpan img(core.program);
-    const u32 data_from = 0x4FC200 - core.load_address; // (past the code)
+    const u32 data_from = (pp.build() == sim::PrologueProgram::Build::Scaj20066 ? 0x423000 : 0x4FC200) - core.load_address; // (past the code)
     for (int t = 0; t < ProgramData::kTables; ++t) {
         const auto table = ProgramData::Table(t);
         if (pd.tier(table)) continue;

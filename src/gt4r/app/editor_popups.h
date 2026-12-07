@@ -107,8 +107,9 @@ struct ChoicePopup {
     void render(Ui& ui, gt3r::HitList& hits) {
         const int n = std::min(kRows, int(items.size()));
         const bool pictures = !items.empty() && !items[0].picture.empty();
-        gt3r::UiRect r = popup_panel(ui, hits, pictures ? 560 : 420, 36 + float(pictures ? std::max(n, 7) : n) * 17, title);
-        picture = {r.x + 416, r.y + 28, pictures ? 132.0f : 0.0f, 99};
+        // (a car's icon, app/car_icon.h: 60 x 36)
+        gt3r::UiRect r = popup_panel(ui, hits, pictures ? 490 : 420, 36 + float(pictures ? std::max(n, 3) : n) * 17, title);
+        picture = {r.x + 416, r.y + 28, pictures ? 60.0f : 0.0f, 36};
         r.w = 420;
         if (!typed.empty()) ui.text_right(r.x + r.w - 12, r.y + 9, typed, colors::kText);
         for (int i = top; i < std::min(int(items.size()), top + kRows); ++i) {

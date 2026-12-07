@@ -85,7 +85,7 @@ const char* result_name(Result r) {
 bool is_prologue_product(const std::string& product) {
     const bool region = product.size() > 2 && product[0] == 'B' && product[1] >= 'A' && product[1] <= 'Z' && product[2] == 'S';
     const std::string p = region ? product.substr(2) : product;
-    return p == "SCPS-15055" || p == "SCES-52438" || p == "SCKA-20022";
+    return p == "SCPS-15055" || p == "SCAJ-20066" || p == "SCES-52438" || p == "SCKA-20022";
 }
 
 bool is_earlier_japan_save(const std::string& product, ByteSpan file) {
@@ -96,8 +96,9 @@ GameSave::GameSave(std::string card, Codes codes, Reader disc, std::string produ
     : card_(std::move(card)), codes_(std::move(codes)), disc_(std::move(disc)) {
     // The folder: "BA" + the product + "GAMEDATA" (0x1CC958, 0x1CDA48); its data file has the
     // folder's name.
-    // (A product with its region's letters already, "BISCPS-15055" (Prologue's 0x19BCB0) or Korea's "BKSCKA-30001", keeps them.)
-    const bool region = product.size() > 2 && product[0] == 'B' && (product[1] == 'A' || product[1] == 'I' || product[1] == 'E' || product[1] == 'K');
+    // (A product with its region's letters already, "BISCPS-15055" (Prologue's 0x19BCB0) or Korea's "BKSCKA-30001" or the Simplified Chinese release's
+    // "BCSCCS-60002", keeps them.)
+    const bool region = product.size() > 2 && product[0] == 'B' && (product[1] == 'A' || product[1] == 'I' || product[1] == 'E' || product[1] == 'K' || product[1] == 'C');
     name_ = (region ? product : "BA" + product) + "GAMEDATA";
     prologue_ = is_prologue_product(product);
     layout_ = layout_of_product(product);

@@ -393,11 +393,17 @@ block carries the car's service after the record ("Service" above). Nothing is a
 - **The host's settings** in its record: the course (every course of the disc's lists that has a course file, Quick race's
   Arcade list, whatever the saved game has open), the laps, the round trip above which two cars do not touch, tire wear, the
   boost for the cars behind (`net::RaceRules`), and which cars may race (`net::LobbyLimits`: a power limit, the car's as it
-  races; garage cars or cars as sold; every car or each player's favorites).
+  races; garage cars or cars as sold; every car or each player's favorites; the tire kinds allowed, both axles' kinds as
+  the car races on a paved course, a mask of the kinds 0 .. 12 named by the race's words `Tire_00` .. `Tire_12`). The tire
+  rule follows the rest of the host's record (`u8 'T'`, u16 the mask), only when it is not every kind: a reader that knows
+  none stops before it (the car's own reader takes a byte past the car only when it is `'P'`).
 - **Each player's car**: a disc car from the app's car picker (`app/car_picker.h`; with the favorites rule, the player's
   favorites alone) in a paint of the car's, or a garage car of the saved game with its parts, settings and condition
-  (`menu::garage_choices`); its gearbox and aids, and the game's steering aids (`menu::driving_aids`). Its own tires; on a
-  dirt or snow course every car's of that kind ("The tires" above).
+  (`menu::garage_choices`); its gearbox and aids, and the game's steering aids (`menu::driving_aids`). An arcade car's
+  tires: its own, or a kind of which it has a part on either axle that the host allows (`CarBuilder::tire_choices`; the
+  entry's chosen kind, "The tires" above); a garage car keeps the tires it has. A player not ready whose tires the host's
+  rule stops allowing is put on the allowed kind the car has nearest its own (the softer of two as near). On a dirt or snow course every car's of that
+  kind ("The tires" above).
 - **The start page**: create a session or join with a code through the relay server (its name offered to confirm the
   first time; nothing is sent to it before), host or join by address on the local network, the lobbies found there. The name
   is the app's own setting (`config.ini` [online] name, at most 16 bytes; `net::online_name`), apart from the Gran Turismo
@@ -477,7 +483,10 @@ game** it announces:
 - **When**: at startup when Settings > Disc & saves > *Check for updates* is *At startup* (the default) **and a server is
   set** (`[online] server`: `gt3r.gameversions.com` while absent, none when empty), and on *Check now*, which
   asks the chosen server or else `gt3r.gameversions.com`. Scripted runs use only the kept answer unless
-  `GT4R_UPDATE_CHECK=1`.
+  `GT4R_UPDATE_CHECK=1`. A game started by a launcher that installs its releases (`RECOMPLAUNCHER=1`: `started_by_launcher`)
+  checks the same way and tells only *Update required to play online* (the dialog with OK alone, the home screen's notice);
+  a newer release that online play does not need shows nothing, and Settings names the setting *Online version check* and
+  has no *Download update*.
 - **Kept** in `config.ini` `[online]`: `update_latest`, `update_min_online`, `update_url`, `update_checked`,
   `update_dismissed`.
 - **Builds that are not releases** carry a suffix (`GT4R_VERSION_SUFFIX`: `0.1.3-nightly.20261201`, `-dev`). Every
@@ -525,6 +534,6 @@ through a local relay server; `GT4R_NET_LOOPBACK=1` keeps them on this machine (
 | The update check's question, the update dialog, the Discord status's text | `net/version_check.*`, `app/updates.*`, `net/presence_text.*`, `app/presence.*` | ours (the engine's prompt rules, links and Discord client) |
 | The car's parameter block, the race's tires | `sim/convert.*`, `sim/race_tires.*` | Gran Turismo 4 |
 
-Tests: `updates_*`, `net_lobby_*`, `disc_net_cars` (every car of the disc through the wire and the digest), `disc_net_online_lobby_garage_car` (two lobbies in
+Tests: `updates_*`, `net_lobby_*`, `disc_net_cars` (every car of the disc through the wire and the digest), `disc_net_online_lobby_tire_rule` (the tire rule and the kinds a car can have), `disc_net_online_lobby_garage_car` (two lobbies in
 one process: a garage car of a saved game, readiness, the host's start, the same race on both), `disc_hub_online_battle` (the
 home screen's Online battle and the arcade's icon both ask for the lobby; back from it, Arcade's own pages).

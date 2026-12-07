@@ -41,6 +41,13 @@ constexpr size_t kMaxSuspensionLinks = 16; // the game builds at most 16 (callba
 // The car's links, at most kMaxSuspensionLinks (none for a file without them).
 std::vector<SuspensionLink> suspension_links(ByteSpan file, const CarFile& c);
 
+// The height the top of each axle's tire may reach in the model's frame (info +0x58 front, +0x5C
+// rear, metres; docs/formats/model.md "Car info"): 0 for no limit, and for a file without them.
+struct TireTops {
+    float top[2] = {};
+};
+TireTops tire_tops(ByteSpan file, const CarFile& c);
+
 // "Pat0": a car's paints as patches of its model set. Header: +0x10 s16 paints, +0x12 s16
 // patches per paint; +0x20 u32 offsets[paints x patches], each -> u32 target (from the model
 // set's start), u32 bytes, the bytes. A paint is put on by copying its patches over the set.

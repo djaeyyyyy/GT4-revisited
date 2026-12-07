@@ -71,6 +71,9 @@ public:
         s32 hint = -1;                // cluster << 16 | triangle (-1 no road)
     };
     bool start_place(int line, gt3r::ee::F s, bool one_way, StartPlace& out) const;
+    // 0x46BEC0: where a car of a pit start (start kinds 6 and 7) stands: the stop line's point `point` (its box), facing the
+    // point's heading, the road under it (its triangle the car's hint). False without the line or the point.
+    bool box_place(int point, StartPlace& out) const;
     // The kind of line `line`'s stretch (0 a straight, 1 / 2 an arc) a driver put on it at course distance s starts in
     // (0x467AA8 with 0x4679C0: D +0x1E).
     int mode_at(int line, gt3r::ee::F s) const;

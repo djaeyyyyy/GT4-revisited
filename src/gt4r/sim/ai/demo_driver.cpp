@@ -3,6 +3,7 @@
 #include "gt4r/save/codec.h"
 
 #include "gt4r/disc/disc.h"
+#include "gt4r/sim/car_spec.h"
 
 #include <algorithm>
 
@@ -89,6 +90,12 @@ std::optional<DemoRun> DemoRun::load(Disc& disc, const Program& program, const s
     if (!r.demo.streams.empty())
         for (const replay::PadRecord& f : r.demo.streams[0].frames) r.pads.push_back({f.bytes});
     return r;
+}
+
+bool builds_on(db::SpecDb& db, const Program& program, const Equipment& eq) {
+    Spec spec;
+    build_spec(db, program, eq, 0, spec);
+    return spec.weight_kg() > 0 && spec.b(0xBF) != 0;
 }
 
 } // namespace gt4r::sim::ai

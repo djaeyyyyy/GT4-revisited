@@ -242,3 +242,68 @@ TEST(race_photo_drive_start) {
     CHECK(start_step == 59);           // 970 + 60 x 0.5 = 1000
     CHECK(flow.lap_ms(0) == race::clock_ms(flow.clock())); // (the first lap from the clock's start)
 }
+
+// A free practice (a championship's Free Qualify): the player's car a pit start (kind 6, vf30 0x3F4F10) stands in its box, the
+// stop line's point 8 less its index (0x46BEC0), facing the box; the others roll from (300 + 200 x their number) m behind the line.
+TEST(race_free_practice_pit_start) {
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (!disc && d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d;
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    CHECK(race::qualify_start_distance(1) == -500 && race::qualify_start_distance(5) == -1300);
+    gt3r::Volume* vol = &disc->volume();
+    const auto read = [vol](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = vol->find(path);
+        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+    };
+    db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const sim::Program program = sim::Program::load(*disc);
+    for (const char* name : {"r_apricot", "suzuka"}) {
+        const std::optional<Bytes> data = read(std::string("crs/") + name);
+        CHECK(data.has_value());
+        if (!data) continue;
+        const course::CourseFile file = course::CourseFile::parse(*data);
+        const std::optional<course::Runway> road = course::course_road(file, *data);
+        CHECK(road.has_value());
+        if (!road) continue;
+        race::StartCourse starts(*road, file.section(*data, course::kSlotRunway), race::course_start(db, name).way);
+        const race::StartRace& r = starts.set_race(race::Conductor::Other, {}, -1);
+        const std::optional<course::AiData> ad = sim::ai::Field::read(*disc, name);
+        CHECK(ad.has_value());
+        if (!ad) continue;
+        starts.add_lines(*ad, sim::ai::Tables::load(program));
+        const auto& stop = r.lines->line(sim::ai::CourseLines::kPitStop);
+        CHECK(stop.size() > 8);
+        if (stop.size() <= 8) continue;
+        race::CarStart pit;
+        pit.kind = 6;
+        const race::PlannedStart p = race::plan_start(r, 0, 5, pit);
+        CHECK(p.line.has_value());
+        if (!p.line) continue;
+        CHECK(p.line->kind == 6 && p.line->speed == 0);
+        CHECK(std::fabs(p.line->x.host() - stop[8].x) < 1e-3f && std::fabs(p.line->y.host() - stop[8].y) < 1e-3f);
+        CHECK(std::fabs(p.line->heading.host() - stop[8].heading) < 1e-5f);
+        // In the session: the car stands there, on the pit lane, held for its two seconds.
+        std::vector<sim::Entry> entries(2);
+        bool cars = sim::stock_car(db, program, "nsx_r_02", entries[0].equipment) && sim::stock_car(db, program, "civic_r_98", entries[1].equipment);
+        CHECK(cars);
+        if (!cars) continue;
+        entries[0].control = 0, entries[1].control = 2;
+        race::put_start(entries[0], r, p, true, 5, program);
+        race::CarStart rolling;
+        rolling.kind = 5, rolling.distance = int(race::qualify_start_distance(1)), rolling.speed = int(race::kQualifyStartKmh);
+        const race::PlannedStart q = race::plan_start(r, 1, 0, rolling);
+        CHECK(q.line.has_value());
+        race::put_start(entries[1], r, q, false, 0, program);
+        sim::Session session(db, program, std::make_shared<const course::Runway>(*road), entries, sim::course_row(db, name));
+        const race::CarState& me = session.cars()[0];
+        const float dx = me.position.x - stop[8].x, dz = -me.position.z - stop[8].y;
+        float behind = session.cars()[1].course_v;
+        if (behind > road->length / 2) behind -= road->length;
+        std::printf("  %s: the box %.1f m from the car's place, %.1f km/h; car 1 %.0f m from the line at %.1f km/h\n", name, double(std::hypot(dx, dz)),
+                    double(me.speed * 3.6f), double(behind), double(session.cars()[1].speed * 3.6f));
+        CHECK(std::hypot(dx, dz) < 0.5f && me.speed < 0.1f);
+        CHECK(session.start_hold_of(0) == 120);
+        CHECK(std::fabs(behind + 500) < 10 && std::fabs(session.cars()[1].speed * 3.6f - 120) < 1);
+    }
+}

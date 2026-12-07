@@ -1,3 +1,43 @@
+# GT4 Revisited 0.1.5
+
+Replays rebuilt, a free photo mode, faster race loads and fixes from testers' reports, on GT3 Revisited 0.9.4's engine. How to start: [PLAYING.md](PLAYING.md).
+
+**Replays saved by 0.1.4 and earlier can't be played in 0.1.5.** The Replay Theater lists them as files it cannot open; keep 0.1.4 to watch them.
+
+- Replays: every race's replay is the race run again from its inputs, whatever its length (an endurance race's whole), with its own collision, wheel and engine sounds and the pit crew (Grand Canyon's crowd too); saved replays are small
+- Photo mode: R3 over a replay held still, over the photo pause or over an offline race's pause opens the free camera photo mode (camera, shutter, aperture, aspect, grid); the game's own photo pause stays as it is
+- Photo pause runs the replay's next step, so photos taken in a replay have motion blur and L1 + Cross follows the car
+- Faster race loads: the course is read and built while the menus are still up, and the cars are made on other threads while it is built
+- Texture packs: **Add a PCSX2 texture pack** takes a ZIP as well as a folder, in PCSX2's own `textures` layout or a pack's wrapper folder; fonts, the course map, the race menus and the pictures before the menus use the pack's pictures
+- Car Database: a car's stock wheels can be put on sale at GT Auto's wheel shop, and wheel packs can bring their own rims (native models or binary glTF; see [WHEEL_PACKS.md](WHEEL_PACKS.md)); the Export button sits above the tabs, finger-sized on touch screens
+- Online lobby: a *Tires* row under Your Car, and the host's *Allowed tires* under Race Rules
+- Settings > Display > **Two-player split**: top and bottom or side by side; the game's Options > Screen page opens Settings > Display
+- Memory card images of 16, 32 and 64 MB are imported
+- Launchers that install releases (RecompLauncher) keep the game's data in their folder and leave updates to the launcher
+- Race display: the leader is shown its lead over the car behind; a standing start opens with the course's logo, then the display fades in before the start signal
+- Free Qualify: the car starts in its pit box and is driven down the pit lane, the field starts 200 m apart, and no A-spec points are shown
+- License tests: no ghost in the training tests; a section test's ghost starts at the hand-over (B-8 kept none); B-8's demonstration starts in its run-up instead of driving off the course; the passed test's trophy is drawn at its full size
+- Cars: brake lamps light on the cars whose lenses are lamp materials (the Imprezas among them); wheels no longer come up through the fenders (the AC Cobra); showroom wheels in races take the race wheels' texture, without the painted light shimmering as they spin
+- Race shadows thrown along the sun are as dark as the course makes them (about half as dark before); the road's reflection shows in replays and the scene behind the menus
+- Menus: GT mode's page transitions and pointer play as the original's, with less stutter; cars and models in the menus follow Settings > 3D resolution; a car's color page keeps the car shown while another paint loads
+- Replays: the opening's long shot shows the player's car under its card
+- George V Paris: the pavement beside the camera no longer flashes white
+- Pit: on the European disc the crew comes out at a stop and the license staff appear; "AUTO DRIVE" and the other pit messages clear after their time; a guest rejoining an online room after a race no longer leaves the host waiting
+- Arcade races run the Options' Race laps
+- Japan: a new game uses the console's language, so the speedometer and tachometer show their scales
+- Touch: the on-screen CAM button changes the view on every control layout, and the buttons along the top have a full gap between them
+- Faster frames in chase and roof views: rims hidden by the car's own body are drawn without their blur copies
+
+### From GT3 Revisited's engine (0.9.4)
+
+The engine changes that reach GT4 Revisited:
+
+- PCSX2 texture pack ZIPs: replacement folders recognized, PCSX2's `textures` folder installs its packs, packs found in a wrapper folder. By @sxdot and Matthew Pulsipher ([GT3 Revisited #616](https://github.com/matt-pulsipher/GT3-revisited/pull/616), [#618](https://github.com/matt-pulsipher/GT3-revisited/pull/618), [#619](https://github.com/matt-pulsipher/GT3-revisited/pull/619))
+- Car database: a car's stock wheels exported to the wheel shop, and exported disc rims loaded back as mod rims. By Matthew Pulsipher ([GT3 Revisited #621](https://github.com/matt-pulsipher/GT3-revisited/pull/621), [#626](https://github.com/matt-pulsipher/GT3-revisited/pull/626))
+- Memory card images larger than 8 MB are read. By Matthew Pulsipher ([GT3 Revisited #623](https://github.com/matt-pulsipher/GT3-revisited/pull/623))
+- Touch driving controls: the top row's buttons a full gap apart. By Matthew Pulsipher ([GT3 Revisited #622](https://github.com/matt-pulsipher/GT3-revisited/pull/622))
+- Guard band: a triangle's vertices clipped in the order of their positions, so two passes over the same triangles are cut alike. By Matthew Pulsipher ([GT3 Revisited #629](https://github.com/matt-pulsipher/GT3-revisited/pull/629))
+
 # GT4 Revisited 0.1.4
 
 Fixes from testers' reports, on GT3 Revisited 0.9.3's engine. How to start: [PLAYING.md](PLAYING.md).

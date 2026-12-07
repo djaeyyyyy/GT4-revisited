@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 namespace gt4r::mdls {
 
@@ -242,6 +243,75 @@ size_t pose(const std::vector<gt3r::scene::Mesh>& bind, const SkinTable& table, 
         m.transform = Mat4::identity().m;
     }
     return moved;
+}
+
+BoundSkin::BoundSkin(const std::vector<gt3r::scene::Mesh>& bind, const SkinTable& table) {
+    using gt3r::ee::F;
+    using gt3r::render::Mat4;
+    meshes_ = bind;
+    for (size_t mi = 0; mi < meshes_.size(); ++mi) {
+        gt3r::scene::Mesh& m = meshes_[mi];
+        const Mat4 own = Mat4::from(m.transform);
+        for (size_t vi = 0; vi < m.vertices.size(); ++vi) {
+            gt3r::scene::Vertex& v = m.vertices[vi];
+            if (const SkinVertex* s = table.find(v.pos, v.normal)) {
+                // blend()'s inputs, converted as it converts them.
+                Skinned k;
+                for (int j = 0; j < 4; ++j) {
+                    k.bones[size_t(j)] = s->bones[size_t(j)];
+                    k.w[j] = (s->packed ? gt3r::ee::int_to_f(s->iweight[j]) * F::raw(0x3C010204u) : F(s->weights[size_t(j)])).host();
+                }
+                const F scale = s->packed ? F(s->scale) : F::raw(0x3F800000u);
+                for (int i = 0; i < 3; ++i) {
+                    k.p[i] = ((s->packed ? gt3r::ee::int_to_f(s->ipos[i]) : F(s->pos[i])) * scale).host();
+                    k.n[i] = (s->packed ? gt3r::ee::int_to_f(s->inormal[i]) : F(s->normal[i])).host();
+                    k.bind_normal[i] = s->normal[i];
+                }
+                skinned_.push_back(k);
+                where_.emplace_back(u32(mi), u32(vi));
+                continue;
+            }
+            // pose()'s fixed vertex: by its mesh's transform, which no palette changes.
+            float p[3], n[3];
+            for (int r = 0; r < 3; ++r) {
+                p[r] = own.at(r, 0) * v.pos[0] + own.at(r, 1) * v.pos[1] + own.at(r, 2) * v.pos[2] + own.at(r, 3);
+                n[r] = own.at(r, 0) * v.normal[0] + own.at(r, 1) * v.normal[1] + own.at(r, 2) * v.normal[2];
+            }
+            const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            for (int r = 0; r < 3; ++r) v.pos[r] = p[r], v.normal[r] = len > 1e-6f ? n[r] / len : v.normal[r];
+        }
+        m.transform = Mat4::identity().m;
+    }
+}
+
+void BoundSkin::pose(const Palette& palette, std::vector<gt3r::scene::Mesh>& out) const {
+    static const gt3r::render::Mat4 kIdentity = gt3r::render::Mat4::identity();
+    if (out.size() != meshes_.size()) out = meshes_;
+    for (size_t j = 0; j < skinned_.size(); ++j) {
+        const Skinned& k = skinned_[j];
+        const gt3r::render::Mat4* m[4];
+        for (int b = 0; b < 4; ++b) m[b] = k.bones[size_t(b)] < palette.size() ? &palette[k.bones[size_t(b)]] : &kIdentity;
+        // blend()'s order: each input times its weight, then one chain over the bones (rows x, y, z, the translation x the weight).
+        float N[3], P[3];
+        for (int r = 0; r < 3; ++r) {
+            float acc = 0, accp = 0;
+            for (int b = 0; b < 4; ++b) {
+                const gt3r::render::Mat4& e = *m[b];
+                for (int i = 0; i < 3; ++i) acc += e.at(r, i) * (k.n[i] * k.w[b]), accp += e.at(r, i) * (k.p[i] * k.w[b]);
+                accp += e.at(r, 3) * k.w[b];
+            }
+            N[r] = acc, P[r] = accp;
+        }
+        gt3r::scene::Vertex& v = out[where_[j].first].vertices[where_[j].second];
+        const float l2 = (N[0] * N[0] + N[1] * N[1]) + N[2] * N[2];
+        for (int r = 0; r < 3; ++r) v.pos[r] = P[r];
+        if (l2 >= std::numeric_limits<float>::min()) { // (blend(): a normal exponent)
+            const float q = 1.0f / std::sqrt(l2);
+            for (int r = 0; r < 3; ++r) v.normal[r] = N[r] * q;
+        } else {
+            for (int r = 0; r < 3; ++r) v.normal[r] = k.bind_normal[r];
+        }
+    }
 }
 
 } // namespace gt4r::mdls

@@ -7,6 +7,7 @@
 #include "gt4r/audio/race_playlist.h"
 
 #include "gt4r/menu/game_internal.h"
+#include "gt4r/sim/ai/grid.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -65,8 +66,14 @@ std::optional<menu::RaceRequest> enter_sunday_cup(Flow& f, int course = 0) {
     f.map_focus("BeginnerHall");
     f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
     for (int i = 0; i < course; ++i) f.press({menu::Key::Right});
-    f.press({menu::Key::Accept, menu::Key::Accept});
-    return f.rt->race_request();
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "EventCourseRoot"); // (chosen_course reads the event's race list here)
+    const std::string ahead = menu::chosen_course(*f.rt);
+    CHECK(!ahead.empty());
+    f.press({menu::Key::Accept});
+    const std::optional<menu::RaceRequest> race = f.rt->race_request();
+    CHECK(!race || race->course == ahead);
+    return race;
 }
 
 } // namespace
@@ -562,7 +569,7 @@ TEST(disc_arcade_split_battle) {
     CHECK(f.clean());
 }
 
-// Arcade's LAN battle with no network: the game says the Network Adaptor is needed, and stays.
+// Arcade's LAN battle with no network: the game says the Network Adaptor is needed (in the disc's language), and stays.
 TEST(disc_arcade_lan_battle_without_network) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
@@ -571,7 +578,8 @@ TEST(disc_arcade_lan_battle_without_network) {
     f.press({menu::Key::Accept});
     CHECK(f.page() == "GameRoot" && f.focus_on("LANBattle"));
     f.press({menu::Key::Accept});
-    CHECK(f.page() == "ConfirmDialog" && f.text_of("message").find("Network Adaptor") != std::string::npos);
+    const char* adaptor = disc->info().region == "jp" ? "ネットワークアダプター" : "Network Adaptor";
+    CHECK(f.page() == "ConfirmDialog" && f.text_of("message").find(adaptor) != std::string::npos);
     f.press({menu::Key::Accept});
     CHECK(f.page() == "GameRoot" && f.focus() == "LANBattle" && !f.rt->finished() && f.clean());
 }
@@ -712,7 +720,8 @@ TEST(disc_gt_mode_photo_travel) {
     for (int i = 0; i < 60; ++i) f.rt->update();
     f.press({menu::Key::Accept});
     const std::optional<menu::RaceRequest> r = f.rt->race_request();
-    CHECK(r && r->sequence == "photo_shoot" && !r->course.empty() && r->car == f.rt->game().garage[0].car);
+    // (the garage car itself: its parts, a fitted wheel among them)
+    CHECK(r && r->sequence == "photo_shoot" && !r->course.empty() && r->car == f.rt->game().garage[0].car && r->garage_slot == f.rt->game().riding_car);
     if (r) std::printf("  photo travel asks for %s at %s with %s\n", r->sequence.c_str(), r->course.c_str(), r->car.c_str());
     CHECK(f.clean());
 }
@@ -778,4 +787,23 @@ TEST(disc_menu_jukebox_library) {
         ++runs;
     }
     if (!runs) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+}
+
+// An event entered after an Arcade race: the event page leaves no opponents of the scripts' (overwrite_enemy_num 0), so the
+// race draws its own field from the event's pool, not Arcade's last opponents still in the entry table.
+TEST(disc_gt_mode_event_after_arcade_opponents) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc);
+    CHECK(f.gt_mode_with_a_car());
+    if (f.page() != "TopRoot") return;
+    menu::GameState& g = f.rt->game();
+    // The entry table as Arcade's doGame leaves it: five opponents.
+    g.race.entries = {g.garage[0].car, "ka_01", "z_act_70", "n360_67", "today_g_85", "s500_63"};
+    g.race.entry_paints.assign(6, 0), g.race.entry_enemies.assign(6, std::string());
+    g.race.overwrite_enemy_num = 5;
+    const std::optional<menu::RaceRequest> race = enter_sunday_cup(f);
+    CHECK(race && race->race == "am_sunday_0001");
+    if (race) std::printf("  %s: overwrite_enemy_num %d, %zu scripted\n", race->race.c_str(), race->overwrite_enemy_num, sim::ai::scripted_entries(*race).size());
+    CHECK(race && race->overwrite_enemy_num == 0 && sim::ai::scripted_entries(*race).empty());
 }

@@ -101,8 +101,10 @@ TEST(disc_menu_arcade_opponents) {
                                             "karmann_ghia_type1_1500_68"}));
     CHECK(picks("ford_gt_05", -0.025f, gt_long));
     for (const char* c : {"viper_gtsr_00", "ctr_87", "cobra_67", "sl65_amg_04", "ford_gt_concept_dmv_02"}) CHECK(gt_long.count(c));
+    // (The Japanese disc's list names the 240SX '96 by its home market's name, the Silvia K's Aero '96.)
     CHECK(picks("mustang_gt_05", -0.025f, mustang));
-    for (const char* c : {"celica_gt_four_rc_91", "stagea_25t_rs_fours_98", "legacy_wgn_30r_03", "legnum_vr4_v_98", "_240sx_silvia_us_96"})
+    const char* silvia = disc->info().region == "jp" ? "s14_ks_aero_96" : "_240sx_silvia_us_96";
+    for (const char* c : {"celica_gt_four_rc_91", "stagea_25t_rs_fours_98", "legacy_wgn_30r_03", "legnum_vr4_v_98", silvia})
         CHECK(mustang.count(c));
 }
 
@@ -254,4 +256,49 @@ TEST(disc_menu_car_charts) {
     const std::vector<Value>* g = gears.items();
     CHECK(g && g->size() == 10); // five gears, a pair of points each
     if (g && g->size() >= 2) CHECK((*g)[1].items() && (*(*g)[1].items())[0].as_float() > (*(*g)[0].items())[0].as_float());
+}
+
+// The menus' idle frames work out every car's showroom figures before the opponent picker asks for them: they are all kept
+// after a number of idle frames, each the same as worked out on its own.
+TEST(disc_menu_stock_showroom_warmed_while_idle) {
+    Disc* disc = gt4_disc();
+    if (!disc || !sim::Program::load(*disc).known()) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    Flow f(*disc);
+    CHECK(f.boot_to_title());
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt);
+    CHECK(n && n->database);
+    if (!n || !n->database) return;
+    menu::Database& d = *n->database;
+    CHECK(d.get(n->config) != nullptr);
+    CHECK(d.cars.size() > 700);
+    // A slice with no time left still keeps one car's figures and goes on from there the next time.
+    const size_t first = d.warm_next_;
+    CHECK(!d.warm_stock_showroom(0));
+    CHECK(d.warm_next_ == first + 1);
+    int frames = 0;
+    while (d.warm_next_ < d.cars.size() && frames < 6000) f.rt->update(), ++frames;
+    CHECK(d.warm_next_ >= d.cars.size());
+    if (d.warm_next_ < d.cars.size()) return;
+    size_t missing = 0;
+    for (const db::CarEntry& c : d.cars) missing += d.stock_figures_.count(c.label) == 1 ? 0 : 1;
+    CHECK(missing == 0);
+    const sim::Showroom* sr = d.showroom();
+    CHECK(sr != nullptr);
+    if (!sr) return;
+    for (size_t i = 0; i < d.cars.size(); i += 37) {
+        const std::optional<sim::ShowroomFigures> own = sr->stock(d.cars[i].label);
+        const std::optional<sim::ShowroomFigures>& kept = d.stock_figures_.at(d.cars[i].label);
+        CHECK(own.has_value() == kept.has_value());
+        if (own && kept)
+            CHECK(own->evaluation.bits == kept->evaluation.bits && own->power.bits == kept->power.bits && own->torque.bits == kept->torque.bits &&
+                  own->mass.bits == kept->mass.bits && own->weight == kept->weight && own->power_rpm == kept->power_rpm &&
+                  own->torque_rpm == kept->torque_rpm);
+    }
+}
+
+// Without a car database (no disc) the slices have nothing to work out: they report so and keep nothing.
+TEST(menu_stock_showroom_warm_without_database) {
+    menu::Database d;
+    CHECK(d.warm_stock_showroom(0));
+    CHECK(d.warm_next_ == 0 && d.stock_figures_.empty());
 }

@@ -245,6 +245,7 @@ TEST(disc_menu_script_names_we_use_are_on_each_disc) {
           "GTmodeProject::openProgressDialog", "GTmodeProject::setProgress", "GTmodeProject::closeProgressDialog", "GTmodeProject::getPartsShopName",
           "GTmodeProject::getPartsName", "GTmodeProject::getViolatedRegulatoin", "GTmodeProject::getRaceEventRecordStatistics",
           "GTmodeProject::EventData::AllEvents", "GTmodeProject::EventData::PhotoStageList", "GTmodeProject::getEventLevelByRaceCode",
+          "GTmodeProject::EventCourseRoot::last_select_race", "GTmodeProject::CourseEntryRoot",
           "GTmodeProject::isChampionship", "GTmodeProject::extractSubRaceCode", "GTmodeProject::wonRace", "GTmodeProject::PresentData",
           "GTmodeProject::PresentData::condition_carlist", "GTmodeProject::PresentRoot::makeColumn"}},
         {"labomode", {"LaboModeProject::ReplayTheaterRoot"}},

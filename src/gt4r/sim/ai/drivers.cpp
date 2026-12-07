@@ -1301,14 +1301,38 @@ void Field::proximity() {
     for (size_t i = 0; i < n; ++i)
         for (size_t j = i + 1; j < n; ++j) {
             const ex::Car &a = session_->record(i), &b = session_->record(j);
-            if (a.ghost || b.ghost) continue;
-            if ((drivers_[i] && drivers_[i]->line == CourseLines::kPitStop) || (drivers_[j] && drivers_[j]->line == CourseLines::kPitStop)) continue;
-            if ((a.x535 & 0x10) != (b.x535 & 0x10)) continue;
+            // A pair that is not near: v1.01's cars keep whom they follow, SCCS-60002 v1.00's (0x3F4090) let go.
+            const auto apart = [&] {
+                if (!session_->simplified_chinese()) return;
+                if (near_[i].follow == int(j)) near_[i].follow = -1;
+                if (near_[j].follow == int(i)) near_[j].follow = -1;
+            };
+            if (a.ghost || b.ghost) {
+                apart();
+                continue;
+            }
+            if ((drivers_[i] && drivers_[i]->line == CourseLines::kPitStop) || (drivers_[j] && drivers_[j]->line == CourseLines::kPitStop)) {
+                apart();
+                continue;
+            }
+            if ((a.x535 & 0x10) != (b.x535 & 0x10)) {
+                apart();
+                continue;
+            }
             const F dx = b.pos.x - a.pos.x, dy = b.pos.y - a.pos.y, dz = b.pos.z - a.pos.z;
             const F dist = gt3r::ee::sqrt(dx * dx + dy * dy + dz * dz);
-            if (F::raw(0x42C80000) < dist) continue;
-            if (dz < -(b.p.body_height + k::five)) continue;
-            if (a.p.body_height + k::five < dz) continue;
+            if (F::raw(0x42C80000) < dist) {
+                apart();
+                continue;
+            }
+            if (dz < -(b.p.body_height + k::five)) {
+                apart();
+                continue;
+            }
+            if (a.p.body_height + k::five < dz) {
+                apart();
+                continue;
+            }
             F ua, va, ub, vb;
             ua = ua + a.fwd.x * dx, va = va + a.lat.x * dx, ub = ub - b.fwd.x * dx, vb = vb - b.lat.x * dx;
             ua = ua + a.fwd.y * dy, va = va + a.lat.y * dy, ub = ub - b.fwd.y * dy, vb = vb - b.lat.y * dy;

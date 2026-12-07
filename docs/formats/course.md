@@ -349,7 +349,10 @@ panels (an engine change, not made).
 Code: `CourseScene::reflection_course` hands slots 9, 10, 13 and 14 to the shared engine's pass
 (`engine/gt3r/src/race/wet_road.*`) as a course file of its layout; slot 50's sky is drawn into
 the buffer first. `race::RoadReflection` (`src/gt4r/race/road_reflection.*`) runs that pass
-without its blur and does GT4's blur passes and composite (below). Not drawn: the lamp streaks.
+without its blur and does GT4's blur passes and composite (below). Not drawn: the lamp streaks. The engine lays the alpha clear and the composite
+on quads just past 0.1 m from the camera (Gran Turismo 3's near plane); Gran Turismo 4's cameras other than a car's own move
+their near plane out with the lens (`race::lens_near`: the replay cameras, the start and scenic shots, the scene behind the
+menus), so `RoadReflection::add_frame_items` scales those quads about the camera past the view's own near plane.
 
 The shared engine's wet-road pass, on every course that has slot 9 or slot 50 (no flag asks for
 it; 85 courses have slot 9): dry roads get a faint mirror of the sky and the backdrop, wet ones
@@ -477,6 +480,14 @@ tick's step) each tick, and `deltaT` (cell 1), the step in seconds as an f32 (1 
 the race is paused). The race sets both to 0 at the start. (A car model's host variables are
 `brake`, `dirtiness`, `engineRPM`, `pedalLeft`, `pedalRight`, `steering`, `steering_rot`,
 `taillamp`, `time`, `timezone` and `wing`.)
+
+**When they run.** The tick (0x397568: the clock, then the tick scripts of the sets) is called once a race step by the course's
+own (0x394D80, from `RaceBase::vf75` 0x389B08), which steps the color animations (below) right after it. Nothing there asks
+about the start's hold, so **the flags wave and the people move through the countdown**, as the start signal's lights do. Behind
+the race's menus the race's word +0xD48 is 1 (`fn_001119A0`) and both are left out: the scenery stands still there.
+Ours: `RaceWorld::step` in every step, and `animate_on` a step a picture in a replay that plays stored states (the split
+battle's); a replay that runs the race again has them in its steps. A car that stands counts as never level with a person
+(the callback's id 1).
 
 **Named registers** of the courses, by what the draw programs do with them: `tw` / `builtin_tw`
 (f32 0..1, the morph weight between two key shapes: draw command 0x4C), `br` / `builtin_br`

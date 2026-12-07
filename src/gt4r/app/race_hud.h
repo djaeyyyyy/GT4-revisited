@@ -27,7 +27,7 @@ struct HudState {
     std::array<int, 3> signs{}; // the stability aid's, the brake's and the oil's signs: 0 out, 1 half lit, 2 lit, 3 blinking
     float gear_flash = 0;             // 1 as a new gear is taken with the clutch locked, falling to 0 in 0.15 s
     bool stepless = false;            // a stepless gearbox: forward "C"
-    bool driver_view = false;         // the in-car views' panel (and the bumper's), else the small one
+    bool driver_view = false;         // the car's own views' panel (in-car, roof, bumper), else the small one
     int place = 1;                    // 1 the leader
     int lap = 1, laps = 0;            // the lap being driven; the race's laps (0: no count)
     bool no_lap = false;              // no lap count at all
@@ -99,6 +99,8 @@ struct HudState {
     bool help = true;                 // the help strip along the bottom
     std::string strip_name;           // Select Car: the followed car's name on the strip, over the help line
     float strip_name_opacity = 0;
+    std::string car_name;             // a replay: the followed car's name on the text line, after the car changed
+    float car_name_opacity = 0;
     // A license test (the race's kind 3): no place, the three target times with their trophies in place
     // of the last lap (ms; <= 0 none).
     bool license = false;
@@ -108,7 +110,7 @@ struct HudState {
     int split = 0, half = 0;
     bool event_gap_lead = false; // the gap is a lead (blue), not behind (red)
     // The display's parts the options leave on (race_display_*).
-    bool show_map = true, show_time = true, show_lap = true, show_position = true, show_meter = true;
+    bool show_map = true, show_time = true, show_lap = true, show_position = true, show_meter = true, show_car_name = true;
     // Ours, touch screens: the on-screen controls showing (UI units of the game's picture); the meters at the bottom right move
     // left just clear of them (App::touch_control_bounds).
     std::vector<SDL_FRect> touch_controls;

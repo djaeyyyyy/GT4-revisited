@@ -11,6 +11,7 @@
 #include "gt4r/formats/model/model_script.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 using namespace gt4r;
@@ -79,6 +80,36 @@ Bytes make_set() {
 
 bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
 
+// Equal in every bit in what the options below decode: the vertices, the indices, the primitives in their order, the pictures.
+bool same_model(const gt3r::scene::Model& a, const gt3r::scene::Model& b) {
+    if (a.name != b.name || a.meshes.size() != b.meshes.size() || a.textures.size() != b.textures.size()) return false;
+    for (size_t i = 0; i < a.textures.size(); ++i) {
+        const gt3r::scene::Texture &s = a.textures[i], &t = b.textures[i];
+        if (s.name != t.name || s.width != t.width || s.height != t.height || s.clamp_u != t.clamp_u || s.clamp_v != t.clamp_v || s.no_mips != t.no_mips ||
+            s.nearest != t.nearest || !(s.rgba == t.rgba))
+            return false;
+    }
+    const auto bits = [](const auto& x, const auto& y) { return std::memcmp(&x, &y, sizeof x) == 0; };
+    for (size_t i = 0; i < a.meshes.size(); ++i) {
+        const gt3r::scene::Mesh &x = a.meshes[i], &y = b.meshes[i];
+        if (x.name != y.name || x.lod != y.lod || x.node != y.node || !bits(x.transform, y.transform) || x.vertices.size() != y.vertices.size() ||
+            x.indices != y.indices || x.primitives.size() != y.primitives.size())
+            return false;
+        for (size_t k = 0; k < x.vertices.size(); ++k)
+            if (!bits(x.vertices[k], y.vertices[k])) return false;
+        for (size_t k = 0; k < x.primitives.size(); ++k) {
+            const gt3r::scene::Primitive &p = x.primitives[k], &q = y.primitives[k];
+            if (p.first_index != q.first_index || p.index_count != q.index_count || p.texture != q.texture || p.flags != q.flags || !bits(p.alpha_ref, q.alpha_ref) ||
+                std::memcmp(&p.material, &q.material, offsetof(gt3r::scene::Material, valid)) != 0 || p.material.valid != q.material.valid ||
+                p.material.specular_local != q.material.specular_local || p.env_rows != q.env_rows || !bits(p.env_c0, q.env_c0) || !bits(p.env_c1, q.env_c1) ||
+                p.env_kind != q.env_kind || !bits(p.under_ref, q.under_ref) || !bits(p.under_alpha, q.under_alpha) || !bits(p.uv_region, q.uv_region) ||
+                p.fog_own != q.fog_own || !bits(p.fog_rgb, q.fog_rgb))
+                return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 TEST(mdls_becomes_gtm1) {
@@ -114,6 +145,9 @@ TEST(mdls_becomes_gtm1) {
     // The whole set through the shared decoder.
     const gt3r::scene::Model m = mdls::build_model(set);
     CHECK(m.meshes.size() == 1 && m.meshes[0].indices.size() == 6);
+    // The same from a conversion kept for several builds.
+    mdls::Converted converted(set, mdls::Scene{});
+    CHECK(same_model(converted.build({}, ""), m) && same_model(converted.build({}, ""), m));
 
     // A truncated block and a program with a command no table has.
     bool threw = false;
@@ -205,6 +239,49 @@ TEST(disc_models_decode) {
             std::printf("  hond0077: %zu reflection passes by the draw's factors, %zu constant\n", by_draw, plain);
         }
     }
+}
+
+// Every 20th race car's sets, built from one conversion a scene with the pictures shared (as CarVisual does) and each build
+// on its own: the same models.
+TEST(disc_shared_conversions_build_the_same) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        size_t seen = 0, builds = 0, differ = 0;
+        for (const gt3r::Volume::Entry& e : disc->volume().entries()) {
+            if (e.path.compare(0, 8, "car/lod/") != 0 || e.path.find('.') != std::string::npos || seen++ % 20 != 0) continue;
+            const Bytes f = disc->volume().read(e);
+            gt3r::gtm1::SharedBuilds shared;
+            for (size_t at : mdls::find_model_sets(f)) {
+                const ByteSpan set = ByteSpan(f).subspan(at);
+                const mdls::Header h = mdls::read_header(set);
+                for (int brake = 0; brake < 2; ++brake) {
+                    mdls::Scene sc;
+                    sc.resolve_callbacks = true;
+                    sc.callback_values[0] = brake;
+                    sc.outside_sets[mdls::kWheelFaceSlot] = h.texture_sets > u32(mdls::kWheelFaceSet) ? mdls::kWheelFaceSet : -1;
+                    mdls::Converted converted(set, sc, &shared);
+                    for (u32 model = 0; model < h.models; ++model)
+                        for (int lod = 0; lod < 3; ++lod) {
+                            gt3r::gtm1::Options o;
+                            o.node = int(model);
+                            o.run.lod = lod;
+                            o.run.texture_lod = h.texture_lists > 1 ? lod & 1 : 0;
+                            o.program_alpha_test = o.weighted_reflection = o.gs_mip_levels = o.program_cull = true;
+                            ++builds;
+                            if (same_model(converted.build(o, "set"), mdls::build_model(set, o, sc, "set"))) continue;
+                            ++differ;
+                            std::printf("  %s +0x%zx model %u level %d differs\n", e.path.c_str(), at, model, lod);
+                        }
+                }
+            }
+        }
+        std::printf("  %zu builds compared\n", builds);
+        CHECK(differ == 0);
+        ran |= builds > 0;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 disc");
 }
 
 TEST(course_container_reads) {
@@ -489,6 +566,150 @@ TEST(disc_brake_lamps_by_script_keep_opaque) {
     if (!ran) SKIP("no Gran Turismo 4 US disc");
 }
 
+// Tail lamps lit by the brake ramp (docs/formats/model.md "Brake lamps", issue #285). Every body a race draws (car/lod,
+// car/open, car/menu), built as a race builds it (its first paint, model 0, the wheels' and parts' switches left out) with
+// the brake off and on, by day and at night: which light their lit lenses by lamp materials (flag bit 0, lit only by the
+// car's brake ramp: DrawItem::lamp x their lamp emission), which by lenses of their own emission, and where else lamp
+// materials are drawn. The Impreza Rally Car '99 (subr0006): its lit case adds lamp materials alone.
+TEST(disc_tail_lamps_by_lamp_materials) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        gt3r::Volume* vol = &disc->volume();
+        struct Count {
+            size_t triangles = 0, lamp = 0, lamp_self_lit = 0;
+        };
+        auto count = [&](ByteSpan body, int brake, int lamp_level) {
+            gt3r::gtm1::Options o;
+            o.node = 0;
+            mdls::Scene sc;
+            sc.resolve_callbacks = true, sc.callback_default = 0;
+            sc.callback_values[0] = brake, sc.callback_values[7] = lamp_level;
+            for (u16 id = 11; id <= 18; ++id) sc.callback_values[id] = 99;
+            for (u16 id = 20; id <= 39; ++id) sc.callback_values[id] = 99;
+            Count n;
+            for (const auto& m : mdls::build_model(body, o, sc, "body").meshes)
+                for (const auto& p : m.primitives) {
+                    n.triangles += p.index_count / 3;
+                    const float* le = p.material.lamp_emission;
+                    if (le[0] + le[1] + le[2] <= 0) continue;
+                    n.lamp += p.index_count / 3;
+                    const float* em = p.material.emission;
+                    if (em[0] + em[1] + em[2] > 0) n.lamp_self_lit += p.index_count / 3;
+                }
+            return n;
+        };
+        for (const char* folder : {"car/lod/", "car/open/", "car/menu/"}) {
+            size_t bodies = 0, by_lamp = 0, by_own = 0, both = 0, none = 0, by_script = 0, lamp_off = 0, lamp_night = 0, failed = 0;
+            std::string off_list, night_list, none_list;
+            for (const gt3r::Volume::Entry& e : vol->entries()) {
+                if (e.path.rfind(folder, 0) != 0 || e.path.find('.') != std::string::npos) continue;
+                const Bytes f = vol->read(e);
+                if (!car::CarFile::is_car(f)) continue;
+                try {
+                    const car::CarFile c = car::CarFile::parse(f);
+                    const gt3r::Volume::Entry* pe = vol->find(e.path + ".pat");
+                    const Bytes pat_file = pe ? vol->read(*pe) : Bytes{};
+                    const ByteSpan pat = c.body_paint && c.body_paint < f.size() ? ByteSpan(f).subspan(c.body_paint) : ByteSpan(pat_file);
+                    Bytes painted;
+                    ByteSpan body = ByteSpan(f).subspan(c.body);
+                    if (car::paint_count(pat)) painted = car::apply_paint(body, pat, 0), body = painted;
+                    const Count off = count(body, 0, 0), on = count(body, 1, 0), night = count(body, 0, 1);
+                    const std::string name = e.path.substr(std::strlen(folder));
+                    ++bodies;
+                    const size_t added = on.triangles > off.triangles ? on.triangles - off.triangles : 0;
+                    const bool lamp = on.lamp > off.lamp, own = added > on.lamp - off.lamp;
+                    by_lamp += lamp && !own, by_own += own && !lamp, both += lamp && own;
+                    // (a body whose script lights its lenses: disc_brake_lamps_by_script; one with lamp materials drawn
+                    // whatever the brake: those, lit by the ramp alone)
+                    bool script_lit = false;
+                    if (mdls::read_header(body).script) try {
+                            script_lit = mdls::Script::parse(body).host_cell("brake") >= 0;
+                        } catch (const std::exception&) {
+                        }
+                    if (!lamp && !own && script_lit) ++by_script;
+                    else if (!lamp && !own && !off.lamp) ++none, none_list += " " + name;
+                    if (off.lamp) ++lamp_off, off_list += " " + name;
+                    if (night.lamp > off.lamp) ++lamp_night, night_list += " " + name;
+                    CHECK(on.lamp_self_lit == 0);
+                    if (e.path == "car/lod/subr0006") CHECK(off.lamp == 0 && on.lamp > 0 && added == on.lamp);
+                } catch (const std::exception&) {
+                    ++failed;
+                }
+            }
+            std::printf("  %s %zu bodies: lit lenses of lamp materials %zu, of their own emission %zu, both %zu, by script %zu; lamp"
+                        " materials with the brake off %zu, more at night %zu; no brake lamps at all %zu; %zu not built\n",
+                        folder, bodies, by_lamp, by_own, both, by_script, lamp_off, lamp_night, none, failed);
+            if (!off_list.empty()) std::printf("    with the brake off:%s\n", off_list.c_str());
+            if (!night_list.empty()) std::printf("    more at night:%s\n", night_list.c_str());
+            if (!none_list.empty()) std::printf("    no brake lamps at all:%s\n", none_list.c_str());
+        }
+        ran = true;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 US disc");
+}
+
+// Lamp materials are the car bodies' alone (docs/formats/model.md "Lamp materials"): no wheel (wheel/lod, wheel/menu, the car
+// files' own sets), wing (wing/lod, wing/menu) or character model draws one, so the brake ramp on a car's other items changes
+// nothing.
+TEST(disc_lamp_materials_only_on_bodies) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        gt3r::Volume* vol = &disc->volume();
+        // Every model of a model set, every switch at its first case: its lamp materials' triangles.
+        auto lamps = [](ByteSpan set) {
+            size_t n = 0;
+            const mdls::Header h = mdls::read_header(set);
+            for (u32 model = 0; model < h.models; ++model) {
+                gt3r::gtm1::Options o;
+                o.node = int(model);
+                mdls::Scene sc;
+                sc.resolve_callbacks = true, sc.callback_default = 0;
+                for (const auto& m : mdls::build_model(set, o, sc, "part").meshes)
+                    for (const auto& p : m.primitives) {
+                        const float* le = p.material.lamp_emission;
+                        if (le[0] + le[1] + le[2] > 0) n += p.index_count / 3;
+                    }
+            }
+            return n;
+        };
+        for (const char* folder : {"wheel/lod/", "wheel/menu/", "wing/lod/", "wing/menu/", "character/", "car/lod/"}) {
+            size_t files = 0, sets = 0, with = 0, failed = 0;
+            std::string list;
+            const bool cars = std::strcmp(folder, "car/lod/") == 0;
+            for (const gt3r::Volume::Entry& e : vol->entries()) {
+                const bool mdl = e.path.size() > 4 && e.path.compare(e.path.size() - 4, 4, ".mdl") == 0; // (the characters)
+                if (e.path.rfind(folder, 0) != 0 || (e.path.find('.') != std::string::npos && !mdl)) continue;
+                const Bytes f = vol->read(e);
+                std::vector<ByteSpan> parts;
+                if (cars) { // (the car files' own wheel sets)
+                    if (!car::CarFile::is_car(f)) continue;
+                    const car::CarFile c = car::CarFile::parse(f);
+                    if (c.wheel && c.wheel < f.size()) parts.push_back(ByteSpan(f).subspan(c.wheel));
+                } else {
+                    for (size_t at : mdls::find_model_sets(f)) parts.push_back(ByteSpan(f).subspan(at));
+                }
+                ++files;
+                size_t n = 0;
+                for (ByteSpan set : parts) try {
+                        n += lamps(set), ++sets;
+                    } catch (const std::exception&) {
+                        ++failed;
+                    }
+                if (n) ++with, list += " " + e.path.substr(std::strlen(folder));
+            }
+            std::printf("  %s%s: %zu files, %zu model sets, %zu with lamp materials, %zu sets not built%s%s\n", folder,
+                        cars ? " (their wheel sets)" : "", files, sets, with, failed, list.empty() ? "" : ":", list.c_str());
+            CHECK(with == 0);
+        }
+        ran = true;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 US disc");
+}
+
 // The cars' moving parts (docs/formats/model.md "What a car's script reads"): the 1886 Benz's three turns by register (0x48)
 // with the program's matrix there, their shapes split off by Scene::turned; the pace car's blend weight (0x4C) by register.
 TEST(disc_car_moving_parts) {
@@ -558,6 +779,154 @@ TEST(disc_car_moving_parts) {
     if (!ran) SKIP("no Gran Turismo 4 US disc");
 }
 
+// The wheel flap callbacks (docs/formats/model.md "The car's callback", 1-4): the Mazda 787B's body sets its morph weight
+// from wheel 1's flap (0x59 2) before its wiper, which that weight moves; every race body that calls them listed.
+TEST(disc_car_wheel_flaps) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        const gt3r::Volume::Entry* e787 = disc->volume().find("car/lod/mazd0013");
+        if (!e787) continue;
+        const Bytes file = disc->volume().read(*e787);
+        const ByteSpan body = ByteSpan(file).subspan(mdls::find_model_sets(file)[0]);
+        const mdls::RegisterReads reads = mdls::register_reads(body, 0);
+        CHECK((reads.weights.size()) == (size_t(1)));
+        if (reads.weights.size() == 1) {
+            CHECK((reads.weights[0]) == (u16(mdls::kWheelFlapCell + 1)));
+            mdls::Options o;
+            o.model = 0, o.textures = false;
+            const auto a = mdls::build_model(body, o);
+            o.scene.morph_weights[reads.weights[0]] = 1.0f;
+            const auto b = mdls::build_model(body, o);
+            size_t moved = 0;
+            for (size_t i = 0; i < a.meshes.size() && i < b.meshes.size(); ++i)
+                for (size_t v = 0; v < a.meshes[i].vertices.size() && v < b.meshes[i].vertices.size(); ++v)
+                    moved += std::memcmp(&a.meshes[i].vertices[v], &b.meshes[i].vertices[v], sizeof(gt3r::scene::Vertex)) != 0;
+            std::printf("  mazd0013: %zu vertices moved by wheel 1's flap\n", moved);
+            CHECK(moved > 0);
+        }
+        // The survey: the race bodies whose programs call the flap callbacks, and the wheels.
+        std::string list;
+        size_t bodies = 0;
+        for (const std::string& name : disc->volume().list_dir("car/lod/")) {
+            if (name.find('.') != std::string::npos) continue;
+            const gt3r::Volume::Entry* entry = disc->volume().find("car/lod/" + name);
+            if (!entry) continue;
+            const Bytes f = disc->volume().read(*entry);
+            const std::vector<size_t> sets = mdls::find_model_sets(f);
+            if (sets.empty()) continue;
+            mdls::RegisterReads r;
+            try {
+                r = mdls::register_reads(ByteSpan(f).subspan(sets[0]), 0);
+            } catch (const std::exception&) {
+                continue;
+            }
+            std::string wheels;
+            for (u16 c : r.weights)
+                if (mdls::is_wheel_flap_cell(c)) wheels += char('0' + (c - mdls::kWheelFlapCell));
+            if (wheels.empty()) continue;
+            ++bodies, list += " " + name + "(" + wheels + ")";
+        }
+        std::printf("  %zu race bodies weigh shapes by a wheel's flap:%s\n", bodies, list.c_str());
+        CHECK(bodies > 0);
+        ran = true;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 US disc");
+}
+
+// The parts that rise with speed (docs/formats/model.md "The car's callback", 6 and 42-45): the eight race bodies whose
+// programs call them are the eight cars with a speed part (sim_near_speed_part_params_and_damping_rows), and each slot's
+// weight moves the part's shapes.
+TEST(disc_car_speed_parts) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        std::string list;
+        for (const std::string& name : disc->volume().list_dir("car/lod/")) {
+            if (name.find('.') != std::string::npos) continue;
+            const gt3r::Volume::Entry* entry = disc->volume().find("car/lod/" + name);
+            if (!entry) continue;
+            const Bytes f = disc->volume().read(*entry);
+            const std::vector<size_t> sets = mdls::find_model_sets(f);
+            if (sets.empty()) continue;
+            const ByteSpan body = ByteSpan(f).subspan(sets[0]);
+            mdls::RegisterReads r;
+            try {
+                r = mdls::register_reads(body, 0);
+            } catch (const std::exception&) {
+                continue;
+            }
+            std::string slots;
+            for (u16 c : r.weights) {
+                if (!mdls::is_speed_part_cell(c)) continue;
+                mdls::Options o;
+                o.model = 0, o.textures = false;
+                const auto a = mdls::build_model(body, o);
+                o.scene.morph_weights[c] = 1.0f;
+                const auto b = mdls::build_model(body, o);
+                size_t moved = 0;
+                for (size_t i = 0; i < a.meshes.size() && i < b.meshes.size(); ++i)
+                    for (size_t v = 0; v < a.meshes[i].vertices.size() && v < b.meshes[i].vertices.size(); ++v)
+                        moved += std::memcmp(&a.meshes[i].vertices[v], &b.meshes[i].vertices[v], sizeof(gt3r::scene::Vertex)) != 0;
+                CHECK(moved > 0);
+                slots += " " + std::to_string(c - mdls::kSpeedPartCell) + ":" + std::to_string(moved);
+            }
+            if (!slots.empty()) list += " " + name + "(" + slots.substr(1) + ")";
+        }
+        std::printf("  race bodies with parts that rise (slot:vertices moved):%s\n", list.c_str());
+        CHECK(list == " audi0013(0:160) cadi0001(0:90) chry0002(0:156) mbnz0018(0:132) mits0012(0:38 1:38 2:88 3:90) nike0001(0:294) "
+                      "niss0089(0:104) vw__0008(0:72)");
+        ran = true;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 US disc");
+}
+
+// The steering wheels and levers (docs/formats/model.md "The car's callback", 8 and 9): the race bodies whose programs turn
+// shapes by them, and the triangles of each part (Scene::turned with car_turns), level 0.
+TEST(disc_car_steering_wheels_and_levers) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        std::string wheels, levers;
+        for (const std::string& name : disc->volume().list_dir("car/lod/")) {
+            if (name.find('.') != std::string::npos) continue;
+            const gt3r::Volume::Entry* entry = disc->volume().find("car/lod/" + name);
+            if (!entry) continue;
+            const Bytes f = disc->volume().read(*entry);
+            const std::vector<size_t> sets = mdls::find_model_sets(f);
+            if (sets.empty()) continue;
+            const ByteSpan body = ByteSpan(f).subspan(sets[0]);
+            mdls::RegisterReads r;
+            try {
+                r = mdls::register_reads(body, 0, true);
+            } catch (const std::exception&) {
+                continue;
+            }
+            for (const mdls::RegisterTurn& t : r.turns) {
+                if (t.op != 0x06) continue;
+                mdls::Options o;
+                o.model = 0, o.textures = false;
+                o.scene.resolve_callbacks = true;
+                o.scene.car_turns = true;
+                o.scene.turned = int(t.cell);
+                size_t triangles = 0;
+                for (const auto& mesh : mdls::build_model(body, o).meshes) triangles += mesh.indices.size() / 3;
+                (t.cell == mdls::kSteeringWheelTurn ? wheels : levers) += " " + name + "(" + std::to_string(triangles) + ")";
+            }
+        }
+        std::printf("  steering wheels (triangles):%s\n  levers:%s\n", wheels.c_str(), levers.c_str());
+        // (The Fairlady 2000's program pops the matrix right after its callback 8, before any draw: nothing turns.)
+        CHECK(wheels == " audi0015(2) auni0001(16) benz0001(58) bmw_0004(10) chap0002(40) chry0001(6) cthm0001(324) dmlr0001(60) jay_0001(28) "
+                        "niss0055(0) pscl0001(4) pscl0002(4) suzk0008(64) toyt0047(48)");
+        CHECK(levers == " benz0001(34) bmw_0004(9) chry0001(32) cthm0001(42) dmlr0001(12) jay_0001(8) pscl0001(2) pscl0002(2) toyt0047(26)");
+        ran = true;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 US disc");
+}
+
 // Seattle Reverse's lit arrows over the barrier where the overpass ends (set 2's texture 36): their colors are animated
 // (docs/formats/course.md "Color animations"): they blink, shown and gone every half second, as in the original's race view
 // under the overpass.
@@ -612,4 +981,66 @@ TEST(disc_course_color_animations) {
             CHECK(wet.size() == 1);
         }
     }
+}
+
+// Public issue 362. The Impreza Coupe WRX type R STi Version VI's showroom grille is drawn alpha-tested with its hex
+// holes cut out, and the reflection pass over it tests the destination alpha: it adds where the frame alpha is below
+// 0x80 and nothing where it is 0x80. The holes keep what lies behind them per pixel: the radiator (0x80) or nothing
+// (0), so the reflection adds nothing there either way. A blend over the triangle (its corners on the body around
+// the grille; the radiator behind its middle and the bumper's lip behind its lower edge) let part of the reflection
+// over whole triangles: large light and dark triangles across the grille.
+TEST(disc_car_grille_holes_keep_all_or_nothing) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        gt3r::Volume* vol = &disc->volume();
+        db::SpecDb sdb(
+            [vol](const std::string& path) -> std::optional<Bytes> {
+                const gt3r::Volume::Entry* e = vol->find(path);
+                return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+            },
+            [vol](const std::string& dir) { return vol->list_dir(dir); });
+        std::string model;
+        for (const db::CarEntry& e : sdb.cars())
+            if (e.label == "impreza_coupe_wrx_sti6_99") model = e.model;
+        CHECK(!model.empty());
+        const gt3r::Volume::Entry* fe = model.empty() ? nullptr : vol->find("car/menu/" + model);
+        CHECK(fe != nullptr);
+        if (!fe) continue;
+        const Bytes f = vol->read(*fe);
+        const car::CarFile c = car::CarFile::parse(f);
+        const gt3r::Volume::Entry* pe = vol->find("car/menu/" + model + ".pat");
+        const Bytes pat_file = pe ? vol->read(*pe) : Bytes{};
+        const ByteSpan pat = c.body_paint && c.body_paint < f.size() ? ByteSpan(f).subspan(c.body_paint) : ByteSpan(pat_file);
+        Bytes painted;
+        ByteSpan body = ByteSpan(f).subspan(c.body);
+        if (car::paint_count(pat)) painted = car::apply_paint(body, pat, 0), body = painted;
+        size_t holes = 0;
+        for (int lod = 0; lod < 3; ++lod) {
+            gt3r::gtm1::Options o; // (as the showroom builds its cars)
+            o.program_alpha_test = true;
+            o.weighted_reflection = true;
+            o.gs_mip_levels = true;
+            o.program_cull = true;
+            o.run.lod = lod;
+            const gt3r::scene::Model m = mdls::build_model(body, o, mdls::Scene{}, "impreza");
+            for (const gt3r::scene::Mesh& mesh : m.meshes)
+                for (const gt3r::scene::Primitive& p : mesh.primitives) {
+                    constexpr u32 kReflection = gt3r::scene::kAdditive | gt3r::scene::kEnvironmentMap | gt3r::scene::kUnlit;
+                    if ((p.flags & kReflection) != kReflection || !(p.flags & gt3r::scene::kDestAlphaTest) || p.under_ref < 0) continue;
+                    for (u32 i = p.first_index; i + 2 < p.first_index + p.index_count; i += 3) {
+                        float mid[3] = {0, 0, 0};
+                        for (u32 j = 0; j < 3; ++j)
+                            for (int k = 0; k < 3; ++k) mid[k] += mesh.vertices[mesh.indices[i + j]].pos[k] / 3;
+                        if (std::fabs(mid[0]) > 0.47f || mid[1] < 0.4f || mid[1] > 0.66f || mid[2] > -1.8f) continue; // the grille
+                        ++holes;
+                        CHECK(p.under_alpha == 0.0f || p.under_alpha == 1.0f);
+                    }
+                }
+        }
+        CHECK(holes > 0);
+        ran = true;
+    }
+    if (!ran) SKIP("needs the US disc");
 }

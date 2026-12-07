@@ -706,7 +706,10 @@ change done), +0x4BA the hold counter, +0x5C2 a tire past its wear, +0x5C3 the p
   minutes) has run (cond + 0xF898 / 3 ms); 0 with no laps (the race information's +0, the conductor's virtual 37) or before
   the car's laps (F +0x4AC) reach them; then 1 past half the lap, 2 before it.
 - **The messages** (0x35ACD8): a code with a time in the table at 0x6207E4 (6 .. 9 and 12: 120 steps, 13, 14: 255)
-  always replaces the message; one without only once the last one's time has run out.
+  always replaces the message; one without only once the last one's time has run out. The time (F +0x5FB) runs down by
+  one each step in the car's phase 4 (0x35ACB0, before the pass; 0 and 0xFF stay), so a timed message such as 9 (the
+  pit lane passed without service, `PitNoTireWear`: "AUTO DRIVE") is on the display for its 120 steps, then the pass's
+  next message 0 takes it off.
 
 ✔ The pass, the request's flags, the service and the stop's timing equal the program's at every call in its own race
 (`gt4r_diff <disc> ai <course> GT4R_AI_PITCHECK=1 GT4R_AI_PIT=<car>,<s>`: the car's pit request set at that time; the

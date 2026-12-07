@@ -100,7 +100,7 @@ MusicRecordings music_recordings(gt3r::AudioEngine& audio, gt3r::Vfs& vfs, std::
 
 AppSound::AppSound(gt3r::AudioEngine& audio, gt3r::Vfs& vfs)
     : audio_(audio), vfs_(vfs), driver_(audio.voices()), stream_voices_(audio.voices(), vfs), library_(std::make_shared<SoundLibrary>(vfs)),
-      menu_(library_, driver_, stream_player(audio, vfs, &stream_voices_, recording_, true)) {
+      menu_(library_, driver_, stream_player(audio, vfs, &stream_voices_, recording_, true)), narration_(audio.voices(), vfs, library_->region()) {
     menu_.set_recordings(music_recordings(audio, vfs, library_->region(), recording_));
     // The game's output level on the app's mixer while a disc is open (the shared engine's own
     // screens keep its half level).
@@ -121,6 +121,7 @@ AppSound::AppSound(gt3r::AudioEngine& audio, gt3r::Vfs& vfs)
 
 AppSound::~AppSound() {
     stream_voices_.stop();
+    narration_.stop();
     gt3r::AudioEngine& audio = audio_;
     audio.voices().set_master_volume(gt3r::VoiceMixer::kOutputTrim);
     audio.voices().set_surround_cue(surround_cue_before_);
@@ -131,6 +132,7 @@ AppSound::~AppSound() {
 
 void AppSound::stop() {
     stream_voices_.stop();
+    narration_.stop();
     driver_.stop_all();
     preview_note_ = 0;
 }

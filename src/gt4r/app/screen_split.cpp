@@ -215,7 +215,7 @@ public:
             for (size_t i = 0; i < kPlayers; ++i) fs.crossings.push_back(world_->start_crossings(i));
         } else fs.sectors = splits_;
         flow_.begin(fs, world_->cars());
-        world_->begin_colors(float(flow_.hold_total()) / 60);
+        world_->begin_animations(float(flow_.hold_total()) / 60);
         for (size_t i = 0; i < kPlayers; ++i) world_->set_crossings(i, flow_.car(i).counter), world_->set_back_crossings(i, flow_.car(i).back), world_->set_rank(i, flow_.place(i));
         board_.begin(kPlayers, 0, result_words_);
         arrivals_.reset(splits_.size() + 1);
@@ -246,7 +246,7 @@ public:
                 return;
             }
             ++replay_at_;
-            world_->animate_colors(kStep);
+            world_->animate_on(1, history_[replay_at_]);
             for (size_t i = 0; i < kPlayers; ++i) step_half(i, history_[replay_at_][i]);
             if (audio::RaceSound* sound = world_->sound()) sound->set_replay_shot(half_[0].tv_valid && !half_[0].start_camera.active());
             hear(history_[replay_at_], false);
@@ -314,7 +314,7 @@ public:
     void start_replay() {
         if (history_.empty() || replaying_) return;
         replaying_ = true, replay_done_ = false, replay_at_ = 0;
-        world_->begin_colors(float(flow_.hold_total()) / 60), world_->animate_colors(kStep); // (the replay's first picture: the run's first step)
+        world_->begin_animations(float(flow_.hold_total()) / 60), world_->animate_on(1, history_[0]); // (the replay's first picture: the run's first step)
         prev_cars_.clear();
         if (audio::RaceSound* sound = world_->sound()) sound->replay();
         world_->clear_effects();
@@ -630,7 +630,7 @@ public:
         }
         settings_ = menu::settings_from(setup_.options);
         if (menus_) {
-            setup_.side_by_side = settings_.wide;
+            setup_.side_by_side = app.video().split_side_by_side; // (Settings > Display > Two-player split)
             for (size_t i = 0; i < kPlayers; ++i) setup_.choice[i] = player_choice(i);
         }
         if (!app.vfs()->exists("crs/" + setup_.course) && setup_.course.rfind("r_", 0) == 0) {

@@ -215,6 +215,7 @@ void RaceFlow::cross(size_t i, float was, float now, Events& ev) {
     }
     // A lap (virtual 21).
     r.laps_done += 1;
+    r.line_ms = t;
     // (0x3F6588: a test with other cars, not of kind 6, keeps and shows no lap times)
     if (setup_.test_kind == 0 || setup_.test_kind == 6 || cars_.size() <= 1) {
         const s64 ms = t - r.base_ms;

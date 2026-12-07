@@ -71,6 +71,12 @@ struct CarState {
     float throttle = 0, brake = 0, steer = 0; // as applied this step (after the aids)
     bool brake_lamps = false, reverse_lamps = false;
     WheelState wheels[4];         // front left, front right, rear left, rear right
+    // The flaps (the simulation's wheel +0xC0, -1 .. 1) by the body's wheel slot, as RaceCarParamSponsor's virtual 25 gives
+    // the model's callbacks 1-4 (a slot's wheel by the wheel layout's kind: 0x3D6C18): the 787B's wiper, mud flaps.
+    float flaps[4] = {0, 0, 0, 0};
+    // The part that changes with speed (a spoiler or air brake that rises), how far out (0 .. 1) by the body's slot, as
+    // RaceCarParamSponsor's virtual 26 gives the model's callbacks 6 and 42-45 (0x3F2E10 by the slot's part).
+    float speed_parts[4] = {0, 0, 0, 0};
     float course_v = 0;           // metres along the course (Runway::Checkpoint::v)
     int lap = 0;                  // laps completed; -1 for a car that starts behind the line, until
                                   // it first crosses it

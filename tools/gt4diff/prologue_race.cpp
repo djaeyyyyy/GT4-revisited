@@ -43,7 +43,8 @@ constexpr u32 kEntrySize = 0x4000, kEntryController = 0x3FA4, kEntryPlace = 0x3F
 
 bool is_prologue(Disc& disc) {
     const sim::Program p = sim::Program::load(disc);
-    return !p.known() && sim::PrologueProgram::locate(p).recognized();
+    const sim::PrologueProgram build = sim::PrologueProgram::locate(p); // (the taps' addresses are SCPS-15055 v1.01's)
+    return !p.known() && build.recognized() && build.build() == sim::PrologueProgram::Build::Scps15055;
 }
 
 void boot(Ee& ee, Disc& disc) {

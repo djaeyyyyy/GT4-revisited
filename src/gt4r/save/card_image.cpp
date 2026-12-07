@@ -32,7 +32,7 @@ bool is_card_image(ByteSpan image) { return gt3r::ps2::is_card_image(image); }
 CardImageResult import_card(ByteSpan image, const std::string& card, const std::string& product) {
     CardImageResult r;
     if (!gt3r::ps2::is_card_image(image)) {
-        r.message = "not a memory card image (a formatted 8 MB card, with or without its spare bytes)";
+        r.message = "not a memory card image (a formatted card, with or without its spare bytes)";
         return r;
     }
     std::vector<gt3r::ps2::McDir> dirs;

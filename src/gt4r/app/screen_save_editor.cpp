@@ -7,6 +7,7 @@
 // GT4R_SAVE_EDITOR="open=<path>", for scripted runs: that save opened at once (a card image, a save's folder).
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/car_icon.h"
 #include "gt4r/app/editor_popups.h"
 #include "gt4r/app/page.h"
 #include "gt4r/menu/save_editor.h"
@@ -94,48 +95,6 @@ struct Page {
     std::string car{}; // the page's car, shown when the row has none
 };
 
-// The cars' pictures of the disc (piece/car_pict/<label>.img), the last one drawn kept.
-class CarPictures {
-public:
-    ~CarPictures() {
-        if (texture_) SDL_DestroyTexture(texture_);
-    }
-    // Drawn `w` wide at (x, y); the height drawn (0: the disc has none).
-    float draw(App& app, const std::string& label, float x, float y, float w) {
-        if (label != label_) load(app, label);
-        if (!texture_) return 0;
-        const float h = w * 3 / 4; // (a 4:3 picture whatever its texels, as the menus show it)
-        const SDL_FRect at{x, y, w, h};
-        SDL_RenderTexture(app.renderer(), texture_, nullptr, &at);
-        return h;
-    }
-
-private:
-    std::string label_;
-    SDL_Texture* texture_ = nullptr;
-    void load(App& app, const std::string& label) {
-        label_ = label;
-        if (texture_) SDL_DestroyTexture(texture_);
-        texture_ = nullptr;
-        if (label.empty()) return;
-        try {
-            const std::optional<Bytes> data = app.vfs()->read("piece/car_pict/" + label + ".img");
-            if (!data || !gt3r::Tex1::is_tex1(*data)) return;
-            const gt3r::Tex1 set = gt3r::Tex1::parse(*data);
-            if (set.textures.empty()) return;
-            gt3r::GsMemory gs;
-            set.upload(*data, gs);
-            const gt3r::Tex1::Image img = set.decode(gs, 0);
-            texture_ = SDL_CreateTexture(app.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
-            if (!texture_) return;
-            SDL_UpdateTexture(texture_, nullptr, img.rgba.data(), int(img.width) * 4);
-            SDL_SetTextureBlendMode(texture_, SDL_BLENDMODE_BLEND);
-        } catch (const std::exception&) {
-            // (no picture)
-        }
-    }
-};
-
 class SaveEditorScreen : public Screen {
 public:
     SaveEditorScreen(App& app, std::string card) : app_(app), prologue_(app.disc() && app.disc()->info().game == Game::Prologue) {
@@ -209,7 +168,7 @@ public:
         else render_pages(ui);
         if (picker_.active) {
             picker_.render(ui, hits_);
-            if (const std::string& label = picker_.items[size_t(picker_.sel)].picture; !label.empty()) pictures_.draw(app_, label, picker_.picture.x, picker_.picture.y, picker_.picture.w);
+            if (const std::string& label = picker_.items[size_t(picker_.sel)].picture; !label.empty()) pictures_.draw(app_, label, picker_.picture.x, picker_.picture.y);
         }
         if (pad_.active) pad_.render(ui, hits_);
         if (text_.active) text_.render(ui, hits_);
@@ -226,7 +185,7 @@ private:
     HitList hits_;
     DragScroll drag_;
     int typed_wait_ = 0;
-    CarPictures pictures_;
+    CarIcon pictures_;
     ChoicePopup picker_;
     NumberPopup pad_;
     TextPopup text_;
@@ -675,7 +634,7 @@ private:
         }
         if (!picker_.active) {
             const std::string& car = p.sel >= 0 && p.sel < n && !rows_[size_t(p.sel)].car.empty() ? rows_[size_t(p.sel)].car : p.car;
-            if (!car.empty()) pictures_.draw(app_, car, px, y + 4, 140);
+            if (!car.empty()) pictures_.draw(app_, car, px, y + 4);
         }
         if (!prologue_) {
             y = kListY + 12 * kRowH;

@@ -12,8 +12,9 @@
 //   a rolling start: sound.rolling() on its first step (the racing music), then
 //                sound.start_signal() when the player's car reaches the line (the start's sound)
 //   events:      sound.contact(car, kind, force), sound.finish(), sound.pause(true / false)
-//   the replay:  sound.replay() as it begins (the replay's levels; the race's first piece again),
-//                then sound.set_replay_shot(designer) every step (the master's duck)
+//   the replay:  sound.replay() as it begins (the replay's levels; the run's start again: a standing start's jingle,
+//                count(frames_left) and start() as in the race, the race's first piece from the run's start; a rolling
+//                start's piece at once), then sound.set_replay_shot(designer) every step (the master's duck)
 //
 // The master level of the race's effects is the race effects option (on / off, 0..128 of 128)
 // x the mix table's race level for the output mode x a fade (in over 0.3 s as the race begins).
@@ -117,8 +118,9 @@ public:
     // A rolling start: the racing music as the race begins to run, the start's sound at the line.
     void rolling();
     void start_signal();
-    // The replay begins: the replay's two options instead of the race's, the race's first piece
-    // from its beginning.
+    // The replay begins: the replay's two options instead of the race's; a run started from a hold
+    // its start again (the jingle, then count() and start() heard as in the race, the race's first
+    // piece from the step the run started), any other the race's first piece from its beginning.
     void replay();
     // A contact of car `car` (the camera's car only is heard): kind 0 a wall (the impulse |j|, N s),
     // 1 a car (|j| / 15,000), 2 a course object; its strength as contact_strength() makes it.
@@ -192,6 +194,7 @@ private:
     bool play_song(const RaceSong& s);
     float stream_level(bool racing) const;
     void quiet_course();
+    void replay_piece();
 
     gt3r::Vfs& vfs_;
     gt3r::VoiceMixer& mixer_;
@@ -221,6 +224,7 @@ private:
     // (the live run's step of START, kept here), as its recording has it.
     size_t start_step_ = SIZE_MAX, replay_piece_step_ = SIZE_MAX;
     bool replay_ = false;
+    bool intro_ = false; // the run began with its kind's start jingle (begin_run): its replay plays it again
     bool designer_shot_ = false, free_run_duck_ = false;
     void duck();
     std::shared_ptr<RacePlaylist> playlist_;

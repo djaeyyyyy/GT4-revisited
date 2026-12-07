@@ -22,12 +22,15 @@
 #include "gt4r/sim/session.h"
 
 #include "gt4r/race/gadgets.h"
+#include "race/lamp_glows.h"
 #include "gt4r/race/sections.h"
 #include "gt4r/race/strobe.h"
 #include "gt4r/sim/ai/demo_driver.h"
 #include "gt4r/sim/ai/entrant.h"
 #include "gt4r/sim/ai/grid.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <set>
@@ -39,6 +42,13 @@ namespace {
 Disc* prologue_disc() {
     for (Disc* d : test::reference_discs())
         if (d->info().game == Game::Prologue) return d;
+    return nullptr;
+}
+
+// Japan's: the tests that run its program's own routines, at its addresses.
+Disc* prologue_program_disc() {
+    for (Disc* d : test::reference_discs())
+        if (d->info().serial == "SCPS_150.55") return d;
     return nullptr;
 }
 
@@ -96,6 +106,70 @@ TEST(disc_prologue_brake_parts) {
     CHECK(cars > 70 && with_parts == cars);
 }
 
+// Showroom wheels in races: each car's showroom file gives four rims and tires, the rims with more to them than the race's.
+TEST(disc_prologue_showroom_wheels) {
+    Disc* disc = prologue_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
+    gt3r::Volume& vol = disc->volume();
+    db::SpecDb sdb = open_db(*disc);
+    gt3r::WheelSpec ws;
+    ws.wheelbase = 2.5f;
+    for (int a = 0; a < 2; ++a) ws.track[a] = 1.5f, ws.width[a] = 0.2f, ws.radius[a] = 0.3f, ws.sidewall[a] = 0.1f;
+    const auto triangles = [](const gt3r::scene::Model& m) {
+        size_t n = 0;
+        for (const gt3r::scene::Mesh& mesh : m.meshes) n += mesh.indices.size() / 3;
+        return n;
+    };
+    size_t cars = 0, without = 0, finer = 0, race = 0, near = 0;
+    float lo = 1e9f, hi = -1e9f, deep = 0, wide = 0, apart = 0; // (in the wheel's frame: the rims' faces along the axle, their radii)
+    std::set<std::string> seen;
+    for (const db::CarEntry& c : sdb.cars()) {
+        if (!seen.insert(c.model).second) continue;
+        const gt3r::Volume::Entry *e = vol.find("car/lod/" + c.model), *me = vol.find("car/menu/" + c.model);
+        if (!e || !me) continue;
+        const Bytes file = vol.read(*e), menu = vol.read(*me);
+        if (!race::CarVisual::is_gt3_car(file)) continue;
+        const race::Gt3NearWheels w = race::gt3_near_wheels(file, menu, ws, c.model);
+        if (!race::CarVisual::is_gt3_car(menu)) { // (toyt0030's showroom file has no wheels: the race's stay)
+            ++without;
+            CHECK(w.rim[0].meshes.empty());
+            continue;
+        }
+        ++cars;
+        bool whole = true;
+        std::array<gt3r::race::RimDisc, 4> placed{};
+        for (size_t k = 0; k < 4; ++k) {
+            whole &= triangles(w.rim[k]) > 0 && triangles(w.tire[k]) > 0 && triangles(w.race_rim[k]) > 0;
+            // About the hub, inside the tire.
+            const gt3r::race::RimDisc d = gt3r::race::rim_disc(w.rim[k]);
+            whole &= d.radius > 0.1f && d.radius < 0.3f && d.min_x > -0.2f && d.max_x < 0.2f;
+            // In the wheel's frame (gt3_hub_to_wheel, as the race draws it), in units of the rim's radius: the outer face near
+            // x = 0 (this made-up tire is narrower than some rims), the rim reaching inward and about its own radius.
+            const size_t a = k / 2;
+            const float rr = ws.radius[a] - 0.75f * ws.sidewall[a];
+            gt3r::scene::Model m = w.rim[k];
+            race::gt3_hub_to_wheel(m, (k & 1) != 0, ws.width[a], rr);
+            const gt3r::race::RimDisc f = gt3r::race::rim_disc(m);
+            whole &= std::abs(f.min_x) < 0.3f && f.max_x > f.min_x && f.max_x < 1.2f && f.radius > 0.6f && f.radius < 1.1f;
+            lo = std::min(lo, f.min_x), hi = std::max(hi, f.min_x), deep = std::max(deep, f.max_x), wide = std::max(wide, f.radius);
+            placed[k] = f;
+        }
+        // A right wheel as its left one, mirrored.
+        for (size_t a = 0; a < 2; ++a) {
+            const gt3r::race::RimDisc &l = placed[2 * a], &r = placed[2 * a + 1];
+            whole &= std::abs(l.min_x - r.min_x) < 0.02f && std::abs(l.max_x - r.max_x) < 0.02f;
+            apart = std::max({apart, std::abs(l.min_x - r.min_x), std::abs(l.max_x - r.max_x)});
+        }
+        CHECK(whole);
+        if (!whole) std::printf("  %s: not whole\n", c.model.c_str());
+        finer += triangles(w.rim[0]) > triangles(w.race_rim[0]);
+        race += triangles(w.race_rim[0]), near += triangles(w.rim[0]);
+    }
+    std::printf("  %zu cars, %zu with a finer showroom rim; triangles a rim: race %zu, showroom %zu\n", cars, finer, race / std::max<size_t>(cars, 1), near / std::max<size_t>(cars, 1));
+    std::printf("  in the wheel's frame: outer faces at x %.3f .. %.3f, inner up to %.3f, radius up to %.3f; left and right apart %.4f\n", lo, hi, deep, wide, apart);
+    CHECK(cars > 70 && without <= 1 && finer == cars);
+}
+
 // A table stored plain, as Prologue's are: the rows at their offsets, every one read.
 TEST(prologue_plain_table) {
     Bytes f(0x10 + 2 * 8 + 2 * 16);
@@ -115,13 +189,25 @@ TEST(prologue_plain_table) {
     CHECK(db::prologue::file_name("VARIATIONjapanese") == "VARIATION" && db::prologue::file_name("CHASSIS") == "CHASSIS");
 }
 
+// The lamps' glow meshes: the disc's race/flare.bin (the courses' slot 37, Gran Turismo 4's place for them, is a driver set).
+TEST(disc_prologue_lamp_glow_meshes) {
+    Disc* disc = prologue_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
+    const gt3r::Volume::Entry* e = disc->volume().find("race/flare.bin");
+    CHECK(e != nullptr);
+    if (!e) return;
+    const std::vector<gt3r::race::Flare::Mesh> m = gt3r::race::Flare::parse(disc->volume().read(*e));
+    CHECK(m.size() == 3 && m[0].verts.size() == 64 && m[1].verts.size() == 64 && m[2].verts.size() == 30);
+}
+
 // The database: every table, the cars with their models on the disc and their names, and the parts'
 // rows in Gran Turismo 4's columns, so a car's specification builds.
 TEST(disc_prologue_database) {
     Disc* disc = prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     db::SpecDb sdb = open_db(*disc);
-    CHECK(sdb.prologue() && sdb.folder() == "specdb/GT4_PROLOGUE1000/");
+    const bool chinese = disc->info().region == "tw"; // (SCAJ-20066: its own set, with the Chinese names' three tables more)
+    CHECK(sdb.prologue() && sdb.folder() == (chinese ? "specdb/GT4_PROLOGUE_TW1000/" : "specdb/GT4_PROLOGUE1000/"));
     size_t rows = 0;
     for (const std::string& n : sdb.table_names()) {
         const db::Table* t = sdb.table(n);
@@ -129,7 +215,7 @@ TEST(disc_prologue_database) {
         if (t) rows += t->size();
     }
     std::printf("  %zu tables, %zu rows\n", sdb.table_names().size(), rows);
-    CHECK(sdb.table_names().size() == 42 && rows > 3000);
+    CHECK(sdb.table_names().size() == (chinese ? 45u : 42u) && rows > 3000);
     // The labels' table ids are Gran Turismo 4's.
     CHECK(sdb.labels("TIRESIZE") && sdb.labels("TIRESIZE")->table_id == 31);
     CHECK(sdb.labels("DEFAULT_PARTS") && sdb.labels("DEFAULT_PARTS")->table_id == 36);
@@ -179,6 +265,32 @@ TEST(disc_prologue_database) {
     CHECK(chassis.size() == 37 && rd16(chassis, 0x12) > 1500 && rd16(chassis, 0x12) < 2000);
     // The courses by their labels.
     CHECK(sdb.courses().size() == 64);
+}
+
+// Dirt versions (the ENEMY_CARS rows "gt4p_md_" + a car) are built as their cars, in the paint chosen, on other tires.
+TEST(disc_prologue_dirt_cars) {
+    Disc* disc = prologue_disc();
+    if (!disc) SKIP("no Prologue disc");
+    db::SpecDb sdb = open_db(*disc);
+    const sim::Program program = sim::Program::load(*disc);
+    const db::RaceEvents events(sdb, [disc](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(path);
+        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+    });
+    for (const char* label : {"fairlady_240zg_71", "s14_ks_aero_96", "impreza_wrc_03"}) {
+        sim::Equipment own, dirt;
+        sim::ai::GridEntry g;
+        g.car = label, g.enemy = std::string("gt4p_md_") + label, g.player = true;
+        CHECK(sim::stock_equipment(sdb, label, own));
+        g.paint = sim::ai::paint_count(sdb, own) > 1 ? 1 : 0; // (the rally car has one)
+        CHECK(sim::ai::entry_equipment(sdb, program, events, g, dirt));
+        sim::Spec a, b;
+        sim::build_spec(sdb, program, own, 0, a), sim::build_spec(sdb, program, dirt, 0, b);
+        CHECK(own.part(sim::Equipment::Variation) == dirt.part(sim::Equipment::Variation) && int(dirt.b(0x18)) == g.paint);
+        const int at = sim::Spec::tire_block(0);
+        std::printf("  %s: front grip %d, its dirt version's %d\n", label, int(a.b(at)), int(b.b(at)));
+        CHECK(own.part(sim::Equipment::FrontTire) != dirt.part(sim::Equipment::FrontTire));
+    }
 }
 
 // The arcade's tire grip: the street and the sports tires' compounds on the car's own sizes, the street tires with the least grip.
@@ -294,8 +406,8 @@ TEST(disc_prologue_race) {
 #include "prologue_taps.h"
 
 TEST(disc_prologue_step_routines_equal) {
-    Disc* disc = prologue_disc();
-    if (!disc) SKIP("no Prologue disc");
+    Disc* disc = prologue_program_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Prologue (Japan), SCPS-15055 (GT4R_DISC)");
     for (const char* which : {"engine", "prologue", "input"}) {
         std::string err;
         const std::vector<diff::prologue::PTapStat> stats = diff::prologue::check(*disc, "tsukuba", "civic_r_98", 1200, which, err);
@@ -442,8 +554,8 @@ TEST(disc_prologue_license_goal) {
 #include "prologue_race.h"
 
 TEST(disc_prologue_converter_equal) {
-    Disc* disc = prologue_disc();
-    if (!disc) SKIP("no Prologue disc");
+    Disc* disc = prologue_program_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Prologue (Japan), SCPS-15055 (GT4R_DISC)");
     const diff::prologue::ConvertStats st = diff::prologue::convert_compare(*disc, "tsukuba", "civic_r_98", false);
     std::printf("  %d cars: %d blocks, %d specs equal; the race's start's values %s\n", st.cars, st.equal_blocks, st.equal_specs,
                 st.race_start_equal ? "equal" : "differ");
@@ -460,16 +572,16 @@ TEST(disc_prologue_converter_equal) {
 
 // The pass codes (menu/prologue_passcode.h): the program's 0x1A31A0 in the interpreter against ours on 64 sets of fields.
 TEST(disc_prologue_pass_codes_equal) {
-    Disc* disc = prologue_disc();
-    if (!disc) SKIP("no Prologue disc");
+    Disc* disc = prologue_program_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Prologue (Japan), SCPS-15055 (GT4R_DISC)");
     CHECK(diff::prologue::run_passcode(*disc, 64));
 }
 
 // Phase 14 (0x3DC1C8) in a race of three cars, the program's own computer drivers driving two: the cars' slipstream (and
 // every other field but the drivers' zone cells and contact) equal to the engine's pairs pass, which the session runs.
 TEST(disc_prologue_pairs_pass_equal) {
-    Disc* disc = prologue_disc();
-    if (!disc) SKIP("no Prologue disc");
+    Disc* disc = prologue_program_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Prologue (Japan), SCPS-15055 (GT4R_DISC)");
     const diff::prologue::NearStats s = diff::prologue::near_check(*disc, "L_fisco6", "impreza_wrc_03,impreza_wrc_03,impreza_wrc_03", 2000, false);
     std::printf("  %llu car records, %llu equal, %llu with a slipstream\n", (unsigned long long)s.records, (unsigned long long)s.clean,
                 (unsigned long long)s.with_slip);
@@ -485,8 +597,8 @@ TEST(disc_prologue_pairs_pass_equal) {
 // call of each of its driver routines ours on the record as the program has it (gt4r_diff prologue-ai): a standing start's hold,
 // the cars told to stop (braking to a stand, then parked); and on Midfield the stop line (the cars asked onto it at once).
 TEST(disc_prologue_drivers_equal) {
-    Disc* disc = prologue_disc();
-    if (!disc) SKIP("no Prologue disc");
+    Disc* disc = prologue_program_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Prologue (Japan), SCPS-15055 (GT4R_DISC)");
     const auto check = [&](const char* course, const char* cars, int steps, const diff::prologue::AiOptions& o, std::initializer_list<const char*> used) {
         std::string err;
         const std::vector<diff::prologue::AiCount> n = diff::prologue::ai_run(*disc, course, cars, steps, o, false, err);
@@ -626,21 +738,29 @@ TEST(disc_prologue_start_camera) {
         gt3r::render::Mat4 body; // (the car at the origin)
         int steps = 0, cuts = 0, dissolves = 0;
         std::vector<int> at;
-        gt3r::render::Vec3 last{};
+        gt3r::render::Vec3 last{}, nose{};
         for (; cam.active() && steps < 2000; cam.step(), ++steps) {
             race::ViewPose p;
             CHECK(cam.pose(body, p));
+            // On an odd place of the grid: the same shot with left and right changed over.
+            race::ViewPose odd;
+            CHECK(cam.pose(body, odd, 5));
+            CHECK(std::fabs(odd.eye.x + p.eye.x) < 1e-3f && std::fabs(odd.eye.y - p.eye.y) < 1e-3f && std::fabs(odd.eye.z - p.eye.z) < 1e-3f);
+            CHECK(std::fabs(odd.view.at(2, 0) + p.view.at(2, 0)) < 1e-3f && std::fabs(odd.view.at(2, 2) - p.view.at(2, 2)) < 1e-3f);
             CHECK(std::fabs(p.eye.x) < 60 && std::fabs(p.eye.y) < 20 && std::fabs(p.eye.z) < 60);
             const gt3r::render::Vec3 to = p.eye - last;
             if (steps && gt3r::render::length(to) > 1.0f) ++cuts, at.push_back(steps);
             if (cam.dissolve() > 0) ++dissolves;
             last = p.eye;
+            if (steps == (k ? 661 : 541) - 60) nose = p.eye; // (the last second's shot)
         }
         std::printf("  %s: %d steps, %d cuts%s%s, %d dissolves\n", k ? "replay" : "race", steps, cuts, at.empty() ? "" : ", the first at step ",
                     at.empty() ? "" : std::to_string(at[0]).c_str(), dissolves);
         CHECK(steps == (k ? 661 : 541));
         CHECK(cuts >= (k ? 3 : 2));
         CHECK(dissolves == (k ? 0 : 3));
+        // A race's last shot passes the car's nose until it ends; a replay's stands still.
+        CHECK(k ? gt3r::render::length(last - nose) < 1e-3f : gt3r::render::length(last - nose) > 3.0f);
     }
 }
 
@@ -648,8 +768,8 @@ TEST(disc_prologue_start_camera) {
 // record equal but the flaps (the shared random stream), the steering force and rumble (not run), the distance along the
 // course, the lap's and the drivers' words, and the view's pitch lag.
 TEST(disc_prologue_whole_step_equal) {
-    Disc* disc = prologue_disc();
-    if (!disc) SKIP("no Prologue disc");
+    Disc* disc = prologue_program_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Prologue (Japan), SCPS-15055 (GT4R_DISC)");
     std::vector<std::string> fields;
     CHECK(diff::prologue::whole_step_fields(*disc, "tsukuba", "civic_r_98", 1200, fields));
     static const std::set<std::string> kKnown = {"steer_force", "ffb", "lag_pitch_diff", "lag_heading_diff", "f3e4", "prev.f3e4", "laps", "x535", "x51c", "feedback", "hit_part"};
@@ -665,8 +785,8 @@ TEST(disc_prologue_whole_step_equal) {
 // any), the class grips; a single race has its wear rules on, a lesson not. The automatic gearbox's settings are the
 // controller settings' +0x08 .. +0x0B (0x3CD6B8 reads them there).
 TEST(disc_prologue_race_start_tables) {
-    Disc* disc = prologue_disc();
-    if (!disc) SKIP("no Prologue disc");
+    Disc* disc = prologue_program_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Prologue (Japan), SCPS-15055 (GT4R_DISC)");
     const auto st = diff::prologue::start_tables_check(*disc, true);
     std::printf("  %d of %d values equal %s\n", st.equal, st.checks, st.err.c_str());
     CHECK(st.err.empty());

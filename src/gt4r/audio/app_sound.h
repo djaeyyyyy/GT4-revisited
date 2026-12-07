@@ -8,10 +8,12 @@
 //   sound.menu().play("ok");            // the scripts' calls: menu_sound.h
 //   audio::CarSound car(vfs, app.audio().voices(), &sound.driver(), sound.library_ptr());
 //   audio::RaceSound race(vfs, app.audio().voices(), sound.driver(), sound.library_ptr(), tables, sound.streams());
+//   sound.narration().start(db.description_id(car_label)); // a car's narration (Japan's disc: narration.h)
 //
 // While it lives the app's voice mixer plays at the game's output level (sound_driver.h).
 
 #include "gt4r/audio/menu_sound.h"
+#include "gt4r/audio/narration.h"
 #include "gt4r/audio/stream_voices.h"
 
 #include <memory>
@@ -48,13 +50,15 @@ public:
     std::shared_ptr<SoundLibrary> library_ptr() { return library_; }
     // The music streams (stream_player() on the app's engine and disc).
     StreamPlayer streams() { return stream_player(audio_, vfs_, &stream_voices_, recording_); }
+    // The cars' narrations (narration.h), on the disc's sound region.
+    Narration& narration() { return narration_; }
 
     // For the asset browser: plays what a sound file holds and says what that is (", sequence
     // 2 of 5, ..."). A sequence bank (.sqt, or its .ins) plays a sequence, the next one each
     // time it is asked again; an effect bank plays its effect sequences and then its programs'
     // notes in turn. Empty when the file is not one of these.
     std::string preview(const std::string& path);
-    // Stops the music, the effects and the notes.
+    // Stops the music, the effects, the notes and the narration.
     void stop();
 
 private:
@@ -65,6 +69,7 @@ private:
     std::shared_ptr<bool> recording_ = std::make_shared<bool>(false); // (MusicRecordings)
     std::shared_ptr<SoundLibrary> library_;
     MenuSound menu_;
+    Narration narration_;
     bool surround_cue_before_ = false; // the shared engine's setting, given back when the disc closes
     std::string preview_path_;
     int preview_next_ = 0;

@@ -1,7 +1,7 @@
 #pragma once
 
-// The trophy of a passed license test (ResultLicense: race/trophy.mdl drawn in the results movie's
-// "TropyPanel" picture, 0x3E0FF8): its place, turns and fade as the program moves them
+// The trophy of a passed license test (ResultLicense: race/trophy.mdl drawn over the whole frame when
+// the results movie draws its "TropyPanel" picture, 0x3E0FF8): its place, turns and fade as the program moves them
 // (0x3E18D0 sets them up, 0x3E1A80 steps them). docs/formats/strobe.md "The license test's results".
 
 #include "render/math3d.h"
@@ -32,8 +32,10 @@ struct LicenseTrophy {
     // `sets` - 1.
     static int material_for(int kind, int sets);
     // The lens the trophy is drawn with (0x49AC00): 50 degrees high, 0.1 .. 100 m, the 640 x 448
-    // picture's aspect (the whole picture is then squeezed into the panel's box).
+    // frame's aspect (640 x 336 with the wide flag 0x6184F0). Its picture covers the whole frame
+    // (0x3E1FF0: the display's size); the movie's TropyPanel box only calls it.
     static constexpr float kFovDegrees = 50, kNear = 0.1f, kFar = 100, kAspect = 640.0f / 448.0f;
+    static gt3r::render::Mat4 projection();
 };
 
 } // namespace gt4r::race

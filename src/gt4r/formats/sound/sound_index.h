@@ -44,7 +44,7 @@ struct MusicIndex {
     std::vector<std::vector<MusicRecord>> groups;
     size_t records() const;
 
-    // "MSEQ" (sequenced) or "MADS" (streamed), version 1 or 2. Throws FormatError.
+    // "MSEQ" (sequenced), "MADS" (streamed) or "NARR" (Prologue's narrations, a group of one each), version 1 or 2. Throws FormatError.
     static MusicIndex parse(ByteSpan file);
 };
 // The game's names for the groups of the streamed index, in the index's order ("start",

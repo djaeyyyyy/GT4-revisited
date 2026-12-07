@@ -158,11 +158,11 @@ void install_prologue_license(Object& game, const RuntimeConfig* config) {
         try {
             const std::shared_ptr<const gt3r::CoreImage> image = config->image();
             const gt3r::CoreImage& core = *image;
-            if (sim::PrologueProgram::locate(core.program, core.load_address).recognized()) {
-                r->categories = program_names(core.program, core.load_address, kCategoryNames, kCategoryCount);
-                r->medals = program_names(core.program, core.load_address, kMedalNames, kMedalCount);
-                r->no_pass_code = program_text(core.program, core.load_address, kNoPassCode);
-                r->coder = PassCoder::from_program(core.program, core.load_address);
+            if (const sim::PrologueProgram build = sim::PrologueProgram::locate(core.program, core.load_address); build.recognized()) {
+                r->categories = program_names(core.program, core.load_address, build.at(kCategoryNames), kCategoryCount);
+                r->medals = program_names(core.program, core.load_address, build.at(kMedalNames), kMedalCount);
+                r->no_pass_code = program_text(core.program, core.load_address, build.at(kNoPassCode));
+                r->coder = PassCoder::from_program(core.program, core.load_address, build.at(PassCoder::kKey));
             }
         } catch (const std::exception&) {
         }

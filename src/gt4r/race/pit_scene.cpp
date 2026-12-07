@@ -67,12 +67,14 @@ void PitScene::build_set(ByteSpan set, std::vector<mdls::Bone>& bones, std::vect
         if (s.name == "SKINNING") skinned = int(s.value);
     const u32 count = mdls::read_header(set).models;
     models.resize(count);
-    for (u32 i = 0; i < count && ctx_; ++i) {
+    if (!ctx_) return;
+    mdls::Converted converted(set, mdls::Scene{});
+    for (u32 i = 0; i < count; ++i) {
         gt3r::gtm1::Options o;
         o.node = int(i);
         o.program_alpha_test = true;
         o.gs_mip_levels = true;
-        scene::Model m = mdls::build_model(set, o, mdls::Scene{}, name);
+        scene::Model m = converted.build(o, name);
         bool any = false;
         for (const scene::Mesh& mesh : m.meshes) any |= !mesh.indices.empty();
         if (!any) continue;

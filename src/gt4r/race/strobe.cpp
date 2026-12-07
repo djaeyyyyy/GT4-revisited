@@ -344,4 +344,13 @@ StrobeMovie StrobeMovie::parse(ByteSpan d) {
     return m;
 }
 
+std::array<float, 4> text_field_box(const StrobePlayer::Draw& d) {
+    if (!d.text) return {0, 0, 0, 0};
+    const StrobeMovie::TextField& t = *d.text;
+    // (both corners through the instance's matrix, as the program's 0x4732F0)
+    const float x0 = d.m[0] * t.x0 + d.m[2] * t.y0 + d.m[4], y0 = d.m[1] * t.x0 + d.m[3] * t.y0 + d.m[5];
+    const float x1 = d.m[0] * t.x1 + d.m[2] * t.y1 + d.m[4], y1 = d.m[1] * t.x1 + d.m[3] * t.y1 + d.m[5];
+    return {std::trunc(x0), std::trunc(y0), std::trunc(std::max(0.0f, x1 - x0)), std::trunc(std::max(0.0f, y1 - y0))};
+}
+
 } // namespace gt4r::race

@@ -12,6 +12,7 @@ Revisited's engine and includes the components below; their notices follow.
 | LZMA SDK (vendored by libchdr) | 25.01 | Public domain | LZMA-compressed CHD hunks |
 | miniz (vendored by libchdr) | 3.1.1 | MIT, parts Unlicense | Deflate-compressed CHD hunks |
 | zstd (vendored by libchdr) | 1.5.7 | BSD-3-Clause | Zstandard-compressed CHD hunks |
+| [Speex](https://github.com/xiph/speex) by the Xiph.org Foundation and contributors (its decoder only) | 1.2.1 | BSD-3-Clause | decoding the Japanese disc's car narrations |
 | [Barlow](https://github.com/jpt/barlow) (Semi Condensed Medium, Condensed SemiBold) | — | SIL Open Font License 1.1 (`Barlow-OFL.txt`) | the font of the app's own pages, built in |
 | [PromptFont](https://shinmera.com/promptfont) by Yukari "Shinmera" Hafner, based on Xolonium by Severin Meyer | 1.10 | SIL Open Font License 1.1 (`PromptFont-OFL.txt`) | controller and keyboard button icons, built in |
 | [stb_truetype](https://github.com/nothings/stb) by Sean Barrett | 1.26 | Public domain or MIT | drawing those fonts |
@@ -21,7 +22,7 @@ Revisited's engine and includes the components below; their notices follow.
 | [ANGLE](https://chromium.googlesource.com/angle/angle) | vcpkg's port | BSD-3-Clause (`LICENSE-ANGLE.txt`) | OpenGL ES on Direct3D 11; Windows package only (`libEGL.dll`, `libGLESv2.dll`) |
 | [OpenXR loader](https://github.com/KhronosGroup/OpenXR-SDK) by The Khronos Group | 1.1.65 | Apache 2.0 | finding the VR headset's software; the Meta Quest APK (`libopenxr_loader.so`) and the PC VR package (`openxr_loader.dll`) only |
 
-SDL, zlib, libchdr with its dependencies and the OpenXR loader are fetched at build time from pinned versions and
+SDL, zlib, libchdr with its dependencies, Speex and the OpenXR loader are fetched at build time from pinned versions and
 are not part of this repository; the texts below are those of the pinned versions. The fonts'
 licenses and ANGLE's ship beside the program as the files named above.
 
@@ -200,6 +201,46 @@ those parts carry no attribution requirement.
 LZMA SDK is placed in the public domain.
 
 Anyone is free to copy, modify, publish, use, compile, sell, or distribute the original LZMA SDK code, either in source code form or as a compiled binary, for any purpose, commercial or non-commercial, and by any means.
+```
+
+## Speex
+
+```text
+Copyright 2002-2008 	Xiph.org Foundation
+Copyright 2002-2008 	Jean-Marc Valin
+Copyright 2005-2007	Analog Devices Inc.
+Copyright 2005-2008	Commonwealth Scientific and Industrial Research
+                        Organisation (CSIRO)
+Copyright 1993, 2002, 2006 David Rowe
+Copyright 2003 		EpicGames
+Copyright 1992-1994	Jutta Degener, Carsten Bormann
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of the Xiph.org Foundation nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ## OpenXR loader

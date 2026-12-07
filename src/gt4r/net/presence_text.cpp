@@ -64,6 +64,7 @@ PresenceText menu_presence(const std::string& project, const std::string& page) 
     else if (project == "labomode") t.details = page == "ReplayTheaterRoot" ? "Replay Theater" : "Photo Lab";
     else if (project == "photo_shoot") t.details = "Photo Travel";
     else if (project == "photo_save" || project == "print") t.details = "Photo Lab";
+    else if (project == "memcard" && page == "FileSelector") t.details = "Replay Theater"; // (Prologue's)
     else if (project == "memcard") t.details = "Saving and loading";
     else if (project == "network" || project == "online") t.details = "Multi-LAN Race";
     else if (!project.empty()) t.details = "In the menus";

@@ -1,11 +1,13 @@
 #include "gt4r/input/player_controls.h"
 
 #include "base/config.h"
+#include "input/touch_controls.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <optional>
+#include <string_view>
 
 namespace gt4r::input {
 
@@ -169,6 +171,16 @@ std::vector<gt3r::Binding> original_race_copy(const gt3r::Binding& menu) {
 }
 
 void register_original_race_copy() { gt3r::set_menu_race_copy(original_race_copy); }
+
+bool take_touch_camera(const gt3r::TouchControls& controls, gt3r::PadState& pad) {
+    if (controls.layout() != gt3r::TouchLayout::Driving) return false;
+    const auto& w = controls.widgets();
+    if (std::none_of(w.begin(), w.end(), [](const gt3r::TouchControls::Widget& c) { return c.active && std::string_view(c.key) == "drive.camera"; }))
+        return false;
+    pad.buttons &= u16(~(1u << unsigned(PadButton::R1)));
+    pad.pressure[size_t(PadButton::R1)] = 0;
+    return true;
+}
 
 bool console_layout(const gt3r::InputManager& input, int player) { return input.race_uses_menu_pad(player); }
 

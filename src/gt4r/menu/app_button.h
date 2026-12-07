@@ -4,18 +4,21 @@
 //     top page, arcade TopRoot; Prologue's board, prologue SchoolRoot, which is also its School Mode's home) and Gran Turismo
 //     mode's home, its map (gtmode TopRoot), where its races and pages come back to;
 //   - Controller Settings, in place of the Options' controller pages' tables (option KeyconfigRoot, ControllerRoot,
-//     SteeringRoot): the app's own controls over the game.
+//     SteeringRoot): the app's own controls over the game;
+//   - Display Settings, in place of the Options' Screen page's table (option ScreenRoot: 16:9, the picture's vertical and
+//     horizontal place, 480p / 1080i): the app's own Settings > Display, which decides the picture's shape and size.
 
 #include <string_view>
 
 namespace gt4r::menu {
 
-enum class AppButton { None, Menu, Keys };
+enum class AppButton { None, Menu, Keys, Display };
 
 inline AppButton app_button(std::string_view project, std::string_view page) {
     if ((project == "arcade" && page == "TopRoot") || (project == "prologue" && page == "SchoolRoot") || (project == "gtmode" && page == "TopRoot"))
         return AppButton::Menu;
     if (project == "option" && (page == "KeyconfigRoot" || page == "ControllerRoot" || page == "SteeringRoot")) return AppButton::Keys;
+    if (project == "option" && page == "ScreenRoot") return AppButton::Display;
     return AppButton::None;
 }
 
@@ -23,10 +26,11 @@ inline AppButton app_button(std::string_view project, std::string_view page) {
 // Arcade's top page has no use for it; Prologue's board takes it while the focus is in its ring of signs (`in_ring`: between
 // the status and the tests); Gran Turismo mode's map reads it itself (its key handler compares the key with Select's number,
 // 0xFF63), so there only a click or a tap leaves, and a pad reaches the app's menu through the title. The controller pages:
-// Select opens Controller Settings.
+// Select opens Controller Settings; the Screen page, Display Settings.
 inline bool select_is_app_button(std::string_view project, std::string_view page, bool in_ring) {
     switch (app_button(project, page)) {
-    case AppButton::Keys: return true;
+    case AppButton::Keys:
+    case AppButton::Display: return true;
     case AppButton::Menu: return project == "arcade" || (project == "prologue" && !in_ring);
     default: return false;
     }

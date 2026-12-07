@@ -142,7 +142,7 @@ TEST(endurance_qualify_places) {
     CHECK(race::qualify_places(best) == std::vector<int>({3, 1, 5, 2, 4, 0}));
     const std::vector<s64> none{-1, -1, -1};
     CHECK(race::qualify_places(none) == std::vector<int>({0, 1, 2}));
-    CHECK(race::qualify_start_distance(0) == -300 && race::qualify_start_distance(5) == -420);
+    CHECK(race::qualify_start_distance(0) == -300 && race::qualify_start_distance(1) == -500 && race::qualify_start_distance(5) == -1300);
 }
 
 // The arcade's "Passing pit lane" penalty: F +0x62E is one byte for the hits' penalty and the pit flow; the session's mark is

@@ -190,7 +190,7 @@ void contact(NearExtra& xa, const ex::Car& b, F gap, F rate) {
     }
 }
 
-void proximity(std::span<const NearCar> cars, NearPairs& pairs, F lap, u8 rule_kind, bool japan) {
+void proximity(std::span<const NearCar> cars, NearPairs& pairs, F lap, u8 rule_kind, bool japan, bool simplified_chinese) {
     const size_t n = cars.size() < size_t(NearPairs::kCars) ? cars.size() : size_t(NearPairs::kCars);
     for (size_t i = 0; i < n; ++i) cars[i].x->chain = 0;
     for (size_t i = 0; i < n; ++i) near_reset(*cars[i].x);
@@ -202,6 +202,7 @@ void proximity(std::span<const NearCar> cars, NearPairs& pairs, F lap, u8 rule_k
             if (!pair_view(a, xa, b, xb, pv)) {
                 pairs.slip[i][j] = k0, pairs.slip[j][i] = k0;
                 pairs.code[i][j] = 0, pairs.code[j][i] = 0;
+                if (simplified_chinese) let_go(xa, b), let_go(xb, a);
                 continue;
             }
             const F w = (a.p.body_width + b.p.body_width) * kHalf;
@@ -271,6 +272,17 @@ bool braking_part(const ex::Car& c, NearExtra& x) {
 }
 
 } // namespace
+
+F speed_part_value(u8 kind, F state, F state2, int part) {
+    const int parts = kind == 3 ? 2 : kind == 4 ? 4 : (kind >= 1 && kind <= 6) ? 1 : 0;
+    if (part < 0 || part >= parts) return -kOne;
+    if (kind != 4) return part == 0 ? state : state2;
+    const F back = k0 < state2 ? state2 : k0, ahead = state2 < k0 ? -state2 : k0;
+    if (part == 0) return ahead;
+    if (part == 1) return back;
+    const F v = state + (part == 2 ? ahead : back);
+    return kOne < v ? kOne : v;
+}
 
 void speed_part(ex::Car& c, NearExtra& x, u8 kind, F& state) {
     if (kind == 0) return;

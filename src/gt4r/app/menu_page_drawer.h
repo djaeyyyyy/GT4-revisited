@@ -4,11 +4,13 @@
 // them (docs/formats/menu.md, "Drawing"). Faces with content of their own (movies, 3D) are
 // drawn by `draw_live`, called in their place in the page's order.
 
+#include "gt4r/app/picture_shape.h"
 #include "gt4r/app/app.h"
 #include "formats/pcsx2_textures.h"
 #include "gt4r/app/kanji_cells.h"
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/mod_car_pictures.h"
+#include "gt4r/app/wheel_icon.h"
 
 #include "base/log.h"
 #include "formats/text/charset.h"
@@ -72,8 +74,8 @@ inline std::array<menu::TextColor, 4> program_button_colors(App& app) {
 class PageDrawer {
 public:
     explicit PageDrawer(App& app) : r_(app.renderer()), kanji_cells_(app.renderer()), vfs_(app.vfs()), app_(&app) {
-        // (the system font by the program's region: Korea's kr_system.fnt; Prologue's lesson pages: race.fnt's FC_16 ..)
-        const std::string system = menu::system_font_path(app.disc() ? app.disc()->info().region : std::string());
+        // (the system font by the program's region: Korea's kr_system.fnt; every Prologue's system.fnt, its lesson pages: race.fnt's FC_16 ..)
+        const std::string system = app.disc() ? menu::system_font_path(app.disc()->info().region, app.disc()->info().game == Game::Prologue) : menu::system_font_path({});
         for (const std::string& path : {system, std::string("font/menu.fnt"), std::string("font/race.fnt")}) {
             const std::optional<Bytes> file = app.vfs()->read(path);
             if (!file) continue;
@@ -245,6 +247,7 @@ private:
     }
     // A quad of the page, corners clockwise from the top left, through the transforms: a
     // picture's coordinates `uv` (0..1) and a colour at each corner.
+    // A mod's picture drawn narrow for a 16:9 TV is drawn wider, at its shape (picture_shape.h).
     void quad(SDL_Texture* t, const Rect& at, const SDL_FPoint uv[4], const SDL_FColor color[4], SDL_BlendMode blend) {
         const float xs[4] = {at.x, at.x + at.w, at.x + at.w, at.x}, ys[4] = {at.y, at.y, at.y + at.h, at.y + at.h};
         SDL_Vertex v[4];
@@ -252,7 +255,7 @@ private:
         const int index[6] = {0, 1, 2, 0, 2, 3};
         if (t) SDL_SetTextureBlendMode(t, blend);
         else SDL_SetRenderDrawBlendMode(r_, blend);
-        SDL_RenderGeometry(r_, t, v, 4, index, 6);
+        shape::render_geometry(r_, t, v, 4, index, 6);
     }
     // A clip of the page (the stack's: each cut by the one before, 0x231A50) on the screen: the program's
     // scissor is in whole lines (menu::scissor; ❓ Prologue's is not read and kept as it is).
@@ -275,6 +278,7 @@ private:
             t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(image->width), int(image->height));
             if (t) {
                 SDL_UpdateTexture(t, nullptr, image->rgba.data(), int(image->width * 4));
+                shape::mark(t, *image);
                 SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
                 SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
             }
@@ -302,7 +306,7 @@ private:
             SDL_SetTextureAlphaMod(t, u8(std::clamp(tint.a * opacity, 0.0f, 255.0f)));
             SDL_SetTextureBlendMode(t, blend);
             const SDL_FRect dst = to_screen(at);
-            SDL_RenderTexture(r_, t, nullptr, &dst);
+            shape::render_texture(r_, t, nullptr, &dst);
             return;
         }
         static const SDL_FPoint whole[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
@@ -316,7 +320,9 @@ private:
     // A picture of the page's packs; a mod car's stands in by its body car's, a mod maker's is its own (mod_car_pictures.h).
     const gt3r::Tex1::Image* pack_image(const std::string& path) {
         const gt3r::Tex1::Image* img = project_->image(page_, path);
-        if (img || (path.find("piece/car_") == std::string::npos && path.find("piece/tune") == std::string::npos)) return img;
+        if (img || (path.find("piece/car_") == std::string::npos && path.find("piece/tune") == std::string::npos &&
+                    path.find("piece/wheel_mini/") == std::string::npos && path.find("gtauto/logo/") == std::string::npos))
+            return img;
         const std::string key = page_ + "|" + path;
         if (const auto it = mod_pack_images_.find(key); it != mod_pack_images_.end()) return it->second.get();
         std::unique_ptr<gt3r::Tex1::Image>& slot = mod_pack_images_[key];
@@ -331,7 +337,32 @@ private:
                 return i ? std::optional<gt3r::Tex1::Image>(*i) : std::nullopt;
             }))
             slot = std::make_unique<gt3r::Tex1::Image>(std::move(*own));
+        else if (path.find("piece/wheel_mini/") != std::string::npos) slot = drawn_wheel_tile(path);
         return slot.get();
+    }
+    // A wheel's tile the disc and its mod lack (a car model's stock rim: formats/db/mod_wheels.h): drawn from the face texture of
+    // its showroom rim (wheel/menu/<label>, an MDLS set's first texture; app/wheel_icon.h). None for a glTF rim.
+    std::unique_ptr<gt3r::Tex1::Image> drawn_wheel_tile(const std::string& path) {
+        const size_t at = path.rfind('/');
+        if (!vfs_ || at == std::string::npos || path.size() < at + 6) return nullptr;
+        const std::string label = path.substr(at + 1, path.size() - at - 5);
+        try {
+            const std::optional<Bytes> file = vfs_->read("wheel/menu/" + label);
+            if (!file) return nullptr;
+            const std::vector<size_t> sets = gt3r::find_tex1_sets(*file);
+            if (sets.empty()) return nullptr;
+            const ByteSpan data = ByteSpan(*file).subspan(sets.front());
+            const gt3r::Tex1 set = gt3r::Tex1::parse(data);
+            if (set.textures.empty()) return nullptr;
+            gt3r::GsMemory gs;
+            set.upload(data, gs);
+            const gt3r::Tex1::Image face = set.decode(gs, 0);
+            if (face.width == 0 || face.width != face.height) return nullptr;
+            return std::make_unique<gt3r::Tex1::Image>(angled_wheel_icon(face));
+        } catch (const std::exception& e) {
+            LOG_WARN("Wheel tile %s: %s", label.c_str(), e.what());
+            return nullptr;
+        }
     }
     // A picture face's `from_disk` picture: a Tex1 file of the disc (`piece/nation_bg/japan.img`).
     const gt3r::Tex1::Image* disk_image(const std::string& path) {
@@ -488,10 +519,14 @@ private:
         const float ox = at.x + (at.w - f.movie.width * k) / 2, oy = at.y + (at.h - f.movie.height * k) / 2;
         for (const menu::FlashQuad& q : f.movie.at(time)) {
             if (q.image < 0 || size_t(q.image) >= f.textures.size() || !f.textures[size_t(q.image)]) continue;
-            const SDL_FPoint uv[4] = {{q.u0, q.v0}, {q.u1, q.v0}, {q.u1, q.v1}, {q.u0, q.v1}};
+            SDL_Texture* tex = f.textures[size_t(q.image)];
+            // The texture matrix gives the GS's coordinates, which run over the texture's power-of-two size (TW, TH): a 320 x 240
+            // picture (Photo Travel's previews) is 512 x 256 to them, its whole width u = 0.625.
+            auto pow2 = [](int n) { int p = 1; while (p < n) p <<= 1; return p; };
+            const float ku = float(pow2(tex->w)) / float(tex->w), kv = float(pow2(tex->h)) / float(tex->h);
+            const SDL_FPoint uv[4] = {{q.u0 * ku, q.v0 * kv}, {q.u1 * ku, q.v0 * kv}, {q.u1 * ku, q.v1 * kv}, {q.u0 * ku, q.v1 * kv}};
             const SDL_FColor col{std::min(q.r, 1.0f), std::min(q.g, 1.0f), std::min(q.b, 1.0f), std::clamp(q.a * opacity, 0.0f, 1.0f)};
             const SDL_FColor cols[4] = {col, col, col, col};
-            SDL_Texture* tex = f.textures[size_t(q.image)];
             SDL_SetTextureColorMod(tex, 255, 255, 255), SDL_SetTextureAlphaMod(tex, 255);
             quad(tex, {ox + q.x0 * k, oy + q.y0 * k, (q.x1 - q.x0) * k, (q.y1 - q.y0) * k}, uv, cols, SDL_BLENDMODE_BLEND);
         }
@@ -699,11 +734,12 @@ private:
     SDL_Texture* atlas_of(const gt3r::text::LatinFont& font, gt3r::text::FontVariant variant) {
         SDL_Texture*& atlas = atlases_[{&font, int(variant)}];
         if (!atlas) {
-            const gt3r::Tex1::Image& img = font.atlas[size_t(variant)];
+            const gt3r::Tex1::Image& img = menu::shown_atlas(font, int(variant));
             if (!img.width || !img.height) return nullptr;
             atlas = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
             if (!atlas) return nullptr;
             SDL_UpdateTexture(atlas, nullptr, img.rgba.data(), int(img.width * 4));
+            shape::mark(atlas, img);
             SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND);
             SDL_SetTextureScaleMode(atlas, SDL_SCALEMODE_LINEAR);
         }
@@ -712,7 +748,9 @@ private:
 
     // An input's caret (0x2A8170): 4 wide and as high as a line where the next letter goes, in half the text's color, while the face
     // has the focus state, 15 pictures of 30 (0x2A8480).
-    void caret(const Widget& w, const std::string& s, float x, float y, float line, menu::TextStyle st, const Rgba& color, float opacity) {
+    // `anchor`, `widen`: the line's widening about where it is aligned (a font drawn narrow for a 16:9 TV: picture_shape.h).
+    void caret(const Widget& w, const std::string& s, float x, float y, float line, menu::TextStyle st, const Rgba& color, float opacity,
+               float anchor, float widen) {
         if (menu_frame % 30 >= 15) return;
         const size_t after = size_t(std::max(w.number("input_after"), 0.0f));
         size_t cut = s.size();
@@ -721,7 +759,7 @@ private:
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
         const menu::TextLayout next = menu::layout_menu_text(s.substr(0, cut) + "M", st, 0, 0), alone = menu::layout_menu_text("M", st, 0, 0);
         const float pen = next.glyphs.empty() || alone.glyphs.empty() ? 0.0f : next.glyphs.back().x - alone.glyphs[0].x;
-        fill({x + pen, y, 4, line}, {Rgba{color.r, color.g, color.b, u8(color.a / 2)}}, opacity, false);
+        fill({anchor + (x + pen - anchor) * widen, y, 4, line}, {Rgba{color.r, color.g, color.b, u8(color.a / 2)}}, opacity, false);
     }
 
     // `id`: the live face (a tool tip's motion is kept by it).
@@ -802,14 +840,20 @@ private:
         if (spread) st.justify_width = at.w;
         const menu::TextLayout lay = menu::layout_menu_text(s, st, x, y);
 
-        // A pass of the glyphs; `shadow`: all in one colour, offset.
+        // A pass of the glyphs; `shadow`: all in one colour, offset. A font drawn narrow for a 16:9 TV widens the line about where
+        // its alignment holds it (picture_shape.h).
         auto pass = [&](const Rgba* shadow, float dx, float dy) {
+            const shape::Anchor anchor(to_screen(x + dx, y + dy).x);
             for (const menu::PlacedGlyph& g : lay.glyphs) {
                 if (!g.sw || !g.sh) continue;
                 SDL_Texture* atlas = nullptr;
                 SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
-                if (g.font) atlas = atlas_of(*g.font, g.font == st.font ? variant : gt3r::text::FontVariant::Plain);
-                else if (st.kanji) {
+                if (g.font) {
+                    const gt3r::text::FontVariant v = g.font == st.font ? variant : gt3r::text::FontVariant::Plain;
+                    atlas = atlas_of(*g.font, v);
+                    const auto k = menu::atlas_scale(*g.font, int(v));
+                    src = {src.x * k[0], src.y * k[1], src.w * k[0], src.h * k[1]};
+                } else if (st.kanji) {
                     // A double-byte cell: the face's pair of palettes, the font's variant of it.
                     const size_t face_index = size_t(st.kanji - kanji_->faces.data());
                     atlas = kanji_cell(*st.kanji, face_index * 2 + size_t(variant), g.code, src);
@@ -820,7 +864,7 @@ private:
                 SDL_SetTextureAlphaMod(atlas, u8(std::clamp(c.a * opacity, 0.0f, 255.0f)));
                 if (m_.identity()) {
                     const SDL_FRect dst = to_screen({g.x + dx, g.y + dy, g.w, g.h});
-                    SDL_RenderTexture(r_, atlas, &src, &dst);
+                    shape::render_texture(r_, atlas, &src, &dst);
                     continue;
                 }
                 float aw = 1, ah = 1;
@@ -840,7 +884,10 @@ private:
             pass(&sc, shadow, shadow);
         }
         pass(nullptr, 0, 0);
-        if (typing) caret(w, empty ? std::string() : s, lay.x, lay.y, lay.height, st, base, opacity);
+        if (typing) {
+            SDL_Texture* atlas = st.font ? atlas_of(*st.font, variant) : nullptr;
+            caret(w, empty ? std::string() : s, lay.x, lay.y, lay.height, st, base, opacity, x, atlas ? shape::factor(atlas, 0) : 1.0f);
+        }
         if (tip_clip) set_clip(clip);
     }
 

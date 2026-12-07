@@ -74,9 +74,10 @@ struct FlowSetup {
 // entries with a strictly better time (ms; -1 none, as the program's 0x157529FF, behind every time), ties to the earlier
 // entry first, each entry taking the first place not taken from its count on. Entry 0 the player's.
 std::vector<int> qualify_places(std::span<const s64> best_ms);
-// The free practice's starts (DynamicsConductorFreePractice::vf30 0x3F4F10): the player's car kind 6 (❓ the pit's), every other
-// car a rolling start of kind 5 at 120 km/h, (300 + 24 x its number) metres behind the line. Metres (below 0 behind).
-constexpr float qualify_start_distance(size_t car) { return -float(300 + 24 * int(car)); }
+// The free practice's starts (DynamicsConductorFreePractice::vf30 0x3F4F10): the player's car kind 6 (a pit start: in its box,
+// race_start.h), every other car a rolling start of kind 5 at 120 km/h, (300 + 200 x its number) metres behind the line.
+// Metres (below 0 behind).
+constexpr float qualify_start_distance(size_t car) { return -float(300 + 200 * int(car)); }
 constexpr float kQualifyStartKmh = 120;
 
 // The time limit an event's RACE row gives (its u16 +0x18, minutes; 0x35E108 copies it to the rule block's +0x38): ms, 0 none.
@@ -114,6 +115,7 @@ public:
         s64 seen_units = -1;    // the race clock when it was seen to finish here (an online race's car finishes by its owner's)
         s64 base_ms = 0;        // F + 0x614: the moment its times count from (ms)
         s64 start_ms = 0;       // (FlowSetup::player_clock: its crossing of the line, the whole run's)
+        s64 line_ms = -1;       // the race clock at its last lap's crossing of the line (ms; -1 none): a test's too, whose base stays
         u8 mark = 0;            // F + 0x65B: 1 before the section's start, 2 past it
         u8 back = 0;            // F + 0x4B0: backward crossings of the line not yet taken back
         s64 last_lap_ms = -1, best_lap_ms = -1;

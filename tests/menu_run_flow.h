@@ -21,9 +21,10 @@ struct Flow {
     std::unique_ptr<menu::Runtime> rt;
 
     // `console_card`: with a console's memory card and its dialogs (the original's pages); else saves of their own (menu/no_card.h).
-    // `region`: another region's lists than the disc's own (empty: the disc's).
+    // `region`: another region's lists than the disc's own (empty: the disc's). `files`: what the menus read (a file layer with
+    // mods); empty: the disc's files.
     explicit Flow(Disc& d, const std::string& language = "US", const std::string& data_dir = {}, bool console_card = true, const std::string& new_card = {},
-                  const std::string& region = {})
+                  const std::string& region = {}, menu::FileReader files = {})
         : disc(d) {
         menu::Runtime::Config config;
         config.language = language;
@@ -42,24 +43,28 @@ struct Flow {
         config.program = [&d] { return d.read_program(); };
         // The disc's region and product (the program's zone: its lists of cars, EU_carlist on the European disc), and its own
         // language where the one asked for is not on it (the European disc's GB, the Japanese disc's JP for "US"), as the app's
-        // (Prologue's tests keep the region they were written with).
-        if (d.info().game == Game::GT4) config.region = d.info().region, config.product = d.info().product;
+        // (Prologue's tests keep the region they were written with, but for the Traditional Chinese release's).
+        if (d.info().game == Game::GT4 || d.info().region == "tw") config.region = d.info().region, config.product = d.info().product;
         if (!region.empty()) config.region = region;
         if (const std::vector<std::string> langs = menu::project_languages(config.list, "boot"); !langs.empty() && std::find(langs.begin(), langs.end(), config.language) == langs.end())
             config.language = std::find(langs.begin(), langs.end(), d.info().language) != langs.end() ? d.info().language : langs[0];
-        rt = std::make_unique<menu::Runtime>(
-            [&d](const std::string& path) -> std::optional<Bytes> {
+        if (!files)
+            files = [&d](const std::string& path) -> std::optional<Bytes> {
                 const gt3r::Volume::Entry* e = d.volume().find(path);
                 if (!e) return std::nullopt;
                 return d.volume().read(*e);
-            },
-            config);
+            };
+        rt = std::make_unique<menu::Runtime>(std::move(files), config);
     }
     void press(std::initializer_list<menu::Key> keys) {
         for (menu::Key k : keys) {
             rt->key(k);
             rt->settle();
         }
+    }
+    // Frames run without a key: what slides or fades in comes to its place (settle waits for the scripts, not for that).
+    void frames(int n) {
+        for (int i = 0; i < n; ++i) rt->update();
     }
     std::string page() const { return rt->current_page() ? rt->current_page()->name : std::string(); }
     std::string focus() const { return rt->focused() ? rt->focused()->name : std::string(); }

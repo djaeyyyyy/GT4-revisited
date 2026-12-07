@@ -56,7 +56,8 @@ TEST(disc_prologue_game_saved_and_loaded) {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-test-prologue-save";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
-    const std::filesystem::path file = dir / "memorycard" / "BISCPS-15055GAMEDATA" / "BISCPS-15055GAMEDATA";
+    const std::string folder = disc->info().product + "GAMEDATA"; // ("BISCPS-15055GAMEDATA", the Traditional Chinese release's "BISCAJ-20066GAMEDATA")
+    const std::filesystem::path file = dir / "memorycard" / folder / folder;
     auto call = [](script::Vm& vm, const Value& o, const char* m, std::vector<Value> a) { return vm.call(vm.attribute(o, m), a); };
     {
         Flow f(*disc, "JP", dir.string());

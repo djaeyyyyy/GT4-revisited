@@ -6,6 +6,8 @@
 
 #include "gt4r/race/replay_script.h"
 
+#include <optional>
+
 namespace gt4r::race {
 
 constexpr int kSlotPrologueStart = 45, kSlotPrologueReplayStart = 46;
@@ -17,8 +19,9 @@ public:
     // Once a step, after the step's count went down. False once the camera has run its time.
     bool step();
     bool active() const { return on_ && n_ >= 0; }
-    // The view on a car's body frame now; false when the camera has none.
-    bool pose(const gt3r::render::Mat4& car_body, ViewPose& out) const;
+    // The view on a car's body frame now; false when the camera has none. `grid_place`: the car's, from 0; an odd one's shots
+    // have left and right changed over.
+    bool pose(const gt3r::render::Mat4& car_body, ViewPose& out, int grid_place = 0) const;
     // The seconds of the dissolve this step begins (0 none): a race's at its cuts 2, 1 and 0 s before its end.
     float dissolve() const { return dissolve_; }
 
@@ -28,6 +31,7 @@ private:
     bool replay_ = false;
     int count_ = 0; // the hold's steps left, then below 0 the steps since the start
     int n_ = -1;    // the camera's own count: a race's count - 60, a replay's + 60
+    mutable std::optional<gt3r::render::Mat4> stands_; // a replay's: the car's frame its last shot stands on
     float dissolve_ = 0;
     void set();
 };

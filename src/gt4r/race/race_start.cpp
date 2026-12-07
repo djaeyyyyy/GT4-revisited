@@ -79,6 +79,17 @@ PlannedStart plan_start(const StartRace& r, size_t car, int grid_place, std::opt
         }
         p.start.kind = 0; // (no line: the grid)
     }
+    // A pit start (kinds 6 and 7, 0x363B10 by 0x46BEC0): the car in its box, the stop line's point 8 less its index, facing the
+    // box's heading; without the line (or the point) its grid place.
+    if ((p.start.kind == 6 || p.start.kind == 7) && r.lines) {
+        sim::ai::CourseLines::StartPlace at;
+        if (r.lines->box_place(8 - int(car), at)) {
+            sim::Entry::LineStart l;
+            l.kind = p.start.kind, l.x = at.x, l.y = at.y, l.z = at.h, l.heading = at.heading, l.hint = at.hint;
+            p.line = std::move(l);
+            return p;
+        }
+    }
     if (r.section && !r.section->grid.empty()) p.place = r.section->grid[size_t(std::max(0, grid_place)) % r.section->grid.size()];
     return p;
 }

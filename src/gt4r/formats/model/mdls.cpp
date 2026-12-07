@@ -72,6 +72,20 @@ void put16(Bytes& b, size_t o, u32 v) {
 void put32(Bytes& b, size_t o, u32 v) { std::memcpy(b.data() + o, &v, 4); }
 s32 s16_at(ByteSpan d, size_t o) { return s32(s16(rd16(d, o))); }
 
+// A callback (0x59 / 0x5A, operands at `a`) that sets the morph weight from a value of the car's: its cell (ids 1-4 a wheel
+// slot's flap, kWheelFlapCell + id - 1; 6 and 42-45 a speed part slot's, kSpeedPartCell + 0 / id - 42); -1 for any other command.
+// A car body's callback switch (0x06 with id `id`) that turns the draws after it: its cell (8 kSteeringWheelTurn, 9
+// kLeverTurn); -1 for any other.
+int car_turn_callback(u32 id) { return id == 8 ? int(kSteeringWheelTurn) : id == 9 ? int(kLeverTurn) : -1; }
+
+int car_value_callback(ByteSpan d, u8 op, size_t a) {
+    const u32 id = op == 0x59 ? u32(d[a]) : op == 0x5A ? rd16(d, a) : 0;
+    if (id >= 1 && id <= 4) return int(kWheelFlapCell + id - 1);
+    if (id == 6) return int(kSpeedPartCell);
+    if (id >= 42 && id <= 45) return int(kSpeedPartCell + id - 42);
+    return -1;
+}
+
 // Walks a draw program from `start` over every path and replaces the commands GTM1 lacks.
 // `blended`: per shape, whether every packet of it is drawn with blending (its GIF tag's PRIM.ABE).
 void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene, const std::vector<bool>& blended, std::set<u32>* shapes = nullptr,
@@ -120,11 +134,14 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 const size_t after = tab + 2 * size_t(n);
                 // A wheel set's face switch (one case): its id is the still face set the callback binds.
                 const int case_face = op == 0x06 && scene.wheel_face >= 0 && n == 1 ? int(id) : face;
+                // A car body's turning callback: its cases and what follows them are under its turn, to its level's pop.
+                Turned case_turned = turned;
+                if (op == 0x06 && scene.car_turns && car_turn_callback(id) >= 0) case_turned.cell = car_turn_callback(id), case_turned.level = turned.depth;
                 for (u32 k = 0; k < n; ++k) {
                     work.push_back(size_t(s64(tab + 2 * k) + s16_at(d, tab + 2 * k)));
                     weight_at.emplace(work.back(), weight);
                     hidden_at.emplace(work.back(), hidden);
-                    turned_at.emplace(work.back(), turned);
+                    turned_at.emplace(work.back(), case_turned);
                     face_at.emplace(work.back(), case_face);
                 }
                 if (op == 0x06 && scene.only_inside >= 0 && id == u32(scene.only_inside) && n) {
@@ -229,6 +246,7 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
                 continue;
             }
             if (op == 0x4C) weight = int(rd16(d, a));
+            else if (const int cell = car_value_callback(d, op, a); cell >= 0) weight = cell;
             if (weights && weight >= 0) { // (the register each shape drawn has its weight from)
                 if (op == 0x04) (*weights)[b[a]] = u16(weight);
                 else if (op == 0x05) (*weights)[rd16(d, a)] = u16(weight);
@@ -823,6 +841,13 @@ gt3r::scene::Model build_model(ByteSpan mdls, const gt3r::gtm1::Options& opt, co
     return gt3r::gtm1::decode_gtm1(block, opt, name);
 }
 
+Converted::Converted(ByteSpan mdls, const Scene& scene, gt3r::gtm1::SharedBuilds* shared) : block_(to_gtm1(mdls, nullptr, scene)), cache_(shared) {}
+
+gt3r::scene::Model Converted::build(gt3r::gtm1::Options opt, const std::string& name) {
+    opt.cache = &cache_;
+    return gt3r::gtm1::build_model(cache_.model(block_), opt, name);
+}
+
 gt3r::scene::Model build_model(ByteSpan mdls, const Options& opt, const std::string& name) {
     const Bytes block = to_gtm1(mdls, nullptr, opt.scene);
     gt3r::gtm1::Options o;
@@ -858,7 +883,7 @@ std::array<float, 16> register_turn(float degrees, float ax, float ay, float az)
     return row_rotation(ax, ay, az, degrees * 3.14159265f / 180.0f);
 }
 
-RegisterReads register_reads(ByteSpan set, u32 model) {
+RegisterReads register_reads(ByteSpan set, u32 model, bool car_turns) {
     RegisterReads out;
     const Header h = read_header(set);
     if (model >= h.models) return out;
@@ -889,6 +914,11 @@ RegisterReads register_reads(ByteSpan set, u32 model) {
                 const u32 n = d[a + 2];
                 need(a + 3, 2 * size_t(n));
                 if (op == 0x06) out.callbacks.emplace(u16(rd16(d, a)), stack.back());
+                if (const int cell = op == 0x06 && car_turns ? car_turn_callback(rd16(d, a)) : -1; cell >= 0) {
+                    bool known = false;
+                    for (const RegisterTurn& t : out.turns) known |= t.cell == cell;
+                    if (!known) out.turns.push_back({0x06, u16(cell), stack.back()});
+                }
                 for (u32 k = 0; k < n; ++k) work.push_back({size_t(s64(a + 3 + 2 * k) + s16_at(d, a + 3 + 2 * k)), stack});
                 pc = a + 3 + 2 * size_t(n);
                 continue;
@@ -944,8 +974,8 @@ RegisterReads register_reads(ByteSpan set, u32 model) {
                 bool known = false;
                 for (const RegisterTurn& t : out.turns) known |= t.cell == cell;
                 if (!known) out.turns.push_back({op, cell, top});
-            } else if (op == 0x4C) {
-                const u16 cell = rd16(d, a);
+            } else if (op == 0x4C || car_value_callback(d, op, a) >= 0) {
+                const u16 cell = op == 0x4C ? rd16(d, a) : u16(car_value_callback(d, op, a));
                 if (std::find(out.weights.begin(), out.weights.end(), cell) == out.weights.end()) out.weights.push_back(cell);
             }
             pc = a + size_t(n);

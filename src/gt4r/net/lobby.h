@@ -25,12 +25,15 @@
 namespace gt4r::net {
 
 constexpr int kMaxLobbyPlayers = 6; // (the pregrid page's slots; the grid's places)
+constexpr int kTireKinds = 13;         // the tire kinds 0 .. 12 (sim::tire_kind; the words Tire_00 .. Tire_12)
+constexpr u16 kAllTires = (1u << kTireKinds) - 1;
 
 // What the host lets race, ours (the original's LAN battle has no such rules): 0 and true allow everything.
 struct LobbyLimits {
     u16 max_power = 0;        // PS as the car races (0: no limit)
     bool garage_cars = true;  // Gran Turismo mode's cars, with their parts and settings
     bool any_car = true;      // every car of the car pages (false: the favorites alone, the original's)
+    u16 tires = kAllTires;    // the tire kinds a car may race on, front and rear, on a paved course (bit k: kind k)
     bool operator==(const LobbyLimits&) const = default;
 };
 
@@ -116,6 +119,9 @@ public:
     std::function<u64(const CarChoice&)> digest_car;
     std::function<std::string(const CarChoice&, const LobbyLimits&)> check_car;
     std::function<std::optional<sim::Equipment>(const CarChoice&, const std::string& course)> build_car;
+    // The car's tire kinds on a paved course, front and rear (-1: none), and the kinds it can be put on (CarBuilder's).
+    std::function<std::array<int, 2>(const CarChoice&)> tires_of;
+    std::function<std::vector<int>(const CarChoice&)> tire_choices;
     std::string car_problem(int index); // ("" : none, or it has no car yet)
     // Mod cars (formats/db/mod_cars.h, net/mod_car_package.h), set by whoever has the disc: `describe_car` fills our car's
     // package and donor (and offers the package to the session) as our record changes; `wants_package` says whether a car

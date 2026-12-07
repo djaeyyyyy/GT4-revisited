@@ -86,7 +86,7 @@ constexpr size_t kDisplayWord = 0x1140;
 const std::pair<const char*, size_t> kPictureSettings[] = {{"race_color_correction", 0x1184}, {"replay_color_correction", 0x1194}};
 // The screen's figures (monitor_size's tables, 0x436D60): Option +0x24, 0x2C bytes.
 constexpr size_t kMonitorParams = 0x24, kMonitorSize = 0x2C;
-const char* const kZones[] = {"UNDEF", "JP", "US", "UK", "EU", "KR"};
+const char* const kZones[] = {"UNDEF", "JP", "US", "UK", "EU", "KR", "CN"}; // (CN: the Simplified Chinese program, 0x625A08 in SCCS-60002)
 // The options kept as names, by their numbers: the language (0x6AE3F8) at Option +0x0C, and the
 // options MOption gives by name, each through its table of names (0x437758: the tables at
 // 0x6A5998 on; the accessors 0x436810 on read the field and look its number up).
@@ -337,7 +337,7 @@ Bytes write_game(const GameState& s, const Codes& codes) {
     {
         const std::string zone = s.option_text("game_zone");
         u32 z = 0;
-        for (u32 i = 0; i < 6; ++i)
+        for (u32 i = 0; i < std::size(kZones); ++i)
             if (zone == kZones[i]) z = i;
         put32(b, kGameZone, z);
     }
@@ -376,7 +376,7 @@ void fill_header(Bytes& b) {
 
 Layout layout_of_product(const std::string& product) {
     const std::string p = product.size() > 2 && product[0] == 'B' ? product.substr(2) : product;
-    return p == "SCPS-17001" ? Layout::Japan : Layout::Us;
+    return p == "SCPS-17001" || p == "SCAJ-30007" ? Layout::Japan : Layout::Us;
 }
 
 size_t payload_size(Layout l) { return l == Layout::Japan ? kJapanPayloadSize : kPayloadSize; }
@@ -509,7 +509,7 @@ bool read_game(ByteSpan p, GameState& s, const Codes& codes, std::vector<int>* r
     for (const auto& [name, at] : kLanNames) s.options[name] = get_text(p, kLan + at, 0x40);
     for (const auto& [name, at] : kLanNumbers) s.options[name] = s32(get32(p, kLan + at));
     for (const OptionField& f : kOptionNumbers) s.options[f.name] = s32(get32(p, option(f.at)));
-    if (const u32 z = get32(p, kGameZone); z > 0 && z < 6) s.options["game_zone"] = std::string(kZones[z]);
+    if (const u32 z = get32(p, kGameZone); z > 0 && z < std::size(kZones)) s.options["game_zone"] = std::string(kZones[z]);
     for (const auto& [name, bit] : kDisplayBits) s.options[name] = s32((get32(p, option(kDisplayWord)) & bit) != 0);
     s.monitor_params.assign(p.begin() + option(kMonitorParams), p.begin() + option(kMonitorParams) + kMonitorSize);
     if (std::all_of(s.monitor_params.begin(), s.monitor_params.end(), [](u8 c) { return c == 0; })) s.monitor_params.clear();

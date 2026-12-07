@@ -8,7 +8,12 @@
 #include "gt4r/base/types.h"
 
 #include <map>
+#include <memory>
 #include <string>
+
+namespace gt3r {
+struct CoreImage;
+}
 
 namespace gt4r::menu {
 
@@ -21,6 +26,11 @@ struct ProgramTables {
     // From the unpacked program (its bytes as loaded at `load_address`). Lists not found stay
     // empty.
     static ProgramTables find(ByteSpan image, u32 load_address);
+    // The same from an unpacked program that does not change (Disc::program_image's; not null):
+    // the lists of one image are kept, those of the image the last call was given while it
+    // lives, so the app's and the menus' databases share one search; another image takes its
+    // place. Any thread.
+    static ProgramTables of(const std::shared_ptr<const gt3r::CoreImage>& image);
     // From the packed program file of the disc (CORE.GT4); empty lists when it does not read.
     static ProgramTables from_core(ByteSpan core_file);
 };

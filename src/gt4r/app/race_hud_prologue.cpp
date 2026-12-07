@@ -1,3 +1,4 @@
+#include "gt4r/app/picture_shape.h"
 #include "gt4r/app/race_hud_prologue.h"
 
 #include "gt4r/app/app.h"
@@ -87,7 +88,7 @@ std::string time_text(s64 ms) {
 } // namespace
 
 struct PrologueHud::Impl {
-    std::map<std::string, std::string> short_names; // a car's label -> CAR_NAME_japanese's short name (+0x0C: Prologue's own +0x04)
+    std::map<std::string, std::string> short_names; // a car's label -> CAR_NAME_<the disc's language>'s short name (+0x0C: Prologue's own +0x04)
     // The double-byte font of the disc's Japanese (unicode.kf), for kana and kanji in a text; one picture per cell (few are drawn).
     std::optional<menu::KanjiFont> kanji;
     std::map<std::string, menu::FontSpacing> spacing; // system.fnt's (the double-byte step)
@@ -152,6 +153,7 @@ struct PrologueHud::Impl {
         SDL_Texture* t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
         if (!t) return nullptr;
         SDL_UpdateTexture(t, nullptr, img.rgba.data(), int(img.width * 4));
+        shape::mark(t, img);
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
         SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
         return t;
@@ -168,7 +170,7 @@ struct PrologueHud::Impl {
         SDL_SetTextureColorMod(p.texture, part(tint), part(tint >> 8), part(tint >> 16));
         SDL_SetTextureAlphaMod(p.texture, u8(std::clamp(float(std::min(255u, (tint >> 24) * 255u / 128u)) * opacity, 0.0f, 255.0f)));
         const SDL_FRect dst = to_ui(at);
-        SDL_RenderTexture(r, p.texture, nullptr, &dst);
+        shape::render_texture(r, p.texture, nullptr, &dst);
     }
     // 0x395050: a picture at its own size by its alignments.
     Box place(const Picture& p, float x, float y, int ha, int va) const { return {left_of(x, p.w, ha), left_of(y, p.h, va & 3), p.w, p.h}; }
@@ -217,14 +219,16 @@ struct PrologueHud::Impl {
         const std::vector<gt3r::text::GlyphRef> refs = gt3r::text::map_unicode(codes, *f.font, nullptr, nullptr);
         const gt3r::text::TextLayout lay = gt3r::text::layout_text(refs, *f.font, nullptr, right ? x - carried_kerning(f, refs) : x, y, opt);
         SDL_Texture*& atlas = atlases[{f.font, f.variant}];
-        if (!atlas) atlas = make_texture(f.font->atlas[size_t(std::clamp(f.variant, 0, 1))]);
+        if (!atlas) atlas = make_texture(menu::shown_atlas(*f.font, f.variant));
+        const auto k = menu::atlas_scale(*f.font, f.variant); // (a texture pack's larger picture)
         if (!atlas) return;
         const Rgba8 c = gs(color, opacity);
         SDL_SetTextureColorMod(atlas, c.r, c.g, c.b);
         SDL_SetTextureAlphaMod(atlas, c.a);
+        const shape::Anchor anchor(to_ui(Box{x, 0, 0, 0}).x); // (a font drawn narrow for a 16:9 TV widens the line about its pen: picture_shape.h)
         for (const gt3r::text::GlyphQuad& q : lay.quads) {
             if (q.kanji || !q.sw || !q.sh) continue;
-            SDL_FRect src{float(q.sx), float(q.sy), float(q.sw), float(q.sh)};
+            SDL_FRect src{q.sx * k[0], q.sy * k[1], q.sw * k[0], q.sh * k[1]};
             Box b{q.x, q.y, q.w, q.h};
             if (clip) {
                 const float top = std::max(b.y, clip[0]), bottom = std::min(b.y + b.h, clip[1]);
@@ -233,7 +237,7 @@ struct PrologueHud::Impl {
                 b.y = top, b.h = bottom - top;
             }
             const SDL_FRect dst = to_ui(b);
-            SDL_RenderTexture(r, atlas, &src, &dst);
+            shape::render_texture(r, atlas, &src, &dst);
         }
     }
     // Text that may hold kana or kanji: the menus' layout with the double-byte face nearest the font's cell (its palette by the
@@ -247,12 +251,14 @@ struct PrologueHud::Impl {
         const menu::TextLayout lay = menu::layout_menu_text(s, st, x, y);
         const Rgba8 c = gs(color, opacity);
         SDL_Texture*& atlas = atlases[{f.font, f.variant}];
-        if (!atlas) atlas = make_texture(f.font->atlas[size_t(std::clamp(f.variant, 0, 1))]);
+        if (!atlas) atlas = make_texture(menu::shown_atlas(*f.font, f.variant));
+        const auto k = menu::atlas_scale(*f.font, f.variant); // (a texture pack's larger picture)
+        const shape::Anchor anchor(to_ui(Box{x, 0, 0, 0}).x);
         for (const menu::PlacedGlyph& g : lay.glyphs) {
             if (!g.sw || !g.sh) continue;
             SDL_Texture* t = nullptr;
             SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
-            if (g.font) t = atlas;
+            if (g.font) t = atlas, src = {src.x * k[0], src.y * k[1], src.w * k[0], src.h * k[1]};
             else if (st.kanji) {
                 t = kanji_cell(*st.kanji, size_t(st.kanji - kanji->faces.data()) * 2 + size_t(std::clamp(f.variant, 0, 1)), g.code);
                 src = {0, 0, float(st.kanji->cell_width), float(st.kanji->cell_height)};
@@ -261,7 +267,7 @@ struct PrologueHud::Impl {
             SDL_SetTextureColorMod(t, c.r, c.g, c.b);
             SDL_SetTextureAlphaMod(t, c.a);
             const SDL_FRect dst = to_ui({g.x, g.y, g.w, g.h});
-            SDL_RenderTexture(r, t, &src, &dst);
+            shape::render_texture(r, t, &src, &dst);
         }
     }
     void triangles(const std::vector<SDL_Vertex>& v) { SDL_RenderGeometry(r, nullptr, v.data(), int(v.size()), nullptr, 0); }
@@ -319,11 +325,13 @@ PrologueHud::PrologueHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>
     if (!vfs || !app.disc()) return;
     Impl& m = *impl_;
     m.r = app.renderer();
-    // The replay's car names (0x4087A8: table 35's row by the car's id, its short name; 🔎 the language's table taken as the disc's,
-    // Japanese: every short name of CAR_NAME_american is " ").
+    // The replay's car names (0x4087A8: table 35's row by the car's id, its short name; 🔎 the language's table taken as the disc's:
+    // every short name of CAR_NAME_american is " ").
+    const bool chinese = app.disc()->info().region == "tw"; // (SCAJ-20066: "big5" 0x4804A0, race/TW, raceTW.rt2, big5.kf)
+    const std::string language = chinese ? "TW" : "JP";
     if (db::SpecDb* sdb = app.db()) try {
-            const db::Table* t = sdb->table("CAR_NAME_japanese");
-            const db::Strings* pool = sdb->strings("japanese_StrDB");
+            const db::Table* t = sdb->table(chinese ? "CAR_NAME_big5" : "CAR_NAME_japanese");
+            const db::Strings* pool = sdb->strings(chinese ? "big5_StrDB" : "japanese_StrDB");
             if (t && pool)
                 for (const db::CarEntry& c : sdb->cars())
                     if (const ByteSpan row = t->row(c.id); row.size() >= 16) m.short_names[c.label] = pool->at(rd32(row, 12));
@@ -332,8 +340,8 @@ PrologueHud::PrologueHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>
     try {
         const std::optional<Bytes> modes = vfs->read("database/racemode_e3.db"), rows = vfs->read("database/racedetail_e3.db");
         std::optional<Bytes> file;
-        for (const char* region : {"JP", "US", "BR"})
-            if (!file) file = vfs->read(std::string("race/") + region + "/display/display.imgs");
+        for (const std::string& region : {language, std::string("JP"), std::string("US"), std::string("BR")})
+            if (!file) file = vfs->read("race/" + region + "/display/display.imgs");
         if (!modes || !rows || !file || !gt3r::menu::Imgs::is_imgs(*file)) return;
         const gt3r::menu::Imgs imgs = gt3r::menu::Imgs::parse(*file);
         for (size_t i = 0; i < imgs.entries.size(); ++i) {
@@ -343,14 +351,14 @@ PrologueHud::PrologueHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>
         if (const int at = imgs.find("prius_monitor"); at >= 0) m.load_monitor(imgs.set(*file, size_t(at)));
         if (const std::optional<Bytes> f = vfs->read("font/race.fnt")) m.fonts = menu::read_fonts(*f);
         if (const std::optional<Bytes> f = vfs->read("font/system.fnt")) m.more_fonts = menu::read_fonts(*f), m.spacing = menu::read_font_spacing(*f); // (sw_*)
-        for (const std::string& path : menu::kanji_font_paths("JP"))
+        for (const std::string& path : menu::kanji_font_paths(language))
             if (const std::optional<Bytes> f = vfs->read(path); f && !m.kanji) try {
                     m.kanji = menu::KanjiFont::parse(*f);
                 } catch (const std::exception&) {
                 }
         for (const gt3r::text::FontFile* file : {&m.fonts, &m.more_fonts})
             for (const gt3r::text::LatinFont& f : file->fonts) m.font_by_name.emplace(f.name, &f);
-        if (const std::optional<Bytes> t = vfs->read("rtext/raceJP.rt2"); t && menu::TextTable::is_table(*t)) {
+        if (const std::optional<Bytes> t = vfs->read("rtext/race" + language + ".rt2"); t && menu::TextTable::is_table(*t)) {
             const menu::TextTable table = menu::TextTable::parse(*t);
             if (const auto* page = table.page("RaceDisplay"))
                 for (const auto& [key, word] : *page) m.words[key] = word;
@@ -385,7 +393,7 @@ PrologueHud::PrologueHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>
             return;
         }
         m.map = race::CourseMap::parse(gtcm);
-        if (m.map.valid()) m.map_texture = m.make_texture(m.map.image);
+        if (m.map.valid()) m.map_texture = m.make_texture(m.map.shown.width ? m.map.shown : m.map.image);
         ready_ = true;
     } catch (const std::exception& e) {
         LOG_WARN("Prologue's race display: %s", e.what());
@@ -491,7 +499,7 @@ void PrologueHud::Impl::draw_map(const hr::HudRow& row, const HudState& s, float
     SDL_SetTextureColorMod(map_texture, 255, 255, 255);
     SDL_SetTextureAlphaMod(map_texture, u8(255 * std::clamp(opacity, 0.0f, 1.0f)));
     const SDL_FRect dst = to_ui(at);
-    SDL_RenderTexture(r, map_texture, nullptr, &dst);
+    SDL_RenderTexture(r, map_texture, nullptr, &dst); // (the map at its place: the cars are placed on it)
     const Picture& point = picture("GT4_meter_texture_point");
     const auto mark = [&](const HudState::Dot& d, float size, u32 tint, float a) {
         float mx, my;
@@ -781,7 +789,8 @@ void PrologueHud::Impl::draw_simple(const HudState& s, const Extra& e, float opa
             SDL_SetTextureColorMod(p.texture, k.r, k.g, k.b);
             SDL_SetTextureAlphaMod(p.texture, k.a);
             const SDL_FRect src{0, 0, p.w * f, p.h}, dst = to_ui({b.x, b.y, b.w * f, b.h});
-            SDL_RenderTexture(r, p.texture, &src, &dst);
+            const shape::Anchor from_left(to_ui(b).x); // (the bar grows from its left edge: picture_shape.h)
+            shape::render_texture(r, p.texture, &src, &dst);
         };
         part(std::clamp(share * 56, 4.0f, 64.0f) / 64, kRed);
         part(std::clamp(std::min(share, 1.0f) * 56, 4.0f, 64.0f) / 64, 0x801972FF);
@@ -907,7 +916,7 @@ void PrologueHud::draw(Ui& ui, const HudState& s, const Extra& e) {
             if (!s.event_gap.empty()) m.draw_message(row.x, row.y + 20, m.font("FC_16", 90), kEvent, opacity * s.event_gap_opacity, s.event_gap);
             break;
         case hr::HudPart::AccelBrake:
-            if (row.sub == 0 && !e.live) m.draw_pedals(row, e, opacity);
+            if (row.sub == 0 && !e.live && e.pedals) m.draw_pedals(row, e, opacity);
             break;
         case hr::HudPart::CarName:
             // A replay's followed car's name (0x38D260: RaceDisplay + 0xF20, a message in `sw_20#1*75,75`, 0x80C0C0C0, its text the

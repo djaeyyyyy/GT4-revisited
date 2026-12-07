@@ -13,7 +13,6 @@ namespace gt4r::menu {
 
 namespace {
 
-constexpr u32 kKeyA = 0x55CAD0, kKeyB = 0x55CAD8; // (0x1A2FA8's key)
 constexpr int kCipherRounds = 13, kHashRounds = 10, kMaxRounds = 13;
 constexpr size_t kScheduleBytes = 1 + 16 * kMaxRounds + 8; // 0xD9
 
@@ -146,11 +145,11 @@ void put_bits(u8* buf, u32 at, u32 v, u32 bits) {
 
 PassCoder::PassCoder(const std::array<u8, 8>& key_a, const std::array<u8, 8>& key_b, PassLayout layout) : key_a_(key_a), key_b_(key_b), layout_(std::move(layout)) {}
 
-std::optional<PassCoder> PassCoder::from_program(ByteSpan image, u32 load) {
-    if (kKeyA < load || kKeyB + 8 - load > image.size()) return std::nullopt;
+std::optional<PassCoder> PassCoder::from_program(ByteSpan image, u32 load, u32 key) {
+    if (key < load || key + 16 - load > image.size()) return std::nullopt;
     std::array<u8, 8> a, b;
-    std::memcpy(a.data(), image.data() + (kKeyA - load), 8);
-    std::memcpy(b.data(), image.data() + (kKeyB - load), 8);
+    std::memcpy(a.data(), image.data() + (key - load), 8);
+    std::memcpy(b.data(), image.data() + (key + 8 - load), 8);
     return PassCoder(a, b);
 }
 

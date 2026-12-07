@@ -28,6 +28,11 @@ std::string pcsx2_pack_folder(const std::string& picked, const std::string& seri
 // The mod's folder name for a pack folder: "pcsx2_" and the folder's name in lower case ("pcsx2_scus_97328").
 std::string pcsx2_mod_id(const std::string& pack);
 
+// Whether a PCSX2 pack's pictures (their PCSX2 names and files) are drawn narrow for a TV that stretches the console's picture to
+// 16:9: at least 20, and a tenth of those whose disc size the name gives, 4/3 wider in shape than the disc's picture (PNG sizes
+// read from the files' headers).
+bool squeezed_for_16_9(const std::vector<std::pair<std::string, std::string>>& pictures);
+
 struct Pcsx2Conversion {
     bool ok = false;      // a picture converted
     std::string message;  // for the player

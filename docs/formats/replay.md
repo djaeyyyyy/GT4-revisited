@@ -176,8 +176,7 @@ their files.
 `gt4tool race <disc> recording <saved replay> <out>` writes the card's file out; the race screen plays a card's replay file by its path (as the
 Demo tab's: run again from its records).
 
-A saved replay's race is run again behind its states while it plays, for what they do not hold (the sound's hits, wheels and engine torques);
-where a car leaves its kept place by a bit, the states alone are heard (a log line says so).
+A saved replay plays its race's own record (race_flow.md "Saved replays"); the program's file beside it is kept for the card.
 
 **The original's card**: its replay folder (`BASCUS-97328BemU5YYY` on the reference card, a license run's) has the replay of the folder's name,
 `icon.sys`, `icon0.ico` and a 256-byte `thumbnail`, as the disc's demo folders. The file unscrambles with the replay class's factors and holds a

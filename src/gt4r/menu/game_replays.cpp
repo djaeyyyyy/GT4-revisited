@@ -22,6 +22,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <map>
 
 namespace gt4r::menu {
 
@@ -151,6 +152,10 @@ ReplayRow rebuilt_row(GameNatives& n, const std::string& path, const Bytes& byte
     } catch (const std::exception&) {
         row.valid = false;
     }
+    // (Prologue's are saved without one: the course's name, as its page's sample rows have)
+    if (row.title.empty() && n.rt.is_prologue())
+        for (const db::CourseEntry& c : n.db().courses)
+            if (c.label == row.course || (row.title.empty() && c.label == "r_" + row.course)) row.title = c.name;
     if (row.title.empty()) row.title = std::filesystem::path(path).stem().string();
     return row;
 }
@@ -195,11 +200,32 @@ ReplayRow own_row(GameNatives& n, const std::string& path, const Bytes& bytes) {
 
 } // namespace
 
+namespace {
+
+// Whether a replay is one of Prologue's: the data folder's replays are Gran Turismo 4's too, and their races (their event,
+// course and cars) are not on Prologue's disc.
+bool prologue_replay(GameNatives& n, const std::string& path) {
+    const Bytes bytes = read_file(path);
+    if (!race::ReplayFile::is_replay(bytes)) return false;
+    try {
+        const race::ReplayFile f = race::ReplayFile::decode(bytes);
+        Database& d = n.db();
+        // (a race whose course has no file of its label "r_..." is on the one without it)
+        if ((d.row("COURSE", f.course).empty() && d.row("COURSE", "r_" + f.course).empty()) || (!f.race.empty() && d.race_unit(f.race) < 0)) return false;
+        return std::all_of(f.cars.begin(), f.cars.end(), [&](const race::ReplayFile::Car& c) { return d.car(c.label) != nullptr; });
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+} // namespace
+
 // The card manager's files by its mode: the best lap modes list the best lap replays alone (a card's folder <product>B...:
 // FileGT4ReplayBest), Load Best Lap Replay those of the race's course and car (the sequence gives the manager the car's and
 // the course's codes, 0x11CF30; ❓ the manager's own filter is not read); the others every replay.
 std::vector<std::string> replays_for(GameNatives& n, const std::string& mode) {
     std::vector<std::string> all = saved_replays(n.rt.data_dir());
+    if (n.rt.is_prologue()) all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string& path) { return !prologue_replay(n, path); }), all.end());
     if (mode != "MODE_SAVE_BESTLAP_REPLAY" && mode != "MODE_LOAD_BESTLAP_REPLAY") return all;
     std::vector<std::string> out;
     const GameState& g = n.state();
@@ -376,6 +402,8 @@ void install_replay_list(GameNatives& n, Object& manager, const std::string& mod
     manager.property("count", [count] { return number(count()); });
     manager.method("isNoFile", [count](Vm&, const Value&, Args) { return number(count() == 0); });
     manager.method("isConnect", [](Vm&, const Value&, Args) { return number(1); });
+    // (Prologue's page puts a row for a new file before the files when it is told so: its load takes the row's index as the file's)
+    if (mode.rfind("MODE_LOAD", 0) == 0) manager.method("isUseNewFile", [](Vm&, const Value&, Args) { return number(0); });
     // The run to be saved (Save Replay): the list's "Create new file", titled by the page after its mode and number.
     Value fresh;
     if (s->pending_replay && !play_list) {
@@ -392,25 +420,31 @@ void install_replay_list(GameNatives& n, Object& manager, const std::string& mod
     manager.method("getNewFile", [fresh](Vm&, const Value&, Args) { return fresh; });
     // saveNew(manager, name) of the new file writes it: over the row chosen when the scripts asked that row first (isExist).
     auto over = std::make_shared<std::string>();
+    auto made = std::make_shared<std::map<std::string, std::shared_ptr<ListedFile>>>();
     if (fresh.p) {
         const std::shared_ptr<Object> f = fresh.as<Object>();
         std::weak_ptr<Object> weak = f;
-        auto save = [s, files, over, weak, np, mode](Vm&, const Value&, Args) {
+        auto save = [s, files, over, made, weak, np, mode](Vm&, const Value&, Args) {
             const std::shared_ptr<Object> o = weak.lock();
             // (Over one of Gran Turismo 4's own: that one goes, a new one is written.)
             if (!over->empty() && std::filesystem::path(*over).extension() != ".gt4rrep") remove_replay(*over), over->clear();
             const bool ok = o && s->pending_replay && s->pending_replay->save && s->pending_replay->save(o->get("title").to_string(), *over);
             over->clear();
-            *files = replays_for(*np, mode);
+            *files = replays_for(*np, mode), made->clear();
             return text(ok ? "OK" : "DEVICE_ERROR");
         };
         f->method("saveNew", save), f->method("save", save);
     }
-    manager.method("getFile", [np, files, over, list, play_list](Vm&, const Value&, Args a) -> Value {
+    // A row's file object is made once (the list asks its rows again and again as it draws them, and a file is read whole
+    // to make one): kept by its path until a save writes the list again.
+    manager.method("getFile", [np, files, over, list, play_list, made](Vm&, const Value&, Args a) -> Value {
         const s32 i = arg_int(a, 0, -1);
         if (play_list) return *list && i >= 0 && size_t(i) < (*list)->files.size() ? object_value((*list)->files[size_t(i)]) : Value{};
         if (i < 0 || size_t(i) >= files->size()) return Value{};
-        return object_value(replay_file_object(np, (*files)[size_t(i)], files, over));
+        const std::string& path = (*files)[size_t(i)];
+        std::shared_ptr<ListedFile>& f = (*made)[path];
+        if (!f) f = replay_file_object(np, path, files, over);
+        return object_value(f);
     });
 }
 

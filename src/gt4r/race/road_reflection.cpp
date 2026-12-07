@@ -146,10 +146,18 @@ const render::GpuModel* RoadReflection::composite(const render::Frustum& fr) {
 }
 
 void RoadReflection::add_frame_items(std::vector<render::DrawItem>& items, const render::Mat4& view, const render::Frustum& fr,
-                                     SDL_GPUTexture* buffer) {
+                                     SDL_GPUTexture* buffer, float near) {
     const size_t first = items.size();
     wet_.add_frame_items(items, view, fr, buffer);
-    if (items.size() == first || !ctx_ || !gt4_) return;
+    if (items.size() == first || !ctx_) return;
+    // The clear's and the composite's quads past the view's near plane: scaled about the camera, so each still covers the
+    // frustum as it did (the mask is the road's own, in course space).
+    if (const float k = near / 0.1f; k > 1) {
+        const render::Mat4 cam = render::inverse(view); // (the quads' place; the mask's is the course's)
+        for (size_t i = first; i < items.size(); ++i)
+            if (items[i].transform.m == cam.m) items[i].transform = cam * render::scale({k, k, k});
+    }
+    if (!gt4_) return;
     // The engine's last item is its composite: the same item through GT4's quad.
     render::DrawItem& comp = items.back();
     if (comp.texture != buffer) return;

@@ -192,4 +192,10 @@ private:
     bool nav_v_ = true, nav_h_ = true;
 };
 
+// A text field's box on the canvas as the program hands it to its text renderer (0x479CA0 through 0x473900): the
+// field's whole box, no margin inside it, its top left corner and its width and height each cut to a whole unit
+// (toward zero). The text renderer puts the first line's baseline the font's ascent below the box's top
+// (0x491418, the box mode with the text at the top). x, y, w, h.
+std::array<float, 4> text_field_box(const StrobePlayer::Draw& d);
+
 } // namespace gt4r::race

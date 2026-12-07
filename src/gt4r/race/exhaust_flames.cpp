@@ -130,15 +130,18 @@ ExhaustFlameLook::ExhaustFlameLook(render::GpuContext& ctx, ByteSpan set, ByteSp
         return sets[0];
     }();
     const ByteSpan mdl = set.subspan(set_at);
-    for (int model = 0; model < 2; ++model) {
-        for (int k = 0; k < kFrames; ++k)
-            for (int w = 0; w <= kWeights; ++w) {
-                mdls::Options o;
-                o.model = model;
-                o.scene.resolve_callbacks = true;
-                o.scene.callback_values[0] = k;
-                o.scene.morph_weight = float(w) / kWeights;
-                gt3r::scene::Model m = mdls::build_model(mdl, o, "after_fire");
+    gt3r::gtm1::SharedBuilds shared; // (pictures the frames have in common)
+    for (int k = 0; k < kFrames; ++k)
+        for (int w = 0; w <= kWeights; ++w) {
+            mdls::Scene scene;
+            scene.resolve_callbacks = true;
+            scene.callback_values[0] = k;
+            scene.morph_weight = float(w) / kWeights;
+            mdls::Converted converted(mdl, scene, &shared);
+            for (int model = 0; model < 2; ++model) {
+                gt3r::gtm1::Options o;
+                o.node = model;
+                gt3r::scene::Model m = converted.build(o, "after_fire");
                 // Both programs blend with ALPHA 0x48 (Cs x As + Cd: added to what is behind, without depth writes), which
                 // the shared converter keeps as a plain blend outside a prize scene; under the course's color.
                 for (gt3r::scene::Mesh& mesh : m.meshes) {
@@ -155,7 +158,7 @@ ExhaustFlameLook::ExhaustFlameLook(render::GpuContext& ctx, ByteSpan set, ByteSp
                 }
                 frames_[size_t(model)].push_back(m.meshes.empty() ? nullptr : std::make_unique<render::GpuModel>(ctx, m));
             }
-    }
+        }
 }
 
 ExhaustFlameLook::~ExhaustFlameLook() = default;

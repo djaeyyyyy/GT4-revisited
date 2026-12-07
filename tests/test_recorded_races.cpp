@@ -83,42 +83,18 @@ TEST(a_race_kept_as_the_program_keeps_it) {
         disc_bytes += again.size() <= plain->size() && std::equal(again.begin(), again.end(), plain->begin());
         const std::optional<sim::ai::DemoRun> back = sim::ai::DemoRun::load_replay(race::recording_file(made, program, 12345u + u32(n)), program, name);
         if (back && back->demo.streams[0].frames == d->streams[0].frames && back->demo.entries.size() == d->entries.size()) ++read;
-        // In the app's saved replay, beside its states.
+        // In the app's saved replay, beside its race's record.
         race::ReplayFile kept;
-        kept.course = "tsukuba", kept.cars = {{"a", 1}}, kept.steps.resize(2, std::vector<race::CarState>(1));
+        kept.course = "tsukuba", kept.cars = {{"a", 1}};
         kept.other.emplace_back(race::ReplayFile::kRecording, again);
         const race::ReplayFile opened = race::ReplayFile::decode(kept.encode());
         CHECK(opened.recording() && *opened.recording() == again);
-        CHECK(opened.steps.size() == 2);
     }
     std::printf("  %d of %d arcade recordings made again, %d of them the disc's bytes, %d read back\n", equal, files, disc_bytes, read);
     CHECK(files == 12);
     CHECK(disc_bytes >= 9);
     CHECK(equal == files);
     CHECK(read == files);
-}
-
-// A saved replay's details beside its states (the brakes' heat, the clutch): back as they were; another size leaves the states.
-TEST(a_saved_replays_details) {
-    race::ReplayFile f;
-    f.course = "tsukuba", f.cars = {{"a", 1}, {"b", 2}};
-    for (int i = 0; i < 5; ++i) {
-        std::vector<race::CarState> s(2);
-        s[0].wheels[2].brake_heat = 0.25f * float(i), s[1].clutch_closed = i & 1, s[0].rolling = i > 2;
-        f.steps.push_back(s);
-    }
-    f.other.emplace_back(race::kReplayDetails, race::replay_details(f.steps));
-    race::ReplayFile g = race::ReplayFile::decode(f.encode());
-    CHECK(g.other.size() == 1);
-    CHECK(g.steps[3][0].wheels[2].brake_heat == 0.0f);
-    race::apply_details(g.steps, ByteSpan(g.other[0].second).first(20));
-    CHECK(g.steps[3][0].wheels[2].brake_heat == 0.0f);
-    race::apply_details(g.steps, g.other[0].second);
-    for (size_t i = 0; i < 5; ++i) {
-        CHECK(g.steps[i][0].wheels[2].brake_heat == f.steps[i][0].wheels[2].brake_heat);
-        CHECK(g.steps[i][1].clutch_closed == f.steps[i][1].clutch_closed);
-        CHECK(g.steps[i][0].rolling == f.steps[i][0].rolling);
-    }
 }
 
 // A best lap's recorder header keeps the car's record (0x10A0 bytes at +0x54): what our record takes from it (sim::load_car_record)

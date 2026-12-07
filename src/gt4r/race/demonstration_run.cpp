@@ -12,6 +12,7 @@
 #include "gt4r/sim/ai/demo_driver.h"
 #include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/ai/grid.h"
+#include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/race_rules.h"
 #include "gt4r/sim/rules_wear.h"
 
@@ -55,6 +56,12 @@ DemonstrationRun run_demonstration(Disc& disc, db::SpecDb& sdb, const std::strin
         std::vector<PlannedStart> planned;
         for (size_t i = 0; i < entries.size(); ++i) {
             sim::Entry& e = entries[i];
+            // (a recorded car this disc's database does not build: the test's own, the first of its pool)
+            if (!sim::ai::builds_on(sdb, program, e.equipment)) {
+                const std::vector<db::Opponent> pool = events.pool(*ev);
+                if (pool.empty() || !sim::stock_car(sdb, program, pool[0].car, e.equipment)) return r.error = "no car for entry " + std::to_string(i), r;
+                r.own_car = true;
+            }
             planned.push_back(plan_start(race, i, e.grid_place >= 0 ? e.grid_place : int(i)));
             put_start(e, race, planned.back(), i == 0, e.grid_place >= 0 ? e.grid_place : int(i), program);
             e.control = i > 0 ? 2 : 0;

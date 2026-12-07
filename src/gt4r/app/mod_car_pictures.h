@@ -13,7 +13,8 @@ namespace gt4r {
 
 class App;
 
-// The picture for `path` ("piece/car_mini/<label>.img") of a mod car; none for any other path. `disc` decodes a picture of the
+// The picture for `path` ("piece/car_mini/<label>.img") of a mod car, a mod maker or a mod wheel (its tile, its brand's logo
+// "image/gtmode/gtauto/logo/<key>.png"); none for any other path. `disc` decodes a picture of the
 // disc by its path.
 std::optional<gt3r::Tex1::Image> mod_car_picture(App& app, const std::string& path,
                                                  const std::function<std::optional<gt3r::Tex1::Image>(const std::string&)>& disc);

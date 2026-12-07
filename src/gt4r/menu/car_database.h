@@ -33,6 +33,7 @@ public:
 
     struct Car {
         std::string label, name; // "_117_coupe_68", "Isuzu 117 Coupe '68" in the menus' language
+        std::string model;       // "isuz0001": its files car/lod/<model>, car/menu/<model>, and its stock rim's, wheel/lod/<model>
         std::string maker;       // the tuner's name as the dealers write it ("Isuzu")
         std::string country;     // the country's name
         int year = 0;            // model year (0: none)

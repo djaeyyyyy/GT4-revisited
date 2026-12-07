@@ -430,6 +430,18 @@ int CourseLines::mode_at(int line, F s) const {
     return p[at].kind;
 }
 
+bool CourseLines::box_place(int point, StartPlace& out) const {
+    const std::vector<LinePoint>& p = lines_[size_t(kPitStop)];
+    if (point < 0 || size_t(point) >= p.size() || !ground_) return false;
+    const LinePoint& q = p[size_t(point)];
+    out.x = F(q.x), out.y = F(q.y), out.h = F(q.height), out.heading = F(q.heading), out.hint = -1;
+    if (prologue_) return true;
+    GroundHit hit;
+    const F at[3] = {out.x, out.h + F::raw(0x40A00000), -out.y};
+    if (ground_->query(at, hit)) out.h = F(hit.point.y), out.hint = s32(u32(u16(gt3r::s16(hit.cluster))) << 16 | u32(u16(hit.triangle)));
+    return true;
+}
+
 bool CourseLines::start_place(int line, F s, bool one_way, StartPlace& out) const {
     const int k = resolve(line);
     if (k < 0 || !ground_) return false;

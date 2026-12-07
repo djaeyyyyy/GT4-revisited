@@ -11,6 +11,7 @@
 
 #include "formats/ps2/memcard.h"
 
+#include <algorithm>
 #include <ctime>
 
 #include <cstring>
@@ -235,6 +236,15 @@ TEST(save_edit_card_image) {
     if (differ) std::printf("  %zu bytes differ from a new card's\n", differ);
     CHECK(differ == 0);
     CHECK(!save::replace_in_card(image, kName, "no such", other) && !save::replace_in_card(image, "no such", kName, other) && !save::replace_in_card(image, kName, kName, Bytes(5)));
+    // On a 16 MB card (the superblock's cluster count gives its size), the same pages change.
+    {
+        Bytes big = image;
+        constexpr u32 kClusters = 16384;
+        big.resize(size_t(kClusters) * 2 * 528, 0xFF);
+        std::memcpy(&big[0x30], &kClusters, 4);
+        const std::optional<Bytes> big_patched = save::replace_in_card(big, kName, kName, other, &why);
+        CHECK(big_patched && big_patched->size() == big.size() && std::equal(fresh.begin() + 0x40, fresh.end(), big_patched->begin() + 0x40));
+    }
     // Edited on the image: what else is on the card stays, and the game reads from it.
     const fs::path card = dir / "Card 1.ps2";
     put_file(card, image);

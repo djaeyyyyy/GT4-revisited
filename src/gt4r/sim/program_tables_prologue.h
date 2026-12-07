@@ -14,15 +14,18 @@
 
 namespace gt4r::sim {
 
+class PrologueProgram;
+
 // Every area, by address (none overlaps the next).
 std::span<const ProgramTable> prologue_tables();
 // The area holding address `a` (null: none).
 const ProgramTable* prologue_table_at(u32 a);
 // A hash of every area's address and bytes (a disc-free test pins it).
 u64 prologue_tables_hash();
-// A Prologue program's image (loaded at `load`) against our areas, at their places (rows as TableCheck's; `recognized`: the
-// build program_prologue.h places, else every row "not found").
-TableCheck check_prologue_tables(ByteSpan image, u32 load, bool recognized);
+// A Prologue program's image (loaded at `load`) against our areas, at the places its build has them (rows as TableCheck's; a
+// build program_prologue.h does not recognize: every row "not found"). An address in an area is equal when it is the build's for
+// the same data.
+TableCheck check_prologue_tables(ByteSpan image, u32 load, const PrologueProgram& program);
 
 // The race rules' values the program makes in its code (race_rules.h).
 struct PrologueLessonRule {

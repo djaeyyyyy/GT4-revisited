@@ -117,6 +117,7 @@ void PitStops::after(const Session& session, Field& field) {
     for (size_t i = 0; i < cars_.size() && i < session.cars().size(); ++i) {
         if (session.posed(i)) continue; // (an online race's other cars: their owners' machines run their stops)
         PitCar& c = cars_[i];
+        PitFlow::count_down(c); // (the car's phase 4, before the pass)
         const race::CarState& st = session.cars()[i];
         const F d(st.course_v);
         const int crossings = session.crossings(i); // (F +0x4AC)
@@ -161,10 +162,13 @@ void PitStops::after(const Session& session, Field& field) {
         in.lines = !line_.dist.empty();
         in.crossed = crossings > last_lap_[i];
         // On the pit lane (phase 18, 0x369888): a wheel on the ground on a triangle flagged bit 0, in a race with pit stops.
-        bool lane = false;
-        // (The road's record alone: a car held in its box has its wheels flagged off the ground and stays on the lane.)
-        for (const auto& g : session.record(i).g) lane = lane || (!g.miss && (g.flags & 1));
-        c.flags = u8((c.flags & ~0x10) | (lane && race_.pits ? 0x10 : 0));
+        // A car held in its box stands lifted, its wheels flagged off the ground: it keeps the flag it had (on the lane after a
+        // stop; a pit start's car, its flags cleared by the set-up, off it until it is let down).
+        if (c.hold == 0) {
+            bool lane = false;
+            for (const auto& g : session.record(i).g) lane = lane || (!g.miss && (g.flags & 1));
+            c.flags = u8((c.flags & ~0x10) | (lane && race_.pits ? 0x10 : 0));
+        }
         field.set_marks(i, (c.flags & 0x10) != 0, c.tire_out != 0);
         std::vector<PitAction> acts;
         ServiceInputs sv;

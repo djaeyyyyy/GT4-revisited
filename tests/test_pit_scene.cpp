@@ -4,9 +4,11 @@
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/formats/model/car_model.h"
+#include "gt4r/race/license_scene.h"
 #include "gt4r/race/pit_scene.h"
 
 #include <cmath>
+#include <cstdio>
 #include <map>
 
 using namespace gt4r;
@@ -50,6 +52,35 @@ TEST(pit_motion_sequences_disc) {
         CHECK(nodes.count("gun") && nodes.count("tire0") && nodes.count("tire1"));
     }
     if (!ran) SKIP("the American disc is not among GT4R_DISC");
+}
+
+// The crew and the license staff open on every disc, the European one's files named with "_PAL" after the name.
+TEST(pit_files_every_disc) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        gt3r::Volume& vol = disc->volume();
+        const auto find = [&](const std::string& name) {
+            const gt3r::Volume::Entry* e = vol.find(name);
+            return e ? e : vol.find(name + "_PAL");
+        };
+        const gt3r::Volume::Entry* pit = find("pit/pit_001");
+        const gt3r::Volume::Entry* license = find("pit/license_001");
+        if (!pit && !license) continue; // (Prologue has neither)
+        ++ran;
+        CHECK(pit && license);
+        if (!pit || !license) continue;
+        bool opened = true;
+        try {
+            race::PitScene crew(nullptr, vol.read(*pit));
+            race::LicenseScene staff(nullptr, vol.read(*license));
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s: %s\n", disc->info().serial.c_str(), e.what());
+            opened = false;
+        }
+        CHECK(opened);
+    }
+    if (!ran) SKIP("no Gran Turismo 4 disc among GT4R_DISC");
 }
 
 TEST(pit_scene_stop_disc) {

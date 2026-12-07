@@ -30,7 +30,7 @@ enum Slot : int {
     kSlotEnv = 32,           // Env0: fog, lights, sun
     kSlotMiniMap = 33,       // GTCM
     kSlotSound = 35,         // CRSS: ambience emitters
-    kSlotFlareShape = 37,
+    kSlotFlareShape = 37,    // the lamp glows' meshes (Prologue's: a driver set, ai_line_course.h)
     kSlotReplay = 44,        // REP4: replay cameras (45, 46: the start's; 48: the preview's)
     kSlotGadgets = 47,       // GDGT: cones and boards
     kSlotSkyReflection = 50, // MDLS

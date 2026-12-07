@@ -9,9 +9,11 @@
 #include "gt4r/menu/game_progress.h"
 #include "gt4r/net/lobby.h"
 #include "gt4r/sim/ai/run.h"
+#include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/program.h"
 #include "net_ports.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -132,4 +134,58 @@ TEST(disc_net_online_lobby_garage_car) {
     limits.garage_cars = false;
     CHECK(!net::limits_problem(cars.builder, c, limits).empty());
     std::filesystem::remove_all(dir);
+}
+
+// The host's tire rule (net::LobbyLimits::tires): an arcade car's kinds as raced, the kinds it can be put on, and the rule
+// refusing a car whose front or rear tires it does not allow.
+TEST(disc_net_online_lobby_tire_rule) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    if (disc->info().game != Game::GT4) SKIP("Prologue has no online races");
+    Builder cars(*disc);
+    if (!cars.program.known()) SKIP("the disc's program is not known");
+    int tried = 0, changed = 0;
+    for (const db::CarEntry& e : cars.db.cars()) {
+        net::CarChoice c;
+        c.label = e.label;
+        c.digest = cars.builder.digest(c);
+        if (!c.digest) continue;
+        if (++tried > 40) break;
+        const std::array<int, 2> own = cars.builder.tires(c);
+        CHECK(own[0] >= 0 && own[0] < net::kTireKinds && own[1] >= 0 && own[1] < net::kTireKinds);
+        const std::vector<int> choices = cars.builder.tire_choices(c);
+        CHECK(std::find(choices.begin(), choices.end(), own[0]) != choices.end());
+        CHECK(std::is_sorted(choices.begin(), choices.end()));
+        net::LobbyLimits limits;
+        CHECK(net::limits_problem(cars.builder, c, limits).empty());
+        // Only the car's own front kind (and rear kind) allowed: still races; neither: refused.
+        limits.tires = u16((1u << own[0]) | (1u << own[1]));
+        CHECK(net::limits_problem(cars.builder, c, limits).empty());
+        limits.tires = u16(net::kAllTires & ~(1u << own[0]));
+        CHECK(net::limits_problem(cars.builder, c, limits) == "the host does not allow its tires");
+        // Another kind the car has on both axles: chosen, it is what the car races on and what the rule judges.
+        for (int k : choices) {
+            if (k == own[0] || k == own[1]) continue;
+            net::CarChoice d = c;
+            d.tire = k;
+            d.digest = cars.builder.digest(d);
+            const std::array<int, 2> t = cars.builder.tires(d);
+            if (t[0] != k || t[1] != k) continue;
+            ++changed;
+            limits.tires = u16(1u << k);
+            CHECK(net::limits_problem(cars.builder, d, limits).empty());
+            CHECK(!net::limits_problem(cars.builder, c, limits).empty());
+            break;
+        }
+        // A garage car races on its own: its kinds alone.
+        net::CarChoice g = c;
+        g.garage = true;
+        CHECK(sim::stock_car(cars.db, cars.program, c.label, g.equipment));
+        std::vector<int> mine = {own[0]};
+        if (own[1] != own[0]) mine.push_back(own[1]);
+        std::sort(mine.begin(), mine.end());
+        CHECK(cars.builder.tire_choices(g) == mine);
+    }
+    std::printf("  %d cars, %d on another kind of tires\n", tried, changed);
+    CHECK(tried > 0 && changed > 0);
 }

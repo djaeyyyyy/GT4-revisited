@@ -186,7 +186,9 @@ TEST(disc_menu_no_card_arcade_kept) {
     {
         NoCard f(*disc, dir);
         CHECK(f.first_boot());
-        call(f, record(f, "favorite_car"), "append", {Value::string("nsx_r_02")});
+        // append answers whether the car was added: the first is, the same again is not.
+        CHECK(call(f, record(f, "favorite_car"), "append", {Value::string("nsx_r_02")}).i == 1);
+        CHECK(call(f, record(f, "favorite_car"), "append", {Value::string("nsx_r_02")}).i == 0);
         f.rt->game().options["race_display_map"] = s32(0);
         f.rt->game().race_session.sequence = "single_race";
         menu::RaceResult r;
@@ -441,7 +443,7 @@ TEST(disc_prologue_no_card) {
     Disc* disc = prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     const fs::path dir = fresh("gt4r-test-nocard5");
-    const save::SaveLibrary lib(dir.string(), "BISCPS-15055");
+    const save::SaveLibrary lib(dir.string(), disc->info().product);
     auto board = [](NoCard& f) {
         f.rt->boot();
         f.rt->start_project(f.rt->first_project());

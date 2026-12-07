@@ -32,12 +32,32 @@ public:
     explicit MenuCars(App& app);
     ~MenuCars();
 
-    // `frame`: the menus' picture count (Runtime::frame()): the motions step once a picture.
-    void begin_frame(u64 frame);
+    // `frame`: the menus' picture count (Runtime::frame()): the motions step once a picture; `motion_frame`: the model
+    // motions' (Runtime::motion_frame()).
+    void begin_frame(u64 frame, u64 motion_frame);
     void end_frame();
     // Draws a car face (PageDrawer::draw_live): `at` its rectangle in the page, `dst` on the screen.
     void draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity);
     size_t shown() const { return faces_.size(); }
+    // The faces' views and the drawing targets let go (another screen covers the menus, so end_frame does not run); the
+    // cars stay built, and the next draw makes the targets again.
+    void release_pictures();
+    // While still, the cars' motions (their turning, their fading in) do not step: while a transition brings their page
+    // in, so a car fades in once its page is in, as in a recording of the original's course pages.
+    void set_still(bool still) { still_ = still; }
+    // How much a transition grows the pages this picture (1 none): the faces' 3D pictures are made at the size they have
+    // once the page is in and stretched, so their targets are not made anew picture by picture while the page grows.
+    void set_page_scale(float k) { page_scale_ = k > 0 ? k : 1; }
+    // Whether a car was fading in in the last picture: the pages are then drawn into a picture of their own, so the car's
+    // face can read what is behind it (draw).
+    bool fading() const { return fading_; }
+    // Whether a car of a face drawn in the last picture is still being built (it goes on only while its face is
+    // drawn; a car whose face is no longer drawn is not waited for).
+    bool loading() const {
+        for (const auto& [w, f] : faces_)
+            if (const auto it = cars_.find(f.car); it != cars_.end() && it->second && !it->second->failed && !it->second->visual) return true;
+        return false;
+    }
     // For a face with a model stream (Prologue's new-car page): the film it stands in, and the
     // scripts' onStreamFinish told at the stream's end.
     const MenuMovies* movies = nullptr;
@@ -56,7 +76,7 @@ private:
     };
     struct Face {
         std::weak_ptr<script::Heap> widget;
-        std::string car; // car_code#paint#wing#wheel
+        std::string car; // car_code#paint#wing#wheel: the one drawn (while another of the same car loads, the last one ready)
         bool seen = false;
         u64 stepped = 0; // the picture its motion was last stepped to
         std::string stream; // the model stream it stands in, "" : none
@@ -65,6 +85,9 @@ private:
         // The posed copies of its skinned sets, one per model motion (two motions of one set are
         // two copies in a picture).
         std::vector<std::unique_ptr<gt3r::render::GpuModel>> posed;
+        // Its own 3D view: the car drawn once a shown picture, at the render scale (MenuCars::draw).
+        std::unique_ptr<gt3r::render::View3D> view;
+        u64 drawn = 0; // the shown picture (shown_) it was last drawn in
     };
     // A model set of a page's packs (loadModelSet): its models as stored, and for a skinned set
     // its bones and the vertices' weights.
@@ -83,12 +106,18 @@ private:
     SDL_GPUTexture* env_texture(menu::Project* project, const std::string& page, const std::string& path);
 
     App& app_;
+    bool still_ = false;
+    float page_scale_ = 1;
+    bool fading_ = false, fading_now_ = false; // a car fading in: in the last picture, in this one
+    // A car fading in (a normal face): what the page shows behind its face, read before the car is drawn, laid back over it.
+    SDL_Texture* behind_ = nullptr;
     std::unique_ptr<gt3r::render::View3D> view_;
     std::unique_ptr<gt3r::render::View3D> mirror_view_; // the cars' mirrored copies (`mirror`)
     SDL_Texture* mirror_target_ = nullptr; // its picture, added to the page
     std::map<std::string, std::unique_ptr<Car>> cars_; // by code#paint#wing#wheel
     std::map<const menu::LiveWidget*, Face> faces_;
-    u64 frame_ = 0;
+    u64 frame_ = 0, motion_frame_ = 0;
+    u64 shown_ = 0; // the pictures shown (begin_frame calls): a menu frame can be shown more than once
     std::map<std::string, std::string> models_; // car label -> model file name
     std::map<u64, SDL_GPUTexture*> env_; // by image_key
     std::vector<gt3r::render::DrawItem> items_;

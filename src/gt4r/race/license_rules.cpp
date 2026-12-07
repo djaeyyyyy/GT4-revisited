@@ -119,6 +119,13 @@ int license_fail_mode(const LicenseRules& r, LicenseFail fail, bool japan) {
     return r.opponents == 0 && m == 3 ? 1 : m;
 }
 
+std::vector<std::string> race_movie_paths(const std::string& name, const std::string& disc_language, bool prologue) {
+    std::vector<std::string> paths{"menu/common/" + name};
+    if (prologue && !disc_language.empty() && disc_language != "JP") paths.push_back("menu/" + disc_language + "/" + name);
+    paths.push_back("menu/" + name);
+    return paths;
+}
+
 std::vector<std::string> license_results_paths(const std::string& chosen, const std::string& disc_language, bool prologue) {
     std::vector<std::string> paths;
     for (const std::string& l : {chosen, disc_language, std::string("US")})

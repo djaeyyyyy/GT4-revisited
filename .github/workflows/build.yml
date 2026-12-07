@@ -366,6 +366,11 @@ jobs:
         run: cmake --build build --config Release --parallel 4 --target gt4r gt4tool
       - name: Install
         run: cmake --install build --config Release --prefix "dist/${{ env.PKG }}"
+      # At the top of the package, beside the program: how a launcher that installs the game's releases asks for the
+      # disc, starts the game and finds its saves (packaging/recomplauncher.json; docs/BUILDING.md "Launchers").
+      - name: Launcher file
+        shell: bash
+        run: cp packaging/recomplauncher.json "dist/$PKG/"
       - name: Archive (macOS)
         if: runner.os == 'macOS'
         run: |

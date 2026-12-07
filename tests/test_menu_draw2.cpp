@@ -126,8 +126,8 @@ TEST(menu_actors_of_faces) {
     CHECK(near(face->data.number("rotate"), 90));
 }
 
-// The cross transition: its out half takes no time; coming in, the pages from twice their size
-// and invisible to their own size in 31 pictures.
+// The cross transition: its out half takes no time unless the app holds it for the page; coming
+// in, the pages from twice their size and invisible to their own size in 31 pictures.
 TEST(menu_cross_transition) {
     menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
     script::Vm& vm = rt.vm();
@@ -145,6 +145,35 @@ TEST(menu_cross_transition) {
     for (int i = 0; i < 20; ++i) rt.update();
     p = menu::transition_picture(vm.attribute(rt.context(), "transition"));
     CHECK(near(p.page_opacity, 1) && near(p.page_scale, 1));
+
+    // Going out and waiting the pages are frozen under the trail; it waits for the page as long as the app says
+    // it is not ready, then comes in.
+    bool ready = false;
+    rt.transition_ready = [&ready] { return ready; };
+    call(vm, t, "panOutIn", {rt.context()});
+    p = menu::transition_picture(vm.attribute(rt.context(), "transition"));
+    CHECK(p.frozen && p.trail && p.trail_black && near(p.trail_ratio, 0.5f));
+    for (int i = 0; i < 10; ++i) rt.update();
+    p = menu::transition_picture(vm.attribute(rt.context(), "transition"));
+    CHECK(p.frozen && near(p.page_opacity, 1));
+    ready = true;
+    rt.update();
+    p = menu::transition_picture(vm.attribute(rt.context(), "transition"));
+    CHECK(!p.frozen && p.trail && near(p.page_opacity, 0) && near(p.page_scale, 2));
+    rt.transition_ready = nullptr;
+    for (int i = 0; i < 40; ++i) rt.update();
+
+    // Several steps before the next picture (a slow one caught up with): it is not out, where the next page opens, until
+    // the page it leaves has been drawn.
+    bool shown = false;
+    rt.transition_shown = [&shown] { return shown; };
+    call(vm, t, "panOutIn", {rt.context()});
+    for (int i = 0; i < 4; ++i) rt.update();
+    CHECK(menu::transition_phase(vm.attribute(rt.context(), "transition")) == 0);
+    shown = true;
+    rt.update();
+    CHECK(menu::transition_phase(vm.attribute(rt.context(), "transition")) == 1);
+    rt.transition_shown = nullptr;
 
     // The block one holds the screen in 32 x 24 blocks, the left side going first.
     const script::Value b = call(vm, vm.lookup("menu"), "MBlockTransition");

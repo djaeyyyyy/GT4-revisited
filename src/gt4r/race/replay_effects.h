@@ -8,6 +8,8 @@
 #include "race/replay_post.h"
 #include "render/view3d.h"
 
+#include <string>
+
 namespace gt3r {
 class IniDocument;
 }
@@ -26,6 +28,8 @@ struct ReplayEffectSettings {
     bool operator==(const ReplayEffectSettings&) const = default;
     static ReplayEffectSettings load(const gt3r::IniDocument& config);
 };
+// As config.ini's words, for the log: "heat_haze off, replay_vignette on, replay_trail on, depth_of_field high".
+std::string describe(const ReplayEffectSettings& s);
 
 // Where a frame is drawn: what the program's frame (0x33F2E8, 0x33E520) asks of it.
 struct EffectView {

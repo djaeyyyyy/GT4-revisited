@@ -2,6 +2,8 @@
 
 #include "gt4r/sim/program_tables_prologue.h"
 
+#include "gt4r/sim/program_prologue.h"
+
 #include "base/ee_float.h"
 
 #include <algorithm>
@@ -95,19 +97,24 @@ u64 prologue_tables_hash() {
     return h;
 }
 
-TableCheck check_prologue_tables(ByteSpan image, u32 load, bool recognized) {
+TableCheck check_prologue_tables(ByteSpan image, u32 load, const PrologueProgram& program) {
     TableCheck c;
     for (const ProgramTable& t : prologue_tables()) {
         TableCheck::Row r;
         r.table = &t;
-        const bool inside = t.address >= load && t.address - load + t.bytes.size() <= image.size();
-        if (recognized && inside) {
-            r.found = t.address, r.how = "SCPS-15055 v1.01's place";
-            for (u32 k = 0; k < t.bytes.size(); ++k)
-                if (image[t.address - load + k] != t.bytes[k]) {
-                    if (!r.differing) r.first_differing = k;
-                    ++r.differing;
-                }
+        const u32 place = program.at(t.address);
+        if (place && place >= load && place - load + t.bytes.size() <= image.size()) {
+            r.found = place, r.how = program.build_name();
+            const auto word = [](const u8* p) { return u32(p[0]) | u32(p[1]) << 8 | u32(p[2]) << 16 | u32(p[3]) << 24; };
+            const u8* theirs = image.data() + (place - load);
+            for (u32 k = 0; k < t.bytes.size(); ++k) {
+                if (theirs[k] == t.bytes[k]) continue;
+                // (An address: the same data's in this build.)
+                if (const u32 w = k & ~3u; w + 4 <= t.bytes.size())
+                    if (const u32 a = program.at(word(t.bytes.data() + w)); a && a == word(theirs + w)) continue;
+                if (!r.differing) r.first_differing = k;
+                ++r.differing;
+            }
         } else
             r.how = "not found";
         c.rows.push_back(r);

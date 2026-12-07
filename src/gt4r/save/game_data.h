@@ -39,12 +39,12 @@ Bytes write_game(const menu::GameState& state, const Codes& codes);
 bool valid_game(ByteSpan payload);
 
 // The releases' payloads (docs/formats/save.md "Japan's game data"): the US and European programs' (the layout above) and
-// the Japanese program's (SCPS-17001 v1.05), whose options block is 0x11D8 bytes (0x11C0 here): the screen settings at
+// the Japanese program's (SCPS-17001 v1.05, and the Traditional Chinese SCAJ-30007 v1.01's), whose options block is 0x11D8 bytes (0x11C0 here): the screen settings at
 // Option +0x1180 and +0x1190 and the slide show's transition time at +0x11A0 (here +0x1184, +0x1194, +0x1180), and the
 // blocks after it 0x20 bytes later (a payload of 0x3A0A0). The state is read and written in the layout above and turned
 // into the release's at the file.
 enum class Layout : u8 { Us, Japan };
-Layout layout_of_product(const std::string& product); // "BISCPS-17001": Japan; any other the US layout
+Layout layout_of_product(const std::string& product); // "BISCPS-17001", "BISCAJ-30007": Japan; any other the US layout
 size_t payload_size(Layout l);
 // A payload of the layout above as the release's program writes it (its header's length and CRC filled in).
 Bytes to_layout(ByteSpan payload, Layout l);

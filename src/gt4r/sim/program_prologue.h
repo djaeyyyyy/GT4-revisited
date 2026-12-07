@@ -1,12 +1,12 @@
 #pragma once
 
-// Gran Turismo 4 Prologue's program (CORE.GT4 of SCPS-15055 v1.01): its build recognized by its code,
+// Gran Turismo 4 Prologue's program (CORE.GT4 of SCPS-15055 v1.01 and SCAJ-20066 v1.00): its build recognized by its code,
 // and its own tables of what the shared engine's race core reads. Its car spec is Gran Turismo 3's
 // layout, built from the database's rows by a builder (0x404620) with a helper per part as Gran
 // Turismo 3's; its physics tables are Gran Turismo 3's tables with Prologue's values. The shared
 // engine's locator (sim/exact/program_data.h) does not find them (another compiler's code): they
 // are at fixed places in the recognized build, each checked against the routines that address it
-// (docs/formats/prologue.md "The program").
+// (docs/formats/prologue.md "The program"). Addresses are SCPS-15055 v1.01's; at() gives the other build's.
 
 #include "gt4r/base/types.h"
 #include "sim/exact/program_data.h"
@@ -59,8 +59,15 @@ public:
     // Finds the build's routines in a program image loaded at `load_address`.
     static PrologueProgram locate(ByteSpan image, u32 load_address);
     static PrologueProgram locate(const Program& program);
-    // Every routine found where Prologue v1.01 has it.
+    enum class Build { Scps15055, Scaj20066 }; // Japan's v1.01, the Traditional Chinese release's v1.00
+    // Every routine found where one of the builds has it.
     bool recognized() const { return recognized_; }
+    Build build() const { return build_; }
+    // "SCPS-15055 v1.01", "SCAJ-20066 v1.00".
+    const char* build_name() const;
+    // Where this build has the data SCPS-15055 v1.01 has at `address` (0: not placed in it, or the build not recognized).
+    u32 at(u32 address) const { return recognized_ ? at(build_, address) : 0; }
+    static u32 at(Build build, u32 address);
     const std::vector<Place>& places() const { return places_; }
     // Writes Prologue's tables over the core's (GT3's) in `d`; false (and `d` untouched) when the
     // build is not recognized.
@@ -68,6 +75,7 @@ public:
 
 private:
     bool recognized_ = false;
+    Build build_ = Build::Scps15055;
     std::vector<Place> places_;
 };
 
