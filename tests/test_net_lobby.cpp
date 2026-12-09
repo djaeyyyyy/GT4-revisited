@@ -17,11 +17,13 @@
 #include "net/relay_server.h"
 #include "net_ports.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <functional>
 #include <memory>
 #include <thread>
+#include <vector>
 
 using namespace gt4r;
 using gt3r::net::Session;
@@ -271,6 +273,27 @@ TEST(net_lobby_identity) {
     const auto a = net::online_disc(gt4), b = net::online_disc(changed);
     CHECK(a && a->id == "gt4" && b && b->id == "gt4:0022" && !net::online_disc(pro));
     for (const auto& d : {a, b}) CHECK(d && d->name.find("Gran") == std::string::npos && d->name.find("4") == std::string::npos);
+    // The releases meet by region group: the US and Korean releases together, every other region on its own; a modified
+    // copy of any of them meets only its own files.
+    const auto release = [](const char* region, bool modified = false) {
+        DiscInfo d;
+        d.verified = !modified, d.modified = modified, d.digest = "0033", d.region = region;
+        return net::online_disc(d);
+    };
+    CHECK(release("us")->id == "gt4" && release("kr")->id == "gt4");
+    std::vector<std::string> ids{"gt4"};
+    for (const char* r : {"uk", "jp", "cn", "tw"}) {
+        const auto d = release(r);
+        CHECK(d && std::find(ids.begin(), ids.end(), d->id) == ids.end());
+        CHECK(d->name.find("Gran") == std::string::npos && d->name.find("4") == std::string::npos);
+        ids.push_back(d->id);
+    }
+    CHECK(release("uk", true)->id == "gt4:0033");
+    // Two of our discs that do not meet: the player reads both.
+    CHECK(net::refusal_text(gt3r::net::disc_mismatch(*release("uk"), *release("us")), false) ==
+          "The host's disc is the European release, this one the US or Korean release: only discs of one region race each other.");
+    CHECK(net::refusal_text(gt3r::net::disc_mismatch(*release("jp"), *b), false) ==
+          "The host's disc is the Japanese release, this one a modified or untested copy: only discs of one region race each other.");
     // A lobby of the shared engine's other game and ours never meet, either way round, and neither message names ours.
     for (const bool we_host : {true, false}) {
         Session::set_advertise_lan(false);

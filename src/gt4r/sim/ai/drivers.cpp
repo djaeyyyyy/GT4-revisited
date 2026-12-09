@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <cstdio>
 #include <cstdlib>
+#include <type_traits>
 
 namespace gt4r::sim::ai {
 
@@ -463,6 +464,67 @@ Field::Probe Field::probe_get(size_t car) const {
     p.follow = z.follow, p.chain = z.chain, p.contact = z.contact, p.zone = z.zone, p.gap_left = z.gap_left, p.gap_right = z.gap_right;
     p.threat = z.threat, p.threat_gap = z.threat_gap, p.threat_rate = z.threat_rate;
     return p;
+}
+
+// ---- the plan in the car's record ------------------------------------------------------------------------------
+
+namespace {
+
+constexpr size_t kPlanD = 0x14, kCarBytes = 0x10A0; // the driver object in the car's record, the record's size
+
+// Each member of a driver's plan with its place in the car's record: f(offset, bytes, member). (The steering's rate F +0x484 is
+// the car's own, sim::store_car_record's; the driver's kind F +0x467 stays the race's.)
+template <class P, class V>
+void plan_fields(P& p, V&& f) {
+    for (size_t k = 0; k < 5; ++k) f(kPlanD + 4 * k, 4, p.pd_last[k]);
+    f(kPlanD + 0x18, 2, p.cooldown), f(kPlanD + 0x1A, 1, p.start_flag), f(kPlanD + 0x1B, 1, p.state);
+    f(kPlanD + 0x1C, 1, p.line), f(kPlanD + 0x1D, 1, p.next), f(kPlanD + 0x1E, 1, p.mode), f(kPlanD + 0x1F, 1, p.next_kind);
+    f(kPlanD + 0x20, 1, p.pit), f(kPlanD + 0x21, 1, p.prev_line), f(kPlanD + 0x22, 2, p.arc_ticks);
+    f(kPlanD + 0x24, 4, p.v_cur), f(kPlanD + 0x28, 4, p.v_next), f(kPlanD + 0x2C, 4, p.blend);
+    f(kPlanD + 0x30, 4, p.steer), f(kPlanD + 0x34, 4, p.throttle), f(kPlanD + 0x38, 4, p.brake);
+    f(kPlanD + 0x3C, 2, p.shift_lock), f(kPlanD + 0x3E, 1, p.reverse);
+    f(kPlanD + 0x43, 1, p.status), f(kPlanD + 0x44, 4, p.contact);
+    for (size_t k = 0; k < 8; ++k) f(kPlanD + 0x48 + k, 1, p.zone[k]);
+    f(kPlanD + 0x51, 1, p.follow), f(kPlanD + 0x52, 1, p.stop_count), f(kPlanD + 0x53, 1, p.threat);
+    f(kPlanD + 0x54, 4, p.offset), f(kPlanD + 0x58, 4, p.gap_left), f(kPlanD + 0x5C, 4, p.gap_right);
+    f(kPlanD + 0x60, 4, p.threat_gap), f(kPlanD + 0x64, 4, p.threat_rate), f(kPlanD + 0x68, 2, p.rand);
+    f(kPlanD + 0x6A, 1, p.chain), f(kPlanD + 0x6B, 1, p.state_hold);
+    f(kPlanD + 0xB8, 4, p.corner_mult), f(kPlanD + 0xBC, 4, p.brake_mult), f(kPlanD + 0xC0, 4, p.alongside_mult);
+}
+
+} // namespace
+
+void Field::store_plan(size_t car, std::span<u8> record) const {
+    if (prologue_ || !driver(car) || record.size() < kCarBytes) return;
+    const Probe p = probe_get(car);
+    plan_fields(p, [&](size_t at, size_t bytes, const auto& m) {
+        using T = std::remove_cvref_t<decltype(m)>;
+        u32 v = 0;
+        if constexpr (std::is_same_v<T, F>) v = m.bits;
+        else v = u32(m);
+        for (size_t k = 0; k < bytes; ++k) record[at + k] = u8(v >> (8 * k));
+    });
+}
+
+void Field::load_plan(size_t car, std::span<const u8> record) {
+    if (prologue_ || !driver(car) || record.size() < kCarBytes) return;
+    drivers_[car]->s = lines_.wrap_lap(session_->state(car).course_v);
+    Probe p = probe_get(car);
+    plan_fields(p, [&](size_t at, size_t bytes, auto& m) {
+        using T = std::remove_cvref_t<decltype(m)>;
+        u32 v = 0;
+        for (size_t k = 0; k < bytes; ++k) v |= u32(record[at + k]) << (8 * k);
+        if constexpr (std::is_same_v<T, F>) m = F::raw(v);
+        else if constexpr (std::is_same_v<T, bool>) m = v != 0;
+        else m = T(v);
+    });
+    if (p.v_next.bits == 0 || lines_.resolve(p.line) != p.line || lines_.resolve(p.prev_line) != p.prev_line) {
+        start_line(car, 7);
+        return;
+    }
+    // (the signed bytes)
+    p.follow = gt3r::s8(p.follow), p.threat = gt3r::s8(p.threat), p.status = gt3r::s8(p.status);
+    probe_set(car, p);
 }
 
 F Field::probe_corner_speed(size_t car, int i) { return corner_speed(*drivers_.at(car), i); }

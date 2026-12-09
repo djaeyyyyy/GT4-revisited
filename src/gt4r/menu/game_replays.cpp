@@ -96,8 +96,9 @@ std::shared_ptr<ListedFile> replay_object(GameNatives& n, const ReplayRow& r) {
     Database& d = n.db();
     std::string car;
     if (!r.car.empty() && d.car(r.car)) car = n.rt.vm().attribute(make_car_object(n.rt, r.car, 0), "short_name").to_string();
-    // (The list's icon by the file's class: a best lap's, labomode's bg_best, is neither of the two named.)
-    f->set("objectName", text(r.best_lap ? "FileReplayBest" : r.license ? "FileReplayLicense" : "FileReplayFull"));
+    // The stripe over the row's picture by this name (labomode's bg_license, bg_best, bg_full): a license test's first, a best lap
+    // of one too (0x1D0360, 0x1D03E8).
+    f->set("objectName", text(r.license ? "FileReplayLicense" : r.best_lap ? "FileReplayBest" : "FileReplayFull"));
     f->set("title", text(r.title));
     // (The course's label: the page's script translates it, CourseNameCaption.)
     f->set("carName", text(car)), f->set("courseName", text(r.course)), f->set("time", text(r.time_ms ? time_text(r.time_ms) : std::string()));
@@ -209,6 +210,7 @@ bool prologue_replay(GameNatives& n, const std::string& path) {
     if (!race::ReplayFile::is_replay(bytes)) return false;
     try {
         const race::ReplayFile f = race::ReplayFile::decode(bytes);
+        if (!f.game.empty() && !f.of_prologue()) return false;
         Database& d = n.db();
         // (a race whose course has no file of its label "r_..." is on the one without it)
         if ((d.row("COURSE", f.course).empty() && d.row("COURSE", "r_" + f.course).empty()) || (!f.race.empty() && d.race_unit(f.race) < 0)) return false;
@@ -218,14 +220,27 @@ bool prologue_replay(GameNatives& n, const std::string& path) {
     }
 }
 
+// Whether a replay is one of the running game's: Gran Turismo 4's are the card's own and ours not run in Prologue (one that
+// cannot be read is listed as such).
+bool this_games_replay(GameNatives& n, const std::string& path) {
+    if (n.rt.is_prologue()) return prologue_replay(n, path);
+    if (std::filesystem::path(path).extension() != ".gt4rrep") return true;
+    try {
+        return !race::ReplayFile::decode(read_file(path)).of_prologue();
+    } catch (const std::exception&) {
+        return true;
+    }
+}
+
 } // namespace
 
 // The card manager's files by its mode: the best lap modes list the best lap replays alone (a card's folder <product>B...:
 // FileGT4ReplayBest), Load Best Lap Replay those of the race's course and car (the sequence gives the manager the car's and
-// the course's codes, 0x11CF30; ❓ the manager's own filter is not read); the others every replay.
+// the course's codes, 0x11CF30; ❓ the manager's own filter is not read); the others every replay. The data folder's
+// replays are both games': each game's list has its own alone.
 std::vector<std::string> replays_for(GameNatives& n, const std::string& mode) {
     std::vector<std::string> all = saved_replays(n.rt.data_dir());
-    if (n.rt.is_prologue()) all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string& path) { return !prologue_replay(n, path); }), all.end());
+    std::erase_if(all, [&](const std::string& path) { return !this_games_replay(n, path); });
     if (mode != "MODE_SAVE_BESTLAP_REPLAY" && mode != "MODE_LOAD_BESTLAP_REPLAY") return all;
     std::vector<std::string> out;
     const GameState& g = n.state();
@@ -266,7 +281,7 @@ u64 replay_entry(Runtime& rt, const std::string& path) {
 // The replay of an entry ("": none on the card).
 std::string replay_of(Runtime& rt, u64 entry) {
     for (const std::string& path : saved_replays(rt.data_dir()))
-        if (replay_entry(rt, path) == entry) return path;
+        if (replay_entry(rt, path) == entry) return this_games_replay(*natives_of(rt), path) ? path : std::string();
     return {};
 }
 

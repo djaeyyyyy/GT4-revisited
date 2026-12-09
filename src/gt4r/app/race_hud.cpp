@@ -626,30 +626,22 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             const float side = game_area::side();
             const bool prologue = m.prologue, wider = side > 107.0f;
             const float from = prologue ? 0.5f : -106.0f, to = 640.0f - from;
-            bool across = prologue || wider;
-            if (across) {
-                float x0 = 1e9f, x1 = -1e9f;
-                for (const race::StrobeMovie::Point& p : d.group->triangles) {
-                    const float x = d.m[0] * p.x + d.m[2] * p.y + d.m[4];
-                    x0 = std::min(x0, x), x1 = std::max(x1, x);
-                }
-                across = x0 <= from && x1 >= to;
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+            for (const race::StrobeMovie::Point& p : d.group->triangles) {
+                const float x = d.m[0] * p.x + d.m[2] * p.y + d.m[4], y = d.m[1] * p.x + d.m[3] * p.y + d.m[5];
+                x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
             }
+            const bool across = (prologue || wider) && x0 <= from && x1 >= to;
             // (On a picture narrower than 4:3 a shape down the whole 480 covers it from its top to its bottom.)
             const float top = game_area::top();
-            bool down = top > 0;
-            if (down) {
-                float y0 = 1e9f, y1 = -1e9f;
-                for (const race::StrobeMovie::Point& p : d.group->triangles) {
-                    const float y = d.m[1] * p.x + d.m[3] * p.y + d.m[5];
-                    y0 = std::min(y0, y), y1 = std::max(y1, y);
-                }
-                down = y0 <= 0.5f && y1 >= 479.5f;
-            }
+            const bool down = top > 0 && y0 <= 0.5f && y1 >= 479.5f;
+            // (A shape over the whole 640 x 480 covers the whole picture: the results page's fade to black, the Race Monitor's background.)
+            const bool whole = x0 <= 0.5f && x1 >= 639.5f && y0 <= 0.5f && y1 >= 479.5f;
             for (const race::StrobeMovie::Point& p : d.group->triangles) {
                 SDL_Vertex x{};
                 float px = d.m[0] * p.x + d.m[2] * p.y + d.m[4], py = d.m[1] * p.x + d.m[3] * p.y + d.m[5];
-                if (across) px = px <= from ? std::min(px, -side - 0.5f) : px >= to ? std::max(px, 640.5f + side) : px;
+                if (whole) px = px <= 0.5f ? std::min(px, -side - 0.5f) : px >= 639.5f ? std::max(px, 640.5f + side) : px;
+                else if (across) px = px <= from ? std::min(px, -side - 0.5f) : px >= to ? std::max(px, 640.5f + side) : px;
                 if (down) py = py <= 0.5f ? std::min(py, -top - 0.5f) : py >= 479.5f ? std::max(py, 480.5f + top) : py;
                 x.position = to_ui(px, py);
                 const float u = mat ? p.x * (*mat)[0] + p.y * (*mat)[4] + (*mat)[12] : 0, w = mat ? p.x * (*mat)[1] + p.y * (*mat)[5] + (*mat)[13] : 0;
@@ -659,7 +651,8 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
                 v.push_back(x);
             }
             if (grad && tex) SDL_SetRenderTextureAddressMode(m.r, SDL_TEXTURE_ADDRESS_CLAMP, SDL_TEXTURE_ADDRESS_CLAMP);
-            if (tex) shape::fix(tex, v.data(), int(v.size()));
+            // (A shape keeps the outline the movie gives it, under Stretch images to 16:9 too: a picture drawn narrow
+            // fills it as any other, so the pause rows' plates stay inside their panel: picture_shape.h.)
             SDL_RenderGeometry(m.r, tex, v.data(), int(v.size()), nullptr, 0);
             if (grad && tex) SDL_SetRenderTextureAddressMode(m.r, SDL_TEXTURE_ADDRESS_AUTO, SDL_TEXTURE_ADDRESS_AUTO);
         } else if (d.text && !d.words.empty()) {
@@ -775,22 +768,25 @@ std::string RaceHud::word(const std::string& key) const {
 // RaceTimeDisplays (members 0x3F30 + 0x70 k, set up by vf9 0x3BD150, placed by vf34 0x3BD808): the time
 // ending at x 608, tied to the screen's right side (anchors 13, 0), baselines 110, 138, 166; the trophy
 // at its own size, its right bottom corner 15 units left of the time and 8 below the baseline (+0x44 / +0x45:
-// -15, 8). They stay over the results page (the original's pass page shows them over the live scene).
+// -15, 8). A grade with no time (the coffee breaks' bronze) keeps its line and trophy, its time dashes. They are on faders of
+// their own (`targets_opacity`), not the display's, and stay over the results page (the original's pass page shows them over
+// the live scene).
 void RaceHud::Impl::draw_targets(const HudState& s) {
-    const float o = s.opacity;
+    const float o = std::clamp(s.targets_opacity, 0.0f, 1.0f);
+    if (o <= 0) return;
+    if (s.targets[0] <= 0 && s.targets[1] <= 0 && s.targets[2] <= 0) return; // (no times read: no lines)
     const FontSpec times = font("hn_20R");
     static const char* const kMarks[3] = {"mark_1st", "mark_2nd", "mark_3rd"};
     for (int k = 0; k < 3; ++k) {
-        if (s.targets[k] <= 0) continue;
         const DisplayPlace at{0, 608, 110 + 28 * k, 0, 0, 13, 0};
-        const float left = draw_text(times, race::place_x(at, true), float(at.y), kEndsAtPen | kPlain, kTextGray, o, race::format_lap_time(s.targets[k]));
+        const float left = draw_text(times, race::place_x(at, true), float(at.y), kEndsAtPen | kPlain, kTextGray, o, race::format_lap_time(s.targets[k] > 0 ? s.targets[k] : -1));
         const Picture& mark = picture(kMarks[k]);
         draw_picture(mark, {left - 15 - mark.w, float(at.y) + 8 - mark.h, mark.w, mark.h}, kNeutral, o);
     }
 }
 
 void RaceHud::draw_license_targets(Ui&, const HudState& s) {
-    if (!ready() || s.opacity <= 0) return;
+    if (!ready()) return;
     impl_->cur = &impl_->layout;
     impl_->draw_targets(s);
 }
@@ -1239,6 +1235,8 @@ void RaceHud::Impl::draw_driver_panel(const HudState& s) {
     const FontSpec meter = font("GT4meter", 100, 1);
     const float width = text_width(meter, "000");
     draw_text(meter, float(C - 2) + width / 2, float(B - 41), kEndsAtPen, kMeterBlue, o, speed_text(s));
+    // The tire diagram (the panel's member 0xB0C) left of the plate, in a race that wears its tires.
+    draw_tires(s, {0, C - 294, B + 13, 40, 68, 0, 1});
     draw_at(mph ? "mph" : "kmph", {0, C, B - 24, 28, 9, 2, 1}, kNeutral, o);
     draw_small_parts(s, true);
     draw_bars(s, float(C - 168), float(B - 100));
@@ -1368,7 +1366,11 @@ void RaceHud::draw(Ui& ui, const HudState& s) {
         const Impl::Picture& logo = impl_->course_logo;
         impl_->draw_picture(logo, race::place_rect({0, 604, 441, 0, 0, 1, 1}, logo.w, logo.h, true), kNeutral, (s.replay ? s.opacity : 1.0f) * std::clamp(s.logo_opacity, 0.0f, 1.0f));
     };
-    if (faded) return draw_logo(), impl_->draw_words(s);
+    if (faded) {
+        draw_logo();
+        if (s.license && s.show_time) impl_->draw_targets(s); // (on their own faders)
+        return impl_->draw_words(s);
+    }
     if (s.replay && s.replay_cover > 0) ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, u8(std::lround(255 * std::clamp(s.replay_cover, 0.0f, 1.0f)))});
     if (s.replay && s.card_opacity > 0) {
         // A replay's opening card (RaceDisplay::vf45, 0x39C838): the car's name in hb_24 at (320, 220),

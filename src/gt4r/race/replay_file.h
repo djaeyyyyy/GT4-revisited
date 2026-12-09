@@ -26,6 +26,9 @@ struct ReplayFile {
     std::string sequence, race; // what was run ("single_race", the event's label)
     int laps = 0;
     std::vector<Car> cars;
+    // The game it was run in (a tagged section "GAME"; empty in a file that does not say).
+    static constexpr const char *kGt4 = "gt4", *kPrologue = "prologue";
+    std::string game;
     // The Replay Theater's row (a tagged section "INFO" after the steps, "PICT" the picture): the title the player gave, the
     // run's time (0: none), whether the B-spec driver drove it, the race's mode by the program's name (0x6A0020:
     // "GTMODE_EVENT_RACE") and its number within it (-1 none), and a 64 x 64 picture (RGBA8; empty: none).
@@ -47,6 +50,10 @@ struct ReplayFile {
             if (t == tag) return &b;
         return nullptr;
     }
+
+    // Whether it is Prologue's run. A file that does not say: Prologue's have no title (its menus save them without the page that
+    // gives one) nor the program's own recording.
+    bool of_prologue() const { return game.empty() ? title.empty() && !mode.empty() && !recording() : game == kPrologue; }
 
     Bytes encode() const;
     // Throws FormatError (ReplayTooOld: a file of the states' layout).

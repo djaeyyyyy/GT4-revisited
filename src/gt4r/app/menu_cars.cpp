@@ -19,6 +19,7 @@
 #include "gt4r/sim/showroom.h"
 #include "render/gpu_context.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -100,6 +101,7 @@ MenuCars::~MenuCars() {
 
 void MenuCars::release_pictures() {
     faces_.clear();
+    ++shown_, keep_cars(); // (no face drawn now: only the last few cars stay while another screen is up)
     for (render::View3D* v : {view_.get(), mirror_view_.get(), stage_view_.get()})
         if (v) v->release_picture_targets();
     for (SDL_Texture** t : {&mirror_target_, &behind_, &stage_target_, &focus_targets_[0], &focus_targets_[1]})
@@ -119,12 +121,15 @@ void MenuCars::end_frame() {
     for (auto it = faces_.begin(); it != faces_.end();)
         if (!it->second.seen || it->second.widget.expired()) it = faces_.erase(it);
         else ++it;
+    keep_cars();
 }
 
-MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::string& wing, const std::string& wheel) {
+MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::string& wing, const std::string& fitted_wheel) {
+    const std::string wheel = app_.db() ? race::mod_car_wheel(*app_.db(), code, fitted_wheel) : fitted_wheel;
     const std::string key = code + "#" + std::to_string(color) + "#" + wing + "#" + wheel;
     std::unique_ptr<Car>& c = cars_[key];
     if (c) {
+        c->used = shown_;
         if (c->failed) return nullptr;
         if (c->loading.valid()) {
             // Built on a worker; sent to the GPU here, on the thread that draws, a few models a
@@ -149,9 +154,22 @@ MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::stri
         return c->visual ? c.get() : nullptr;
     }
     c = std::make_unique<Car>();
-    c->asked = SDL_GetTicksNS();
+    c->asked = SDL_GetTicksNS(), c->used = shown_;
+    c->waiting = true, c->code = code, c->color = color, c->wing = wing, c->wheel = wheel;
+    return nullptr;
+}
+
+void MenuCars::start(Car& c) {
+    c.waiting = false;
+    const Uint64 t0 = SDL_GetTicksNS();
+    const std::string& code = c.code;
+    const std::string& wing = c.wing;
+    const std::string& wheel = c.wheel;
     db::SpecDb* db = app_.db();
-    if (!db || !app_.gpu()) return c->failed = true, nullptr;
+    if (!db || !app_.gpu()) {
+        c.failed = true;
+        return;
+    }
     if (models_.empty())
         for (const db::CarEntry& e : db->cars()) models_[e.label] = e.model;
     const auto model = models_.find(code);
@@ -163,11 +181,11 @@ MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::stri
         std::optional<Bytes> file = app_.vfs()->read(path);
         if (!file || !(car::CarFile::is_car(*file) || race::CarVisual::is_gt3_car(*file))) throw FormatError("no showroom model " + path); // (Prologue's: Gran Turismo 3's car files)
         std::optional<Bytes> pat = app_.vfs()->read(path + ".pat");
-        c->spec = race::read_car_spec(*db, code);
+        c.spec = race::read_car_spec(*db, code);
         const std::vector<u32> paints = race::car_paints(*db, code);
         race::CarVisual::Options o;
         o.reflection_by_draw = true;
-        const u32 pick = u32(std::max(color, 0));
+        const u32 pick = u32(std::max(c.color, 0));
         o.paint = paints.empty() ? pick : paints[pick % paints.size()];
         if (car::CarFile::is_car(*file))
             if (std::optional<race::ModCarBody> b = race::mod_car_body(*db, code, true, 0, int(pick))) // (a mod car's body: mod_car_body.h)
@@ -179,20 +197,49 @@ MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::stri
         std::optional<Bytes> wheel_file = wheel.empty() || !car::CarFile::is_car(*file) ? std::nullopt : app_.vfs()->read("wheel/menu/" + wheel);
         if (!wheel.empty() && !wheel_file) LOG_WARN("Menu car %s: no wheel model wheel/menu/%s", code.c_str(), wheel.c_str());
         render::GpuContext* gpu = app_.gpu();
-        c->loading = std::async(std::launch::async, [gpu, f = std::move(*file), p = pat ? std::move(*pat) : Bytes{}, w = wing_file ? std::move(*wing_file) : Bytes{},
-                                                     wh = wheel_file ? std::move(*wheel_file) : Bytes{}, spec = c->spec, o, code]() mutable {
+        c.loading = std::async(std::launch::async, [gpu, f = std::move(*file), p = pat ? std::move(*pat) : Bytes{}, w = wing_file ? std::move(*wing_file) : Bytes{},
+                                                    wh = wheel_file ? std::move(*wheel_file) : Bytes{}, spec = c.spec, o, code]() mutable {
             o.wing = w;
             o.wheel = wh;
             return race::CarVisual::make_unuploaded(*gpu, f, p, spec, o, code);
         });
-        LOG_INFO("Menu car %s%s%s%s%s asked for (%.1f ms on the drawing thread)", code.c_str(), wing.empty() ? "" : ", wing ", wing.c_str(),
-                 wheel.empty() ? "" : ", wheel ", wheel.c_str(),
-                 double(SDL_GetTicksNS() - c->asked) / 1e6);
+        LOG_INFO("Menu car %s%s%s%s%s asked for (%.1f ms on the drawing thread, %.1f ms after it was first asked for)", code.c_str(), wing.empty() ? "" : ", wing ",
+                 wing.c_str(), wheel.empty() ? "" : ", wheel ", wheel.c_str(), double(SDL_GetTicksNS() - t0) / 1e6, double(t0 - c.asked) / 1e6);
     } catch (const std::exception& e) {
         LOG_WARN("Menu car %s: %s", code.c_str(), e.what());
-        c->failed = true;
+        c.failed = true;
     }
-    return nullptr;
+}
+
+void MenuCars::keep_cars() {
+    // Beyond the cars the faces draw, the last few asked for stay built (a page shown again shows its car at once); a
+    // showroom model and its pictures are some megabytes, so the rest are let go. At most two are built at a time.
+    constexpr size_t kKept = 4, kWorkers = 2;
+    std::vector<std::map<std::string, std::unique_ptr<Car>>::iterator> spare;
+    size_t working = 0;
+    for (auto it = cars_.begin(); it != cars_.end();) {
+        Car* c = it->second.get();
+        const bool busy = c && c->loading.valid() && c->loading.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+        working += busy;
+        bool drawn = false;
+        for (const auto& [w, f] : faces_) drawn = drawn || f.car == it->first;
+        if (!c || (c->waiting && c->used != shown_)) {
+            it = cars_.erase(it); // (never started: no longer wanted)
+            continue;
+        }
+        if (!drawn && c->used != shown_ && !busy && !c->failed && !c->waiting) spare.push_back(it); // (a failed car stays: not tried again)
+        ++it;
+    }
+    if (spare.size() > kKept) {
+        std::sort(spare.begin(), spare.end(), [](const auto& a, const auto& b) { return a->second->used > b->second->used; });
+        for (size_t i = kKept; i < spare.size(); ++i) cars_.erase(spare[i]);
+    }
+    std::vector<Car*> waiting;
+    for (auto& [k, c] : cars_)
+        if (c->waiting) waiting.push_back(c.get());
+    std::sort(waiting.begin(), waiting.end(), [](const Car* a, const Car* b) { return a->asked > b->asked; });
+    for (Car* c : waiting)
+        if (working < kWorkers) start(*c), working += c->loading.valid();
 }
 
 SDL_GPUTexture* MenuCars::env_texture(menu::Project* project, const std::string& page, const std::string& path) {

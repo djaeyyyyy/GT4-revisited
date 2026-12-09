@@ -15,6 +15,7 @@
 #include "gt4r/race/driver_figure.h"
 #include "gt4r/race/mod_car_body.h"
 #include "gt4r/race/simulation.h"
+#include "race/hood_camera.h"
 #include "race/lamp_glows.h"
 #include "race/occluder.h"
 #include "race/wheel_fx.h"
@@ -41,8 +42,14 @@ int prologue_wheel_detail(float proj_x, float bound_radius, float depth);
 // takes that frame to the body's) from the eye (`eye`, in the body's frame): no sight line from the eye reaches the face's centre
 // or the points on two rings of it (a twelfth of a turn apart at 0.95 of the radius, a sixth at a half). A spinning showroom
 // rim hidden so is drawn once, without its spin blur's copies, which would not show (the chase and roof views' own car).
-// The body alone stands in the way: a point the tire covers counts as seen. No body or no disc: not hidden.
+// The body alone stands in the way: a point the tire covers counts as seen. No body or no disc: not hidden. `body` is made of
+// body_cover's meshes.
 bool rim_hidden(const gt3r::race::Occluder& body, const gt3r::race::RimDisc& disc, const render::Mat4& rim_to_body, const render::Vec3& eye);
+
+// What of a body's nearest level hides a thing behind it: its triangles without the blended ones (glass) and without the
+// see-through parts of the cut-out ones' pictures (those split along the cut, what is left of it counted as see-through). Some race cars' bodies run flat over their wheels, the opening
+// cut out by the picture (the Audi R8's rear, the Bentley Speed 8's four).
+std::vector<gt3r::scene::Mesh> body_cover(const gt3r::scene::Model& body);
 
 // Showroom wheels for a car file in Gran Turismo 3's layout (Prologue's): each wheel's nearest rim and tire from its showroom
 // file (`menu_file`, car/menu/<model>), and the race rim they stand in for, in meters about the hub's center (a right
@@ -54,6 +61,8 @@ Gt3NearWheels gt3_near_wheels(ByteSpan car_file, ByteSpan menu_file, const gt3r:
 // A rim or tire of gt3_near_wheels moved from about the hub's center in meters (a right wheel turned half round about y) to the
 // wheel's frame: units of the rim's radius, the outer face at x = 0 (the tire's `width` in meters).
 void gt3_hub_to_wheel(gt3r::scene::Model& m, bool right, float width, float rim_radius);
+// The bonnet camera's seats on a body (engine race/hood_camera.h), from its nearest level.
+gt3r::race::HoodCameraProfile hood_camera_profile(const gt3r::scene::Model& body, float wheelbase);
 
 class CarVisual {
 public:
@@ -89,6 +98,8 @@ public:
         ByteSpan brake_parts;
         // A mod car's body (mod_car_body.h): the model's stretched, or one of its own in its place. Null: the file's.
         std::shared_ptr<const ModCarBody> mod_body;
+        // Work out the bonnet camera's seats from the body (hood_profile): a race's cars, which a custom camera may ride.
+        bool hood_profile = false;
     };
     // `car_file`: car/lod/<model>; `pat`: the paint file next to it when the car file has none
     // inside. Throws FormatError.
@@ -243,6 +254,9 @@ public:
     const CarSpec& spec() const { return spec_; }
     bool gt3_file() const { return gt3_file_; } // a Gran Turismo 3 car file (Prologue's)
     int lods() const { return lods_; }
+    // The bonnet camera's seats on the body (engine race/hood_camera.h), in the model's frame; not valid unless
+    // Options::hood_profile asked for them.
+    const gt3r::race::HoodCameraProfile& hood_profile() const { return hood_; }
     // The body's box in the model's frame.
     const render::Vec3& bounds_min() const { return min_; }
     const render::Vec3& bounds_max() const { return max_; }
@@ -270,6 +284,7 @@ private:
     std::array<std::array<std::unique_ptr<render::GpuModel>, 2>, 4> spin_masks_;
     // Their rims' discs (in the wheel's frame): where rim_hidden looks for a sight line.
     std::array<gt3r::race::RimDisc, 4> rim_discs_;
+    gt3r::race::Occluder rim_cover_; // body_cover: what may hide them
     // The body's shape thrown flat along the light (model 1) and the shadow under the car (model 2):
     // as read, to recolor, and as drawn.
     // ... and the headlamps' light on the road (model 3), drawn when the course asks for it.
@@ -282,6 +297,7 @@ private:
     std::vector<float> lamp_powers_[3];
     render::GpuContext* ctx_ = nullptr;
     gt3r::race::Occluder occluder_;
+    gt3r::race::HoodCameraProfile hood_;
     const course::Runway* road_ = nullptr;
     // How a Gran Turismo 4 car's reflection passes are weighted (Options' fields).
     bool reflection_by_draw_ = false;

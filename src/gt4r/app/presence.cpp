@@ -1,9 +1,14 @@
 #include "gt4r/app/presence.h"
 
 #include "gt4r/app/app.h"
+
+#include "app/online_lobby.h"
+#include "gt4r/net/lobby.h"
 #include "gt4r/net/version_check.h"
 
 #include "base/config.h"
+#include "net/rendezvous.h"
+#include "net/session.h"
 
 #include <SDL3/SDL.h>
 
@@ -25,6 +30,14 @@ Presence& discord_status() {
 }
 
 bool Presence::enabled(App& app) { return gt3r::to_lower(app.config().get("discord", "status").value_or("off")) == "on"; }
+
+bool Presence::show_join_code(App& app) { return gt3r::to_lower(app.config().get("discord", "join_code").value_or("off")) == "on"; }
+
+void Presence::set_show_join_code(App& app, bool on) {
+    app.config().set("discord", "join_code", on ? "on" : "off");
+    app.save_config();
+    next_ask_ = 0; // at once
+}
 
 std::string Presence::app_id(App& app) {
     const std::string id = std::string(gt3r::trim(app.config().get("discord", "app_id").value_or("")));
@@ -49,7 +62,7 @@ void Presence::apply(App& app) {
             since_ = (long long)std::time(nullptr);
             disc_ = app.disc() ? app.disc()->info().key : "";
         }
-        client_.start(id);
+        client_.start(id, true); // (and how Discord starts the game for a Join)
         next_ask_ = 0; // say what we are doing at once
     } else {
         client_.stop();
@@ -70,17 +83,37 @@ gt3r::platform::DiscordActivity Presence::activity(const PresenceText& t, long l
     return a;
 }
 
-void Presence::frame(App& app) {
+void Presence::frame(App& app, const Screen* top) {
     if (!client_.running()) return;
+    // A Join clicked in Discord on the home screen or the game's title: the home screen's Online battle opens and joins
+    // through the friend's relay server (gt3r::LaunchSession). In an open lobby the lobby takes it instead.
+    if (top && top->update_prompts() && app.disc() && client_.join_waiting()) {
+        std::string server, code;
+        if (gt3r::net::parse_join_secret(client_.take_join().value_or(""), server, code)) {
+            gt3r::request_launch_session({gt3r::LaunchSession::Kind::Join, code, server});
+            if (top->follows_aspect()) app.pop(); // (the game's title: its menus give way, as the home screen's Online battle)
+            app.push(make_online_game_screen(app));
+        }
+    }
     const double now = double(SDL_GetTicks()) / 1000.0;
     if (now < next_ask_) return;
     next_ask_ = now + kAskEvery;
     PresenceText t;
     if (!app.screen_presence(t)) t = {};
+    const gt3r::net::Session& s = gt3r::net::online();
+    const bool relayed = s.joined() && !s.session_code().empty();
+    if (relayed && show_join_code(app)) net::add_join_code(t, s.session_code());
     // The clock is the session's; it starts again only with another disc, the nearest thing to starting another game.
     const std::string disc = app.disc() ? app.disc()->info().key : "";
     if (disc != disc_) disc_ = disc, since_ = (long long)std::time(nullptr);
-    client_.set(activity(t, since_));
+    gt3r::platform::DiscordActivity a = activity(t, since_);
+    if (relayed) { // the session as a party friends can join from Discord
+        if (a.party_max <= 0) a.party_size = int(s.players().size()), a.party_max = net::kMaxLobbyPlayers;
+        a.party_id = "gt4r-" + s.session_code();
+        a.join_secret = gt3r::net::join_secret(s.server_text(), s.session_code());
+        a.public_party = true; // (the code lets anyone in: no asking)
+    }
+    client_.set(a);
 }
 
 std::string Presence::status_text(App& app) const {

@@ -9,8 +9,11 @@
 #include "gt4r/race/start_rule.h"
 #include "gt4r/race/sections.h"
 #include "gt4r/formats/course/course_file.h"
+#include "gt4r/formats/course/runway_gtrw.h"
+#include "gt4r/formats/model/mdls.h"
 
 #include <cmath>
+#include <cstdio>
 
 using namespace gt4r;
 
@@ -156,6 +159,51 @@ TEST(race_license_rules_disc) {
         ++ran;
     }
     if (!ran) SKIP("no Gran Turismo 4 US disc");
+}
+
+// The driving lines of the B and A licenses' tests (crs/bestline): one per test, each on its course's road.
+TEST(license_driving_lines_disc) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        gt3r::Volume* vol = &disc->volume();
+        const auto read = [vol](const std::string& path) -> std::optional<Bytes> {
+            const gt3r::Volume::Entry* e = vol->find(path);
+            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+        };
+        db::SpecDb sdb(read, [vol](const std::string& dir) { return vol->list_dir(dir); });
+        if (sdb.prologue()) continue;
+        const db::RaceEvents events(sdb, read);
+        int lines = 0;
+        for (const char* license : {"l0b", "l0a"})
+            for (int n = 1; n <= 16; ++n) {
+                char code[16];
+                std::snprintf(code, sizeof code, "%s%04d", license, n);
+                const std::optional<db::RaceEvent> e = db::find_event(events, code, disc->info().region);
+                CHECK(e.has_value());
+                if (!e) continue;
+                const std::optional<Bytes> set = read("crs/bestline/" + e->label), file = read("crs/" + e->course);
+                CHECK(set && mdls::is_mdls(*set) && file);
+                if (!set || !file) continue;
+                const std::optional<course::Runway> road = course::course_road(course::CourseFile::parse(*file), *file);
+                CHECK(road.has_value());
+                if (!road) continue;
+                const gt3r::scene::Model m = mdls::build_model(*set, {}, e->label);
+                size_t vertices = 0, on = 0;
+                for (const gt3r::scene::Mesh& mesh : m.meshes)
+                    for (const gt3r::scene::Vertex& v : mesh.vertices) {
+                        float y = 0;
+                        ++vertices;
+                        on += road->height_at(v.pos[0], v.pos[2], v.pos[1] + 1, y) && v.pos[1] - y > -0.1f && v.pos[1] - y < 0.3f;
+                    }
+                if (on * 10 < vertices * 9) std::printf("  %s on %s: %zu of %zu on the road", e->label.c_str(), e->course.c_str(), on, vertices), std::puts("");
+                CHECK(vertices > 0 && on * 10 >= vertices * 9);
+                ++lines;
+            }
+        CHECK(lines == 32);
+        ++ran;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 disc");
 }
 
 TEST(race_split_points_disc) {

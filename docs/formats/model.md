@@ -412,7 +412,8 @@ the turning one, it is drawn as copies of itself turned back about its axle over
 (`render::DrawItem::spin_turn`, with its filter's mask from the rim's disc and the tire's inner ring), plain where the
 renderer has no such copies (OpenGL ES). A rim the car's own body hides from the eye is drawn once, without copies
 (`race::rim_hidden`: no sight line from the eye reaches either face's centre or 18 points on two rings of it past the body's
-nearest level): the chase and roof views' own rims, whose copies cost the most and would not show (Paris, the chase view
+nearest level, less its glass and the see-through parts of its pictures, `race::body_cover`: the Audi R8 Race Car's
+body runs flat over its rear wheels and the Bentley Speed 8's over all four, the openings cut out by the picture): the chase and roof views' own rims, whose copies cost the most and would not show (Paris, the chase view
 at speed: 215,000 triangles a picture with them, 33,000 without). The menus never turn a rim, so light painted into a menus' rim image stays put
 there; turned with the wheel here, its bright side would turn too. A menus' rim (the showroom wheel's file or the showroom
 model's own set; not a mod's GLB rim, nor the race's set standing in) whose image is lit from one side past 0.02 (the shared engine's `rim_light_one_sidedness`: its brightness's
@@ -597,6 +598,18 @@ brake state, the per-wheel values and the lamp level into the model; drawing is:
   program switches to its constant ones (0x57). ✔ At Times Square (0.85, 0.85: nothing head-on) the original's memory
   has C0 = C1 = 0.85 during the shoot; the photo's car then comes out within 2 to 4 levels of the original's
   (it was 14 to 25 levels lighter with a constant weight of 1).
+  The reflection passes add by the frame's alpha (ALPHA 0x58, Cs x Ad + Cd). Lamp covers and glass are drawn blended
+  (ALPHA 0x44) with the alpha write-masked (FBMSK 0xFF000000), so through a cover the frame alpha is what was drawn
+  behind it. Where a cover's picture is clear (texel alpha 0) the cover draws nothing at all: ✔ the Mazda 787B
+  (`mazd0013`) draws its headlamp covers so, clear over the lamps and 5 to 40 cm in front of them, and the original
+  (PCSX2) shows the covers' shine over the lamps. Here a reflection pass over a cover weighs its clear texels by the
+  surface drawn behind it (the shared engine's `gtm1` reflection weights; 400 of the 807 race bodies have reflections
+  over such clear texels), its other texels by the cover's own alpha (`disc_car_lamp_covers_reflect_what_lies_behind`).
+  GT3's cars draw theirs the same way (its Altezza RS200's tail lamps, its own 787B's headlamps).
+  Soft cut-outs are drawn blended under the alpha test GREATER 0x7F with AFAIL RGB_ONLY (0x1C 06 7F, 0x2F 03): texels
+  at full alpha write depth, the others only blend their color, so what is drawn later shows through them. The Celica
+  ST185 rally car (`toyt0042`) draws the frame over its rear window so, before the window's glass and the roof's stickers
+  (the shared engine's `gtm1::soft_cutout_ref`; `disc_car_soft_cutouts_write_no_depth_where_clear`).
 - **Body**: the wing (callback 47's state 1), then model 0 with the callback above. The body's
   level of detail is the first 0x07 switch at the program's top level (size 3). `car/lod` is
   the race's file, `car/menu` the showroom's.

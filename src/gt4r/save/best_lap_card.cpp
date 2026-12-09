@@ -33,8 +33,10 @@ bool is_best_lap_folder(const std::string& folder) {
     return folder.size() == 20 && folder[12] == 'B';
 }
 
+const char* best_lap_icon(bool license) { return license ? "icon/GT4_Rep_to_license.ico" : "icon/GT4_Rep_tt1.ico"; }
+
 Result write_best_lap(const std::string& card, const std::string& product, const GameSave::Reader& disc, ByteSpan data, const ReplayParticulars& p,
-                      const std::string& icon, const std::string& title, const std::string& over, std::string* folder_out) {
+                      const std::vector<u32>& picture, const std::string& title, const std::string& over, std::string* folder_out) {
     if (card.empty()) return Result::NoCard;
     if (data.empty()) return Result::InvalidFile;
     std::error_code ec;
@@ -47,7 +49,13 @@ Result write_best_lap(const std::string& card, const std::string& product, const
     if (ec) return Result::DeviceError;
     if (!write_file(dir / folder, scramble(data, 0, chance(), FileKind::Replay))) return Result::DeviceError;
     if (!write_file(dir / "thumbnail", encode_particulars(p, chance()))) return Result::DeviceError;
-    if (std::optional<Bytes> ico = disc ? disc(icon) : std::nullopt) write_file(dir / "icon0.ico", *ico);
+    if (const std::optional<Bytes> ico = disc ? disc(best_lap_icon(p.license)) : std::nullopt) {
+        std::vector<u16> small;
+        small.reserve(picture.size());
+        for (u32 c : picture) small.push_back(u16(0x8000 | (c >> 3 & 31) | (c >> 11 & 31) << 5 | (c >> 19 & 31) << 10));
+        const Bytes own = icon_with_picture(*ico, small);
+        write_file(dir / "icon0.ico", own.empty() ? *ico : own);
+    }
     // icon.sys: the disc's, titled "GRAN TURISMO 4" and the second line, its three icons icon0.ico (as the photos').
     if (std::optional<Bytes> sys = disc ? disc("icon/icon.sys") : std::nullopt; sys && sys->size() >= 0x1C4) {
         Bytes& d = *sys;

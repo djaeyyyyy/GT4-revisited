@@ -7,6 +7,7 @@
 #include "gt4r/formats/db/car_parts.h"
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/save/game_data.h"
+#include "gt4r/race/mod_car_body.h"
 #include "gt4r/sim/car_spec.h"
 
 #include "base/file.h"
@@ -617,4 +618,30 @@ TEST(mod_car_removed_later) {
     for (const std::string& line : rt->log())
         if (line.find("script error") != std::string::npos) clean = false, std::printf("  %s\n", line.c_str());
     CHECK(clean);
+}
+
+// The same default is resolved by the menu renderer and race setup, after a fitted wheel.
+TEST(mod_car_default_wheel) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("no Gran Turismo 4 disc");
+    std::string error;
+    std::vector<std::string> warnings;
+    const std::string text = std::string(kCar) + "\n[model]\nwheel = test_f40_rim\n";
+    CHECK(db::parse_mod_car(text, &error, &warnings));
+    for (const std::string& w : warnings) CHECK(w.find("wheel") == std::string::npos);
+    // A label that is not a wheel label is dropped with a warning: the body car's wheels.
+    std::vector<std::string> bad_warnings;
+    const std::optional<db::ModCarDef> bad = db::parse_mod_car(std::string(kCar) + "\n[model]\nwheel = ../My-Rim\n", &error, &bad_warnings);
+    CHECK(bad && bad->wheel.empty());
+    CHECK(std::any_of(bad_warnings.begin(), bad_warnings.end(), [](const std::string& w) { return w.find("[model] wheel") != std::string::npos; }));
+    db::SpecDb sdb = open_db(*disc, write_car("wheel_default.ini", text));
+    CHECK(sdb.mod_cars().def("gt4r_test_coupe_26"));
+    CHECK(race::mod_car_wheel(sdb, "gt4r_test_coupe_26") == "test_f40_rim");
+    // A wheel bought in GT Auto / chosen for this entry takes precedence; stock restores the default.
+    CHECK(race::mod_car_wheel(sdb, "gt4r_test_coupe_26", "bbs_001w") == "bbs_001w");
+    CHECK(race::mod_car_wheel(sdb, "gt4r_test_coupe_26", "") == "test_f40_rim");
+    CHECK(race::mod_car_wheel(sdb, "impreza_wrx_sti_00").empty());
+    CHECK(race::mod_car_wheel(sdb, "impreza_wrx_sti_00", "bbs_001w") == "bbs_001w");
+    db::SpecDb no_default = open_db(*disc, write_car("wheel_plain.ini", kCar));
+    CHECK(race::mod_car_wheel(no_default, "gt4r_test_coupe_26").empty());
 }

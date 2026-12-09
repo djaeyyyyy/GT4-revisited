@@ -10,6 +10,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -62,6 +63,11 @@ std::string system_font_path(std::string_view region, bool prologue = false);
 
 // A cell's pixels in a palette: RGBA8 in memory order, row by row (cell_width x cell_height).
 std::vector<u32> cell_rgba(const KanjiFont& font, const KanjiFace& face, int cell, size_t palette);
+
+// A code point's coverage, 0..255, row by row (cell_width x cell_height): its pixels' values, 1..14 (15 is the outline's), which
+// the palettes draw heavier. nullopt when the face has no cell for it; the ideographic space is a blank, the half-width middle
+// dot (U+FF65) the full-width one where the face has no own.
+std::optional<std::vector<u8>> letter_coverage(const KanjiFace& face, u32 code);
 
 // A picture: RGBA8 in memory order, row by row.
 struct KanjiPicture {

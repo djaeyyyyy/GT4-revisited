@@ -63,7 +63,7 @@ struct WorldEntry {
     std::optional<sim::Equipment> equipment; // the car's parts and settings (a garage car's); none: as sold
     std::optional<std::array<u8, 0x20>> condition; // a garage car's condition block (sim::Entry::condition)
     std::string wing; // a fitted wing's label (a WING row); empty: the equipment's (record +0x100), else none
-    std::string wheel; // a fitted wheel's label (a WHEEL row); empty: the equipment's (record +0xF0), else the car's own
+    std::string wheel; // a fitted wheel's label (a WHEEL row); empty: the equipment's (record +0xF0), else a mod car's `[model] wheel`, else the car's own
     int start_kind = 0; // a rolling start's kind (RaceFlow's; 0: 2 behind the line, 1 past it); 6 a pit start in its box
     float start_distance = std::numeric_limits<float>::quiet_NaN(); // a rolling start's place (sim::Entry::start_distance)
     std::optional<course::Runway::Place> place; // the car's own start place (a license test's road section: sim::Entry::place)
@@ -353,6 +353,8 @@ public:
     }
     // The player's car put at the moment a free run's recording starts at (its record, formats/replay.md).
     bool resume(const replay::RecorderState& state);
+    // Its record now as such a recording keeps it (0x10A0 bytes: the car's and its driver's plan). Empty without a session.
+    Bytes car_record() const;
     // The player's car by a recording: its pit choices by its records alone (after the restart); the choice made in the last step
     // for a B-spec car whose wait ran out.
     void pits_by_record() {
@@ -394,10 +396,13 @@ public:
     // The race's sound (null without sound): its events (the count, the finish, a pause).
     audio::RaceSound* sound();
 
+    void set_driving_line(bool on) { course_->set_driving_line(on); } // (a license test's)
+    bool has_driving_line() const { return course_->has_driving_line(); }
+    void load_driving_line(ByteSpan set, const std::string& name); // (a Gran Turismo 4 test's own)
     void set_cars_hidden(bool on) { cars_hidden_ = on; } // (a lesson's guide film: the course alone)
-    // The best lap's ghost (screen_race.cpp): the player's car once more, drawn see-through at a state of its own, no shadow,
-    // no driver, no sound; none: not drawn.
-    void set_ghost(const std::optional<race::CarState>& state, float alpha) { ghost_state_ = state, ghost_alpha_ = alpha; }
+    // The best lap's ghost (screen_race.cpp): the player's car once more, drawn see-through with its shadow at a state of its own,
+    // no driver, no sound; none: not drawn. `share`: of the pixels, where half of their samples cannot be drawn.
+    void set_ghost(const std::optional<race::CarState>& state, float share) { ghost_state_ = state, ghost_share_ = share; }
     // One frame: `cars` as seen from `pose`; `focus`: the car the view is about (its surroundings
     // make the cars' reflection picture); `hidden`: a car whose body is not drawn (the in-car
     // view's own), -1 for none. `half`: one of the two views of a split screen (0 and 1: the several-view draw
@@ -635,7 +640,7 @@ private:
     bool bspec_driven_ = false;               // a B-spec driver drove the player's car (its record set)
     bool computer_player_ = false, cars_hidden_ = false;
     std::optional<race::CarState> ghost_state_; // set_ghost
-    float ghost_alpha_ = 0.5f;
+    float ghost_share_ = 0.5f;
     std::vector<bool> ended_; // the cars whose run is over (finish_car)
     float player_ps_ = 0;
     std::unique_ptr<race::StartCourse> start_course_;

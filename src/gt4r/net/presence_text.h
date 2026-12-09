@@ -26,5 +26,7 @@ struct RacePresence {
 PresenceText race_presence(const RacePresence& r);
 // The game's menus as a status: the project running and its page ("arcade", "TopRoot"). Empty details: nothing to say.
 PresenceText menu_presence(const std::string& project, const std::string& page);
+// The online session's code after the second line ("Hosting · Code ABCD-2345"), for friends to join with; "" adds nothing.
+void add_join_code(PresenceText& t, const std::string& code);
 
 } // namespace gt4r::net

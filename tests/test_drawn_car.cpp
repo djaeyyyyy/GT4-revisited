@@ -153,6 +153,44 @@ TEST(drawn_car_rim_hidden_behind_its_body) {
     CHECK(!race::rim_hidden(whole, empty, rim, behind));   // no rim measured
 }
 
+// What of a body may hide a rim (race::body_cover): not the panels whose picture is cut out over the wheel (the Audi R8's rear,
+// the Bentley Speed 8's four), nor glass; a cut-out picture's solid part does.
+TEST(drawn_car_rim_seen_through_a_cut_out_panel) {
+    gt3r::race::RimDisc disc;
+    disc.radius = 0.3f, disc.min_x = -0.1f, disc.max_x = 0.1f;
+    const gt3r::render::Mat4 rim = gt3r::render::translate({0.8f, 0.3f, 0});
+    // A panel beside the wheel at x = 1.2, y -1 .. 2, z -2 .. 2, over the left (`u0` 0) or the right (0.5) half of a picture whose
+    // left half is see-through.
+    auto hidden = [&](u32 flags, float u0) {
+        gt3r::scene::Model m;
+        gt3r::scene::Texture& t = m.textures.emplace_back();
+        t.width = t.height = 16;
+        std::vector<u32> px(256, 0xFF808080u);
+        for (size_t i = 0; i < px.size(); ++i)
+            if (i % 16 < 8) px[i] = 0x00808080u;
+        t.rgba = px;
+        gt3r::scene::Mesh& mesh = m.meshes.emplace_back();
+        for (const auto& [a, b] : {std::pair{0.0f, 0.0f}, std::pair{1.0f, 0.0f}, std::pair{1.0f, 1.0f}, std::pair{0.0f, 1.0f}}) {
+            gt3r::scene::Vertex v{};
+            v.pos[0] = 1.2f, v.pos[1] = -1 + 3 * b, v.pos[2] = -2 + 4 * a;
+            v.uv[0] = u0 + 0.05f + 0.4f * a, v.uv[1] = 0.1f + 0.8f * b;
+            mesh.vertices.push_back(v);
+        }
+        mesh.indices = {0, 1, 2, 0, 2, 3};
+        gt3r::scene::Primitive pr;
+        pr.index_count = 6, pr.texture = 0, pr.flags = flags;
+        mesh.primitives.push_back(pr);
+        gt3r::race::Occluder o;
+        o.add(race::body_cover(m));
+        o.build();
+        return race::rim_hidden(o, disc, rim, {5, 0.3f, 0});
+    };
+    CHECK(!hidden(gt3r::scene::kAlphaTest, 0));   // the cut-out
+    CHECK(hidden(gt3r::scene::kAlphaTest, 0.5f)); // the picture's solid half
+    CHECK(hidden(0, 0));                          // drawn without the test: solid
+    CHECK(!hidden(gt3r::scene::kAlphaBlend, 0.5f)); // glass
+}
+
 // A wheel is drawn no higher than its tire's top allows: the car file's tire tops (info +0x58 / +0x5C) less R, in the body's
 // frame (race::drawn_hub; docs/formats/model.md "Wheels as the game places them"). The AC Cobra's rear squats under power
 // until its tires would rise past their arches.

@@ -53,6 +53,12 @@ std::string ModCarBody::key() const {
     return k;
 }
 
+std::string mod_car_wheel(db::SpecDb& db, const std::string& label, const std::string& fitted) {
+    if (!fitted.empty()) return fitted;
+    const db::ModCarDef* def = db.mod_cars().def(label);
+    return def ? def->wheel : std::string();
+}
+
 std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label, bool menu, int time_of_day, int paint) {
     const db::ModCarDef* d = db.mod_cars().def(label);
     if (!d) return std::nullopt;

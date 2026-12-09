@@ -251,8 +251,8 @@ MODE_SAVE_BESTLAP_REPLAY list the replays the race saved in the data folder's `r
 **Best lap replays** (Save Best Lap Replay on the time trial's, free run's and license test's pages, `COMMAND_SAVE_GHOST`, offered once a
 run made a best lap: canSaveGhost / CanLogger, 0x1128E0, 0x117110, 0x11CE1C; FileGT4ReplayBest, `GhostData`): a card folder
 `<product>B` and seven letters (`save/best_lap_card.*`; ✔ the reference card's `BASCUS-97328BemU5YYY` a B-1 best lap) holding the data file
-named like the folder, `thumbnail` (the particulars above), `icon0.ico` (the disc's `icon/GT4_Rep_to_license.ico` for a license test,
-`_tt1` the time trial, `_to_race` else: FileGT4ReplayBest::vf17 chooses among them; ❓ which for which not read) and `icon.sys`. The data
+named like the folder, `thumbnail` (the particulars below), `icon0.ico` (the disc's icon of its kind with the run's picture in it:
+"The icon's picture" below) and `icon.sys`. The data
 (Serialize::GhostData, 0x3DE768: the race's virtuals 60 .. 64) is a replay's layout (replay.md) with the race's header of one entry
 (RaceSolitaire::vf61 sets +0x958 to 1; the class RaceFreeRun or RaceLicense) and the best lap's recorder alone (u32 1, its header of 0x14F4
 bytes: the moment the lap starts from, the lap's time at +0x10, the car's record at +0x54, then its stream), scrambled as a replay. Loading
@@ -291,7 +291,7 @@ test 1 written by the running original reads as its list shows it.
 | +0xD8 | s8 the race's mode, an index into the names at 0x6A0020 (`racemode`: NOTHING, ARCADE_SINGLE_RACE, ARCADE_TIME_TRIAL, GTMODE_LICENSE, its B, A, IB, IA, S, COFFEE_BREAK and MISSION, GTMODE_FREE_RUN, FREE_PRACTICE, EVENT_RACE, CHAMPIONSHIP, MACHINE_TEST and its 0_400, 0_1000, MAX_SPEED) |
 | +0xD9 | s8 its number (`racesubmode`: the test's or the mission's, -1 none) |
 | +0xE0 | u32 the B-spec driver's run (`spectatorMode`) |
-| +0xE4 | u32 a license test's (`objectName`: FileReplayLicense, else FileReplayFull, 0x1D0360) |
+| +0xE4 | u32 a license test's (`objectName`: FileReplayLicense, full or best lap; else FileReplayFull, 0x1D0360, or FileReplayBest, 0x1D03E8) |
 
 `date` is the card's own date of the file, the year of the century, the month and the day (0x1CC1C8). `writeInfo` writes the
 particulars again with the new title.
@@ -306,6 +306,22 @@ texture chunk (`getIconTexture`, 0x176FF0: a Tex1 of 64 x 64 16-bit pixels, each
 which they put in the row's image face (`image_chunk`; its size there 72 x 54). Here
 `save/card_icon.h` decodes it and `GameState::chunk_pictures` holds it by name. The race's own saved replays carry a picture of
 their own (race_flow.md "Saved replays").
+
+A replay's icon is one of three of the disc's, chosen by its class and the particulars' +0xE4 (FileGT4ReplayFull::vf17 0x1D0338,
+FileGT4ReplayBest::vf17 0x1D03C0, the names at 0x618D30, 0x618D38, 0x618D40):
+
+| Replay | Icon | Its stripe |
+|---|---|---|
+| a license test's, full or best lap | `icon/GT4_Rep_to_license.ico` | blue |
+| a full one else | `icon/GT4_Rep_to_race.ico` | white |
+| a best lap else (time trial, free run) | `icon/GT4_Rep_tt1.ico` | red |
+
+Each has a stock picture in the texture's top left. Both classes write the icon the same way (0x1CF8D0): the picture the save
+manager holds goes over the stock one (0x1D3E20) and the texture is packed again; with no picture the disc's file is written as it is.
+The lists show the picture under a stripe of their own in the same colors, by the file's `objectName` (labomode's
+`bg_license`, `bg_full`, `bg_best`). Ours: `save::best_lap_icon`, `write_best_lap` with
+`icon_with_picture`; the picture is the race's as the menus come up after the run (`app/replay_picture.h`), where the program copies
+a frame of the replay (camera.md "Marks"). Test `disc_best_lap_icon`.
 
 ## Results the scripts see (0x1CBF40)
 

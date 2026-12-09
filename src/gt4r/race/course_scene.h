@@ -45,6 +45,11 @@ public:
     // `fade`: those drawn whole and, dithered, those coming or going).
     void add_items(std::vector<render::DrawItem>& items, const render::Vec3& eye, View view = View::Race,
                    const gt3r::race::SceneryFade* fade = nullptr) const;
+    // The driving line on the road, drawn after the scenery: off until asked for. Prologue's is the course's own (slot 27), in the
+    // mirror too; a Gran Turismo 4 license test's is a model set of its own (`crs/bestline/`), in the race view alone.
+    void set_driving_line(bool on) { line_shown_ = on; }
+    bool has_driving_line() const { return line_ != nullptr; }
+    void load_driving_line(render::GpuContext& ctx, ByteSpan set, const std::string& name);
     // The models drawn after the cars (slot 17), all of them.
     void add_after_items(std::vector<render::DrawItem>& items) const;
     // The cars' reflection picture: its sky (slot 23) turned by `sky_rotation`, then slot 5 by
@@ -130,6 +135,8 @@ private:
     // `cluts`: the set's color animations are played (clut_animations_).
     std::unique_ptr<render::GpuModel> build(render::GpuContext& ctx, int slot, const std::string& label, bool keep, bool sheen,
                                             gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false);
+    std::unique_ptr<render::GpuModel> build_set(render::GpuContext& ctx, ByteSpan set, const std::string& label, bool keep, bool sheen,
+                                                gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false);
 
     Bytes data_;
     course::CourseFile file_;
@@ -143,7 +150,8 @@ private:
     Bytes reflection_course_;
     float reflection_gain_ = 1;
     std::unique_ptr<render::GpuModel> reflection_sky_;
-    std::unique_ptr<render::GpuModel> scenery_, after_, backdrop_, sky_, mirror_sky_, env_scenery_, env_sky_;
+    std::unique_ptr<render::GpuModel> scenery_, line_, after_, backdrop_, sky_, mirror_sky_, env_scenery_, env_sky_;
+    bool line_shown_ = false, line_in_mirror_ = false;
     Gadgets gadgets_;
     const class GadgetBodies* gadget_bodies_ = nullptr;
     std::unique_ptr<render::GpuModel> gadget_model_;

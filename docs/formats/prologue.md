@@ -553,6 +553,12 @@ same: its steering's prefilter runs, and a pad's car keeps its display's values,
   `GDGT` (slot 47): `L_fisco6` has 64 of three kinds. The bodies step as Gran Turismo 4's (0x39B368, 0x39B608 .. 0x39D758) but no
   kind stays fixed (flag bit 1) and a wall's impulse has no check of the energy (0x39CFB8). A cone touched ends a test that counts
   none: ✔ the original's lesson 2 driven straight on ends as the car passes the blue cones after 0'04.516, ours at 0'04.583.
+- **The driving line** (course slot 27, an `MDLS`: on 21 of the 28 `L_*` courses and on `tsukuba`, `newyork`, `assisi` and
+  `grandcanyon_north`; addresses of SCAJ-20066): all its models right after the scenery's and the billboards, in the race view and
+  the mirror (0x2CF458), while the switch 0x424128 is on (ours before the billboards). A course's loading turns it off; a lesson's page sets it by the lesson's
+  number (0x15D930): 1 .. 19 on, 20 .. 25 off, and in all of these its button (R3, action 11 of the pad's preset 0x3292B8) turns it
+  over in the race's step (0x2A43C0); 26 .. 46 off without the button. The guide film has it on in 1 .. 25 (0x15D9A0). Ours:
+  `race::prologue::driving_line`, `CourseScene::set_driving_line`.
 - **After the test** the camera circles the car (CameraSys::CameraFinishType1, 0x3D4018: half a degree a step, 4 m away, 30 degrees
   up, a lens of 65 degrees: 0x504674 .. 0x50467C) while the car's driver stops it or drives on (above). The race
   display fades out; with a medal its three target times stay. ✔ (`reference/37-prologue-medal`)

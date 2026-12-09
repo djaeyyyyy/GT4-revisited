@@ -32,6 +32,10 @@ struct ModCarBody {
     std::string key() const;
 };
 
+// A mod car's default rim ([model] wheel), unless a menu, entry or saved equipment fits another.
+// Empty for a disc car or a mod with no default: the body car's own rims.
+std::string mod_car_wheel(db::SpecDb& db, const std::string& label, const std::string& fitted = {});
+
 // A mod car's body for the menus' model (`menu`) or a race's at a time of day (0 day, 1 evening, 2 night), in paint `paint`
 // (the menus' number); none for a disc car or a mod car drawn as its body car is. Reads the .glb.
 std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label, bool menu, int time_of_day, int paint);

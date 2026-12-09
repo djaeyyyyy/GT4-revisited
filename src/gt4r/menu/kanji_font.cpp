@@ -125,6 +125,18 @@ std::vector<u32> cell_rgba(const KanjiFont& font, const KanjiFace& face, int cel
     return out;
 }
 
+std::optional<std::vector<u8>> letter_coverage(const KanjiFace& face, u32 code) {
+    int cell = face.cell(code);
+    if (cell < 0 && code == 0xFF65) cell = face.cell(0x30FB);
+    if (cell < 0 && code != 0x3000) return std::nullopt;
+    std::vector<u8> out(size_t(face.cell_width) * size_t(face.cell_height), 0);
+    for (size_t i = 0; cell >= 0 && i < out.size(); ++i) {
+        const u8 v = face.pixel(cell, int(i % size_t(face.cell_width)), int(i / size_t(face.cell_width)));
+        out[i] = v < 15 ? u8(v * 255 / 14) : u8(0);
+    }
+    return out;
+}
+
 std::u32string decode_utf8(std::string_view s) {
     std::u32string out;
     for (size_t i = 0; i < s.size();) {

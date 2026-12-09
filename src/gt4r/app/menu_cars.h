@@ -71,6 +71,11 @@ private:
         std::future<std::unique_ptr<race::CarVisual>> loading; // being built on a worker
         std::unique_ptr<race::CarVisual> building;              // built, being sent to the GPU
         u64 asked = 0;                                          // when it was asked for (ns)
+        u64 used = 0;                                           // the shown picture (shown_) it was last asked for in
+        // Waiting for a worker (start): what it was asked for, read and built once a worker is free.
+        bool waiting = false;
+        std::string code, wing, wheel;
+        int color = 0;
         race::CarVisual::Shadow shadow;                         // the shadow's look last set
         bool shadow_set = false;
     };
@@ -99,8 +104,13 @@ private:
         mdls::SkinTable skin;
         int skinned_model = -1; // the model drawn with the bones (symbol SKINNING)
     };
-    // `wing`: a fitted wing's WING label, "" none; `wheel`: a fitted wheel's WHEEL label, "" the car's own.
+    // `wing`: a fitted wing's WING label, "" none; `wheel`: a fitted wheel's WHEEL label, "" the mod's default rim or the car's own.
     Car* car(const std::string& code, int color, const std::string& wing, const std::string& wheel);
+    // Reads a waiting car's files and sends its model to be built on a worker.
+    void start(Car& c);
+    // Lets go of the cars no face draws and not asked for in this picture, past the few last asked for, and starts the
+    // waiting ones, the last asked for first, while workers are free (end_frame).
+    void keep_cars();
     // The face's camera and lights by its model stream; false: it has none.
     bool stream_view(const menu::LiveWidget& face, menu::CarFaceSettings& s);
     SDL_GPUTexture* env_texture(menu::Project* project, const std::string& page, const std::string& path);

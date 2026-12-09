@@ -7,6 +7,7 @@
 
 #include <array>
 #include <span>
+#include <string_view>
 
 namespace gt4r::sim::ai {
 class CourseLines;
@@ -41,5 +42,13 @@ int fail_mode(const LicenseRules& r, bool others, LicenseFail fail);
 // beaten (`targets` gold, silver, bronze; <= 0 none: any time), but none with another car ahead; with three or more the place
 // (1 gold, 2 silver, 3 bronze). A test of a mileage (the rules' +0x45, tenths of a kilometer per liter) gives none under it.
 int grade(const std::array<s64, 3>& targets, s64 time_ms, const LicenseRules& r, int place, int mileage, int mileage_wanted);
+
+// The driving line on a lesson's road (the course's slot 27): whether it is there, and whether the line's button (R3) shows and
+// hides it. By the lesson's number: up to 19 shown, up to 25 hidden until the button, none from 26 on (SCAJ-20066 0x15D930); in
+// the guide film shown up to 25 (0x15D9A0). Neither for an event that is no lesson.
+struct DrivingLine {
+    bool shown = false, button = false;
+};
+DrivingLine driving_line(std::string_view event, bool guide);
 
 } // namespace gt4r::race::prologue

@@ -33,7 +33,11 @@ float rd_float(ByteSpan d, size_t o) {
 
 std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, int slot, const std::string& label, bool keep,
                                                      bool sheen, scene::Model* out, AnimatedSet* animated, bool cluts) {
-    const ByteSpan s = file_.section(data_, slot);
+    return build_set(ctx, file_.section(data_, slot), label, keep, sheen, out, animated, cluts);
+}
+
+std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx, ByteSpan s, const std::string& label, bool keep,
+                                                         bool sheen, scene::Model* out, AnimatedSet* animated, bool cluts) {
     const bool gtm1 = gt3r::has_magic(s, "GTM1"); // (Prologue's courses in Gran Turismo 3's table)
     if (!mdls::is_mdls(s) && !gtm1) return nullptr;
     // Scenery as the shared engine decodes its own: the programs' render state kept, cut-out
@@ -159,6 +163,7 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
         mean_rows(sky_rgb_, false);
     }
     mirror_sky_ = build(ctx, course::kSlotMirrorSky, name + "/mirror_sky", false, false);
+    if (road_.gtrw) line_ = build(ctx, course::kSlotCourseLine, name + "/line", false, false), line_in_mirror_ = true; // (Gran Turismo 4 does not draw the slot)
     after_ = build(ctx, course::kSlotAfter, name + "/after", false, false);
     // The cones and boards: their kinds' shapes, drawn where the road file puts them.
     try {
@@ -256,6 +261,10 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
 
 CourseScene::~CourseScene() = default;
 
+void CourseScene::load_driving_line(render::GpuContext& ctx, ByteSpan set, const std::string& name) {
+    line_ = build_set(ctx, set, name, false, false), line_in_mirror_ = false;
+}
+
 ByteSpan CourseScene::section(int slot) const { return file_.section(data_, slot); }
 
 void CourseScene::restart_animations() { animated_.models.restart(), animated_sky_.models.restart(); }
@@ -345,6 +354,13 @@ void CourseScene::add_items(std::vector<render::DrawItem>& items, const render::
             it.in_order_join = true;
             items.push_back(it);
         }
+    }
+    if (line_ && line_shown_ && (!mirror || line_in_mirror_)) {
+        render::DrawItem it{line_.get(), {}, 0};
+        it.in_order = true;
+        it.lights = lights;
+        it.guard_band = true;
+        items.push_back(it);
     }
     // The cones and boards near the camera (lit by the course's lights, 🔎 scene light 0 in the
     // program), each kind's shape at its place and turn.

@@ -68,8 +68,8 @@ CarFaceSettings car_face_settings(const Widget& face);
 // The wing fitted to the face's car: its garage car's (`car_data`, an MCarGarage) record's active sheet +0x100, a WING
 // part (db::PartId); -1: none, or no garage car given.
 s64 car_face_wing(const LiveWidget& face);
-// The wheel fitted to the face's car: its garage car's record's active sheet +0xF0, a WHEEL part (db::PartId); -1: the
-// car's own, or no garage car given.
+// The wheel fitted to the face's car: its garage car's record's active sheet +0xF0, a WHEEL part (db::PartId); -1: a mod
+// car's `[model] wheel`, else the car's own, or no garage car given.
 s64 car_face_wheel(const LiveWidget& face);
 
 // Where the face's camera puts a point of the eye's space on the page (640 x 480 units): the

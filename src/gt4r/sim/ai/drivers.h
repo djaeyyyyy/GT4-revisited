@@ -387,6 +387,12 @@ public:
     // For checks of a steering mode this program does not use: T[2] set (the PD steering at 2 or more).
     void set_steer_mode(u8 mode) { tables_.tuning.steer_mode = mode; }
     Probe probe_get(size_t car) const;
+    // The car's driver in its record as the program lays it out (the driver object at car +0x14: a best lap's recorder keeps it
+    // with the car, 0x35AB08). store_plan writes the plan's bytes over `record` (0x10A0 bytes). load_plan takes them (0x35ABA8)
+    // once the car stands at the record's place (Session::load_moment); a record without a plan (its next speed 0) has the
+    // driver plan from that place on line 7.
+    void store_plan(size_t car, std::span<u8> record) const;
+    void load_plan(size_t car, std::span<const u8> record);
     // 0x4674F0: the speed of line point i of the car's line.
     gt3r::ee::F probe_corner_speed(size_t car, int i);
     // 0x463EA8: the point bookkeeping and the braking; the throttle multiplier (the state changes as the routine's).

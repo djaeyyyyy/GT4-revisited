@@ -342,6 +342,15 @@ scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::strin
 // painted stock rims at about 0.04 and the wheel shop's at about 0.015; an image under 0.02 is taken as evenly lit.
 constexpr double kOneSidedRim = 0.02;
 
+// (The engine's profile leaves out a Gran Turismo 3 file's "node" meshes, which a Gran Turismo 4 car file's body is named: the
+// level is handed over as the body.)
+gt3r::race::HoodCameraProfile hood_camera_profile(const scene::Model& body, float wheelbase) {
+    scene::Model nearest;
+    for (const scene::Mesh& m : body.meshes)
+        if (m.lod == 0) nearest.meshes.push_back(m), nearest.meshes.back().name = "body";
+    return gt3r::race::make_hood_camera_profile(nearest, wheelbase);
+}
+
 CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const CarSpec& spec, const Options& opt, const std::string& name)
     : spec_(spec), ctx_(&ctx) {
     if (!car::CarFile::is_car(file) && is_gt3_car(file)) {
@@ -523,6 +532,8 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
             for (size_t l = 0; l < triangles.size(); ++l) body_shown_[l] = draws_body(int(triangles[l]), int(triangles[0]));
             occluder_.add(m);
             occluder_.build();
+            if (opt.hood_profile) hood_ = hood_camera_profile(m, spec.wheelbase);
+            if (!opt.showroom_car.empty()) rim_cover_.add(body_cover(m)), rim_cover_.build(); // (the rims the body hides: rim_hidden)
         }
         // The band: a model of its own (the body's pictures it draws with), drawn at rest without a Motion.
         if (moving_ && !moving_->band[size_t(brake)].meshes.empty()) {
@@ -1196,7 +1207,7 @@ void CarVisual::add_items(std::vector<render::DrawItem>& items, const CarState& 
             // (+x; the right wheels' frame turned half a turn about y, so their turn the other way).
             render::DrawItem it{near, m, 0};
             if (turning && !to_body) to_body = render::inverse(body);
-            if (turning && !rim_hidden(occluder_, rim_discs_[size_t(w)], *to_body * m, to_body->transform_point(eye)))
+            if (turning && !rim_hidden(rim_cover_, rim_discs_[size_t(w)], *to_body * m, to_body->transform_point(eye)))
                 it.spin_turn = std::clamp(s.wheels[w].spin_rate * step * ((w & 1) ? -1.0f : 1.0f), -6.2831853f, 6.2831853f);
             items.push_back(it);
             // Its filter's mask, for the face towards the eye.
@@ -1210,6 +1221,72 @@ void CarVisual::add_items(std::vector<render::DrawItem>& items, const CarState& 
         }
         if (wheel) items.push_back({wheel, m, std::min(lod, kWheelLevels - 1)});
     }
+}
+
+std::vector<scene::Mesh> body_cover(const scene::Model& body) {
+    // A triangle's picture looked at a texel apart (at most 64 steps along a side): 1 solid, 0 see-through, -1 both.
+    const auto look = [](const scene::Texture& t, const std::array<scene::Vertex, 3>& c) {
+        const float w = float(t.width), h = float(t.height);
+        float side = 1;
+        for (size_t k = 0; k < 3; ++k) side = std::max({side, std::fabs(c[(k + 1) % 3].uv[0] - c[k].uv[0]) * w, std::fabs(c[(k + 1) % 3].uv[1] - c[k].uv[1]) * h});
+        const int n = int(std::ceil(std::min(side, 64.0f)));
+        const auto texel = [](float at, float size, bool clamp) {
+            return u32(std::clamp((clamp ? std::clamp(at, 0.0f, 1.0f) : at - std::floor(at)) * size, 0.0f, size - 1));
+        };
+        const u32* px = t.rgba.data();
+        bool solid = false, open = false;
+        for (int a = 0; a <= n; ++a)
+            for (int b = 0; a + b <= n; ++b) {
+                const float p = float(a) / float(n), q = float(b) / float(n);
+                const auto at = [&](int k) { return c[0].uv[k] + p * (c[1].uv[k] - c[0].uv[k]) + q * (c[2].uv[k] - c[0].uv[k]); };
+                const bool seen = (px[size_t(texel(at(1), h, t.clamp_v)) * t.width + texel(at(0), w, t.clamp_u)] >> 24) < 128;
+                (seen ? open : solid) = true;
+                if (solid && open) return -1;
+            }
+        return solid ? 1 : 0;
+    };
+    std::vector<scene::Mesh> out;
+    for (const scene::Mesh& mesh : body.meshes) {
+        if (mesh.lod != 0) continue;
+        scene::Mesh m;
+        m.transform = mesh.transform;
+        const auto keep = [&m](const std::array<scene::Vertex, 3>& c) {
+            for (const scene::Vertex& v : c) m.indices.push_back(u32(m.vertices.size())), m.vertices.push_back(v);
+        };
+        // (one partly cut out: in four by its sides' middles, four times at most; what is still both then is left out)
+        const auto add = [&](const auto& self, const scene::Texture& t, const std::array<scene::Vertex, 3>& c, int depth) -> void {
+            const int kind = look(t, c);
+            if (kind == 1) keep(c);
+            if (kind >= 0 || depth == 4) return;
+            const auto middle = [](const scene::Vertex& a, const scene::Vertex& b) {
+                scene::Vertex v;
+                for (int k = 0; k < 3; ++k) v.pos[k] = 0.5f * (a.pos[k] + b.pos[k]);
+                for (int k = 0; k < 2; ++k) v.uv[k] = 0.5f * (a.uv[k] + b.uv[k]);
+                return v;
+            };
+            const scene::Vertex ab = middle(c[0], c[1]), bc = middle(c[1], c[2]), ca = middle(c[2], c[0]);
+            self(self, t, {c[0], ab, ca}, depth + 1), self(self, t, {ab, c[1], bc}, depth + 1);
+            self(self, t, {ca, bc, c[2]}, depth + 1), self(self, t, {ab, bc, ca}, depth + 1);
+        };
+        for (const scene::Primitive& pr : mesh.primitives) {
+            if (pr.flags & (scene::kAlphaBlend | scene::kAdditive | scene::kNoDepthWrite | scene::kAlphaOnly | scene::kDepthOnly)) continue;
+            const scene::Texture* t = (pr.flags & scene::kAlphaTest) && pr.texture >= 0 && size_t(pr.texture) < body.textures.size() ? &body.textures[size_t(pr.texture)] : nullptr;
+            if (t && (!t->width || !t->height || t->rgba.size() < size_t(t->width) * t->height)) t = nullptr;
+            for (u32 i = pr.first_index; i + 2 < pr.first_index + pr.index_count && i + 2 < mesh.indices.size(); i += 3) {
+                const u32 a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
+                if (std::max({a, b, c}) >= mesh.vertices.size()) continue;
+                const std::array<scene::Vertex, 3> corners{mesh.vertices[a], mesh.vertices[b], mesh.vertices[c]};
+                if (t) add(add, *t, corners, 0);
+                else keep(corners);
+            }
+        }
+        if (m.indices.empty()) continue;
+        scene::Primitive all;
+        all.index_count = u32(m.indices.size());
+        m.primitives.push_back(all);
+        out.push_back(std::move(m));
+    }
+    return out;
 }
 
 bool rim_hidden(const gt3r::race::Occluder& body, const gt3r::race::RimDisc& disc, const Mat4& rim_to_body, const render::Vec3& eye) {

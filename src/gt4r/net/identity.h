@@ -10,13 +10,14 @@
 
 namespace gt4r::net {
 
-// "gt4" for the release as it shipped, "gt4:<the files' digest>" for any other Gran Turismo 4 disc (a modified copy, an
-// unknown release: only the same files meet). Nothing for Prologue: it has no online races here. The name is what the
-// refusal messages of both sides call it.
+// A release as it shipped by its region's group: "gt4" for the US and Korean releases, "gt4-eu", "gt4-jp", "gt4-cn" and
+// "gt4-tw" for the others (two groups' releases build the cars they share differently). "gt4:<the files' digest>" for any
+// other Gran Turismo 4 disc (a modified copy, an unknown release: only the same files meet). Nothing for Prologue: it has
+// no online races here. The name is what the refusal messages of both sides call it.
 std::optional<gt3r::net::OnlineDisc> online_disc(const DiscInfo& info);
 
 // What the player reads of a session's refusal: the engine's text, but for a copy the relay server calls too old (which
-// names no download) and texts that name another game.
+// names no download), texts that name another game, and two of our discs that do not meet (both named).
 std::string refusal_text(const std::string& text, bool update_required);
 
 // The name the others see: the player's own, `config.ini` [online] name (its spaces trimmed, at most 16 bytes), never the

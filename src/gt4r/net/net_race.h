@@ -93,8 +93,12 @@ public:
     bool over() const { return phase_ == Phase::Over; }
     bool lost() const { return lost_; }                  // the connection is gone: our car races on alone
     const std::string& ended_why() const { return why_; } // "" when the race ended as races do
-    // What to tell the player ("Anna left the race"), oldest first.
-    std::vector<std::string> take_messages() { return std::exchange(messages_, {}); }
+    // What to tell the player ("Anna left the race"), oldest first. `key` is the same for the same news (a warning: its
+    // player and kind, whoever saw it); `by` is who saw a warning ("" for other news).
+    struct Message {
+        std::string text, key, by;
+    };
+    std::vector<Message> take_messages() { return std::exchange(messages_, {}); }
     // Events the race has no use for (the lobby's).
     std::optional<gt3r::net::Event> next_event();
 
@@ -122,7 +126,7 @@ private:
     std::vector<s64> hit_logged_; // (the log's: when a hit with each car was last)
     std::vector<s64> seen_;       // our race's own sight of each car's finish (-1 none)
     std::vector<bool> claimed_;
-    std::vector<std::string> messages_;
+    std::vector<Message> messages_;
     std::deque<gt3r::net::Event> rest_;
     std::string why_;
     u32 states_sent_ = 0;

@@ -895,7 +895,8 @@ TEST(sound_race_rolling_start_and_replay) {
 }
 
 // A standing start's replay runs the start again (issue #393): the start's jingle as it begins, the count's beeps and the
-// start's sound, then the race's first piece from the step the run started, at the replay's level.
+// start's sound, then the race's first piece from the step the run started, at the replay's level; the finish's jingle at the
+// player's finish.
 TEST(sound_race_standing_start_replay) {
     Disc* disc = nullptr;
     for (Disc* d : test::reference_discs())
@@ -931,6 +932,10 @@ TEST(sound_race_standing_start_replay) {
     sound.update(std::span<const race::CarState>{}, audio::SoundListener{}, -1);
     const float table = library->levels().level(int(audio::OutputMode::Stereo), sound::VolumeTable::Stream);
     CHECK(played.size() == 2 && played[1].first == library->stream_file(racing, 20) && near(played[1].second, table, 1e-6));
+    // The player's finish in the replay: the finish's jingle again (RaceDisplay::vf36 posts it in a replay too).
+    sound.finish();
+    const int goal = sound::stream_group(audio::race_goal_group(audio::RaceMusic::Race));
+    CHECK(played.size() == 3 && played[2].first == library->stream_file(goal, 0) && near(played[2].second, table, 1e-6));
 }
 
 // The afterfire by the program's rule: at the shift's end at full throttle, with the car's chance

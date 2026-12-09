@@ -243,6 +243,7 @@ RaceInput modern_input(const PadState& menu, const PadState& race) {
     if (race.down(PadButton::R1)) press(in, ButtonAction::PlayView);
     if (race.down(PadButton::L1)) press(in, ButtonAction::BackView);
     if (race.down(PadButton::Up)) press(in, ButtonAction::Ghost);
+    if (race.down(PadButton::Down)) press(in, ButtonAction::LicenseBestLine); // (the console's R3 looks back here; a test has no use for the nitrous)
     // The nitrous: the console's R1 (a keyboard's key for it shifts up in races), the direction buttons' Down, the left stick pressed.
     const bool r1 = menu.down(PadButton::R1) && !race.down(PadButton::R2) && !race.down(PadButton::R1);
     if (r1 || race.down(PadButton::Down) || menu.down(PadButton::L3)) press(in, ButtonAction::Special);

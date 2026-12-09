@@ -148,5 +148,5 @@ to 0.6 at two and a half times it; under 0.05 nothing); the TCS at work, by the 
 the program's centering force of a car the computer drives is not sent (safety).
 
 Not done: a Cheetah's condition effect (the engine plays a spring and a constant force), the wheel's own spring while the
-race does not drive, the ghost's and best line's buttons (read, nothing
-uses them), the wheel's left and right views.
+race does not drive, the wheel's left and right views. (The best line's button, R3, shows and hides a license test's driving
+line; in the Modern layout the direction buttons' Down does.)

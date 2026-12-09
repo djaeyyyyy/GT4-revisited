@@ -1,7 +1,7 @@
 #pragma once
 
 // A saved replay's picture: the middle 4:3 of the race as it stands on the screen, brought down to the 64 x 64 the Replay
-// Theater's rows show (❓ where the program takes its own is not read; its captures show the road from the driver's view).
+// Theater's rows show and a best lap's icon holds. (The program copies a frame of the replay: docs/formats/camera.md "Marks".)
 
 #include <SDL3/SDL_render.h>
 

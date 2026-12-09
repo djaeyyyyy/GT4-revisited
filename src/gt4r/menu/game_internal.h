@@ -198,6 +198,8 @@ s32 prologue_license_points(ByteSpan row, const std::string& result, u32 time_ms
 // ---- game_replays.cpp
 // The replays saved in the data folder's replays/, newest first.
 std::vector<std::string> saved_replays(const std::string& data_dir);
+// Those of the running game for a card manager's mode (MODE_LOAD_REPLAY ..).
+std::vector<std::string> replays_for(GameNatives& n, const std::string& mode);
 struct GameNatives;
 // The card manager's list in MODE_LOAD_REPLAY (the Replay Theater): those replays as files.
 void install_replay_list(GameNatives& n, Object& manager, const std::string& mode);

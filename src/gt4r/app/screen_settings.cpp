@@ -16,6 +16,8 @@
 #include "gt4r/input/player_controls.h"
 #include "gt4r/settings/mod_files.h"
 #include "formats/pcsx2_textures.h"
+#include "app/text_keyboard.h"
+#include "race/custom_cameras.h"
 
 #include "base/file.h"
 #include "base/log.h"
@@ -42,6 +44,7 @@ using gt3r::UiRect;
 using Pointer = gt3r::PointerInput::Action;
 
 constexpr SDL_DialogFileFilter kZipFilters[] = {{"Mods (.zip)", "zip"}, {"All files", "*"}};
+constexpr SDL_DialogFileFilter kCameraFilters[] = {{"Cameras (.ini)", "ini"}, {"All files", "*"}};
 
 std::string count_text(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 
@@ -97,6 +100,12 @@ public:
     static bool is_zip(const std::string& path) { return path.size() > 4 && gt3r::to_lower(path.substr(path.size() - 4)) == ".zip"; }
 
     void on_event(App& app, const SDL_Event& e) override {
+        if (naming_) { // (a camera's name: a real keyboard types, ours is not needed)
+            if (e.type == SDL_EVENT_TEXT_INPUT) keys_.close();
+            const gt3r::TextKeyboard::Result r = gt3r::text_field_event(e, typed_text_, !keys_.is_open());
+            if (r != gt3r::TextKeyboard::Result::None) typed_ = r;
+            return;
+        }
         if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && is_zip(e.drop.data)) install(app, e.drop.data);
         // (back from a file manager: what was copied in or taken away)
         if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) look_again_ = true;
@@ -110,6 +119,8 @@ public:
         }
         poll(app);
         poll_music_pick(app);
+        poll_camera_file(app);
+        if (naming_) return name_camera(app);
         if (look_again_ && !job_ && !dump_.running()) {
             look_again_ = false;
             discs_known_ = false;
@@ -142,6 +153,10 @@ public:
     }
 
     void render(App& app, Ui& ui) override {
+        if (naming_ && keys_.is_open()) {
+            page_header(app, ui, "SETTINGS", "The camera's name");
+            return keys_.draw(ui, typed_text_);
+        }
         page_header(app, ui, "SETTINGS", "GT4 Revisited " GT4R_VERSION);
         static constexpr const char* kNames[kPages] = {"Display", "Audio", "Controls", "Views & replays", "Disc & saves", "Mods"};
         float x = 20;
@@ -153,9 +168,10 @@ public:
         if (page_ == kMods && mod_.empty() && app.vfs() && app.vfs()->mods().empty())
             ui.text(30, 150, "No mods are installed.", colors::kDim);
         rows_.render(ui, {20, 48, 600, 17 * 16 + 1}, !on_tabs_);
-        if (!message_.empty()) ui.text(24, 327, Ui::elide(message_, 590), message_bad_ ? colors::kBad : colors::kGood);
+        if (naming_) ui.text(24, 327, Ui::elide("Type its name, then Enter: " + typed_text_ + "_", 590), colors::kAccent);
+        else if (!message_.empty()) ui.text(24, 327, Ui::elide(message_, 590), message_bad_ ? colors::kBad : colors::kGood);
         std::string hint = on_tabs_ ? std::string("{Left/Right}: page") : rows_.hint();
-        hint += (hint.empty() ? "" : "  ") + std::string(on_tabs_ ? "" : "{L1} {R1}: page  ") + (mod_.empty() ? "{Triangle}: back" : "{Triangle}: the list");
+        hint += (hint.empty() ? "" : "  ") + std::string(on_tabs_ ? "" : "{L1} {R1}: page  ") + (mod_.empty() && !camera_page_ ? "{Triangle}: back" : "{Triangle}: the list");
         ui.footer(hint);
         if (job_ && (job_->stage() == InstallJob::Stage::Reading || job_->stage() == InstallJob::Stage::Installing)) work(ui, job_->stage() == InstallJob::Stage::Reading ? "Reading the archive" : "Installing", job_->progress());
         if (dump_.running()) work(ui, "Saving the textures (" + std::to_string(dump_.saved()) + ")", dump_.progress(), "{Triangle}: stop");
@@ -166,12 +182,16 @@ private:
     void turn_to(App& app, int page, bool keep_tabs = false) {
         if (page == page_) return;
         stop_preview(app);
-        page_ = page, mod_.clear(), message_.clear(), song_list_ = false;
+        page_ = page, mod_.clear(), message_.clear(), song_list_ = false, camera_page_ = 0;
         rows_.selected = 0, rows_.scroll.first = 0;
         on_tabs_ = keep_tabs;
         look_again_ = page == kMods || page == kDisc;
     }
     void back(App& app) {
+        if (camera_page_) { // a camera's page: back to the list, at it
+            select_camera_ = std::exchange(camera_page_, 0);
+            return;
+        }
         if (song_list_) {
             song_list_ = false, rows_.selected = 0, rows_.scroll.first = 0;
             return;
@@ -520,9 +540,15 @@ private:
     }
 
     void views(App& app) {
+        const std::vector<gt3r::race::CustomCamera> cams = gt3r::race::load_custom_cameras(app.config());
+        if (new_camera_ && gt3r::race::find_custom_camera(cams, new_camera_)) // a new camera saved: its page
+            camera_page_ = std::exchange(new_camera_, 0), rows_.selected = 0, rows_.scroll.first = 0;
+        if (camera_page_ && gt3r::race::find_custom_camera(cams, camera_page_)) return camera_page(app, cams);
+        camera_page_ = 0;
         rows_.heading("Races");
         config_row(app, "Views", "cameras", "race_views", {{"original", "The game's three"}, {"all", "All"}}, "original");
         config_row(app, "In-car camera", "cameras", "in_car_shake", {{"off", "Steady"}, {"on", "Shakes as the game's"}}, "on");
+        your_cameras(app, cams);
         rows_.heading("Replays");
         const std::vector<std::pair<std::string, std::string>> drawn{{"off", "Not drawn"}, {"on", "As the game draws it"}};
         config_row(app, "Heat haze", "video", "heat_haze", drawn, "off");
@@ -531,6 +557,151 @@ private:
         config_row(app, "Depth of field", "video", "depth_of_field", {{"off", "Not drawn"}, {"standard", "Standard"}, {"high", "High"}}, "high");
         if (!app.gpu())
             for (PageRow& r : rows_.rows) r.enabled = false;
+    }
+
+    // --- Your cameras (engine race/custom_cameras.h): the change-view button comes to them after the built-in views, in the
+    // list's order. A camera's row opens its page (camera_page_) to rename, switch, edit, reorder, copy, export or delete it.
+    // The camera editor is a race (make_camera_editor_screen): it needs a disc, and saves the camera itself.
+
+    void your_cameras(App& app, const std::vector<gt3r::race::CustomCamera>& cams) {
+        App* a = &app;
+        rows_.heading("Your cameras");
+        for (const gt3r::race::CustomCamera& c : cams) {
+            const int id = c.id;
+            if (select_camera_ == id) rows_.selected = int(rows_.rows.size()), select_camera_ = 0;
+            rows_.action(c.name, c.enabled ? "Enabled" : "Disabled", "open", [this, id] {
+                camera_page_ = id, message_.clear(), rows_.selected = 0, rows_.scroll.first = 0;
+            });
+        }
+        const bool disc = app.db() != nullptr, room = int(cams.size()) < gt3r::race::CustomCamera::kMaxCameras;
+        PageRow& add = rows_.action("New camera", !disc ? "needs a disc" : room ? "placed round your car in a moment of a race" : "as many as there can be", "place it", [this, a, cams] {
+            gt3r::race::CustomCamera c;
+            c.id = gt3r::race::new_custom_camera_id(cams);
+            c.name = gt3r::race::new_custom_camera_name(cams);
+            new_camera_ = c.id; // (its page once saved)
+            a->push(make_camera_editor_screen(*a, std::move(c), true));
+        });
+        add.enabled = disc && room;
+        PageRow& in = rows_.action("Import cameras", room ? "a camera file's, added after yours" : "as many as there can be", "choose the file", [this, a] {
+            camera_import_ = true;
+            camera_file_.open_file(*a, kCameraFilters, int(SDL_arraysize(kCameraFilters)));
+        });
+        in.enabled = room && !camera_file_.waiting();
+        PageRow& out = rows_.action("Export all cameras", "into a file, to keep or to share", "choose the place", [this, a, cams] { export_cameras(*a, cams, "GT4R cameras.ini"); });
+        out.enabled = !cams.empty() && !camera_file_.waiting();
+    }
+
+    void camera_page(App& app, const std::vector<gt3r::race::CustomCamera>& cams) {
+        App* a = &app;
+        const size_t i = size_t(std::find_if(cams.begin(), cams.end(), [&](const gt3r::race::CustomCamera& c) { return c.id == camera_page_; }) - cams.begin());
+        const gt3r::race::CustomCamera c = cams[i];
+        const auto store = [a](const std::vector<gt3r::race::CustomCamera>& v) {
+            gt3r::race::save_custom_cameras(a->config(), v);
+            a->save_config();
+        };
+        rows_.heading("Your cameras  >  " + c.name);
+        rows_.action("Name", c.name, "type a new one", [this, c] {
+            naming_ = true, naming_started_ = false, naming_id_ = c.id, typed_text_ = c.name, typed_ = gt3r::TextKeyboard::Result::None;
+            if (!Ui::prompts_keyboard()) keys_.open("Camera name", "OK", false);
+        });
+        rows_.choice("Status", {"Disabled", "Enabled"}, c.enabled ? 1 : 0, [cams, i, store](size_t v) {
+            std::vector<gt3r::race::CustomCamera> n = cams;
+            n[i].enabled = v == 1;
+            store(n);
+        });
+        PageRow& edit = rows_.action("Edit the view", app.db() ? "round your car in a moment of a race" : "needs a disc", "place it", [a, c] { a->push(make_camera_editor_screen(*a, c, false)); });
+        edit.enabled = app.db() != nullptr;
+        rows_.info("Order", std::to_string(i + 1) + " of " + std::to_string(cams.size()) + ", after the built-in views");
+        PageRow& up = rows_.action("Move earlier", "the camera button comes to it sooner", "move it", [cams, i, store] {
+            std::vector<gt3r::race::CustomCamera> n = cams;
+            std::swap(n[i], n[i - 1]);
+            store(n);
+        });
+        up.enabled = i > 0;
+        PageRow& down = rows_.action("Move later", "the camera button comes to it later", "move it", [cams, i, store] {
+            std::vector<gt3r::race::CustomCamera> n = cams;
+            std::swap(n[i], n[i + 1]);
+            store(n);
+        });
+        down.enabled = i + 1 < cams.size();
+        PageRow& copy = rows_.action("Duplicate", "a copy after it, to make a variation", "copy it", [this, cams, i, store] {
+            std::vector<gt3r::race::CustomCamera> n = cams;
+            gt3r::race::CustomCamera k = n[i];
+            k.id = gt3r::race::new_custom_camera_id(n);
+            k.name = (k.name + " copy").substr(0, gt3r::race::CustomCamera::kMaxName);
+            n.insert(n.begin() + std::ptrdiff_t(i) + 1, k);
+            store(n);
+            camera_page_ = k.id, rows_.selected = 0;
+        });
+        copy.enabled = int(cams.size()) < gt3r::race::CustomCamera::kMaxCameras;
+        PageRow& out = rows_.action("Export this camera", "into a file, to keep or to share", "choose the place", [this, a, c] { export_cameras(*a, {c}, gt3r::race::camera_file_name(c.name)); });
+        out.enabled = !camera_file_.waiting();
+        rows_.action("Delete", "", "delete it", [this, cams, i, store] {
+            question_.ask("Delete the camera?", {"\"" + cams[i].name + "\" is removed."}, "Delete", "Keep", [this, cams, i, store] {
+                std::vector<gt3r::race::CustomCamera> n = cams;
+                n.erase(n.begin() + std::ptrdiff_t(i));
+                store(n);
+                camera_page_ = 0;
+                if (!n.empty()) select_camera_ = n[std::min(i, n.size() - 1)].id;
+            });
+        });
+    }
+
+    void export_cameras(App& app, std::vector<gt3r::race::CustomCamera> cams, const std::string& name) {
+        camera_import_ = false, camera_export_ = std::move(cams);
+        camera_file_.save_file(app, kCameraFilters, int(SDL_arraysize(kCameraFilters)), name);
+    }
+
+    // The file window's answer: the cameras written to it, or the ones in it added.
+    void poll_camera_file(App& app) {
+        std::string path, error;
+        if (!camera_file_.take(path, error)) return;
+        if (path.empty()) {
+            if (!error.empty()) say(error, true);
+            return;
+        }
+        const std::string file = gt3r::platform::picked_file_name(path);
+        if (!camera_import_) {
+            const std::string text = gt3r::race::export_custom_cameras(camera_export_);
+            const bool ok = gt3r::write_host_file(path, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
+            say(ok ? "Exported " + count_text(camera_export_.size(), "camera", "cameras") + " to " + file : "Could not save " + file, !ok);
+            return;
+        }
+        const std::optional<Bytes> b = gt3r::read_host_file(path);
+        const std::vector<gt3r::race::CustomCamera> in = b ? gt3r::race::import_custom_cameras(std::string_view(reinterpret_cast<const char*>(b->data()), b->size())) : std::vector<gt3r::race::CustomCamera>{};
+        if (in.empty()) return say(b ? "No cameras in " + file : "Could not read " + file, true);
+        std::vector<gt3r::race::CustomCamera> cams = gt3r::race::load_custom_cameras(app.config());
+        const int added = gt3r::race::add_custom_cameras(cams, in);
+        gt3r::race::save_custom_cameras(app.config(), cams);
+        app.save_config();
+        std::string said = "Imported " + count_text(size_t(added), "camera", "cameras") + " from " + file;
+        if (size_t(added) < in.size()) said += " (" + std::to_string(gt3r::race::CustomCamera::kMaxCameras) + " cameras at most)";
+        say(said);
+        if (added > 0) select_camera_ = cams[cams.size() - size_t(added)].id, camera_page_ = 0;
+    }
+
+    // A camera's name: a real keyboard's typing, or ours on a pad.
+    void name_camera(App& app) {
+        if (!naming_started_) {
+            naming_started_ = true;
+            window_ = SDL_GetRenderWindow(app.renderer());
+            if (window_) SDL_StartTextInput(window_);
+            return; // (the press that opened it is not its first key)
+        }
+        gt3r::TextKeyboard::Result r = std::exchange(typed_, gt3r::TextKeyboard::Result::None);
+        if (keys_.is_open())
+            if (const gt3r::TextKeyboard::Result pressed = keys_.update(app.menu(), {}, typed_text_); pressed != gt3r::TextKeyboard::Result::None) r = pressed;
+        if (r == gt3r::TextKeyboard::Result::None) return;
+        naming_ = false;
+        keys_.close();
+        if (window_) SDL_StopTextInput(window_), window_ = nullptr;
+        std::string name(gt3r::trim(typed_text_));
+        if (r != gt3r::TextKeyboard::Result::Done || name.empty()) return;
+        std::vector<gt3r::race::CustomCamera> cams = gt3r::race::load_custom_cameras(app.config());
+        for (gt3r::race::CustomCamera& c : cams)
+            if (c.id == naming_id_) c.name = name.substr(0, gt3r::race::CustomCamera::kMaxName);
+        gt3r::race::save_custom_cameras(app.config(), cams);
+        app.save_config();
     }
 
     // --- Disc & saves ---
@@ -628,6 +799,8 @@ private:
         if (Presence::supported() && !Presence::app_id(app).empty()) {
             rows_.heading("Discord");
             rows_.choice("Show what you're playing", {"No", "Yes"}, Presence::enabled(app), [a](size_t i) { discord_status().set_enabled(*a, i == 1); });
+            // (online through a relay server: the session code, for friends to join with)
+            rows_.choice("Show the join code", {"No", "Yes"}, Presence::show_join_code(app), [a](size_t i) { discord_status().set_show_join_code(*a, i == 1); });
             rows_.info("Discord", discord_status().status_text(app));
         }
     }
@@ -927,6 +1100,17 @@ private:
     std::unique_ptr<InstallJob> job_;
     TextureDump dump_;
     std::string install_, message_, mod_;
+    // Your cameras: the camera whose page is open (0: the list), one to select in the list, a new one the editor may save.
+    int camera_page_ = 0, select_camera_ = 0, new_camera_ = 0;
+    FileWindow camera_file_;
+    bool camera_import_ = false;
+    std::vector<gt3r::race::CustomCamera> camera_export_;
+    bool naming_ = false, naming_started_ = false;
+    int naming_id_ = 0;
+    std::string typed_text_;
+    gt3r::TextKeyboard keys_;
+    gt3r::TextKeyboard::Result typed_ = gt3r::TextKeyboard::Result::None;
+    SDL_Window* window_ = nullptr;
 };
 
 } // namespace

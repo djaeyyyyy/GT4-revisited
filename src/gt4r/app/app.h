@@ -19,6 +19,7 @@
 #include "gt4r/settings/run_mode.h"
 #include "gt4r/settings/video.h"
 #include "input/input_manager.h"
+#include "race/custom_cameras.h"
 #include "platform/display_insets.h"
 #include "platform/recent_discs.h"
 #include "render/dynamic_scale.h"
@@ -84,6 +85,9 @@ public:
     // The driving layout shows NOS, held the nitrous (input/player_controls.h kNitrousControl): while the player's own car,
     // driven, has nitrous to fire.
     virtual bool touch_nitrous() const { return false; }
+    // The driving layout's ghost and racing line buttons (the engine's, TouchControls::set_switches): while the run driven has a
+    // ghost, a driving line.
+    virtual gt3r::TouchSwitches touch_switches() const { return {}; }
     // A finger that goes down at (x, y), UI units, on something of this screen's own drawn over the on-screen controls (the pit
     // stop menu's items over the driving controls): this screen gets it, the controls do not.
     virtual bool takes_touch(float /*x*/, float /*y*/) const { return false; }
@@ -209,6 +213,8 @@ public:
     }
     // The on-screen controls' CAM held this frame (input::take_touch_camera): the race's Change view.
     bool touch_camera() const { return touch_camera_; }
+    // An action of the on-screen controls held this frame (the ghost's, the racing line's: the race's kGhost, kBestLine).
+    bool touch_action(gt3r::TouchAction a) { return touch_ui_ && touch_.controls().action_held(a); }
     // A control of the on-screen controls held this frame, by its key ("drive.pause"); none without them.
     bool touch_held(std::string_view key) {
         if (!touch_ui_) return false;
@@ -488,6 +494,10 @@ struct RaceStart {
     std::vector<int> grid_slots;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
+// Settings -> Cameras: the camera editor (engine app/camera_editor.h) over a moment of a race on the course and with the car of
+// the player's last race, through `camera` ([custom_camera<n>]): Save writes it to config.ini (its id's replaced, or added last
+// when `is_new`); either way the screen closes.
+std::unique_ptr<Screen> make_camera_editor_screen(App& app, gt3r::race::CustomCamera camera, bool is_new);
 // The photo shoot the menus ask for (the sequence "photo_shoot"): the location and the car of the running menus' request; it runs the
 // project photo_shoot on them and leaves them where that project ends (screen_photo.cpp).
 std::unique_ptr<Screen> make_photo_screen(App& app, menu::Runtime& menus, const menu::RaceRequest& request);

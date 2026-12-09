@@ -7,6 +7,7 @@
 
 #include "gt4r/race/replay_file.h"
 #include "gt4r/save/best_lap_card.h"
+#include "gt4r/save/card_icon.h"
 #include "gt4r/save/codec.h"
 #include "gt4r/save/replay_list.h"
 #include "gt4r/menu/game_internal.h"
@@ -17,10 +18,11 @@
 
 namespace {
 
-void write_replay(const std::filesystem::path& p, const std::string& course, const std::string& car, const std::string& race = "sample_entry_6") {
+void write_replay(const std::filesystem::path& p, const std::string& course, const std::string& car, const std::string& race = "sample_entry_6", const std::string& game = {}, const std::string& mode = {}, const std::string& title = {}) {
     race::ReplayFile f;
     f.course = course, f.sequence = "single_race", f.race = race, f.laps = 2;
     f.cars.push_back({car, 0});
+    f.game = game, f.mode = mode, f.title = title;
     const Bytes b = f.encode();
     std::ofstream out(p, std::ios::binary);
     out.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
@@ -42,8 +44,18 @@ TEST(disc_menu_replay_theater) {
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir / "replays");
     write_replay(dir / "replays" / "tsukuba-20261124-101500.gt4rrep", "tsukuba", "panda_super_ie_90");
+    // Prologue's in the same folder: one that says so, and one that does not, with no title as its menus save them. Neither listed.
+    write_replay(dir / "replays" / "prologue-new.gt4rrep", "tsukuba", "panda_super_ie_90", "sample_entry_6", race::ReplayFile::kPrologue, "ARCADE_TIME_TRIAL");
+    write_replay(dir / "replays" / "prologue-old.gt4rrep", "tsukuba", "panda_super_ie_90", "sample_entry_6", "", "ARCADE_TIME_TRIAL");
+    write_replay(dir / "replays" / "titled.gt4rrep", "tsukuba", "panda_super_ie_90", "sample_entry_6", "", "ARCADE_TIME_TRIAL", "A lap");
     Flow f(*disc, "US", dir.string());
     CHECK(f.boot_to_title());
+    {
+        const std::vector<std::string> listed = menu::replays_for(*menu::natives_of(*f.rt), "MODE_LOAD_REPLAY");
+        CHECK(listed.size() == 2);
+        for (const std::string& path : listed) CHECK(path.find("prologue-") == std::string::npos);
+        std::filesystem::remove(dir / "replays" / "titled.gt4rrep");
+    }
     f.press({menu::Key::Down, menu::Key::Down});
     CHECK(f.focus() == "ReplayTheater");
     f.press({menu::Key::Accept});
@@ -119,12 +131,13 @@ TEST(disc_prologue_replay_theater) {
     CHECK(f.rt->current_page()->child("message")->data.number("visible", 1) == 1);
     f.press({menu::Key::Accept, menu::Key::Cancel});
     title();
-    // A replay of this disc's and one of a car that is not on it.
+    // A replay of this disc's, one of a car that is not on it, one run in Gran Turismo 4, one of an event not on it.
     menu::Database& db = menu::natives_of(*f.rt)->db();
     const std::filesystem::path own = dir / "replays" / "own.gt4rrep";
     CHECK(!db.courses.empty() && !db.cars.empty());
     write_replay(own, db.courses[0].label, db.cars[0].label, "");
     write_replay(dir / "replays" / "other.gt4rrep", db.courses[0].label, "no_such_car", "");
+    write_replay(dir / "replays" / "gt4.gt4rrep", db.courses[0].label, db.cars[0].label, "", race::ReplayFile::kGt4);
     write_replay(dir / "replays" / "event.gt4rrep", db.courses[0].label, db.cars[0].label, "no_such_event");
     theater();
     const std::shared_ptr<menu::LiveWidget> list = f.rt->current_page()->child("info")->child("FileList");
@@ -224,11 +237,12 @@ TEST(disc_menu_load_best_lap_list) {
     Flow f(*disc, "US", dir.string());
     CHECK(f.boot_to_title());
     menu::Database& db = menu::natives_of(*f.rt)->db();
-    auto best = [&](const std::string& title, const std::string& course, const std::string& car) {
+    auto best = [&](const std::string& title, const std::string& course, const std::string& car, bool license = false) {
         save::ReplayParticulars p;
+        p.license = license;
         p.title = title, p.course_label = course, p.car = db.code(menu::kCarTable, car), p.course = db.code(menu::kCourseTable, course), p.time_ms = 83'457, p.mode = 2;
         const Bytes data(0x2000, 0x5A); // (the list reads the particulars; the data file is not opened)
-        CHECK(save::write_best_lap((dir / "memorycard").string(), "BASCUS-97328", {}, data, p, "", "Best lap replay", "") == save::Result::Ok);
+        CHECK(save::write_best_lap((dir / "memorycard").string(), "BASCUS-97328", {}, data, p, {}, "Best lap replay", "") == save::Result::Ok);
     };
     best("mine", "tsukuba", "ka_01");
     best("other course", "fuji_90s", "ka_01");
@@ -241,7 +255,68 @@ TEST(disc_menu_load_best_lap_list) {
     f.rt->settle();
     std::printf("  the load page: %s, first row %s\n", pages(f).c_str(), f.text_of("title").c_str());
     CHECK(f.page() == "LoadReplayRoot" && f.text_of("title") == "mine");
+    // The stripe over the row's picture: a best lap's, a license test's its own.
+    const auto stripe = [&f] {
+        std::string out;
+        const std::function<void(const menu::LiveWidget&)> look = [&](const menu::LiveWidget& w) {
+            if (!w.list_items.empty()) // (a list's rows as drawn)
+                for (const auto& row : w.children)
+                    if (const auto icon = row->child("Icon"); icon && out.empty())
+                        for (const char* name : {"bg_best", "bg_full", "bg_license"})
+                            if (const auto c = icon->child(name); c && c->data.number("visible", 1) != 0) out += std::string(name) + " ";
+            for (const auto& c : w.children) look(*c);
+        };
+        if (f.rt->current_page()) look(*f.rt->current_page());
+        return out;
+    };
+    CHECK(stripe() == "bg_best ");
+    std::filesystem::remove_all(dir / "memorycard");
+    std::filesystem::create_directories(dir / "memorycard");
+    best("a test's", "tsukuba", "ka_01", true);
+    g.next_menu_arg = "MODE_LOAD_BESTLAP_REPLAY";
+    f.rt->start_project("labomode");
+    f.rt->settle();
+    std::printf("  a license test's: %s, stripe %s\n", f.text_of("title").c_str(), stripe().c_str());
+    CHECK(f.text_of("title") == "a test's" && stripe() == "bg_license ");
     std::filesystem::remove_all(dir);
+}
+
+// A best lap's icon on the card: the disc's of its kind with the run's own picture in it; without a picture the disc's as it is.
+TEST(disc_best_lap_icon) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    const save::GameSave::Reader reader = [disc](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(path);
+        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+    };
+    const std::filesystem::path card = std::filesystem::temp_directory_path() / "gt4r-best-lap-icon";
+    std::filesystem::remove_all(card);
+    std::vector<u32> picture(size_t(save::kIconPicture) * save::kIconPicture);
+    for (size_t i = 0; i < picture.size(); ++i) picture[i] = 0xFF000000u | u32(i % 32 * 8) | u32(i / 64 % 32 * 8) << 8 | u32(i / 7 % 32 * 8) << 16;
+    const Bytes data(0x2000, 0x5A);
+    for (const bool license : {false, true}) {
+        const std::optional<Bytes> own = reader(save::best_lap_icon(license));
+        CHECK(own.has_value());
+        if (!own) continue;
+        for (const bool with : {false, true}) {
+            save::ReplayParticulars p;
+            p.license = license;
+            std::string folder;
+            CHECK(save::write_best_lap(card.string(), "BASCUS-97328", reader, data, p, with ? picture : std::vector<u32>{}, "Best lap replay", "", &folder) == save::Result::Ok);
+            std::ifstream in(card / folder / "icon0.ico", std::ios::binary);
+            const Bytes icon((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (!with) {
+                CHECK(icon == *own);
+                continue;
+            }
+            const std::optional<std::vector<u32>> back = save::icon_picture(icon);
+            CHECK(back && back->size() == picture.size());
+            size_t same = 0;
+            for (size_t i = 0; back && i < picture.size(); ++i) same += ((*back)[i] & 0xF8F8F8) == (picture[i] & 0xF8F8F8);
+            CHECK(same == picture.size());
+        }
+    }
+    std::filesystem::remove_all(card);
 }
 
 // The play list's file (FileGT4ReplayList): 400 u64 entries, the count at 0xC80, 0xCC0 bytes; an entry is a card folder's

@@ -376,7 +376,8 @@ colors: `sign_asm` 0x80E3B896, the other two 0x800000C8. Draw order: plate, the 
 shadows, odometer, shift lamp, the two dials, boost gauge, gear, suggested gear, digital
 speed, tire wear, signs, unit, G meter, bars.
 
-The race display draws the signs, the shift lamp, the G meter and the odometer at these places
+The race display draws the signs, the shift lamp, the G meter, the odometer and the tire diagram (in a race that wears its
+tires, `draw_driver_panel`) at these places
 (`RaceHud::Impl::draw_small_parts`; in the driver's views the odometer and the shift lamp come before the dials,
 `draw_odometer` and `draw_shift_lamp`, so the speedometer's needle passes over the odometer); ❓ judged: the signs stay unlit (a third of their color: the
 simulation does not say when an aid works), the lamp lights past 97 % of the red line. The odometer shows the car's
@@ -758,8 +759,10 @@ need the display full: race_flow.md). ✔ The original's Grand Canyon start (`re
 full from the first frame, its A-spec points over the course's shots (✔ the original's Tsukuba start in PCSX2, the same with the
 EE's float clamping Normal, Full and None: the rule takes no float). 0x39C318 (display kind 1; vf29's 2 and 3): with
 S = clamp(H, 0, 2), the middle message from 0.25 s for max(S, 3) (in 0.1, out 0.3), the A-spec points from 0.2 s for
-clamp(H − 0.5, 2, 3.5) (0.1, 0.3), the logo from 0.2 s for S (0.1, 0.3; none when S is 0), the display in over 0.5 s from S. ❓ The license tests' display (`RaceLicenseDisplay`, which keeps vf29) and B-spec's are
-not checked against the original.
+clamp(H − 0.5, 2, 3.5) (0.1, 0.3), the logo from 0.2 s for S (0.1, 0.3; none when S is 0), the display in over 0.5 s from S. The license tests' display (`RaceLicenseDisplay`) keeps vf29, so a standing test opens
+the same way; its target times are on faders of their own (below), so they show through the opening with the logo and nothing
+else (✔ the original's B-4 in PCSX2: the camera over the car at the section's start, the three times and the Deep Forest logo).
+❓ B-spec's is not checked against the original.
 
 ## A replay's opening card (`RaceDisplay::vf45`, 0x39C838)
 
@@ -869,7 +872,11 @@ time ends at x 608 tied to the screen's right side (704 on a 16:9 picture, under
 and the trophy's right bottom corner is 15 units left of the time and 8 below its baseline. ✔ The original's B-1 at 4:3.
 vf34 also places a second set (members 0x4080 + 0x94 k: the trophy with the words `Rank1st` .. `Rank3rd` in `hn_20R`, x 584,
 anchors 14 and 0, the same baselines); vf25 (0x3BD030) draws the times while the display's +0x4380 is set (from 0x3BD5A8),
-else that set. ❓ When +0x4380 is clear not read; ours draws the times.
+else that set. ❓ When +0x4380 is clear not read; ours draws the times. **Their faders** are their own (members 0x423C + 0x1C k,
+five; vf2 0x3BCE70 steps them and gives the times the second to fourth), not the display's +0xBC: vf9 starts each at nothing for
+0.5 s, then in over 0.5 s and held. So they show through a standing start's opening, when the display's fader is down
+(`Race::license_targets`). At the test's end vf36 (0x3BD330) takes only +0xBC out over 0.25 s; vf37 (0x3BD438) takes out
++0xBC and all five. (Ours lets them go out with the display under the test's page, a passed test's page drawing them itself.)
 
 A test that counts cones (the coffee breaks with 100 or 50: RaceLicenseDisplay set up at 0x3BD974 .. 0x3BD9D8, shown by vf2
 0x3BCE70 while the conductor's cone count 0x35DF00 is over 0, on the display's fader) shows the cones knocked down of the

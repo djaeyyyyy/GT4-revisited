@@ -207,6 +207,7 @@ struct RaceWorld::Impl {
     gt3r::race::TyreSmoke smoke;
     race::RoadReflection wet; // the road reflection (GT4's blur and composite over the shared engine's picture)
     std::vector<race::CarLight> lights; // the cars', this frame
+    race::CarLight ghost_light;         // the ghost's
     // The drivers that move (race/driver_figure.h): a car's figures and what each does.
     struct MovingDriver {
         size_t car = 0;
@@ -300,7 +301,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
                 if (const db::Labels* l = app.db()->labels("WING"))
                     if (const std::string* name = l->label(db::part_row_id(part))) wing = *name;
         }
-        // A fitted wheel: the entry's, else its equipment's WHEEL part (record +0xF0, table 29); none: the car's own.
+        // A fitted wheel: the entry's, else its equipment's WHEEL part (record +0xF0, table 29); none: a mod car's `[model] wheel`, else the car's own.
         std::string wheel = e.wheel;
         if (wheel.empty() && e.equipment) {
             const db::PartId part = e.equipment->part(0xF0);
@@ -308,6 +309,8 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
                 if (const db::Labels* l = app.db()->labels("WHEEL"))
                     if (const std::string* name = l->label(db::part_row_id(part))) wheel = *name;
         }
+        // A mod car's default rim, unless this entry or its equipment fits another.
+        wheel = race::mod_car_wheel(*app.db(), entry->label, wheel);
         // The car's lamp level (RaceBase::vf38 0x3882F8, through RaceCarModel::vf43): the course's night flag, but the pace car
         // (the program's name for it, 0x68D018) always lit: its glows and lit lenses in a daytime race too.
         const int lamp_level = night_ || entry->label == kPaceCar ? 1 : 0;
@@ -331,6 +334,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
             race::CarVisual::Options& o = job.options;
             o.paint = paints.empty() ? e.paint : paints[e.paint % paints.size()];
             o.lamp_level = lamp_level;
+            o.hood_profile = true; // (a custom camera on the bonnet: the car's own shape)
             if (car::CarFile::is_car(*file)) o.reflection_c0 = reflection_c0, o.reflection_c1 = reflection_c1, o.mod_body = mod_body;
             if (!wing.empty()) job.wing = app.vfs()->read("wing/lod/" + wing);
             if (job.wing) o.wing = *job.wing;
@@ -1123,6 +1127,9 @@ void RaceWorld::apply(race::LogOp op, race::ByteReader& p) {
     }
 }
 
+void RaceWorld::load_driving_line(ByteSpan set, const std::string& name) {
+    if (app_.gpu()) course_->load_driving_line(*app_.gpu(), set, name);
+}
 float RaceWorld::lap_length() const { return course_->road().length; }
 
 int RaceWorld::gadget_contacts(size_t i) const {
@@ -1273,6 +1280,16 @@ int RaceWorld::pit_stage(size_t car) const {
 
 void RaceWorld::pit_command(size_t car) { pit_command(car, !pit_requested(car)); }
 
+Bytes RaceWorld::car_record() const {
+    if (!session_) return {};
+    Bytes b(0x10A0, 0);
+    sim::Record r;
+    r.car = session_->record(0), r.x = session_->gt4_record(0), r.layout = session_->wheel_layout(0);
+    sim::store_car_record(r, b);
+    if (field_) field_->store_plan(0, b);
+    return b;
+}
+
 bool RaceWorld::resume(const replay::RecorderState& state) {
     race::ByteWriter b;
     b.bytes(state.car);
@@ -1281,8 +1298,9 @@ bool RaceWorld::resume(const replay::RecorderState& state) {
     sim::Record r;
     r.car = session_->record(0), r.x = session_->gt4_record(0), r.layout = session_->wheel_layout(0);
     sim::load_car_record(r, state.car);
-    if (field_) field_->release_rolling(0);
+    if (field_ && r.car.driver_kind != 1) field_->release_rolling(0); // (1: a license test's car still held on its moving start)
     session_->load_moment(0, r.car, r.x);
+    if (field_) field_->load_plan(0, state.car); // (where the car stands now)
     if (!pace_kmh_.empty()) pace_kmh_[0] = 0;
     return true;
 }
@@ -1705,6 +1723,13 @@ void set_lamp(std::vector<render::DrawItem>& items, size_t first, float ramp) {
     for (size_t k = first; k < items.size(); ++k) items[k].lamp = ramp;
 }
 
+// The ghost's items from `first`, see-through without a blend: each pass as a solid car's, its own hidden faces hidden, in half of
+// each pixel's samples, the halves swapped each picture (DrawItem::half_samples). Without MSAA or on OpenGL ES: half the pixels
+// by the ordered dither (DrawItem::fade, `share` of them). The showroom wheels' turned copies don't mix with either: the ghost is added with a step of 0.
+void set_ghost_share(std::vector<render::DrawItem>& items, size_t first, float share, int picture) {
+    for (size_t k = first; k < items.size(); ++k) items[k].fade = share, items[k].half_samples = u8(1 + (picture & 1));
+}
+
 } // namespace
 
 // A car's moving drivers, posed once a picture.
@@ -1875,6 +1900,14 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
         const race::CarVisual::ShadowView shadow_view{pose.eye, pose.near};
         car_visuals_[i]->add_shadow_items(m.items, cars[i], &m.lights[i], &shadow_view);
     }
+    if (ghost_state_ && !cars_hidden_ && !car_visuals_.empty()) {
+        const RVec at{ghost_state_->position.x, ghost_state_->position.y, ghost_state_->position.z};
+        m.ghost_light = race::car_light(course_->road(), env, at, at.y + 1.0f);
+        const race::CarVisual::ShadowView shadow_view{pose.eye, pose.near};
+        const size_t first = m.items.size();
+        car_visuals_[0]->add_shadow_items(m.items, *ghost_state_, &m.ghost_light, &shadow_view);
+        set_ghost_share(m.items, first, ghost_share_, v.frame);
+    }
     // The afterfire's glow on the road under each exhaust end, with the shadows.
     const auto flames_of = [&](size_t i) -> const race::ExhaustFlames* {
         if (!m.flame_look || !m.sound || int(i) == hidden) return nullptr;
@@ -1913,8 +1946,8 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
         const size_t first = m.items.size();
         car_visuals_[0]->add_items(m.items, *ghost_state_, pose.eye, 0.0f, &lod_view);
         set_lamp(m.items, first, m.ghost_ramp);
-        for (size_t k = first; k < m.items.size(); ++k) m.items[k].alpha = ghost_alpha_;
-        if (!m.lights.empty()) light_items(m.items, first, m.lights[0]);
+        set_ghost_share(m.items, first, ghost_share_, v.frame);
+        light_items(m.items, first, m.ghost_light);
     }
     if (!split) course_->add_after_items(m.items);
     if (m.smoke.loaded()) {
@@ -2255,9 +2288,13 @@ void RaceWorld::render_mirror(Ui& ui, const SDL_FRect& rect, std::span<const rac
     }
     if (ghost_state_ && !car_visuals_.empty()) {
         const size_t first = m.mirror_items.size();
+        const race::CarVisual::ShadowView shadow_view{pose.eye, race::kScreenNear};
+        car_visuals_[0]->add_shadow_items(m.mirror_items, *ghost_state_, &m.ghost_light, &shadow_view);
+        const size_t body = m.mirror_items.size();
         car_visuals_[0]->add_items(m.mirror_items, *ghost_state_, pose.eye, 0.0f, &lod_view);
-        set_lamp(m.mirror_items, first, m.ghost_ramp);
-        for (size_t k = first; k < m.mirror_items.size(); ++k) m.mirror_items[k].alpha = ghost_alpha_;
+        set_lamp(m.mirror_items, body, m.ghost_ramp);
+        light_items(m.mirror_items, body, m.ghost_light);
+        set_ghost_share(m.mirror_items, first, ghost_share_, v.frame);
     }
     render::DrawOptions o = draw_options(*course_, kDepth, !app_.db()->prologue());
     o.mirrored = true;

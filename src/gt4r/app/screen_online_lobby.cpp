@@ -21,6 +21,7 @@
 #include "gt4r/menu/save_editor.h"
 #include "gt4r/menu/text_table.h"
 #include "gt4r/net/identity.h"
+#include "gt4r/app/presence.h"
 #include "gt4r/net/presence_text.h"
 #include "net/socket.h"
 
@@ -94,6 +95,8 @@ public:
         return true;
     }
     gt3r::TouchLayout touch_layout() const override { return keyboard_open() ? gt3r::TouchLayout::None : gt3r::TouchLayout::Menu; }
+    // Joining from Discord (app/presence.h).
+    std::optional<std::string> take_discord_join() override { return discord_status().take_join(); }
 
 private:
     struct Page {
@@ -134,7 +137,7 @@ private:
             editor.start(menu::GameState{});
             for (const menu::SaveEditor::Course& c : editor.courses())
                 if (seen.insert(c.label).second && vfs->exists("crs/" + c.label))
-                    courses.push_back({c.label, latin_text(c.name) && !c.name.empty() ? c.name : c.label});
+                    courses.push_back({c.label, can_show(c.name) && !c.name.empty() ? c.name : c.label});
         } catch (const std::exception& e) {
             LOG_WARN("Online: the courses: %s", e.what());
         }
@@ -777,9 +780,9 @@ private:
         char key[16];
         std::snprintf(key, sizeof key, "Tire_%02d", kind);
         if (words_) {
-            if (const std::string* s = words_->find("RaceDisplay", key); s && latin_text(*s)) return *s;
+            if (const std::string* s = words_->find("RaceDisplay", key); s && can_show(*s)) return *s;
             for (const std::string& page : words_->pages())
-                if (const std::string* s = words_->find(page, key); s && latin_text(*s)) return *s;
+                if (const std::string* s = words_->find(page, key); s && can_show(*s)) return *s;
         }
         return "Tire kind " + std::to_string(kind);
     }

@@ -5,7 +5,8 @@
 // shape than the disc's) and others at their own shape. Each squeezed picture is drawn 4/3 wider about its middle, or about a
 // text line's anchor (the left, middle or right its alignment gives) so a line's glyphs keep their places to each other; the
 // page, the 3D views and every other picture stay as they are. Pictures a third of the page wide or more (backgrounds, panels)
-// keep their place on the page.
+// keep their place on the page. The race's menu movies (pause, pit, results, Race Monitor) keep their shapes' outlines: a
+// picture filling a shape fills it at the movie's size, as the plain shapes beside it are.
 
 #include "formats/tex1.h"
 

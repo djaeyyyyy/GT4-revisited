@@ -1,5 +1,7 @@
 #include "gt4r/race/drive_camera.h"
 
+#include "race/camera_rig.h" // (roll_share_up)
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -260,6 +262,101 @@ ViewPose DriveCamera::pose(const CarState& car, const Mat4& body, std::span<cons
     p.view = view_of(p.eye, right, up, ahead);
     p.body_hidden = (m.flags & 2) == 0;
     return p;
+}
+
+RVec DriveCamera::driver_eye(std::span<const CameraMount> mounts) {
+    if (size_t(kInCar) < mounts.size() && mounts[size_t(kInCar)].flags != 0) return mounts[size_t(kInCar)].pos;
+    return {0, 1.0f, 0.2f}; // (pose's stand-in for a car without the record)
+}
+
+ViewPose DriveCamera::custom_pose(const CarState& car, const Mat4& body, std::span<const CameraMount> mounts, const gt3r::race::CustomCamera& c,
+                                  const BodyShape& shape, bool look_back) const {
+    using Mount = gt3r::race::CustomCamera::Mount;
+    ViewPose p;
+    p.on_board = true;
+    p.heard_in_car = c.mount != Mount::Follow;
+    const RVec origin{body.at(0, 3), body.at(1, 3), body.at(2, 3)};
+    // The mount's frame: the body's attitude, or the chase view's lagged heading and pitch with no roll.
+    RVec f = v3(car.forward), u = v3(car.up);
+    if (c.mount == Mount::Follow) {
+        const RVec level{std::sin(heading_), 0, std::cos(heading_)};
+        const RVec right = render::cross(level, {0, 1, 0});
+        f = turn(level, right, pitch_), u = render::cross(right, f);
+    }
+    const RVec r = render::normalize(render::cross(f, u));
+    // Looking back and aside turn the camera round the car's up axis through the driver's eye: a chase-like camera goes round
+    // the car, a bonnet camera looks behind.
+    const float aside = look_back ? kPi : side_ * kPi / 180.0f + look_;
+    const Mat4 spin = render::rotate_y(-aside);
+    RVec d, du;
+    c.axes(d, du);
+    gt3r::sim::VehicleSetup dims; // (the bonnet's stand-in seat without a profile)
+    dims.length = shape.hi.z - shape.lo.z, dims.height = shape.hi.y - shape.lo.y, dims.width = shape.hi.x - shape.lo.x, dims.wheelbase = shape.wheelbase;
+    const gt3r::race::HoodCameraProfile none;
+    const gt3r::race::HoodCameraProfile& hood = shape.hood ? *shape.hood : none;
+    if (c.mount == Mount::Hood) { // the bonnet's tilt onto its edge
+        const float tilt = gt3r::race::hood_camera_pitch(hood, c);
+        if (tilt != 0) {
+            const RVec rd = render::normalize(render::cross(d, du));
+            d = d * std::cos(tilt) - du * std::sin(tilt);
+            du = render::cross(rd, d);
+        }
+    }
+    const RVec eye0 = driver_eye(mounts);
+    const RVec e = eye0 + spin.transform_point(c.mount == Mount::Hood ? gt3r::race::hood_camera_eye(hood, dims, c) - eye0 : c.offset);
+    d = spin.transform_point(d), du = spin.transform_point(du);
+    // Would the body block the view? The eye over the body's footprint and near it, the body behind it, looking back across
+    // it (local z is back).
+    const RVec lo = hood.valid ? hood.bounds_min : shape.lo, hi = hood.valid ? hood.bounds_max : shape.hi;
+    const bool over = e.x > lo.x - 0.1f && e.x < hi.x + 0.1f && e.z > lo.z - 0.1f && e.z < hi.z + 0.1f && e.y > lo.y - 0.5f && e.y < hi.y + 0.6f;
+    const bool blocks = over && e.z < hi.z - 0.3f && d.z > 0.2f;
+    p.eye = origin + r * e.x + u * e.y - f * e.z;
+    // Body roll (the car's mounts): the eye stays on the car while the view rolls with that share of the body's roll.
+    if (c.mount != Mount::Follow) u = gt3r::race::roll_share_up(f, u, c.body_roll);
+    const RVec r2 = render::normalize(render::cross(f, u));
+    const auto world = [&](const RVec& v) { return r2 * v.x + u * v.y - f * v.z; };
+    const RVec ahead = render::normalize(world(d)), up = render::normalize(world(du));
+    p.view = view_of(p.eye, render::normalize(render::cross(ahead, up)), up, ahead);
+    p.fov = 2 * std::atan(std::tan(c.fovy() * 0.5f) / 0.75f); // (the vertical angle on a 4:3 picture)
+    p.body_hidden = c.car == gt3r::race::CustomCamera::OwnCar::Hidden || blocks;
+    return p;
+}
+
+gt3r::race::CustomCamera DriveCamera::preset(int view, std::span<const CameraMount> mounts, bool prologue) {
+    using gt3r::race::CustomCamera;
+    constexpr float kDeg = 180.0f / kPi;
+    const auto vertical = [](float across) { return 2 * std::atan(std::tan(across * 0.5f) * 0.75f) * kDeg; };
+    CustomCamera c;
+    const RVec eye0 = driver_eye(mounts);
+    const auto place = [&](int i, CameraMount otherwise) { return size_t(i) < mounts.size() && mounts[size_t(i)].flags != 0 ? mounts[size_t(i)] : otherwise; };
+    c.fov = vertical(kOnBoardAngle);
+    if (in_car(view)) { // the driver's eye on the body, no car, the in-car display and its mirror
+        c.mount = CustomCamera::Mount::Body;
+        c.offset = {};
+        c.car = CustomCamera::OwnCar::Hidden, c.incar_hud = true, c.mirror = view == kInCar;
+    } else if (view == kHighChase) { // behind and above the car, level but for its look down (pose's view 20)
+        c.mount = CustomCamera::Mount::Follow;
+        c.offset = RVec{0, prologue ? 2.7f : 2.4f, prologue ? 7.0f : 6.5f} - eye0;
+        c.pitch = -(prologue ? 15.0f : 9.0f);
+    } else if (chase(view)) { // the chase place, level along the car's heading (the far one 1.45 times as far)
+        CameraMount stand_in;
+        stand_in.pos = {0, 1.7f, 6.0f};
+        c.mount = CustomCamera::Mount::Follow;
+        c.offset = place(kChase, stand_in).pos * (view == kFarChase ? 1.45f : 1.0f) - eye0;
+    } else { // another of the car's places, fixed to the body with its own turn and lens
+        CameraMount stand_in;
+        stand_in.pos = {0, 1.0f, 0.2f}, stand_in.zoom = 2.0503f, stand_in.flags = 5;
+        const CameraMount m = place(view, stand_in);
+        c.mount = CustomCamera::Mount::Body;
+        c.offset = m.pos - eye0;
+        c.yaw = m.yaw, c.pitch = -m.pitch, c.roll = m.roll;
+        const float across = m.zoom > 0.1f && std::isfinite(m.zoom) ? 2 * std::atan(1.0f / m.zoom) : kOnBoardAngle;
+        c.fov = vertical(prologue ? across : shown_angle(across));
+        c.car = (m.flags & 2) ? CustomCamera::OwnCar::Shown : CustomCamera::OwnCar::Hidden;
+        c.incar_hud = true;
+    }
+    c.clamp();
+    return c;
 }
 
 ViewPose blend_poses(const ViewPose& a, const ViewPose& b, float t, float cut) {

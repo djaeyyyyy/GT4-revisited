@@ -28,10 +28,8 @@ std::string racing_names(const net::NetRace& net) {
 } // namespace
 
 void OnlineRaceUi::frame(net::NetRace& net, double dt) {
-    for (std::string& t : net.take_messages()) messages_.push_back({std::move(t), 4.0});
-    for (Message& m : messages_) m.left -= dt;
-    std::erase_if(messages_, [](const Message& m) { return m.left <= 0; });
-    if (messages_.size() > 4) messages_.erase(messages_.begin(), messages_.end() - 4);
+    for (net::NetRace::Message& m : net.take_messages()) messages_.post(std::move(m.text), std::move(m.key), std::move(m.by));
+    messages_.tick(dt);
 }
 
 void OnlineRaceUi::draw_race(Ui& ui, const net::NetRace& net, const std::vector<Label>& labels, const std::vector<int>& places) {
@@ -65,8 +63,8 @@ void OnlineRaceUi::draw_race(Ui& ui, const net::NetRace& net, const std::vector<
         y += 12;
     }
     float my = 262;
-    for (const Message& m : messages_) {
-        const u8 a = u8(255 * std::clamp(m.left * 2, 0.0, 1.0));
+    for (const net::RaceMessages::Line& m : messages_.lines()) {
+        const u8 a = u8(255 * m.opacity);
         ui.text_center(my + 1, m.text, Color{0, 0, 0, u8(a * 3 / 4)});
         ui.text_center(my, m.text, Color{255, 255, 255, a});
         my += 13;

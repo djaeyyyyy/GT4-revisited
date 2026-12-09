@@ -979,6 +979,54 @@ TEST(disc_prologue_demonstrations) {
 
 #include "gt4r/race/license_prologue.h"
 
+// Which lessons have the driving line on the road, and which its button.
+TEST(prologue_driving_line) {
+    const auto line = [](const char* event, bool guide = false) {
+        const race::prologue::DrivingLine d = race::prologue::driving_line(event, guide);
+        return int(d.shown) + 2 * int(d.button);
+    };
+    CHECK(line("l0p0001") == 3 && line("l0p0019") == 3);
+    CHECK(line("l0p0020") == 2 && line("l0p0025") == 2 && line("l0p0025", true) == 3);
+    CHECK(line("l0p0026") == 0 && line("l0p0026", true) == 0 && line("l0p0037") == 0 && line("l0p0046") == 0);
+    CHECK(line("") == 0 && line("l0p0000") == 0 && line("gt4p_0001") == 0 && line("l0a0001") == 0);
+}
+
+// The driving lines (slot 27) lie on their courses' roads; lesson 1's course has one.
+TEST(disc_prologue_driving_lines) {
+    Disc* disc = prologue_disc();
+    if (!disc) SKIP("no Prologue disc");
+    size_t lines = 0;
+    for (const std::string& name : disc->volume().list_dir("crs")) {
+        if (name.empty() || name.back() == '/') continue;
+        const Bytes d = disc->volume().read(*disc->volume().find("crs/" + name));
+        if (!course::CourseFile::looks_like_course(d)) continue;
+        const course::CourseFile file = course::CourseFile::parse(d);
+        if (!mdls::is_mdls(file.section(d, course::kSlotCourseLine))) continue;
+        ++lines;
+        const std::optional<course::Runway> road = course::course_road(file, d);
+        CHECK(road.has_value());
+        if (!road) continue;
+        course::ModelOptions o;
+        o.world = o.environment = o.after = o.far = o.sky = o.road = false;
+        o.course_line = true;
+        const gt3r::scene::Model m = course::build_course_model(d, o, name);
+        size_t n = 0, on = 0;
+        float low = 1e9f, high = -1e9f;
+        for (const gt3r::scene::Mesh& mesh : m.meshes)
+            for (const gt3r::scene::Vertex& v : mesh.vertices) {
+                float y = 0;
+                ++n;
+                if (!road->height_at(v.pos[0], v.pos[2], v.pos[1] + 1, y)) continue;
+                const float above = v.pos[1] - y;
+                low = std::min(low, above), high = std::max(high, above);
+                on += above > -0.1f && above < 0.3f;
+            }
+        std::printf("  %s: %zu vertices, %zu on the road, %.3f .. %.3f m above it\n", name.c_str(), n, on, double(low), double(high));
+        CHECK(n > 0 && on * 10 >= n * 9);
+    }
+    CHECK(lines == 25);
+}
+
 // Every lesson's rules as the judge reads them, how its run ends and its grade.
 TEST(disc_prologue_lesson_rules) {
     Disc* disc = prologue_disc();

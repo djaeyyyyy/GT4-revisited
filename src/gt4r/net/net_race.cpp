@@ -107,15 +107,17 @@ void NetRace::handle(const gt3r::net::Event& e) {
         break;
     case K::Flag: { // (the host: a warning about a player)
         const int by = world_of(e.flag.reporter);
-        messages_.push_back("Warning: " + (w >= 0 ? standing_[size_t(w)].player : std::string("a player")) + " " + gt3r::net::flag_text(e.flag.kind) +
-                            (by >= 0 ? " (seen by " + standing_[size_t(by)].player + ")" : std::string()));
+        const std::string who = w >= 0 ? standing_[size_t(w)].player : std::string("a player");
+        messages_.push_back({"Warning: " + who + " " + gt3r::net::flag_text(e.flag.kind), "flag " + std::to_string(e.player) + " " + std::to_string(int(e.flag.kind)),
+                             by >= 0 ? standing_[size_t(by)].player : std::string()});
         break;
     }
     case K::Retire:
         if (w > 0 && !standing_[size_t(w)].retired) {
             standing_[size_t(w)].retired = true;
             if (field_) field_->set_gone(size_t(w));
-            messages_.push_back(standing_[size_t(w)].player + " left the race");
+            const std::string text = standing_[size_t(w)].player + " left the race";
+            messages_.push_back({text, text, {}});
         }
         break;
     case K::Disconnected:
@@ -126,7 +128,7 @@ void NetRace::handle(const gt3r::net::Event& e) {
             if (!standing_[k].finished) standing_[k].retired = true;
             if (field_) field_->set_gone(k);
         }
-        messages_.push_back("Connection lost: " + e.text);
+        messages_.push_back({"Connection lost: " + e.text, "lost", {}});
         if (phase_ != Phase::Over) phase_ = Phase::Racing; // (drive on alone)
         break;
     case K::Lobby: phase_ = Phase::Over; break;

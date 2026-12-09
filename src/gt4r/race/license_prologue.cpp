@@ -52,4 +52,15 @@ int grade(const std::array<s64, 3>& targets, s64 time_ms, const LicenseRules& r,
     return level;
 }
 
+DrivingLine driving_line(std::string_view event, bool guide) {
+    if (event.size() != 7 || event.substr(0, 3) != "l0p") return {};
+    int lesson = 0;
+    for (char c : event.substr(3)) {
+        if (c < '0' || c > '9') return {};
+        lesson = lesson * 10 + (c - '0');
+    }
+    if (lesson < 1 || lesson >= 26) return {};
+    return {guide || lesson < 20, true};
+}
+
 } // namespace gt4r::race::prologue

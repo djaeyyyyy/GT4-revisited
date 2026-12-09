@@ -182,6 +182,14 @@ TEST(updates_presence_text) {
     CHECK(net::menu_presence("labomode", "PhotoRoot").details == "Photo Lab");
     CHECK(net::menu_presence("network", "x").details == "Multi-LAN Race");
     CHECK(net::menu_presence("", "").details.empty());
+    // [discord] join_code: the session code after the second line, as the lobby writes it; none for a direct session.
+    net::PresenceText lobby{"Online battle", "Hosting", 2, 6};
+    net::add_join_code(lobby, "ABCD2345");
+    CHECK(lobby.state == "Hosting · Code ABCD-2345" && lobby.party_size == 2);
+    net::PresenceText bare{"Online battle", "", 0, 0};
+    net::add_join_code(bare, "ABCD2345");
+    net::add_join_code(bare, "");
+    CHECK(bare.state == "Code ABCD-2345");
 }
 
 TEST(updates_relay_holds_us_to_our_versions) {

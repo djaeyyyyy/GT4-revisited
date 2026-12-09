@@ -82,6 +82,10 @@ TEST(kanji_font_parses) {
         CHECK(font.face("medium") == &f && !font.face("bold") && font.face_for_height(22) == &f);
         CHECK((font.palettes[0][15] >> 24) == 255 && (font.palettes[0][15] & 0xFF) == 240);
         CHECK((font.palettes[1][8] >> 24) == 127);
+        // A letter for the app's pages: its pixels' values; a blank for the ideographic space, none for a code without a cell.
+        const std::optional<std::vector<u8>> a = menu::letter_coverage(f, 0x3042), space = menu::letter_coverage(f, 0x3000);
+        CHECK(a && a->size() == 8 && (*a)[0] == 255 / 14 && (*a)[7] == 8 * 255 / 14);
+        CHECK(space && *space == std::vector<u8>(8, 0) && !menu::letter_coverage(f, 0x3041) && !menu::letter_coverage(f, 0xFF65));
         // "あ", a character the face lacks, "あ" again, on a second line "あ".
         const menu::KanjiPicture p = menu::draw_text(font, f, "\xE3\x81\x82x\xE3\x81\x82\n\xE3\x81\x82", 0, 0xFF000000);
         CHECK(p.width == 10 && p.height == 4);

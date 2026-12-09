@@ -8,6 +8,8 @@
 
 #include "gt4r/race/car_spec.h"
 #include "gt4r/race/simulation.h"
+#include "race/custom_cameras.h"
+#include "race/hood_camera.h"
 #include "render/math3d.h"
 
 #include <span>
@@ -84,6 +86,9 @@ public:
     static constexpr int kInCarNoMirror = 100, kFarChase = 101;
     // The front bumper's place.
     static constexpr int kBumper = 5;
+    // Ours: the player's own cameras (engine race/custom_cameras.h) as views: kCustom + the camera's id.
+    static constexpr int kCustom = 1000;
+    static bool custom(int view) { return view >= kCustom; }
     static bool chase(int view) { return view == kChase || view == kFarChase || view == kHighChase; }
     static bool in_car(int view) { return view == kInCar || view == kInCarNoMirror; }
     // The options' view_type as a view (0x388D40: OVERLOOK the chase view, BONNET the roof view, else the in-car view), and a
@@ -112,6 +117,24 @@ public:
     // The view from the car's place `mount` of `mounts`, for the body's frame `body`
     // (car_pose.h body_matrix). `look_back`: held.
     ViewPose pose(const CarState& car, const gt3r::render::Mat4& body, std::span<const CameraMount> mounts, int mount, bool look_back) const;
+
+    // Ours: one of the player's own cameras (engine race/custom_cameras.h): its eye an offset from the driver's eye (the in-car
+    // place) in its mount's frame at the model's origin, that frame the body's (Body, Hood, Incar) or the chase view's own
+    // heading and pitch, level (Follow); a bonnet camera at the seat `body_shape`'s profile gives. Looking aside or back turns it
+    // round the driver's eye. The car is left out when the camera hides it, or when the camera is on or in the body looking
+    // back across it (`body_shape`'s box). Its sound: the chase's for Follow, the in-car one for the others.
+    struct BodyShape {
+        const gt3r::race::HoodCameraProfile* hood = nullptr;
+        gt3r::render::Vec3 lo{-0.9f, 0, -2.2f}, hi{0.9f, 1.3f, 2.2f}; // the body's box in the model's frame
+        float wheelbase = 2.6f;
+    };
+    ViewPose custom_pose(const CarState& car, const gt3r::render::Mat4& body, std::span<const CameraMount> mounts, const gt3r::race::CustomCamera& cam,
+                         const BodyShape& shape, bool look_back) const;
+    // A custom camera placed as built-in view `view` of a car with these places (the camera editor's starting points): the
+    // in-car views fixed to the body at the driver's eye, the chase views following it, the car's other places fixed to it.
+    static gt3r::race::CustomCamera preset(int view, std::span<const CameraMount> mounts, bool prologue = false);
+    // The driver's eye: the in-car place (a stand-in for a car without it), in the model's frame.
+    static gt3r::render::Vec3 driver_eye(std::span<const CameraMount> mounts);
 
 private:
     // The chase view's frame: the car's heading and pitch, each following through a spring.

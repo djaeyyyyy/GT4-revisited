@@ -272,14 +272,14 @@ private:
         script::Vm& vm = probe_->vm();
         std::map<std::string, std::string> names;
         for (const db::CourseEntry& c : app.db()->courses())
-            if (!c.name.empty() && latin_text(c.name)) names[c.label] = c.name;
+            if (!c.name.empty() && can_show(c.name)) names[c.label] = c.name;
         Category cat{"Single Race", "Arcade", {}};
         if (const std::vector<Value>* crs = vm.attribute(vm.lookup("main::prologue::ArcadeCourseList"), "crs_list").items())
             for (const Value& c : *crs) {
                 QuickEvent q;
                 q.kind = Kind::Arcade, q.course = vm.attribute(c, "code").to_string();
                 if (q.course.empty() || !app.vfs()->exists("crs/" + q.course)) continue;
-                std::string name = names.count(q.course) ? names[q.course] : q.course; // (the label, where the disc's name is not Latin)
+                std::string name = names.count(q.course) ? names[q.course] : q.course; // (the label, where the disc's name cannot be shown)
                 if (!name.empty()) name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
                 q.id = "arcade:" + q.course, q.name = q.course_name = name;
                 q.grid = std::max(1, int(vm.attribute(c, "max_entry").as_float()));
@@ -301,11 +301,11 @@ private:
         const db::RaceEvents rows(*app.db(), read);
         const std::string region = app.disc() ? app.disc()->info().region : std::string("us");
         std::map<std::string, std::string> course_names;
-        // (names the app's pages cannot show, the Japanese disc's, are made of the database's American names or the labels)
+        // (names the app's pages cannot show are made of the database's American names or the labels)
         for (const menu::SaveEditor::Course& c : editor.courses())
-            if (latin_text(c.name)) course_names[c.label] = c.name;
+            if (can_show(c.name)) course_names[c.label] = c.name;
         for (const db::CourseEntry& c : app.db()->courses())
-            if (!course_names.count(c.label) && !c.name.empty() && latin_text(c.name)) course_names[c.label] = c.name;
+            if (!course_names.count(c.label) && !c.name.empty() && can_show(c.name)) course_names[c.label] = c.name;
         const auto course_name = [&](const std::string& label) {
             const auto it = course_names.find(label);
             return it != course_names.end() ? it->second : label;
@@ -318,16 +318,16 @@ private:
         const auto add = [&](Category& cat, QuickEvent q) {
             if (const std::optional<db::RaceEvent> e = row(q.race)) {
                 q.course = e->course, q.laps = e->laps, q.grid = e->grid;
-                if (q.course_name.empty() || !latin_text(q.course_name)) q.course_name = course_name(e->course);
+                if (q.course_name.empty() || !can_show(q.course_name)) q.course_name = course_name(e->course);
             }
-            if (!latin_text(q.name)) q.name = cat.title + " " + std::to_string(cat.events.size() + 1) + ": " + q.course_name;
+            if (!can_show(q.name)) q.name = cat.title + " " + std::to_string(cat.events.size() + 1) + ": " + q.course_name;
             if (q.course.empty() || !app.vfs()->exists("crs/" + q.course)) return; // (an event without a course of the disc's)
             cat.events.push_back(events_.size());
             events_.push_back(std::move(q));
         };
         // Gran Turismo mode's event lists, each race of an event.
         for (const menu::SaveEditor::EventList& l : editor.events()) {
-            Category cat{latin_text(l.title) ? l.title : "Events " + std::to_string(categories_.size() + 1), "Gran Turismo mode", {}};
+            Category cat{can_show(l.title) ? l.title : "Events " + std::to_string(categories_.size() + 1), "Gran Turismo mode", {}};
             for (const menu::SaveEditor::Event& e : l.events)
                 for (size_t r = 0; r < e.races.size(); ++r) {
                     QuickEvent q;
@@ -340,7 +340,7 @@ private:
         // The license tests.
         for (const menu::SaveEditor::License& l : editor.licenses()) {
             std::string license = l.name;
-            if (!latin_text(license)) { // ("l0b" .. : the license's letters)
+            if (!can_show(license)) { // ("l0b" .. : the license's letters)
                 license = l.category.size() > 2 ? l.category.substr(2) : l.category;
                 for (char& ch : license) ch = char(std::toupper(static_cast<unsigned char>(ch)));
                 license += " License";

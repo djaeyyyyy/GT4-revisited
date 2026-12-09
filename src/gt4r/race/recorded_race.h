@@ -58,4 +58,11 @@ private:
     size_t laps_in_run_ = 0; // of laps_, those crossed within the recording's records
 };
 
+// A free run's recorded lap (a best lap replay's) for a copy of its car run beside another race: the file's own car, alone, at the
+// lap's moment. Throws as RecordedRace does.
+std::unique_ptr<sim::Session> recorded_lap_car(Disc& disc, db::SpecDb& db, const replay::Demonstration& lap);
+// The pit flow's flags (Session::set_pit_flags) that such a lap's step `k` reads: the pass after the first step finds the line
+// crossed (bit 0), and the next step's active steering rests for it.
+constexpr u8 recorded_lap_flags(size_t k) { return k == 1 ? 1 : 0; }
+
 } // namespace gt4r::race

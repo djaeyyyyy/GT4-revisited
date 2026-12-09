@@ -4,6 +4,7 @@
 // their cars, the list of the players, the messages, the pause window (the race goes on under it), what the results wait for.
 
 #include "gt4r/app/app.h"
+#include "gt4r/net/race_messages.h"
 
 #include <string>
 #include <vector>
@@ -36,11 +37,7 @@ public:
     void draw_left(Ui& ui, const net::NetRace& net, bool host);
 
 private:
-    struct Message {
-        std::string text;
-        double left = 4;
-    };
-    std::vector<Message> messages_;
+    net::RaceMessages messages_;
 };
 
 } // namespace gt4r

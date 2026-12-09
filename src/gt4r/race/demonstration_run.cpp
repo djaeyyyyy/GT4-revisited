@@ -14,6 +14,7 @@
 #include "gt4r/sim/ai/grid.h"
 #include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/race_rules.h"
+#include "gt4r/sim/record_image.h"
 #include "gt4r/sim/rules_wear.h"
 
 namespace gt4r::race {
@@ -125,9 +126,13 @@ DemonstrationRun run_demonstration(Disc& disc, db::SpecDb& sdb, const std::strin
         std::vector<CarInput> in(entries.size());
         int met = 0;
         r.ran = true;
-        for (size_t step = 0; step < demo->steps() + size_t(std::max(0, opt.extra)); ++step) {
+        // A best lap's recording starts at its recorder's moment: the test's hold and hand-over first, as they ran before it.
+        std::optional<replay::RecorderState> moment;
+        if (opt.run && !demo->demo.streams.empty()) moment = replay::recorder_state(demo->demo.streams[0]);
+        bool begun = false;
+        for (size_t step = 0, lead = 0; step < demo->steps() + size_t(std::max(0, opt.extra)) && lead < 7200; ++step) {
             for (CarInput& c : in) c = {};
-            in[0] = demo->input(step);
+            in[0] = demo->input(moment ? demo->steps() : step); // (past the records: the empty one)
             const bool hold = flow.holding();
             if (field) field->step(session, in, -1, hold ? u32(flow.hold_left() - 1) : 0);
             else if (hold) session.hold_once(in);
@@ -145,6 +150,26 @@ DemonstrationRun run_demonstration(Disc& disc, db::SpecDb& sdb, const std::strin
             for (size_t i = 0; i < entries.size(); ++i) session.set_crossings(i, flow.car(i).counter), session.set_back_crossings(i, flow.car(i).back), session.set_rank(i, flow.place(i));
             if (field)
                 for (const size_t i : e.finished) field->finish_run(session, i);
+            const bool begins = !begun && !hold && !(flow.steps_since_start() < 0 && session.cars()[0].rolling);
+            begun = begun || begins;
+            sim::Record rec;
+            if (begins) rec.car = session.record(0), rec.x = session.gt4_record(0), rec.layout = session.wheel_layout(0);
+            if (begins && opt.on_moment) {
+                Bytes record(0x10A0, 0);
+                sim::store_car_record(rec, record);
+                if (field) field->store_plan(0, record);
+                opt.on_moment(step, record);
+            }
+            if (moment) {
+                ++lead, --step;
+                if (!begins) continue;
+                sim::load_car_record(rec, moment->car);
+                if (field && rec.car.driver_kind != 1) field->release_rolling(0);
+                session.load_moment(0, rec.car, rec.x);
+                if (field) field->load_plan(0, moment->car);
+                moment.reset();
+                continue;
+            }
             if (!hold && !flow.player_finished()) {
                 const CarState& c = session.cars()[0];
                 if (const std::optional<float> share = rules.kind == 1 ? stopped_in_box(c, program.release()) : std::nullopt) flow.finish_now(0, *share);

@@ -755,7 +755,9 @@ course's emitters by list.
   `gt4jg-12b` as the replay begins (correlation 0.91), `count_d` at 9.80, 10.80 and 11.80 s after it and `count_s` at 12.80,
   then the race's first piece (`photo_01`, as in the race) 0.26 s after `count_s`, as the race's 0.25 s; nothing else
   before it. (The pre-race page's Replay only plays `ok`, stops the page's stream and posts `COMMAND_REPLAY`:
-  `quick-arcade`'s `Buttons::Replay::onActivate`.) Prologue's replay the same (below).
+  `quick-arcade`'s `Buttons::Replay::onActivate`.) Prologue's replay the same (below). The replay's player finish plays
+  the finish jingle again: `RaceDisplay::vf36` (0x3A0228) posts code 11 with no test of the play mode, only of the car
+  and its own once-only flag (+0x34). Ours: `finish()` at the replay's player finish, as in the race.
 - **The play list** (the program's MPlayList, 0x437E50 .. 0x4382B0; the live one is the game's
   option object's, the saved one the option block's, [save.md](save.md)): `u32 rows` (the racing
   group's 65), `u16 position` (+4), `u8 shuffle` (+6), `u8 nothing enabled` (+7), `u16 seed` (+8),
