@@ -14,6 +14,7 @@
 #include "gt4r/save/best_lap_card.h"
 #include "gt4r/save/card_icon.h"
 #include "gt4r/save/codec.h"
+#include "gt4r/save/host_files.h"
 #include "gt4r/save/replay_list.h"
 #include "gt4r/save/replay_particulars.h"
 
@@ -21,7 +22,6 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <map>
 
 namespace gt4r::menu {
@@ -32,22 +32,13 @@ using script::Vm;
 
 namespace {
 
-Bytes read_file(const std::filesystem::path& p) {
-    std::ifstream in(p, std::ios::binary);
-    return Bytes((std::istreambuf_iterator<char>(in)), {});
-}
+Bytes read_file(const std::filesystem::path& p) { return host::read(p.string()).value_or(Bytes{}); }
 
-bool write_file(const std::filesystem::path& p, const Bytes& b) {
-    std::ofstream out(p, std::ios::binary);
-    out.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
-    return bool(out);
-}
+bool write_file(const std::filesystem::path& p, const Bytes& b) { return host::write(p.string(), b); }
 
 // Whether a file is a replay of Gran Turismo 4's own (scrambled with the replays' places).
-bool is_own_replay(const std::filesystem::path& p) {
-    std::error_code ec;
-    const auto size = std::filesystem::file_size(p, ec);
-    return !ec && size >= 0x1000 && size < 0x400000 && size % 64 == 0 && save::unscramble(read_file(p), 0, save::FileKind::Replay).has_value();
+bool is_own_replay(const std::filesystem::path& p, u64 size) {
+    return size >= 0x1000 && size < 0x400000 && size % 64 == 0 && save::unscramble(read_file(p), 0, save::FileKind::Replay).has_value();
 }
 
 } // namespace
@@ -55,26 +46,32 @@ bool is_own_replay(const std::filesystem::path& p) {
 std::vector<std::string> saved_replays(const std::string& data_dir) {
     std::vector<std::string> out;
     if (data_dir.empty()) return out;
-    std::error_code ec;
+    // (Each with its time, read once: the save folder can be a picked folder on Android, each look a question to its provider.)
+    std::vector<std::pair<s64, std::string>> found;
     const std::filesystem::path dir = std::filesystem::path(data_dir) / "replays";
     // Gran Turismo 4's own: a save's folder holding the data file named like it, its particulars and its icon.
     auto own_folder = [&](const std::filesystem::path& folder) {
         const std::filesystem::path data = folder / folder.filename();
-        std::error_code e1;
-        if (std::filesystem::is_regular_file(data, e1) && std::filesystem::is_regular_file(folder / "thumbnail", e1) && is_own_replay(data)) out.push_back(data.string());
+        bool thumbnail = false;
+        std::optional<host::HostDirEntry> file;
+        for (const host::HostDirEntry& e : host::entries(folder.string())) {
+            if (e.dir) continue;
+            if (e.name == "thumbnail") thumbnail = true;
+            if (e.name == folder.filename().string()) file = e;
+        }
+        if (file && thumbnail && is_own_replay(data, file->size)) found.emplace_back(file->mtime, data.string());
     };
-    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
-        if (e.is_directory()) own_folder(e.path());
-        else if (e.is_regular_file() && (e.path().extension() == ".gt4rrep" || is_own_replay(e.path()))) out.push_back(e.path().string());
+    for (const host::HostDirEntry& e : host::entries(dir.string())) {
+        const std::filesystem::path p = dir / e.name;
+        if (e.dir) own_folder(p);
+        else if (p.extension() == ".gt4rrep" || is_own_replay(p, e.size)) found.emplace_back(e.mtime, p.string());
     }
-    for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(data_dir) / "memorycard", ec))
-        if (e.is_directory()) own_folder(e.path());
+    const std::filesystem::path card = std::filesystem::path(data_dir) / "memorycard";
+    for (const host::HostDirEntry& e : host::entries(card.string()))
+        if (e.dir) own_folder(card / e.name);
     // The newest first (the names hold the date and time they were saved).
-    std::sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) {
-        std::error_code e1, e2;
-        const auto ta = std::filesystem::last_write_time(a, e1), tb = std::filesystem::last_write_time(b, e2);
-        return ta != tb ? ta > tb : a > b;
-    });
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second > b.second; });
+    for (auto& f : found) out.push_back(std::move(f.second));
     return out;
 }
 
@@ -126,14 +123,12 @@ std::string keep_picture(GameState& s, const std::string& name, const std::vecto
 }
 
 bool remove_replay(const std::filesystem::path& path) {
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-    if (ec) return false;
+    if (!host::remove(path.string())) return false;
     // (A save's folder of Gran Turismo 4's own goes with its files.)
     const std::filesystem::path folder = path.parent_path();
     if (path.filename() == folder.filename()) {
-        for (const char* other : {"icon.sys", "icon0.ico", "thumbnail"}) std::filesystem::remove(folder / other, ec);
-        std::filesystem::remove(folder, ec);
+        for (const char* other : {"icon.sys", "icon0.ico", "thumbnail"}) host::remove((folder / other).string());
+        if (host::entries(folder.string()).empty()) host::remove(folder.string());
     }
     return true;
 }
@@ -171,9 +166,7 @@ ReplayRow own_row(GameNatives& n, const std::string& path, const Bytes& bytes) {
     int kb = int((bytes.size() + 1023) / 1024), files = 1;
     if (!alone) {
         for (const char* other : {"icon.sys", "icon0.ico", "thumbnail"}) {
-            std::error_code ec;
-            const auto size = std::filesystem::file_size(folder / other, ec);
-            if (!ec) kb += int((size + 1023) / 1024), ++files;
+            if (const std::optional<u64> size = host::size((folder / other).string())) kb += int((*size + 1023) / 1024), ++files;
         }
         if (const std::optional<std::vector<u32>> picture = save::icon_picture(read_file(folder / "icon0.ico"))) row.icon = keep_picture(n.state(), "replay:" + path, *picture);
     }
@@ -293,13 +286,7 @@ std::shared_ptr<ListedFile> replay_file_object(GameNatives* np, const std::strin
     const Bytes bytes = read_file(path);
     const bool rebuilt = race::ReplayFile::is_replay(bytes);
     ReplayRow row = rebuilt ? rebuilt_row(*np, path, bytes) : own_row(*np, path, bytes);
-    std::error_code ec;
-    const auto when = std::filesystem::last_write_time(path, ec);
-    if (!ec) {
-        const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(when - std::filesystem::file_time_type::clock::now() +
-                                                                                            std::chrono::system_clock::now());
-        row.date = day_text(std::chrono::system_clock::to_time_t(sys));
-    }
+    if (const std::optional<std::time_t> when = host::mtime(path)) row.date = day_text(*when);
     auto f = replay_object(*np, row);
     f->entry = replay_entry(np->rt, path);
     std::weak_ptr<ListedFile> weak = f;

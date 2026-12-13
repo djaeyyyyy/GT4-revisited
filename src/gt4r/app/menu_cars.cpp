@@ -185,6 +185,7 @@ void MenuCars::start(Car& c) {
         const std::vector<u32> paints = race::car_paints(*db, code);
         race::CarVisual::Options o;
         o.reflection_by_draw = true;
+        o.frame_alpha = app_.gpu()->stencil();
         const u32 pick = u32(std::max(c.color, 0));
         o.paint = paints.empty() ? pick : paints[pick % paints.size()];
         if (car::CarFile::is_car(*file))

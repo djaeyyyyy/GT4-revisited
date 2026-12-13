@@ -1,5 +1,6 @@
 #include "gt4r/race/race_display.h"
 
+#include "gt4r/menu/image_pack.h"
 #include "gt4r/sim/program_code.h"
 #include "gt4r/sim/program_tables.h"
 
@@ -350,6 +351,15 @@ const DialFace* pick_face(const std::vector<DialFace>& faces, float value) {
         if (value <= f.limit) return &f;
     return faces.empty() ? nullptr : &faces.back();
 }
+std::optional<Bytes> find_dial_face(const std::function<std::optional<Bytes>(const std::string&)>& read, const std::string& picture) {
+    for (const char* language : {"JP", "US", "GB", "TW", "KR", "CN"}) {
+        const std::optional<Bytes> file = read("race_display/gt4/" + std::string(language) + "/display.gpb");
+        if (!file || !menu::ImagePack::is_pack(*file)) continue;
+        const menu::ImagePack pack = menu::ImagePack::parse(*file);
+        if (const menu::ImagePack::Entry* e = pack.find("image/" + picture + ".png")) return pack.read(*e);
+    }
+    return std::nullopt;
+}
 float rev_dial_maximum(float rev_limit) { return std::floor((rev_limit + 900.0f) / 1000.0f) * 1000.0f; }
 float needle_angle(float value, float min, float max, float a0, float a1) {
     const float a = a0 + (a1 - a0) * (value - min) / std::max(max - min, 1e-6f);
@@ -391,6 +401,7 @@ void Blinker::step(float dt) {
 
 Blinker suggested_gear_blinker() { return Blinker(0.15f, 0.33f, 0.02f, 0.06f); }
 Blinker shift_lamp_blinker() { return Blinker(0.15f, 0.2f, 0.02f, 0.15f); }
+Blinker hybrid_lamp_blinker() { return Blinker(0.2f, 0.5f, 1e-6f, 0.07f); }
 
 int odometer_figure(u32 meters, bool miles) {
     const u32 tenths = std::min<u32>(meters / (miles ? 160u : 100u), 999'999'999);

@@ -431,9 +431,9 @@ Every day at 08:47 UTC the workflow (jobs `nightly` and `nightly-release`) packa
 testers as the prerelease **nightly** (`https://github.com/<owner>/<repository>/releases/tag/nightly`).
 Nothing to do by hand; `gh workflow run build.yml -f nightly=true` makes one at once.
 
-- **Which commit.** The newest `master` commit whose push run of the workflow passed (its tests ran
-  there; the nightly run builds packages only). A night when the nightly already holds it builds
-  nothing.
+- **Which commit.** `master`'s newest commit, whether or not its push run has passed (the nightly
+  run builds packages only; its tests run in the push run). A nightly is made whenever something
+  merged since the last one; a night when the nightly already holds that commit builds nothing.
 - **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged, plus
   `-nightly.YYYYMMDD`: after 0.1.2 is released, 0.1.3-nightly.20261201
   (`tools/release/nightly-version.sh` sets it in the CI checkout; never committed). The app, its

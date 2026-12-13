@@ -2,13 +2,13 @@
 
 #include "gt4r/save/card_icon.h"
 #include "gt4r/save/codec.h"
+#include "gt4r/save/host_files.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <random>
 
 namespace gt4r::save {
@@ -20,15 +20,8 @@ namespace {
 // The letters of a folder's number, lowest first (the program's text at 0x694C80).
 constexpr char kLetters[] = "Yz614Ef9UjIZquJNMtQhRxgTCH7yL0li5m+BsDcoewvp2P8VnKa3OXr-WSdbAFGk";
 
-Bytes read_file(const fs::path& p) {
-    std::ifstream in(p, std::ios::binary);
-    return Bytes((std::istreambuf_iterator<char>(in)), {});
-}
-bool write_file(const fs::path& p, ByteSpan data) {
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-    return bool(out);
-}
+Bytes read_file(const fs::path& p) { return host::read(p.string()).value_or(Bytes{}); }
+bool write_file(const fs::path& p, ByteSpan data) { return host::write(p.string(), data); }
 int kb(size_t bytes) { return int((bytes + 1023) / 1024); }
 
 u32 chance() {
@@ -220,25 +213,22 @@ PhotoCard::PhotoCard(std::string card, Reader disc, std::string product) : card_
 std::vector<PhotoEntry> PhotoCard::list(char kind) const {
     std::vector<PhotoEntry> out;
     if (card_.empty()) return out;
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(card_, ec)) {
-        const std::string name = e.path().filename().string();
-        if (!e.is_directory(ec) || name.size() != product_.size() + 8 || name.rfind(product_, 0) != 0 || name[product_.size()] != kind) continue;
+    for (const host::HostDirEntry& e : host::entries(card_)) {
+        const std::string name = e.name;
+        const fs::path path = fs::path(card_) / name;
+        if (!e.dir || name.size() != product_.size() + 8 || name.rfind(product_, 0) != 0 || name[product_.size()] != kind) continue;
         const std::optional<u64> id = folder_id(name.substr(product_.size() + 1));
         if (!id) continue;
         PhotoEntry p;
         p.folder = name, p.kind = kind, p.number = int(*id >> 32 & 0x1FFFF), p.portrait = *id & 1;
         int files = 0, total = 0;
-        std::error_code e2;
-        for (const auto& f : fs::directory_iterator(e.path(), e2))
-            if (f.is_regular_file(e2)) total += kb(size_t(f.file_size(e2))), ++files;
+        for (const host::HostDirEntry& f : host::entries(path.string()))
+            if (!f.dir) total += kb(size_t(f.size)), ++files;
         p.kb = total + (files + 1) / 2 + 1;
-        if (const Bytes rec = read_file(e.path() / "thumbnail"); rec.size() == kInfoFile)
+        if (const Bytes rec = read_file(path / "thumbnail"); rec.size() == kInfoFile)
             if (const std::optional<Bytes> plain = unscramble(rec, 0, FileKind::Info)) p.info = PhotoInfo::decode(*plain);
-        const auto when = fs::last_write_time(e.path() / name, e2);
-        if (!e2) {
-            const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(when - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-            const std::time_t t = std::chrono::system_clock::to_time_t(sys);
+        if (const std::optional<std::time_t> when = host::mtime((path / name).string())) {
+            const std::time_t t = *when;
             if (const std::tm* tm = std::localtime(&t)) p.date = {tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec};
         }
         out.push_back(std::move(p));
@@ -307,9 +297,7 @@ Result PhotoCard::save_kind(char kind, const PhotoInfo& info, ByteSpan data, con
     const u64 id = u64(number) << 32 | (u64(chance()) & ~u64(1)) | (info.portrait ? 1 : 0);
     const std::string folder = product_ + kind + folder_letters(id);
     const fs::path dir = fs::path(card_) / folder;
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec) return Result::DeviceError;
+    if (!host::make_dirs(dir.string())) return Result::DeviceError;
     PhotoInfo rec = info;
     char name[16];
     std::snprintf(name, sizeof name, film ? "F%04d" : "P%04d", number);
@@ -343,24 +331,20 @@ void PhotoCard::write_icon_sys(const std::string& dir, const std::string& title)
 
 Result PhotoCard::write_info(const std::string& folder, const PhotoInfo& info) {
     if (card_.empty()) return Result::NoCard;
-    std::error_code ec;
     const fs::path dir = fs::path(card_) / folder;
-    if (folder.find_first_of("/\\") != std::string::npos || !fs::is_directory(dir, ec)) return Result::FileNotFound;
+    if (folder.find_first_of("/\\") != std::string::npos || !host::is_dir(dir.string())) return Result::FileNotFound;
     return write_file(dir / "thumbnail", scramble(info.encode(), 0, chance(), FileKind::Info)) ? Result::Ok : Result::DeviceError;
 }
 
 Result PhotoCard::remove(const std::string& folder) {
     if (card_.empty()) return Result::NoCard;
     if (folder.empty() || folder.find_first_of("/\\") != std::string::npos || folder.rfind(product_, 0) != 0) return Result::FileNotFound;
-    std::error_code ec;
-    fs::remove_all(fs::path(card_) / folder, ec);
-    return ec ? Result::DeviceError : Result::Ok;
+    return host::remove_all((fs::path(card_) / folder).string()) ? Result::Ok : Result::DeviceError;
 }
 
 bool PhotoCard::has_slides() const {
-    std::error_code ec;
     const std::string name = product_ + "LSTSLIDE";
-    return !card_.empty() && fs::is_regular_file(fs::path(card_) / name / name, ec);
+    return !card_.empty() && host::is_file((fs::path(card_) / name / name).string());
 }
 
 Result PhotoCard::load_slides(std::vector<Listed>& out) const {
@@ -381,9 +365,7 @@ Result PhotoCard::save_slides(const std::vector<Listed>& list, const std::string
     if (card_.empty()) return Result::NoCard;
     const std::string name = product_ + "LSTSLIDE";
     const fs::path dir = fs::path(card_) / name;
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec) return Result::DeviceError;
+    if (!host::make_dirs(dir.string())) return Result::DeviceError;
     // The list as it is in memory (400 places, the count), padded to 64 bytes; not scrambled (0x1D0F38).
     Bytes d(0xCC0, 0);
     const size_t n = std::min<size_t>(list.size(), size_t(kListSize));
@@ -401,9 +383,7 @@ Result PhotoCard::save_slides(const std::vector<Listed>& list, const std::string
 
 Result PhotoCard::remove_slides() {
     if (card_.empty()) return Result::NoCard;
-    std::error_code ec;
-    fs::remove_all(fs::path(card_) / (product_ + "LSTSLIDE"), ec);
-    return ec ? Result::DeviceError : Result::Ok;
+    return host::remove_all((fs::path(card_) / (product_ + "LSTSLIDE")).string()) ? Result::Ok : Result::DeviceError;
 }
 
 std::string PhotoCard::folder(const Listed& l) const { return product_ + l.kind + folder_letters(l.id); }

@@ -2,10 +2,13 @@
 
 #include "gt4r/save/card_image.h"
 #include "gt4r/save/codec.h"
+#include "gt4r/save/host_files.h"
 #include "gt4r/save/memory_card.h"
 #include "gt4r/save/prologue_data.h"
 
 #include "formats/ps2/memcard.h"
+
+#include <SDL3/SDL_error.h>
 
 #include <algorithm>
 #include <bit>
@@ -14,7 +17,6 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <random>
 
 namespace gt4r::save {
@@ -39,34 +41,19 @@ u32 clock_word() {
 std::string folder_of(const std::string& product) { return game_folder_name(product); }
 bool is_prologue(const std::string& product) { return is_prologue_product(product); }
 
-std::optional<Bytes> read_file(const fs::path& p) {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return std::nullopt;
-    Bytes b((std::istreambuf_iterator<char>(in)), {});
-    if (in.bad()) return std::nullopt;
-    return b;
-}
+std::optional<Bytes> read_file(const fs::path& p) { return host::read(p.string()); }
 
 // Beside the file, then put in its place: a file is the old one or the new one, never half of one.
 bool write_file(const fs::path& p, ByteSpan data, std::string* why) {
-    const fs::path tmp = p.string() + ".new";
-    std::error_code ec;
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (out) out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-        if (out) out.flush();
-        if (!out) {
-            if (why) *why = "cannot write " + p.filename().string() + " (is the disk full, or the folder read-only?)";
-            out.close();
-            fs::remove(tmp, ec);
-            return false;
-        }
+    const std::string tmp = p.string() + ".new";
+    if (!host::write(tmp, data)) {
+        if (why) *why = "cannot write " + p.filename().string() + " (is the disk full, or the folder read-only?)";
+        host::remove(tmp);
+        return false;
     }
-    fs::rename(tmp, p, ec);
-    if (ec) {
-        if (why) *why = "cannot replace " + p.filename().string() + ": " + ec.message();
-        std::error_code ignored;
-        fs::remove(tmp, ignored);
+    if (!host::rename(tmp, p.string())) {
+        if (why) *why = "cannot replace " + p.filename().string() + ": " + SDL_GetError();
+        host::remove(tmp);
         return false;
     }
     return true;
@@ -173,16 +160,15 @@ std::optional<Bytes> replace_in_card(ByteSpan image, const std::string& folder, 
 }
 
 std::optional<EditPlace> edit_place(const std::string& path, const std::string& product, std::string* why) {
-    std::error_code ec;
     const fs::path p(path);
     const std::string name = folder_of(product);
-    if (fs::is_directory(p, ec)) {
-        if (fs::is_regular_file(p / name, ec)) return EditPlace{EditPlace::Kind::Folder, p.string()};
-        if (fs::is_regular_file(p / name / name, ec)) return EditPlace{EditPlace::Kind::Folder, (p / name).string()};
+    if (host::is_dir(path)) {
+        if (host::is_file((p / name).string())) return EditPlace{EditPlace::Kind::Folder, p.string()};
+        if (host::is_file((p / name / name).string())) return EditPlace{EditPlace::Kind::Folder, (p / name).string()};
         set_why(why, "That folder holds no saved game of this disc (" + name + ").");
         return std::nullopt;
     }
-    if (!fs::is_regular_file(p, ec)) {
+    if (!host::is_file(path)) {
         set_why(why, "There is no such file.");
         return std::nullopt;
     }
@@ -411,16 +397,14 @@ SaveDocument::Written SaveDocument::write(const std::string& backups) {
     }
     // The backup: the files as they are, before the first change.
     if (!backups.empty() && backup_.empty()) {
-        std::error_code ec;
         const fs::path from(place_.path);
         const std::string what = place_.kind == EditPlace::Kind::Image ? from.filename().string() : from.parent_path().filename().string();
         fs::path to = fs::path(backups) / (time_stamp() + " " + (what.empty() ? "save" : what));
-        for (int i = 2; fs::exists(to, ec); ++i) to = fs::path(backups) / (time_stamp() + " (" + std::to_string(i) + ") " + what);
-        fs::create_directories(place_.kind == EditPlace::Kind::Image ? to.parent_path() : to, ec);
-        if (place_.kind == EditPlace::Kind::Image) fs::copy_file(from, to, ec);
-        else fs::copy(from, to / from.filename(), fs::copy_options::recursive, ec);
-        if (ec) {
-            r.message = "Nothing was written: the backup could not be made (" + ec.message() + ").";
+        for (int i = 2; host::exists(to.string()); ++i) to = fs::path(backups) / (time_stamp() + " (" + std::to_string(i) + ") " + what);
+        bool ok = host::make_dirs((place_.kind == EditPlace::Kind::Image ? to.parent_path() : to).string());
+        if (ok) ok = host::copy_all(from.string(), place_.kind == EditPlace::Kind::Image ? to.string() : (to / from.filename()).string());
+        if (!ok) {
+            r.message = "Nothing was written: the backup could not be made (" + std::string(SDL_GetError()) + ").";
             return r;
         }
         backup_ = to.string();

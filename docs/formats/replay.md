@@ -153,6 +153,10 @@ B-spec, one to five computer cars, pit stops among them, end on their recorded t
 test `recorded_races_end_on_their_recorded_times`): 13 of 13; beside the program's, every car's place is equal in every bit over the whole run on
 Rdemo1, 2, 5, 8, 9 and wherever else it was compared (`GT4R_FLOATS_ALONE=1`; `GT4R_FLOATS_SAVE` / `GT4R_FLOATS_TRACE` keep the program's
 run in a file and compare with it). The app plays them from the theater's Demo tab (`screen_race.cpp` `load_recorded_race`, `play_demo`).
+The race's mode 2 or 3 is a replay's, so the race is shown and heard as a replay is, though ours runs it live: the replay's opening shots
+(the course's motion 53, not the race's 52), the music's caption from 7.2 s to 17.6, the replay's music and effects options (the race's
+music at 0 leaves it its piece), the master rising over 3 s; the start's jingle and count as the run has them, the play list's next piece
+chosen as the run begins (the caption's, before the start) and played at the start (`RaceSound::begin_run`'s `as_replay`).
 `Rdemo15` (the Japanese disc's, the same course and car as Rdemo9) is exact too; the other regions' files name cars and courses by other builds'
 rows and do not come out (a car of theirs is another here, or none).
 `Rtest1`, `Rtest2` and a file `BISCPS-17001R1UWiYUY` in Rdemo2's folder read, but are other builds' too.

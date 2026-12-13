@@ -252,7 +252,7 @@ private:
     gt3r::VoiceMixer& mixer_;
     mutable std::mutex mutex_;
     std::vector<Voice> voices_;
-    std::array<Slot, gt3r::VoiceMixer::kVoices> slots_{};
+    std::array<Slot, gt3r::VoiceMixer::kMaxVoices> slots_{}; // the mixer's voice_limit() of them sound at once
     std::vector<int> free_; // the free list, its head last (0x6518C8 + 0x2AA8)
     s32 serial_ = 0;        // (+0xA0)
     Music music_;

@@ -324,6 +324,7 @@ void GameState::new_game() {
     today = kFirstDay, diary.clear();
     garage.clear(), riding_car = -1, garage_key = 0, garage_serial = 0, garage_kept = {};
     race_units.fill(0x0000FFF0u); // type none, the three results none, score 0
+    mod_race_units.clear();
     license_record.assign(kLicenseUnit * kLicenseUnits, 0);
     for (size_t u = 0; u < kLicenseUnits; ++u) fresh_license_unit(license_record, u * kLicenseUnit);
     course_record.assign(kCourseUnit * kCourseUnits, 0);
@@ -365,6 +366,10 @@ int GameState::add_car(GarageEntry e) {
 }
 
 void GameState::suspend_series(bool keep) {
+    // The record is written whatever the races run (0x119BD8: its label, races run, race count and six entrants, also with
+    // none run), the series' label being set at the sequence's start (start_quick_work, 0x3EF0E8). Only a series with no
+    // label (none started) has nothing to take up again: it is closed, and the home page shows no championship under way.
+    if (series.label.empty()) keep = false;
     suspended = keep;
     if (!keep) return void(series = {}); // (closed: retired or run to its end; entered again it starts anew)
     suspended_racecode = series.label;

@@ -1,4 +1,4 @@
-// The on-screen driving controls' CAM as a phone gives it: fingers put down and lifted between the app's frames, on the
+// The on-screen driving controls' CAM, REAR and look around as a phone gives them: fingers put down and lifted between the app's frames, on the
 // touch pad (input/touch_controls.h), through input::take_touch_camera and the player's pad to the race's Change view.
 // Each frame here is the app's: the touch controls' update, CAM taken off their pad, player 1's overlay, the race's read;
 // the race changes the view on Change view put down since its last read (screen_race.cpp read_controls).
@@ -9,7 +9,9 @@
 
 #include "input/touch_controls.h"
 
+#include <array>
 #include <cmath>
+#include <optional>
 #include <string_view>
 
 using namespace gt4r;
@@ -22,13 +24,15 @@ namespace {
 struct Phone {
     TouchControls touch;
     gt3r::InputManager in;
-    bool camera = false;
+    bool camera = false, look_back = false;
+    std::optional<std::array<float, 2>> look;
     u32 last_views = 0;
     int view_changes = 0;
     RaceInput race;
 
-    explicit Phone(const gt3r::TouchConfig& cfg = {}) {
+    explicit Phone(const gt3r::TouchConfig& cfg = {}, std::string_view race_layout = "modern") {
         register_extra_controls();
+        in.set_race_layout(0, race_layout);
         touch.configure(cfg);
         touch.set_layout(gt3r::TouchLayout::Driving);
         touch.note_touch();
@@ -43,10 +47,13 @@ struct Phone {
         touch.update(dt, 0);
         gt3r::PadState pad = touch.pad();
         camera = take_touch_camera(touch, pad);
+        look_back = take_touch_look_back(touch, pad);
+        look = take_touch_look(touch, pad);
         in.set_overlay(0, pad);
         in.update(dt);
         race = read_player(in, 0, WheelSettings{});
         if (camera) race.views |= RaceInput::kPlayView;
+        if (look_back) race.views |= RaceInput::kBackView;
         if (race.views & ~last_views & RaceInput::kPlayView) ++view_changes;
         last_views = race.views;
     }
@@ -164,4 +171,60 @@ TEST(touch_camera_wheel_layout) {
     CHECK(take_touch_camera(p.touch, pad));
     const RaceInput w = read_port(wheel_port(pad, pad, wheel), PortConfig());
     CHECK(w.frame.shift == 0 && w.views == 0);
+}
+
+// REAR held looks back (Look back, held) on both layouts, and lifted looks ahead again; with a finger on GAS the car keeps
+// accelerating.
+TEST(touch_look_back_both_layouts) {
+    for (const char* layout : {"modern", "gt3"}) {
+        Phone p({}, layout);
+        CHECK(console_layout(p.in, 0) == (std::string_view(layout) == "gt3"));
+        const TouchControls::Widget *rear = p.widget("drive.look"), *gas = p.widget("drive.gas");
+        CHECK(rear && gas);
+        if (!rear || !gas) return;
+        CHECK(p.touch.finger_down(1, gas->x + gas->w / 2, gas->y + 4, 1.0f));
+        CHECK(p.touch.finger_down(2, rear->x, rear->y, 1.0f));
+        for (int i = 0; i < 3; ++i) {
+            p.frame();
+            CHECK(p.look_back && (p.race.views & RaceInput::kBackView) && (p.race.views & RaceInput::kPlayView) == 0);
+            CHECK(p.race.frame.throttle > 0);
+        }
+        p.touch.finger_up(2);
+        p.frame();
+        CHECK(!p.look_back && (p.race.views & (RaceInput::kBackView | RaceInput::kRearView)) == 0 && p.race.frame.throttle > 0);
+    }
+}
+
+// A finger on the open screen looks around on both layouts and never presses a pedal: the original layout's right stick
+// accelerates and brakes, and the look is taken off the touch pad before the player's pad reads it. GAS throttles with the
+// look around on or off.
+TEST(touch_look_around_never_drives) {
+    for (const char* layout : {"modern", "gt3"})
+        for (const bool look_on : {true, false}) {
+            gt3r::TouchConfig cfg;
+            cfg.look = look_on;
+            cfg.pedals = gt3r::TouchConfig::Pedals::Full;
+            cfg.steering = gt3r::TouchConfig::Steering::Tilt;
+            Phone p(cfg, layout);
+            CHECK(p.touch.opens_look(400, 200) == look_on);
+            p.touch.finger_down(1, 400, 200, 1.0f); // (down: the view ahead)
+            p.frame();
+            CHECK(p.look.has_value() == look_on && p.race.frame.throttle == 0 && p.race.frame.brake == 0);
+            if (look_on) CHECK(std::abs((*p.look)[0]) < 1e-3f && (*p.look)[1] > 0.99f);
+            for (const float dx : {60.0f, -60.0f, 150.0f, -150.0f}) { // (sideways both ways, then back over each shoulder)
+                p.touch.finger_move(1, 400 + dx, 200, 1.0f);
+                p.frame();
+                CHECK(p.race.frame.throttle == 0 && p.race.frame.brake == 0 && p.race.stick[2] == 0 && p.race.stick[3] == 0);
+                if (look_on) CHECK(p.look && ((*p.look)[0] > 0) == (dx > 0) && ((*p.look)[1] < 0) == (std::abs(dx) > 96));
+            }
+            const TouchControls::Widget* gas = p.widget("drive.gas");
+            CHECK(gas != nullptr);
+            if (!gas) return;
+            CHECK(p.touch.finger_down(2, gas->x + gas->w / 2, gas->y + gas->h / 2, 1.0f));
+            p.frame();
+            CHECK(p.race.frame.throttle > 0 && p.race.frame.brake == 0);
+            p.touch.finger_up(1);
+            p.frame();
+            CHECK(!p.look && p.race.frame.throttle > 0);
+        }
 }

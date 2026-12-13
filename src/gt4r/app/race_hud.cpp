@@ -1,5 +1,6 @@
 #include "gt4r/app/picture_shape.h"
 #include "gt4r/app/race_hud.h"
+#include "gt4r/app/race_hybrid_monitor.h"
 #include "formats/pcsx2_textures.h"
 #include "gt4r/app/kanji_cells.h"
 #include "gt4r/menu/kanji_font.h"
@@ -117,6 +118,7 @@ struct RaceHud::Impl {
         float w = 0, h = 0;
     };
     SDL_Renderer* r = nullptr;
+    gt3r::Vfs* vfs = nullptr;
     gt3r::text::FontFile fonts;
     std::map<std::string, const gt3r::text::LatinFont*> font_by_name;
     std::map<std::pair<const gt3r::text::LatinFont*, int>, SDL_Texture*> atlases;
@@ -158,6 +160,12 @@ struct RaceHud::Impl {
     // the gear it last showed, and each part's last time.
     race::Blinker gear_blinkers[2] = {race::suggested_gear_blinker(), race::suggested_gear_blinker()};
     race::Blinker lamp_blinkers[2] = {race::shift_lamp_blinker(), race::shift_lamp_blinker()};
+    // The hybrid panel's monitor (its picture relit each frame), its last time, and the stability lamp's blinker.
+    HybridMonitor monitor;
+    Picture monitor_picture;
+    bool monitor_read = false;
+    double monitor_time = 0, hybrid_lamp_time = 0;
+    race::Blinker hybrid_lamp = race::hybrid_lamp_blinker();
     float gear_fade[2] = {};
     int gear_shown[2] = {};
     double gear_time[2] = {}, lamp_time[2] = {};
@@ -183,25 +191,29 @@ struct RaceHud::Impl {
         auto it = pictures.find(name);
         if (it != pictures.end()) return it->second;
         Picture p;
-        if (pack) {
-            if (const menu::ImagePack::Entry* e = pack->find("image/" + name + ".png")) {
-                try {
-                    const Bytes set = pack->read(*e);
-                    const gt3r::Tex1 tex = gt3r::Tex1::parse(set);
-                    if (!tex.textures.empty()) {
-                        gt3r::GsMemory gs;
-                        tex.upload(set, gs);
-                        auto replacement = gt3r::texture_pack::pcsx2_ui_picture(tex, gs, 0);
-                        const gt3r::Tex1::Image img = replacement ? std::move(*replacement) : tex.decode(gs, 0);
-                        p.texture = make_texture(img);
-                        p.w = float(img.layout_width()), p.h = float(img.layout_height());
-                    }
-                } catch (const std::exception& e2) {
-                    LOG_WARN("Race display: picture %s: %s", name.c_str(), e2.what());
-                }
+        try {
+            if (!pack) {
+            } else if (const menu::ImagePack::Entry* e = pack->find("image/" + name + ".png")) p = read_picture(pack->read(*e));
+            else if (name.starts_with("rev_") || name.starts_with("speed_")) {
+                // (A dial's face this language's pack lacks: Japan's disc has them all in JP/ and TW/ alone.)
+                if (const std::optional<Bytes> set = race::find_dial_face([this](const std::string& path) { return vfs->read(path); }, name)) p = read_picture(*set);
             }
+        } catch (const std::exception& e) {
+            LOG_WARN("Race display: picture %s: %s", name.c_str(), e.what());
         }
         return pictures.emplace(name, p).first->second;
+    }
+    Picture read_picture(ByteSpan set) {
+        Picture p;
+        const gt3r::Tex1 tex = gt3r::Tex1::parse(set);
+        if (tex.textures.empty()) return p;
+        gt3r::GsMemory gs;
+        tex.upload(set, gs);
+        auto replacement = gt3r::texture_pack::pcsx2_ui_picture(tex, gs, 0);
+        const gt3r::Tex1::Image img = replacement ? std::move(*replacement) : tex.decode(gs, 0);
+        p.texture = make_texture(img);
+        p.w = float(img.layout_width()), p.h = float(img.layout_height());
+        return p;
     }
 
     // A picture over a rectangle of the canvas, tinted (0x80 neutral); `part`: the left part of it.
@@ -334,6 +346,7 @@ struct RaceHud::Impl {
         return {};
     }
     void draw_chase_panel(const HudState& s);
+    void draw_hybrid_panel(const HudState& s);
     void draw_driver_panel(const HudState& s);
     void draw_bars(const HudState& s, float x, float y);
     void draw_suggested_gear(const DisplayRect& box, const HudState& s);
@@ -370,6 +383,7 @@ struct RaceHud::Impl {
 RaceHud::RaceHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>()) {
     Impl& m = *impl_;
     m.r = app.renderer();
+    m.vfs = app.vfs();
     try {
         // The system font and the double-byte font by the program's region (0x108CB8, 0x108D80): Korea's kr_system.fnt and
         // kr_race.kf; every Prologue's system.fnt (its movies' sw_16, sw_20: the name entry's letters).
@@ -442,6 +456,8 @@ void RaceHud::set_language(App& app, const std::string& language) {
     for (auto& [name, p] : m.pictures)
         if (p.texture) SDL_DestroyTexture(p.texture);
     m.pictures.clear();
+    if (m.monitor_picture.texture) SDL_DestroyTexture(m.monitor_picture.texture);
+    m.monitor_picture = {}, m.monitor = {}, m.monitor_read = false;
     m.pack.reset();
     m.pack_file = std::move(*file);
     m.pack.emplace(menu::ImagePack::parse(m.pack_file));
@@ -456,6 +472,7 @@ RaceHud::~RaceHud() {
         if (t) SDL_DestroyTexture(t);
     if (impl_->map_texture) SDL_DestroyTexture(impl_->map_texture);
     if (impl_->course_logo.texture) SDL_DestroyTexture(impl_->course_logo.texture);
+    if (impl_->monitor_picture.texture) SDL_DestroyTexture(impl_->monitor_picture.texture);
     for (auto& [key, t] : impl_->movie_textures)
         if (t) SDL_DestroyTexture(t);
     for (auto& [key, t] : impl_->gradient_textures)
@@ -887,9 +904,10 @@ void RaceHud::Impl::draw_words(const HudState& s) {
     const FontSpec times = font("hn_20R");
     if (const DisplayPlace* p = cur->find(element::kEventLine)) {
         draw_text(times, race::place_x(*p, true), float(p->y), kCentered, kTextGray, o * s.event_opacity, s.event);
-        // A gap to another car (the event line's offset (32, 25); ❓ its red judged from the original's chase race).
+        // A gap to another car or to a reference time (0x3A0E40, 0x3A1098: offset (32, 25) with the other car's picture,
+        // (0, 25) without; ❓ its red judged from the original's chase race).
         if (!s.event_gap.empty() && s.event_gap_opacity > 0)
-            draw_text(times, race::place_x(*p, true) + 32, float(p->y) + 25, kCentered, s.event_gap_lead ? kMeterBlue : s.split ? 0x800000C8u : 0x800000E6u, o * s.event_gap_opacity, s.event_gap);
+            draw_text(times, race::place_x(*p, true) + race::event_gap_offset_x(s.event_gap_car >= 0), float(p->y) + 25, kCentered, s.event_gap_lead ? kMeterBlue : s.split ? 0x800000C8u : 0x800000E6u, o * s.event_gap_opacity, s.event_gap);
     }
     if (const DisplayPlace* p = cur->find(element::kMessage))
         draw_text(font("FC_48", s.split ? 75 : 100), race::place_x(*p, true), float(p->y), kCentered, kTextGray, s.message_opacity, s.message);
@@ -1046,6 +1064,47 @@ void RaceHud::Impl::draw_chase_panel(const HudState& s) {
                vertex(x1, y1, 0x99, 0, 0, a), vertex(x0, y1, 0x99, 0, 0, a)});
     group.reset();
     draw_small_parts(s, false);
+}
+
+// A hybrid's panel (RacePriusPanel: placed 0x3A9F00, drawn 0x3AA0A8) in place of the others, its rectangle 617, 459, 406 x 42 tied to
+// its right and bottom edges (0x3A1970) and its parts placed from them (L 211, R 617, B 459): the base picture at the top left; the
+// speed, the mileage and the fuel (hc_20 at 108 %) ending at R - 300, R - 145 and R - 36 on the line B - 12; the stability lamp at
+// the bottom right (0x800099FF: at half while the control is on, blinking while it acts), the brake's at the bottom left
+// (0x800000C8, the handbrake past 0.25); the energy monitor (RacePriusHybridDisplay) with its bottom left at 26, 455.
+void RaceHud::Impl::draw_hybrid_panel(const HudState& s) {
+    const float o = s.opacity;
+    constexpr float R = 617, B = 459, W = 406, H = 42, L = R - W;
+    draw_picture(picture(mph ? "meter_prius_base_mph" : "meter_prius_base_kmph"), {L, B - H, W, H}, kNeutral, o);
+    const FontSpec f = font("hc_20", 108);
+    draw_text(f, R - 300, B - 12, kEndsAtPen, kMeterBlue, o, speed_text(s));
+    // (0x3A99F0: x 10 rounded, of 0 .. 99.9; the tens a space when 0)
+    const int tenths = int(std::clamp(s.hybrid_mileage, 0.0f, 99.9f) * 10 + 0.5f);
+    const char mileage[] = {char(tenths / 100 > 0 ? '0' + tenths / 100 : ' '), char('0' + tenths % 100 / 10), '.', char('0' + tenths % 10), 0};
+    draw_text(f, R - 145, B - 12, kEndsAtPen, 0x80B58F43u, o, mileage);
+    // (0x3A9B90: thousandths of the liters, of 0 .. 9.999)
+    char fuel[16];
+    std::snprintf(fuel, sizeof fuel, "%4d", int(std::clamp(s.hybrid_fuel, 0.0f, 9.999f) * 1000));
+    draw_text(f, R - 36, B - 12, kEndsAtPen, 0x800363FDu, o, fuel);
+    hybrid_lamp.step(since(s.run_time, hybrid_lamp_time));
+    hybrid_lamp.set(s.hybrid_lamp == 3 ? -1 : 0, false);
+    const Picture& lamp = picture("meter_prius_vsc");
+    draw_picture(lamp, {R - lamp.w, B - lamp.h, lamp.w, lamp.h}, 0x800099FFu, o * (s.hybrid_lamp == 3 ? hybrid_lamp.level : s.hybrid_lamp * 0.5f));
+    const Picture& brake = picture("meter_prius_brake");
+    draw_picture(brake, {L, B - brake.h, brake.w, brake.h}, 0x800000C8u, o * (s.hybrid_brake ? 1.0f : 0.0f));
+    if (!monitor_read && pack) {
+        monitor_read = true;
+        try {
+            gt3r::Tex1::Image image;
+            if (const menu::ImagePack::Entry* e = pack->find("image/prius_monitor.png"); e && monitor.load(pack->read(*e), image))
+                monitor_picture = {make_texture(image), float(image.width), float(image.height)};
+        } catch (const std::exception& e) {
+            LOG_WARN("Race display: picture prius_monitor: %s", e.what());
+        }
+    }
+    const float dt = since(s.run_time, monitor_time);
+    if (!monitor_picture.texture) return;
+    SDL_UpdateTexture(monitor_picture.texture, nullptr, monitor.pixels(s.hybrid_flags, s.hybrid_store, dt).data(), monitor.width() * 4);
+    draw_picture(monitor_picture, {26, 455 - monitor_picture.h, monitor_picture.w, monitor_picture.h}, kNeutral, o);
 }
 
 // The panels' smaller parts at the places the panels give them (docs/formats/race_display.md
@@ -1451,7 +1510,8 @@ void RaceHud::draw(Ui& ui, const HudState& s) {
     }
     if (!s.tooltip.empty() && !s.replay) impl_->draw_tooltip(s.tooltip, s.opacity);
     if (!s.show_meter) return;
-    if (s.driver_view) impl_->draw_driver_panel(s);
+    if (s.hybrid) impl_->draw_hybrid_panel(s);
+    else if (s.driver_view) impl_->draw_driver_panel(s);
     else impl_->draw_chase_panel(s);
 }
 

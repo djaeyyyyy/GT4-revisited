@@ -130,6 +130,7 @@ bool validate_package(const gt3r::game::ModPackage& p, db::SpecDb& db, const std
         {in_range(d->grip_pct, 50, 150), "tire grip"},
         {d->pokes.size() <= 64, "raw values"},
         {std::fabs(d->model_lower_mm) <= 500, "body offset"},
+        {d->materials.size() <= 64, "material settings"},
     };
     for (const auto& [ok, what] : ranges)
         if (!ok) return fail(error, std::string("its ") + what + " is not a car's");

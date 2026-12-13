@@ -9,7 +9,9 @@
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
 #include "gt4r/app/game_area.h"
+#include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/picture_shape.h"
+#include "gt4r/menu/picture_place.h"
 #include "gt4r/app/loading_timing.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/model/car_model.h"
@@ -82,6 +84,17 @@ TEST(settings_mod_squeezed_for_16_9) {
     CHECK_EQ(shape::factor_of(k, 40), k);
     CHECK_EQ(shape::factor_of(k, 200), 1.0f); // (a third of the page or more)
     CHECK_EQ(shape::factor_of(1.0f, 40), 1.0f);
+    // An icon drawn into a high-DPI offscreen target (width >= kPageWidth/3 in target pixels) still widens when its
+    // un-animated page width is small, and a wide panel shrunk during a transition stays un-widened.
+    CHECK_EQ(shape::factor_for(k, 202.5f, 67.5f), k);
+    CHECK_EQ(shape::factor_for(k, 100.0f, 207.75f), 1.0f);
+    // Two pictures with identical pixels/size but different original disc aspect ratios must not share a texture cache entry.
+    gt3r::Tex1::Image img_a, img_b;
+    img_a.width = img_b.width = 256, img_a.height = img_b.height = 96;
+    img_a.rgba.assign(256 * 96, 0xFF808080u), img_b.rgba = img_a.rgba;
+    img_a.original_width = 64, img_a.original_height = 32;
+    img_b.original_width = 128, img_b.original_height = 48;
+    CHECK(image_key(img_a) != image_key(img_b));
     SDL_FRect r{100, 0, 30, 10};
     shape::widen(shape::factor_of(k, r.w), r);
     CHECK(std::fabs(r.x - 95) < 1e-4f && std::fabs(r.w - 40) < 1e-4f);
@@ -94,25 +107,70 @@ TEST(settings_mod_squeezed_for_16_9) {
     }
 }
 
+// A pack's icon drawn narrow off its middle (the credits icon: its right edge kept beside the digits), drawn wider, lies on the
+// disc's; art already in the disc's place, and art of another shape, stay.
+TEST(settings_pack_icon_place) {
+    const auto picture = [](u32 w, u32 h, u32 x0, u32 y0, u32 x1, u32 y1) {
+        gt3r::Tex1::Image img;
+        img.width = w, img.height = h, img.original_width = img.original_height = 22;
+        img.rgba.assign(size_t(w) * h, 0); // (clear around the art)
+        for (u32 y = y0; y < y1; ++y)
+            for (u32 x = x0; x < x1; ++x) img.rgba[size_t(y) * w + x] = 0xFF00C0F0u;
+        return img;
+    };
+    const float f = 4.0f / 3.0f;
+    const gt3r::Tex1::Image disc = picture(22, 22, 0, 0, 20, 20), pack = picture(176, 132, 56, 12, 176, 132);
+    CHECK_EQ(shape::squeeze_of(pack), f);
+    const auto place = menu::PicturePlace::of(pack, disc);
+    CHECK(place.has_value());
+    const auto move = place->move(f);
+    SDL_FRect r{100 + move * 22, 50, 22, 22};
+    shape::widen(f, r);
+    CHECK(std::fabs(r.x + r.w * (56 + 176) / 352.0f - 110) < 1e-3f); // (the art's middle on the disc's)
+    const auto same = menu::PicturePlace::of(picture(176, 132, 44, 36, 132, 96), picture(22, 22, 4, 6, 18, 16))->move(f);
+    CHECK_EQ(same, 0.0f);
+    // Only narrow art is drawn wider: a plate that fills its box as the disc's does is not (the short event ticket, 46 x 96).
+    CHECK(place->narrow);
+    CHECK(!menu::PicturePlace::of(picture(176, 132, 0, 0, 160, 132), disc)->narrow);
+    CHECK(!menu::PicturePlace::of(picture(176, 132, 0, 0, 176, 132), picture(22, 22, 0, 0, 22, 22))->narrow);
+    // Narrow art in a picture with something faint across all of it (Arcade's Time Trial) is still told from a plate.
+    const auto faint = [&](gt3r::Tex1::Image img) {
+        for (u32& c : img.rgba)
+            if (!c) c = 0x30FFFFFFu;
+        return img;
+    };
+    const auto mixed = menu::PicturePlace::of(faint(picture(176, 132, 52, 0, 124, 132)), faint(picture(22, 22, 5, 0, 17, 22)));
+    CHECK(mixed->pack.spread > mixed->disc.spread * 0.875f && mixed->narrow);
+    const auto other = menu::PicturePlace::of(picture(176, 132, 150, 12, 176, 132), disc)->move(f);
+    CHECK_EQ(other, 0.0f);
+    CHECK(!menu::PicturePlace::of(gt3r::Tex1::Image{}, disc));
+}
+
 TEST(settings_video_round_trip) {
     // Nothing written: the defaults, and saving them writes nothing.
     gt3r::IniDocument ini;
     Video v = Video::load(ini);
     CHECK(v == Video{});
     CHECK_EQ(v.msaa, 4);
+    // The game's own car detail and draw distance unless the player asks for more.
+    CHECK(v.car_detail == CarDetail::Original);
+    CHECK(v.draw_distance == DrawDistance::Original);
     v.save(ini);
     CHECK(ini.serialize().find("video") == std::string::npos);
     // Every field changed comes back, and only the changed ones are written.
-    v.fullscreen = true, v.vsync = false, v.limit_60fps = true, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.quick_loading = false;
+    v.fullscreen = true, v.vsync = false, v.limit_60fps = true, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.texture_compression = true, v.quick_loading = false;
     v.showroom_wheels = !v.showroom_wheels, v.stretch_16_9 = Stretch::Off;
+    v.car_detail = CarDetail::High;
+    v.generate_mod_lods = true;
+    v.draw_distance = DrawDistance::Unlimited;
     v.msaa = 8, v.anisotropy = 16, v.render_scale = 1.25f, v.gamma = 1.15f, v.aspect = gt3r::platform::Aspect::Classic, v.gpu = Gpu::Gles;
     v.split_side_by_side = true;
     v.save(ini);
     CHECK(Video::load(ini) == v);
     CHECK(Video::load(gt3r::IniDocument::parse(ini.serialize())) == v);
     // The log's words for it: config.ini's.
-    CHECK_EQ(describe(v), std::string("fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, render_scale 1.25, dynamic_resolution on, "
-                                      "menu_models console, texture_packs off, showroom_wheels " + std::string(v.showroom_wheels ? "on" : "off") +
+    CHECK_EQ(describe(v), std::string("fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, texture_compression on, render_scale 1.25, dynamic_resolution on, "
+                                      "menu_models console, texture_packs off, car_detail high, generate_mod_lods on, draw_distance unlimited, showroom_wheels " + std::string(v.showroom_wheels ? "on" : "off") +
                                       ", aspect 4:3, stretch_images_to_16_9 off, split_screen side_by_side, gamma 1.15, gpu gles"));
     // Back to the defaults: the same again (gamma's line goes).
     Video{}.save(ini);

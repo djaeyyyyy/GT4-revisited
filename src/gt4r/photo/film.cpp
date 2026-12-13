@@ -1,7 +1,9 @@
 #include "gt4r/photo/film.h"
 
 #include "base/ee_float.h"
+#include "sim/program.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -171,6 +173,81 @@ Bytes gadgets_payload(std::span<const GadgetSlot> slots) {
 }
 
 Bytes no_particles() { return Bytes{0, 0}; }
+
+namespace {
+
+using gt3r::ee::F;
+namespace ex = gt3r::sim::exact;
+
+// A field's byte as the records write it: truncated, then held to [lo, hi].
+u8 held(F v, s32 lo, s32 hi) { return u8(std::clamp(gt3r::ee::to_int(v), lo, hi)); }
+s32 signed_byte(u8 b) { return b < 0x80 ? s32(b) : s32(b) - 0x100; }
+
+const F kPi = F::raw(0x40490FDA), kSparkSize = F::raw(0x3CA3D70A); // pi; 0.02 m, the size byte's scale
+
+} // namespace
+
+// A spark (kind 0: SparkParticle::vf5 0x3C1B50) its position, its velocity x 4 as signed bytes, its half-width as 256ths of
+// 0.02 m and its life left x 128, bytes held to their ranges; a leaf (kind 1: LeafParticle::vf5 0x40B690) its shape's number,
+// its three angles as trunc(a x 128 / pi) (the low byte), its position and its shade x 255 held to 0 .. 255.
+Bytes particles_payload(const ex::Sparks& pool) {
+    Writer w;
+    w.u8_(0);
+    for (int k = pool.first(); k >= 0; k = pool.pool()[size_t(k)].next) {
+        if (pool.is_leaf(k)) {
+            const ex::Leaf& l = pool.leaves()[size_t(k)];
+            w.u8_(2), w.u8_(l.shape);
+            for (F a : {l.angle.x, l.angle.y, l.angle.z}) w.u8_(u8(gt3r::ee::to_int(a * F::raw(0x43000000) / kPi)));
+            w.f32_(l.pos.x.host()), w.f32_(l.pos.y.host()), w.f32_(l.pos.z.host());
+            w.u8_(held(l.shade * F::raw(0x437F0000), 0, 255));
+        } else {
+            const ex::Spark& s = pool.pool()[size_t(k)];
+            w.u8_(1);
+            w.f32_(s.pos.x.host()), w.f32_(s.pos.y.host()), w.f32_(s.pos.z.host());
+            for (F v : {s.vel.x, s.vel.y, s.vel.z}) w.u8_(held(v * F::raw(0x40800000), -128, 127));
+            w.u8_(held(s.size * F::raw(0x43800000) / kSparkSize, 0, 255));
+            w.u8_(held(s.life * F::raw(0x43800000) * F::raw(0x3F000000), 0, 255));
+        }
+    }
+    w.u8_(0);
+    return w.data();
+}
+
+// The readers (SparkParticle::vf6 0x3C1D78, LeafParticle::vf6 0x40B7E8): a spark's velocity the bytes / 4, its half-width
+// the byte x 0.02 / 256, its life and whole life the byte x 2 / 256, its mass 1 and its plane y = 0; a leaf's angles the byte x
+// pi / 128, its shade the byte / 255, at rest on the plane y = 0. Ours: each one's earlier place (the draw's) a step back along
+// its velocity, so a spark draws as the streak it was.
+bool read_particles(ByteSpan payload, ex::Sparks& pool) {
+    Reader r(payload);
+    r.u8_();
+    const F step = ex::particle_dt(gt3r::sim::release_behaviour(gt3r::sim::Program::ConceptGenevaAsia));
+    for (u8 kind = r.u8_(); r.ok() && kind != 0; kind = r.u8_()) {
+        if (kind == 1) {
+            ex::Spark s;
+            s.pos = {F(r.f32_()), F(r.f32_()), F(r.f32_())};
+            for (F* v : {&s.vel.x, &s.vel.y, &s.vel.z}) *v = F(float(signed_byte(r.u8_()))) * F::raw(0x3E800000);
+            s.size = F(float(r.u8_())) * kSparkSize * F::raw(0x3B800000);
+            const F b = F(float(r.u8_()));
+            s.life = s.total = (b + b) * F::raw(0x3B800000);
+            s.inv_mass = F(1.0f);
+            s.normal = {F(0.0f), F(1.0f), F(0.0f)}, s.plane_d = F(0.0f);
+            s.last = {s.pos.x - s.vel.x * step, s.pos.y - s.vel.y * step, s.pos.z - s.vel.z * step};
+            if (r.ok()) pool.place(s);
+        } else if (kind == 2) {
+            ex::Leaf l;
+            l.shape = r.u8_();
+            for (F* a : {&l.angle.x, &l.angle.y, &l.angle.z}) *a = F(float(r.u8_())) * kPi * F::raw(0x3C000000);
+            l.pos = {F(r.f32_()), F(r.f32_()), F(r.f32_())};
+            l.shade = F(float(r.u8_())) / F::raw(0x437F0000);
+            l.normal = {F(0.0f), F(1.0f), F(0.0f)}, l.plane_d = F(0.0f);
+            l.last_pos = l.pos, l.last_angle = l.angle;
+            if (r.ok() && l.shape < 8) pool.place(l);
+        } else {
+            return false;
+        }
+    }
+    return r.ok();
+}
 
 namespace {
 

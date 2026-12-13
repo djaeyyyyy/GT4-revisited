@@ -69,6 +69,13 @@ public:
     // --- effects ---
     // Plays the effect of that name; false when the index has none or its bank is missing.
     bool play(const std::string& name);
+    // Ours: the effect play() last started (id 0: none), and whether one it started still sounds.
+    struct Played {
+        u32 id = 0;
+        bool note = false; // a held note, else an effect sequence
+    };
+    Played last_played() const { return last_; }
+    bool still_playing(const Played& p) const { return p.id && (p.note ? driver_.note_playing(p.id) : driver_.effect_playing(p.id)); }
 
     // --- sequenced music ---
     // Readies the sequenced music and, with a group's name, reads that group's bank ahead
@@ -78,7 +85,8 @@ public:
     // Stops what plays and starts the group's next piece (each start moves on to the group's
     // next piece; a group of one repeats it). False when there is no such group.
     bool start_music(const std::string& group);
-    // Starts the group unless it is the one playing ("keep": leaves the music as it is).
+    // Starts the group unless it is the one playing ("keep": leaves the music as it is;
+    // empty string: stops sequenced music, remembering the next piece, without stopping a stream).
     bool keep_music(const std::string& group);
     void stop_music();
     void fade_out_music(float seconds = 1.0f);
@@ -126,6 +134,7 @@ private:
     float music_volume_ = 1.0f; // the scripts' music volume (MMusic.volume)
     float music_option_ = 115.0f / 128.0f, effect_option_ = 115.0f / 128.0f;
     mutable u32 random_ = 0x2545F491;
+    Played last_;
 };
 
 } // namespace gt4r::audio

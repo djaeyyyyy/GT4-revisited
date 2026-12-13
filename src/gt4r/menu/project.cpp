@@ -53,8 +53,8 @@ Project::Pack& Project::pack_of(const std::string& page) {
 
 namespace {
 
-const gt3r::Tex1::Image* decode(std::optional<ImagePack>& pack, std::map<std::string, std::unique_ptr<gt3r::Tex1::Image>>& images, const std::string& path,
-                                bool face_alpha) {
+const gt3r::Tex1::Image* decode(std::optional<ImagePack>& pack, std::map<std::string, std::unique_ptr<gt3r::Tex1::Image>>& images,
+                                std::unordered_map<const gt3r::Tex1::Image*, PicturePlace>& places, const std::string& path, bool face_alpha) {
     if (!pack) return nullptr;
     const std::string key = face_alpha ? path + "|face" : path;
     if (const auto it = images.find(key); it != images.end()) return it->second.get();
@@ -71,7 +71,9 @@ const gt3r::Tex1::Image* decode(std::optional<ImagePack>& pack, std::map<std::st
         if (auto replacement = gt3r::texture_pack::pcsx2_ui_picture(set, gs, 0)) {
             if (face_alpha)
                 for (u32& c : replacement->rgba) c = (c & 0x00ffffffu) | ((c >> 24) * 63 / 128) << 24;
+            const std::optional<PicturePlace> place = PicturePlace::of_wide(*replacement, set, gs);
             slot = std::make_unique<gt3r::Tex1::Image>(std::move(*replacement));
+            if (place) places.emplace(slot.get(), *place);
         } else {
             if (face_alpha) set.upload(Project::face_alpha(set, std::move(data)), gs);
             slot = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
@@ -98,9 +100,16 @@ Bytes Project::face_alpha(const gt3r::Tex1& set, Bytes data) {
 const gt3r::Tex1::Image* Project::image(const std::string& page, const std::string& path, bool plain) {
     Pack& p = pack_of(page);
     const bool face = face_alpha_ && !plain;
-    if (const gt3r::Tex1::Image* image = decode(p.pack, p.images, path, face)) return image;
+    if (const gt3r::Tex1::Image* image = decode(p.pack, p.images, p.places, path, face)) return image;
     for (auto& [name, extra] : extra_)
-        if (const gt3r::Tex1::Image* image = decode(extra.pack, extra.images, path, face)) return image;
+        if (const gt3r::Tex1::Image* image = decode(extra.pack, extra.images, extra.places, path, face)) return image;
+    return nullptr;
+}
+
+const PicturePlace* Project::place(const gt3r::Tex1::Image* picture) const {
+    for (const auto* packs : {&packs_, &extra_})
+        for (const auto& [name, p] : *packs)
+            if (const auto it = p.places.find(picture); it != p.places.end()) return &it->second;
     return nullptr;
 }
 

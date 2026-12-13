@@ -9,6 +9,8 @@
 #include "gt4r/race/posture_solver.h"
 #include "gt4r/race/simulation.h"
 
+#include "sim/exact/sparks.h"
+
 #include <array>
 #include <optional>
 #include <span>
@@ -162,8 +164,13 @@ struct GadgetSlot {
 };
 constexpr u16 kGadgetSlots = 160;
 Bytes gadgets_payload(std::span<const GadgetSlot> slots);
-// A frame's particle emitters (PTCL, 0x3C2990): u8 0, each emitter's kind + 1 and its own record, u8 0 at the end.
+// A frame's particles (PTCL, 0x3C2990; read by 0x3C2A58): u8 0, each particle of the race's pool, newest first, as its kind
+// + 1 and its own record, u8 0 at the end (docs/formats/photo.md "Films").
 Bytes no_particles();
+Bytes particles_payload(const gt3r::sim::exact::Sparks& pool);
+// The particles read back into `pool`, each as the original's reader makes it, in the payload's order; false when the payload
+// does not read (the particles before the fault kept).
+bool read_particles(ByteSpan payload, gt3r::sim::exact::Sparks& pool);
 
 // A driver's or co-driver's figure (DRVR / NAVI, 0x339AD0, 952 bytes): u8 1; the 20 bones in the name table's order (0x41A988),
 // each its place and quaternion (x, y, z, w) in course space (Bone 0x41B678), its vector in its own frame (StickBone 0x41BCC0),

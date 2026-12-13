@@ -4,6 +4,7 @@
 #include "gt4r/app/game_area.h"
 #include "gt4r/app/picture_shape.h"
 #include "gt4r/race/replay_effects.h"
+#include "gt4r/save/host_files.h"
 #include "gt4r/settings/pcsx2_pack.h"
 
 #include "audio/audio_engine.h"
@@ -11,20 +12,22 @@
 #include "base/file.h"
 #include "base/log.h"
 #include "formats/texture_pack.h"
+#include "game/save_folder.h"
 #include "gt4r/formats/sound/sound_index.h"
+#include "platform/document_tree.h"
 #include "platform/music_folder.h"
 #include "platform/render_scale.h"
 #include "vfs/vfs.h"
+
+#include <SDL3/SDL_error.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 
 namespace gt4r {
 
-namespace fs = std::filesystem;
 
 namespace {
 
@@ -50,6 +53,12 @@ void App::load_settings() {
     sound_settings_.music = level_of(config_, "music_volume", sound_settings_.music);
     sound_settings_.effects = level_of(config_, "effects_volume", sound_settings_.effects);
     sound_settings_.rear_cue = gt3r::to_lower(config_.get("audio", "rear_cue").value_or("on")) != "off";
+    {
+        const std::string i = gt3r::to_lower(config_.get("audio", "interpolation").value_or(""));
+        sound_settings_.interpolation = i == "sinc" ? 2 : i == "cubic" ? 1 : 0;
+        const int v = std::atoi(config_.get("audio", "voices").value_or("").c_str());
+        sound_settings_.voices = std::clamp(v, gt3r::VoiceMixer::kVoices, gt3r::VoiceMixer::kMaxVoices);
+    }
     // The player's music.
     SDL_CreateDirectory(default_music_dir().c_str());
     music_.set_files(data_dir_);
@@ -146,6 +155,7 @@ void App::set_video(const settings::Video& v) {
         gt4_pipelines_.start(*gpu_);
     }
     if (gpu_ && v.anisotropy != was.anisotropy) gpu_->set_anisotropy(v.anisotropy);
+    if (gpu_ && v.texture_compression != was.texture_compression) gpu_->set_texture_compression(v.texture_compression);
     if (v.render_scale != was.render_scale || v.dynamic_resolution != was.dynamic_resolution) reset_dynamic_scale();
     if (v.texture_packs != was.texture_packs) use_texture_packs();
     log_display();
@@ -175,6 +185,7 @@ void App::apply_frame_limit() {
 #if GT3R_XR
     if (xr_) return; // (a headset paces the frames: a rate under its refresh would make it miss frames)
 #endif
+    detail_.reset(float(refresh_rate()));
     const double rate = settings::limited_rate(refresh_rate(), video_.limit_60fps);
     if (rate == frame_limit_) return;
     frame_limit_ = rate;
@@ -285,8 +296,13 @@ void App::draw_fps(bool own_page) {
     int pw = 0, ph = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
     const float k = std::max(0.25f, std::min(float(pw) / Ui::kWidth, float(ph) / Ui::kHeight)); // pixels per UI unit
-    char text[16];
-    std::snprintf(text, sizeof text, "%d FPS", int(std::lround(fps_shown_)));
+    char text[32];
+    // Developer tools' Resolution beside the frame rate ([video] fps_resolution): the 3D views' size now (the dynamic
+    // resolution's, or the setting's).
+    if (video_.fps_resolution && gpu_)
+        std::snprintf(text, sizeof text, "%d FPS  %d%%", int(std::lround(fps_shown_)), int(std::lround(gpu_->render_scale() * 100)));
+    else
+        std::snprintf(text, sizeof text, "%d FPS", int(std::lround(fps_shown_)));
     const float w = std::ceil(Ui::text_width(text)) + 8, h = Ui::kChar + 4;
     // The area it keeps to (UI units): the whole output, or on phones and tablets the part clear of the cutout and rounded corners.
     float x0 = 0, y0 = 0, x1 = float(pw) / k, y1 = float(ph) / k;
@@ -353,6 +369,9 @@ void App::set_sound(const Sound& s) {
     config_.set("audio", "music_volume", two_digits(s.music));
     config_.set("audio", "effects_volume", two_digits(s.effects));
     config_.set("audio", "rear_cue", s.rear_cue ? "on" : "off");
+    static const char* kInterp[] = {"gaussian", "cubic", "sinc"};
+    config_.set("audio", "interpolation", kInterp[std::clamp(s.interpolation, 0, 2)]);
+    config_.set("audio", "voices", std::to_string(s.voices));
     save_config();
     apply_sound();
 }
@@ -363,6 +382,8 @@ void App::apply_sound() {
     audio_->set_music_volume(recorder_ ? 0.0f : sound_settings_.music); // (a recording has no music: video_recorder.h)
     audio_->set_sfx_volume(sound_settings_.effects);
     if (sound_) audio_->voices().set_surround_cue(sound_settings_.rear_cue); // (AppSound puts the game's on)
+    audio_->voices().set_interpolation(gt3r::VoiceMixer::Interpolation(std::clamp(sound_settings_.interpolation, 0, 2)));
+    audio_->voices().set_voice_limit(sound_settings_.voices);
 }
 
 // --- discs ---
@@ -395,34 +416,56 @@ std::string App::save_dir() const {
 std::string App::set_save_dir(const std::string& path, bool* has_its_own) {
     std::string to = path;
     if (!to.empty() && to.back() != '/' && to.back() != '\\') to += '/';
-    if (to == data_dir_) to.clear();
+    // (The data folder picked in a picker, as Android's and iOS's show it: the default.)
+    if (to == data_dir_ || gt3r::game::same_save_folder(to, data_dir_)) to.clear();
     const std::string from = save_dir(), target = to.empty() ? data_dir_ : to;
-    if (from == target) return {};
-    std::error_code ec;
-    fs::create_directories(fs::path(target), ec);
+    if (from == target || gt3r::game::same_save_folder(from, target)) return {};
+    // (Android: a folder picked in the system's picker, its tree URI: read and written through its provider, save/host_files.h.)
+    const std::string shown = gt3r::platform::is_document_tree_path(target) ? std::string("the folder chosen") : target;
+    host::make_dirs(target);
     // It can be written in: a file made and taken away again.
     {
         const std::string probe = target + ".gt4r-folder-check";
         const u8 byte = 0;
-        if (!gt3r::write_host_file(probe, gt3r::ByteSpan(&byte, 1))) return "The folder cannot be written in: " + target;
-        fs::remove(fs::path(probe), ec);
+        if (!host::write(probe, gt3r::ByteSpan(&byte, 1))) return "The folder cannot be written in: " + shown;
+        host::remove(probe);
     }
-    if (has_its_own) *has_its_own = fs::exists(fs::path(target) / "memorycard", ec) || fs::exists(fs::path(target) / "games", ec);
-    // What the new folder does not have is copied there; nothing of either is written over or taken away.
+    if (has_its_own) *has_its_own = host::exists(target + "memorycard") || host::exists(target + "games");
+    // What the new folder does not have is copied there; nothing of either is written over or taken away (a copy that fails is
+    // taken away again).
+    std::vector<std::string> copied;
     for (const char* part : {"memorycard", "memorycard2", "games", "replays", "photos"}) {
-        const fs::path a = fs::path(from) / part, b = fs::path(target) / part;
-        if (!fs::exists(a, ec) || fs::exists(b, ec)) continue;
-        fs::copy(a, b, fs::copy_options::recursive, ec);
-        if (ec) {
-            LOG_WARN("Save folder: %s: %s", a.string().c_str(), ec.message().c_str());
-            return "The saves could not be copied to " + target + " (" + ec.message() + ")";
+        const std::string a = from + part, b = target + part;
+        if (!host::exists(a) || host::exists(b)) continue;
+        if (!host::copy_all(a, b)) {
+            const std::string why = SDL_GetError();
+            LOG_WARN("Save folder: %s: %s", a.c_str(), why.c_str());
+            host::remove_all(b);
+            for (const std::string& done : copied) host::remove_all(done);
+            return "The saves could not be copied to " + shown + (why.empty() ? std::string() : " (" + why + ")");
         }
+        copied.push_back(b);
     }
+#if defined(SDL_PLATFORM_ANDROID)
+    // The access to a picked folder the game leaves.
+    if (const std::string old = gt3r::platform::document_tree_of(from); !old.empty() && old != gt3r::platform::document_tree_of(target))
+        gt3r::platform::forget_document_tree(old);
+#endif
     if (to.empty()) config_.remove("saves", "folder");
     else config_.set("saves", "folder", to);
     save_config();
     LOG_INFO("Save folder: %s", target.c_str());
     return {};
+}
+
+bool App::save_dir_reachable() const {
+    if (!save_dir_chosen()) return true;
+    const std::string dir = save_dir();
+#if defined(SDL_PLATFORM_ANDROID)
+    if (const std::string tree = gt3r::platform::document_tree_of(dir); !tree.empty())
+        return gt3r::platform::document_tree_access(tree) && host::is_dir(tree);
+#endif
+    return host::is_dir(dir);
 }
 
 // --- mods ---

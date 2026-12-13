@@ -4,6 +4,7 @@
 
 #include "gt4r/app/app.h"
 #include "gt4r/formats/db/mod_cars.h"
+#include "gt4r/formats/db/mod_events.h"
 #include "gt4r/formats/db/mod_makers.h"
 #include "gt4r/app/app_identity.h"
 #include "gt4r/app/online.h"
@@ -24,6 +25,7 @@
 #include "base/log_file.h"
 #include "gt3r_version.h"
 #include "gt4r_version.h"
+#include "platform/document_tree.h"
 #include "platform/music_folder.h"
 #include "platform/render_scale.h"
 #include "platform/user_files.h"
@@ -119,6 +121,7 @@ public:
         }
         poll(app);
         poll_music_pick(app);
+        poll_save_pick(app);
         poll_camera_file(app);
         if (naming_) return name_camera(app);
         if (look_again_ && !job_ && !dump_.running()) {
@@ -293,6 +296,9 @@ private:
             if (aniso >= kAniso[i]) at = i;
         rows_.choice("Anisotropic filtering", {"None", "2x", "4x", "8x", "16x"}, at, [set](size_t i) { set([&](auto& n) { n.anisotropy = kAniso[i]; }); }).enabled =
             app.gpu() && app.gpu()->anisotropy_supported();
+        rows_.choice("Texture compression", {"Off", "On"}, v.texture_compression,
+                     [set](size_t i) { set([&](auto& n) { n.texture_compression = i == 1; }); })
+            .enabled = app.gpu() && app.gpu()->texture_compression_supported();
         int pw = 0, ph = 0;
         SDL_GetWindowSizeInPixels(app.window(), &pw, &ph);
         const float automatic = gt3r::platform::auto_render_scale(pw, ph, gt3r::platform::is_mobile());
@@ -306,6 +312,12 @@ private:
         rows_.choice("Dynamic resolution", {"Never lowered", lowered}, v.dynamic_resolution, [set](size_t i) { set([&](auto& n) { n.dynamic_resolution = i == 1; }); }).enabled = app.gpu() != nullptr;
         rows_.choice("Cars and prizes in menus", {"640x448, as the console's", "The 3D resolution"}, v.sharp_menu_models, [set](size_t i) { set([&](auto& n) { n.sharp_menu_models = i == 1; }); }).enabled = app.gpu() != nullptr;
 
+        rows_.choice("Car detail in races", {"Original", "High", "Full"}, size_t(v.car_detail),
+                     [set](size_t i) { set([&](auto& n) { n.car_detail = settings::CarDetail(i); }); });
+        rows_.choice("Generate LODs for mod cars", {"Off", "On"}, v.generate_mod_lods,
+                     [set](size_t i) { set([&](auto& n) { n.generate_mod_lods = i == 1; }); });
+        rows_.choice("Draw distance in races", {"Original", "Unlimited"}, size_t(v.draw_distance),
+                     [set](size_t i) { set([&](auto& n) { n.draw_distance = settings::DrawDistance(i); }); });
         rows_.choice("Showroom wheels in races", {"Off", "On"}, v.showroom_wheels, [set](size_t i) { set([&](auto& n) { n.showroom_wheels = i == 1; }); });
         rows_.choice("Loading pages", {"Quick", "Original"}, !v.quick_loading, [set](size_t i) { set([&](auto& n) { n.quick_loading = i == 0; }); });
 
@@ -355,6 +367,15 @@ private:
             if (audio::AppSound* sound = a->sound()) sound->menu().play("ok");
         });
         rows_.choice("Sounds behind you", {"Plain stereo", "As the console sends them, for a surround decoder"}, s.rear_cue, [set](size_t i) { set([&](auto& n) { n.rear_cue = i == 1; }); });
+        rows_.choice("Sample interpolation", {"PS2 (Gaussian)", "Cubic", "Sinc (clearest, more CPU)"}, size_t(std::clamp(s.interpolation, 0, 2)),
+                     [set](size_t i) { set([&](auto& n) { n.interpolation = int(i); }); });
+        {
+            static constexpr int kLimits[] = {gt3r::VoiceMixer::kVoices, 64, 96, 128, gt3r::VoiceMixer::kMaxVoices};
+            size_t li = 0;
+            for (size_t k = 0; k < 5; ++k)
+                if (kLimits[k] <= s.voices) li = k;
+            rows_.choice("Sounds at once", {"46 (PS2)", "64", "96", "128", "256"}, li, [set](size_t i) { set([&](auto& n) { n.voices = kLimits[i]; }); });
+        }
         your_music(app);
     }
 
@@ -424,7 +445,7 @@ private:
     }
 
     void choose_music_folder(App& app) {
-        if (music_picking_) return;
+        if (music_picking_ || save_picking_) return;
         if (app.scripted()) { // (a scripted run's answer: GT4R_DIALOG)
             if (const char* path = SDL_getenv("GT4R_DIALOG")) app.set_music_folder(path);
             return;
@@ -434,7 +455,7 @@ private:
     }
 
     void poll_music_pick(App& app) {
-        if (pack_picking_) return;
+        if (pack_picking_ || save_picking_) return;
         // (also a picker left open by an earlier Settings page: answered here)
         const std::optional<gt3r::platform::FolderAnswer> answer = gt3r::platform::take_folder_pick();
         if (!answer) return;
@@ -740,9 +761,7 @@ private:
             r.bad = !k.there;
             r.other = [this, a, path = k.path] { a->forget_disc(path), discs_known_ = false; }, r.other_hint = "off the list";
         }
-        rows_.heading("Saves");
-        PageRow& saves = rows_.action("Save folder", app.save_dir_chosen() ? app.save_dir() : std::string("the data folder"), "choose another", [this, a] { folder_.open_folder(*a); });
-        if (app.save_dir_chosen()) saves.other = [this, a] { use_save_folder(*a, ""); }, saves.other_hint = "the data folder";
+        save_rows(app);
         rows_.action("Saved games", "", "open the list", [a] { a->push(make_saves_screen(*a)); });
         // The server the races over the internet meet through (the offered one until another or none is chosen; the Multi-LAN
         // Race's page takes a name typed).
@@ -805,11 +824,71 @@ private:
         }
     }
 
+    // The save folder: another one (such as one a sync app keeps the same on the player's other devices; Android: any folder its
+    // picker offers, read and written through its provider), or the data folder again.
+    void save_rows(App& app) {
+        App* a = &app;
+        rows_.heading("Saves");
+        const bool mobile = gt3r::platform::is_mobile(), chosen = app.save_dir_chosen();
+        const bool picked = gt3r::platform::is_document_tree_path(app.save_dir()); // (Android's)
+        // Looked at again when the folder changes (a picked folder's name and access are its provider's).
+        if (saves_view_.folder != app.save_dir()) {
+            saves_view_.folder = app.save_dir();
+            saves_view_.reachable = app.save_dir_reachable();
+            std::string shown = saves_view_.folder;
+            while (shown.size() > 1 && (shown.back() == '/' || shown.back() == '\\')) shown.pop_back();
+#if defined(SDL_PLATFORM_ANDROID)
+            if (picked) shown = gt3r::platform::document_tree_name(gt3r::platform::document_tree_of(shown));
+            if (picked && shown.empty()) shown = "the folder chosen";
+#endif
+            // Phones and tablets: a chosen folder by its name (its path is long), the game's as the Files app shows it.
+            if (mobile && !picked) shown = shown.substr(shown.find_last_of("/\\") + 1);
+            if (!chosen) shown = mobile ? "GT4 Revisited" : "the data folder";
+            saves_view_.shown = std::move(shown);
+        }
+        PageRow& saves = rows_.action("Save folder", saves_view_.shown, "choose another", [this, a] { choose_save_folder(*a); });
+        if (chosen) saves.other = [this, a] { use_save_folder(*a, ""); }, saves.other_hint = "the data folder";
+        if (chosen && !saves_view_.reachable) {
+            rows_.info("The folder can't be reached", "").bad = true;
+            for (const std::string& line : Ui::wrap("It is gone, its drive or memory card is out, or the game no longer has access to it. Choose it again, or go back to the data folder.", 560))
+                rows_.info(line, "");
+        }
+        if (!picked && (!mobile || !chosen)) rows_.action("Open the save folder", "", mobile ? "in the Files app" : "open it", [this, a] { show(*a, a->save_dir()); });
+    }
+
+    void choose_save_folder(App& app) {
+        if (save_picking_ || music_picking_ || pack_picking_) return;
+        if (app.scripted()) { // (a scripted run's answer: GT4R_DIALOG)
+            if (const char* path = SDL_getenv("GT4R_DIALOG")) use_save_folder(app, path);
+            return;
+        }
+        if (!gt3r::platform::start_folder_pick(app.window(), app.save_dir_chosen() ? app.save_dir() : std::string(), gt3r::platform::FolderUse::Saves))
+            return say("A folder picker could not be shown", true);
+        save_picking_ = true;
+    }
+
+    void poll_save_pick(App& app) {
+        if (!save_picking_) return;
+        const std::optional<gt3r::platform::FolderAnswer> answer = gt3r::platform::take_folder_pick();
+        if (!answer) return;
+        save_picking_ = false;
+        using Kind = gt3r::platform::FolderAnswer::Kind;
+        switch (answer->kind) {
+        case Kind::Picked: use_save_folder(app, answer->path); break;
+        case Kind::Cancelled: break;
+        case Kind::NotKept: say("That folder's app doesn't let the game keep using it: choose another", true); break;
+        default: say("A folder picker could not be shown", true); break;
+        }
+    }
+
     void use_save_folder(App& app, const std::string& path) {
         bool its_own = false;
         const std::string why = app.set_save_dir(path, &its_own);
         if (!why.empty()) return say(why, true);
-        say((its_own ? "The games already there are used: " : "Games, replays and photos are kept there now: ") + (app.save_dir_chosen() ? app.save_dir() : std::string("the data folder")));
+        saves_view_.folder.clear(); // (shown again)
+        std::string where = app.save_dir_chosen() ? app.save_dir() : std::string("the data folder");
+        if (gt3r::platform::is_document_tree_path(where)) where = "the folder chosen";
+        say((its_own ? "The games already there are used: " : "Games, replays and photos are kept there now: ") + where);
     }
 
     void show(App& app, const std::string& path) {
@@ -855,7 +934,7 @@ private:
                           [this, a] { dump_.start(*a, dump_dir(*a)); });
         });
         rows_.action("Add a PCSX2 texture pack", "folder or ZIP", "choose a source", [this, a] {
-            if (pack_picking_ || job_ || dump_.running()) return;
+            if (pack_picking_ || save_picking_ || job_ || dump_.running()) return;
             question_.ask("Add a PCSX2 texture pack",
                           {"Choose a folder to use it in place, or a ZIP to unpack into Mods."},
                           "Choose ZIP", "Choose folder",
@@ -926,7 +1005,38 @@ private:
         for (const std::string& line : Ui::wrap(m->description, 560)) rows_.info(line, "");
         mod_makers(app, *m);
         mod_cars(app, *m);
-        if (!m->events.empty() || !m->liveries.empty()) rows_.info("Events and liveries of mods are not read by this game yet", "");
+        mod_events(app, *m);
+        if (!m->liveries.empty()) rows_.info("Liveries of mods are not read by this game yet", "");
+    }
+    // A mod's events (formats/db/mod_events.h): each one's title and hall, or why it is not in the game, and what of its file
+    // this game does otherwise or leaves out.
+    void mod_events(App& app, const gt3r::ModInfo& m) {
+        if (m.events.empty()) return;
+        rows_.heading("Its events");
+        db::SpecDb* sdb = m.active() ? app.db() : nullptr;
+        if (!sdb) {
+            rows_.info(count_text(m.events.size(), "event", "events"), m.active() ? "the disc's car database is not read" : "not used");
+            return;
+        }
+        if (sdb->prologue()) {
+            rows_.info(count_text(m.events.size(), "event", "events"), "Gran Turismo 4 Prologue takes no mod events");
+            return;
+        }
+        const db::ModEvents& events = sdb->mod_events();
+        for (const db::ModEventStatus& e : events.statuses()) {
+            if (e.mod != m.id) continue;
+            const db::ModEventSeries* s = e.loaded() ? events.series_of(e.series + "_0000") : nullptr;
+            std::string name = s ? s->title : e.file.substr(e.file.find_last_of("/\\") + 1);
+            std::string where = e.error;
+            if (s) {
+                const db::ModEventHall h = db::mod_event_hall(s->league);
+                where = std::string("in the ") + (h == db::ModEventHall::Extreme ? "Extreme" : h == db::ModEventHall::Professional ? "Professional" : "Beginner") +
+                        " Hall, " + count_text(s->races.size(), "race", "races");
+            }
+            rows_.info(name, e.loaded() && !e.warnings.empty() ? where + "; " + e.warnings.front() : where);
+            if (e.loaded())
+                for (size_t i = 1; i < e.warnings.size() && i < 6; ++i) rows_.info("", e.warnings[i]);
+        }
     }
     // A mod's makers (formats/db/mod_makers.h): each one's name, or why it is not in the game.
     void mod_makers(App& app, const gt3r::ModInfo& m) {
@@ -1027,10 +1137,6 @@ private:
             if (!error.empty()) say(error, true);
             else if (!path.empty()) install(app, path);
         }
-        if (folder_.take(path, error)) {
-            if (!error.empty()) say(error, true);
-            else if (!path.empty()) use_save_folder(app, path);
-        }
         if (pack_picking_) {
             if (const auto answer = gt3r::platform::take_folder_pick()) {
                 pack_picking_ = false;
@@ -1095,7 +1201,13 @@ private:
     UiRect tabs_[kPages];
     PageQuestion question_;
     std::vector<Known> discs_;
-    FileWindow archive_, folder_;
+    FileWindow archive_;
+    // The save folder as the page shows it (looked at again when it changes).
+    struct SavesView {
+        std::string folder, shown;
+        bool reachable = true;
+    } saves_view_;
+    bool save_picking_ = false;
     bool pack_picking_ = false;
     std::unique_ptr<InstallJob> job_;
     TextureDump dump_;

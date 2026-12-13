@@ -4,6 +4,8 @@
 
 #include "gt4r/race/picture_scale.h"
 
+#include <cmath>
+
 using namespace gt4r;
 
 namespace {
@@ -73,4 +75,21 @@ TEST(picture_scale_scenery_multiply) {
     CHECK(same[0].pre_fix == 128 && same[1].pre_fix == 128);
     std::vector<Without> old(2);
     race::scenery_multiply(old, 0, 2, 127);
+}
+
+TEST(picture_scale_added_item_keeps_its_strength) {
+    // A shape added to the frame at a small weight (the brake discs' ring): the weight and the color's multiply together are the
+    // weight times the picture's scale, and the color's own part never takes a full texel past the target's 1.
+    struct Item { float alpha = 1; int pre_fix = 128; };
+    for (float weight : {0.01f, 0.1f, 0.4f, 0.5f, 0.6f, 0.9f}) {
+        Item it;
+        race::add_before_multiply(it, weight);
+        const float color = float(it.pre_fix) / 128.0f * 255.0f / 128.0f; // (the scale 2.0: GS factor 255)
+        CHECK(it.alpha <= 1.0f);
+        CHECK(std::fabs(it.alpha * color - weight * 255.0f / 128.0f) < 1e-5f);
+        if (weight <= 0.5f) CHECK(color < 1.0f);
+    }
+    Item off;
+    race::add_before_multiply(off, 0.0f);
+    CHECK(off.alpha == 0.0f && off.pre_fix == 128);
 }

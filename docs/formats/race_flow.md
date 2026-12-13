@@ -191,6 +191,37 @@ IB and IA, 0x11CB38 for the others; the choice in 0x10FBD8 by 0x38A3D0's class: 
 Here the Drive screen rebuilds the race on the next race's course (a test with its own car through
 the menus' request completion) and opens its menus.
 
+**A championship kept and taken up again.** The record of the championship left is at game+0x38BF8
+(save.md, game data 0x38870): +8 the label, +0x28 the kept flag, +0x29 the races run, +0x2A the race
+count, from +0x30 six entrants {u64 car, s32 paint, s32 points}, the player's first.
+- The sequence's start (0x1197B8): with the kept flag clear, 0x3EF0E8 makes the series anew from the
+  event's label: no races run, the race count from the label's third and fourth digits from the end,
+  the six entrants cleared, and the race of the session's code set (0x3BB440), which enters the field.
+  With the kept flag set, 0x119AE8 takes the record back: the label (0x3EF348), the races run and the
+  race count, the session's code (0x3EF388), and entrants 1 to 5 their car, paint and points (the
+  player's entrant only its points). The grid is then lined up by the entrants' cars (0x119008:
+  0x3EE9F8 when the kept flag is set, also with no race run); a new series keeps its drawn order. The
+  record keeps the entrants in their drawn order (0x119BD8 writes entry i to slot i, 0x119AE8 reads
+  slot i back to entry i); only the grid changes. ✔ The original (US disc, PCSX2), the Tuning Car Grand
+  Prix left before race 1: drawn, the NISMO R34 R-tune, RUF BTR, Opera S2000, Mine's Evo VI, Spoon
+  S2000, the player last; taken up again, the RUF, Opera, Spoon (2 kg/PS), NISMO, Mine's (3), the
+  player last; taken up again after race 1, race 2 (Fuji Speedway '90s, the event's second course)
+  in that same order, whatever the points.
+- The session's code (0x3EF388) is the series' label with its last two digits races run + 1. Each race
+  of a series has its own RACE row by that code ("jp_mazda_roadster_0504" the cup's fourth race), whose
+  first code is its course: the order of the courses is the event's own, nothing drawn or saved.
+- Exit (0x119618): when no race was run since the menus opened (the race's work +0x480 0) the series
+  is kept as it is; after a race it is kept with the races run counted (0x3EF088), or closed when that
+  race was its last (0x3EF330). 0x119BD8 always writes the kept flag; when kept, it writes the rest of
+  the record: the label, the races run, the race count and the six entrants, whatever the races run (a
+  championship left before its first race is kept with its field). RETIRE_CHAMPIONSHIP and a series run
+  to its end write the flag clear.
+
+Ours: `menu::start_quick_work` names the series at the sequence's start, the Drive screen records the
+field it draws (`menu::record_championship_field`), `GameState::suspend_series` keeps or closes it,
+`menu::complete_race_request` takes the session's course from its RACE row, and
+`menu::resumed_championship_field` enters the kept entrants again.
+
 **What a license test's page shows behind it.** The test's page (project `quick-license`, 0x11D1B8) runs the race in
 mode 2, the replay of the last run: the replay's start shots round the car, then the course's replay cameras, with no race
 display; before the first run, the test's demonstration under the same cameras (✔ the original on a console: the B-1 page,
@@ -751,9 +782,9 @@ engine's Gran Turismo 3 code). The player notices them roughly in this order.
 | The section times | `race/sections.*`, `screen_race.cpp` `step_splits` | the points GT4 (the road's list); the gap's partner: GT4's rule under "2 Player Battle", the split screen's; judged in the single race | event 15 (0x359C10) and its display |
 | B-spec's Race Monitor | `screen_race.cpp` `fill_monitor`, `fill_gap_strip` | the movie GT4; the pit panel's tire diagram and fuel gauge on the movie's `TIRE_PANEL` GT4 (0x3D7EAC); the view's speed GT4 (L1 held with Left / Right, x1 .. x3, x1 at each opening; the race's steps a frame times it while the monitor is up: strobe.md "The race monitor"); the rows (names fitted with "..." 0x3DA668, the followed car lit 0x3DAF60), the gap strip GT4 (0x3DBF90: places 0x3DBE98, gaps 0x3DBDF0, their text 0x3DBEE8, the unit), its cars' pictures at the movie's `CARPOS_` externals, the rows' paint chips at `chip` (the paint's words; the place judged by 1 unit), the followed car's picture (CarIconMaker's kind 0: 30 units a metre, turned by the car's size, at most 158 degrees) without the lens's 18 degrees; the help line `RaceMonitorToolTip1`; the gap column judged; the map's letters drawn by us ; the pace-up marks GT4 (`race::SplitLists`: vf18 0x3578B0's lists of the cars through each section's end by round, 0x3FA508; the mark's gradient drawn as a ramp along the fill matrix's u, red to yellow and back as the original's `21-gtmode-deep/bspec_race_monitor_show_map.png` (❓ the program's ramp not read: judged)); Show Map GT4 (Cross turns the monitor's +0x70 over, 0x3D95F0; each opening with the map, 0x3D8614; MAP_PANEL's visibility, the panel covering the rows' L, P and Best, which 0x3DA7C8 always shows; the rows' L the crossings (0x343B50), P the stops (0x3FA498), Best, the new-best mark taken when the lap changes, 0x3DA7C8); the sector bars GT4 (0x3D7930, colours 0x3DC7B0 from vf18's best section times: strobe.md "The race monitor") | |
 | The pit stops | `RaceWorld::pit_command` / `pit_offer` / `pit_stage`, `sim/ai/pit_stops.*`; `screen_race.cpp` `update_pit_menu`, `race_hud.cpp` (the messages, the refuel bar) | GT4: the pass (0x35B060), the command (0x3F19E0: not before the first crossing nor on the last lap, taken back by a second press), the PIT STOP menu (0x3DCC50, 0x3DCFB0, 0x3DD540, 0x3DD5D8; strobe.md), the messages (RaceDisplay::vf28), the refuel bar (0x3A59D8) and its stop (0x35BFC0), the driving mode's choice (0x3F19E0 command 10). ✔ The stages, messages, panel and menu beside the original's stop (`26-endurance/fc_pitwindow_*`) | |
-| The cars' levels of detail | `car_visual.cpp` `CarVisual::level` | GT4 (the first 0x07 at the body program's top level: its size and centre, the car's rule 0x4539A8, T = 200); K, the view's factor (0x456918), from the chase view's measured 721.2 by the lens's angle (judged: the lens); a level that draws no body (the 1886 Benz's 1 and 2) shown as level 0 (a choice: model.md); the wheels of the 22 bodies without callback 46 at level 2 drawn at the wheel set's level 1 (judged) | the race's lens (camera.md) |
+| The cars' levels of detail | `car_visual.cpp` `CarVisual::level` | GT4 (the first 0x07 at the body program's top level: its size and centre, the car's rule 0x4539A8, T the course's, half for the followed car, level 2 in the mirror and a wet road: model.md; Prologue's the same with its own K: prologue.md); K, the view's factor (0x456918), from the chase view's measured 721.2 by the lens's angle (judged: the lens); a level that draws no body (the 1886 Benz's 1 and 2) shown as level 0 (a choice: model.md); the wheels of the 22 bodies without callback 46 at level 2 drawn at the wheel set's level 1 (judged) | the race's lens (camera.md) |
 | The far level's wheels | `car_visual.cpp` | GT4 (the body's own shapes with the wheel set's last texture set, callback 46) | |
-| The brake discs' glow | `car_visual.cpp`, `race_world.cpp` | GT4 (heat² x `Env0` +0x4C / +0x38, the sponsor's vf24 0x3D75F0; heat from the simulation); the blend as the renderer's added pass with its alpha 🔎 | |
+| The brake discs' glow | `car_visual.cpp`, `race_world.cpp` | GT4 (heat² x `Env0` +0x4C / +0x38, the sponsor's vf24 0x3D75F0; heat from the simulation); the ring added under the caliper's face, at its weight before the picture's multiply: model.md | |
 | Fitted wings | `car_visual.cpp`, `race_world.cpp` (the entry's WING part) | GT4 (0x4533A8's place and scale, callback 47 = 1); "spoiler taken off" (2) not reached: no part names it ❓ | |
 | Moving models | `race/animated_models.cpp` | GT4 (the models' scripts and their programs' register moves 0x44 .. 0x4B: seoul's and lasvegas's turning signs; programs with two switches of their own registers, Ice Arena's people: each pair of cases is a key; 37 more of its models move, their motion not compared with the original's; the skies' aeroplanes, not compared with the original's either) | which models the race draws at once |
 | The pit crew | `race/pit_scene.*`, `RaceWorld::step_pit_scene`, `pit_camera` | GT4: the men, the wheels, the hoses, the shadows, the sounds, the pit's cameras ([pit_scene.md](pit_scene.md)) | a replay's stops; the men's lower levels |

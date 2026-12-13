@@ -184,8 +184,8 @@ public:
     void update();
     // A press of a pad button: queued for the event thread.
     unsigned directions_held = 0; // what the app's directions were last frame (bits: up, down, left, right): a press of one still held is a repeat
-    // `repeat`: the key is held since an earlier press of it.
-    void key(Key k, bool repeat = false);
+    // `repeat`: the key is held since an earlier press of it. False when the scripts take no keys now: it is dropped.
+    bool key(Key k, bool repeat = false);
     // A press of `k` queued and not yet dealt with taken back: whether there was one.
     bool take_key(Key k);
     bool key_repeated() const { return key_repeated_; } // of the key being dealt with
@@ -229,6 +229,9 @@ public:
     Project* common_project() { return common_.get(); }
     // The project a page belongs to (its pictures and text).
     Project* project_of(const LiveWidget& page);
+    // A page of another project as its layout has it, to draw parts of it (the app's buttons drawn as the game's): no script
+    // of it runs. `files`: the project's pictures and text. Read once; nullptr when the disc has no such page.
+    std::shared_ptr<LiveWidget> borrowed_page(const std::string& project, const std::string& page, Project*& files);
     LiveWidget* current_page() { return pages_.empty() ? nullptr : pages_.back().get(); }
     LiveWidget* focused();
     // A championship's points for a place (0 first; the program's table 0x6A6EF0), for the race's points pages.
@@ -363,6 +366,8 @@ private:
     void dispatch_key(Key pressed, const std::shared_ptr<LiveWidget>& to = nullptr);
     void dispatch_release(Key k, const std::shared_ptr<LiveWidget>& to = nullptr);
     bool keys_taken();
+    bool page_hidden();
+    void step_page_music();
     bool held() const;
     Pad pad_, pad_last_;
     void navigate(Key k);
@@ -381,6 +386,12 @@ private:
     std::shared_ptr<Project> project_, common_;
     std::map<std::string, std::map<std::string, std::string>> added_text_; // add_text's
     std::shared_ptr<LiveWidget> root_widget_, common_widget_; // the projects'
+    struct Borrowed {
+        bool tried = false;
+        std::shared_ptr<Project> files;
+        std::shared_ptr<LiveWidget> root;
+    };
+    std::map<std::string, Borrowed> borrowed_; // borrowed_page's, by project
     std::string project_name_;
     std::vector<std::shared_ptr<LiveWidget>> pages_;
     script::Value render_context_, update_context_;
@@ -389,6 +400,7 @@ private:
     std::vector<std::weak_ptr<script::Heap>> actors_;
     std::vector<std::shared_ptr<Object>> watchers_;
     std::deque<std::shared_ptr<Object>> due_watchers_;
+    std::vector<std::string> page_music_; // the opened pages' music, not asked for yet (step_page_music)
     u64 watchers_turn_ = ~u64(0); // the frame whose loop turn has stepped the watchers
     std::deque<std::string> log_;
     std::vector<SoundCall> sounds_;

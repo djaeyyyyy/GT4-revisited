@@ -1,5 +1,7 @@
 #include "gt4r/settings/wheel_choice.h"
 
+#include "gt4r/save/host_files.h"
+
 #include "base/config.h"
 
 #include <algorithm>
@@ -36,27 +38,19 @@ std::string wheel_choice_text(const std::vector<std::string>& labels, const std:
 }
 
 std::vector<std::string> load_wheel_choice(const std::string& save_dir) {
-    std::FILE* f = std::fopen((save_dir + kWheelChoiceFile).c_str(), "rb");
-    if (!f) return {};
-    std::string text;
-    char buf[4096];
-    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
-    std::fclose(f);
-    return parse_wheel_choice(text);
+    const std::optional<std::string> text = host::read_text(save_dir + kWheelChoiceFile);
+    if (!text) return {};
+    return parse_wheel_choice(*text);
 }
 
 bool save_wheel_choice(const std::string& save_dir, const std::vector<std::string>& labels,
                        const std::function<std::string(const std::string&)>& name) {
     const std::string path = save_dir + kWheelChoiceFile;
     if (labels.empty()) {
-        std::remove(path.c_str()); // (none there already: nothing to do)
+        host::remove_all(path); // (none there already: nothing to do)
         return true;
     }
-    std::FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) return false;
-    const std::string t = wheel_choice_text(labels, name);
-    const bool ok = std::fwrite(t.data(), 1, t.size(), f) == t.size();
-    return std::fclose(f) == 0 && ok;
+    return host::write_text(path, wheel_choice_text(labels, name));
 }
 
 } // namespace gt4r::settings

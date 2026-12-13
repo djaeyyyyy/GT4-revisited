@@ -18,6 +18,7 @@
 #include "gt4r/menu/game_settings.h"
 #include "gt4r/save/card_image.h"
 
+#include "gt4r/save/host_files.h"
 #include "gt4r/save/memory_card.h"
 #include "disc/core_image.h"
 
@@ -259,7 +260,7 @@ int Database::race_unit(const std::string& label) {
         if (!id) continue;
         const std::vector<u32>& ids = t->ids();
         const auto it = std::lower_bound(ids.begin(), ids.end(), *id);
-        if (it == ids.end() || *it != *id) return -1;
+        if (it == ids.end() || *it != *id || (*id & 0x40000000u) != 0) return -1;
         const int unit = int(it - ids.begin());
         return unit < 768 ? unit : -1;
     }
@@ -991,11 +992,23 @@ g.method("menuRef", [s](Vm&, const Value&, Args a) {
     g.property("withdrawnGT4p", [s] { return number(s->withdrawn_gt4p); }, [s](const Value& v) { s->withdrawn_gt4p = v.truthy(); });
     field(g, "met_type", &s->met_type);
     // A championship left in the middle.
-    g.method("isSuspended", [s](Vm&, const Value&, Args) { return number(s->suspended != 0); });
+    g.method("isSuspended", [s, self = this](Vm&, const Value&, Args) {
+        if (s->suspended != 0 && self->database) {
+            std::string sub = s->suspended_racecode;
+            if (sub.size() >= 2) {
+                char n[8];
+                std::snprintf(n, sizeof n, "%02d", std::clamp(s->suspended_session + 1, 1, 99));
+                sub.replace(sub.size() - 2, 2, n);
+            }
+            if (self->database->code(kRaceTable, s->suspended_racecode) == kNoCode || self->database->code(kRaceTable, sub) == kNoCode)
+                s->suspend_series(false);
+        }
+        return number(s->suspended != 0);
+    });
     field(g, "suspended_racecode", &s->suspended_racecode);
     g.property("suspended_session", [s] { return number(s->suspended_session); }, [s](const Value& v) { s->suspended_session = v.kind == Kind::Int ? v.i : int(v.as_float()); });
     g.method("abandonRace", [s](Vm&, const Value&, Args) {
-        s->suspended = 0;
+        s->suspend_series(false);
         return Value{};
     });
     // What arcade mode has unlocked: a car or a course by its label.
@@ -1205,8 +1218,7 @@ save::Result GameNatives::load_game() {
 save::GameSave& GameNatives::card2() {
     if (!card2_save) {
         std::string dir = config.data_dir.empty() ? std::string() : config.data_dir + "/memorycard2";
-        std::error_code ec;
-        if (!dir.empty() && !std::filesystem::is_directory(dir, ec)) dir.clear();
+        if (!dir.empty() && !host::is_dir(dir)) dir.clear();
         card().connected(); // (the first card's set-up: the product)
         const save::SaveLibrary games = library();
         // Without a console's card: another saved game, the one saved last.
@@ -1377,9 +1389,8 @@ Value GameNatives::make_card_manager(Args a) {
         if (!console) return 7999; // (8,000 is the scripts' unformatted card)
         if (!real()) return s->card.free_kb;
         s32 used = 1 + std::max(0, self->card().used_kb());
-        std::error_code ec;
         for (const std::string& f : saved_replays(self->rt.data_dir()))
-            if (!f.ends_with(".gt4rrep")) used += s32((std::filesystem::file_size(f, ec) + 1023) / 1024);
+            if (!f.ends_with(".gt4rrep")) used += s32((host::size(f).value_or(0) + 1023) / 1024);
         used += photos_kb(self->rt);
         return std::max(0, 8000 - used);
     };
@@ -1501,12 +1512,23 @@ void complete_race_request(Runtime& rt, RaceRequest& r) {
             race = tried;
             break;
         }
-    const ByteSpan row = race.empty() ? ByteSpan{} : d.row("RACE", race);
+    std::string session_race = race;
+    if (r.sequence == "championship" && race.size() >= 2) {
+        if (s.suspended && s.series.label == race && s.series.races_run > 0) {
+            char sub[8];
+            std::snprintf(sub, sizeof sub, "%02d", std::clamp(s.series.races_run + 1, 1, 99));
+            session_race = race.substr(0, race.size() - 2) + sub;
+        } else if (race.compare(race.size() - 2, 2, "00") == 0) {
+            const std::string first = race.substr(0, race.size() - 2) + "01";
+            if (d.code(kRaceTable, first) != kNoCode) session_race = first;
+        }
+    }
+    const ByteSpan row = session_race.empty() ? ByteSpan{} : d.row("RACE", session_race);
     const bool test = r.sequence.find("license") != std::string::npos || r.sequence.find("mission") != std::string::npos;
     // The course the scripts set (Arcade's, the free run's, practice's, photo drive's, and an event's when they set one:
-    // 0x447C78, 0x4471E0); a license test's, a mission's and the machine test's is always their event's (0x1151F0, 0x11D0F8,
-    // 0x11BEC0, 0x115F58), whatever another mode left.
-    if ((r.course.empty() || test || r.sequence == "machinetest") && row.size() >= 8)
+    // 0x447C78, 0x4471E0); a license test's, a mission's, the machine test's and a championship's is always their event's
+    // (0x1151F0, 0x11D0F8, 0x11BEC0, 0x115F58, 0x1197B8, 0x119AE8), whatever another mode left.
+    if ((r.course.empty() || test || r.sequence == "machinetest" || r.sequence == "championship") && row.size() >= 8)
         r.course = d.label(u64(r32(row, 0)) | u64(r32(row, 4)) << 32);
     // Prologue's arcade races are their events': the grid (RACE +0x3E, 1 on "gt4p_dirt", the run
     // without opponents) and the laps (+0x43, 2), which its scripts do not set.
@@ -1651,6 +1673,7 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
     rt.vm().after_load = [g = n.get(), r](Vm& vm, const std::string& name, const std::shared_ptr<script::Module>& into) {
         if (name.size() >= 8 && name.compare(name.size() - 8, 8, "_carlist") == 0) add_mod_cars_to_lists(*g, into);
         add_mod_wheels_to_lists(*g, into);
+        add_mod_events_to_lists(*g, into);
         add_mod_makers_to_menus(*g); // (once Gran Turismo mode's script made its NationData)
         shorten_tune_shop_wait(*r, vm);
     };

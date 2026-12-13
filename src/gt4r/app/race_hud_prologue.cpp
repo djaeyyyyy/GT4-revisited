@@ -1,5 +1,6 @@
 #include "gt4r/app/picture_shape.h"
 #include "gt4r/app/race_hud_prologue.h"
+#include "gt4r/app/race_hybrid_monitor.h"
 
 #include "gt4r/app/app.h"
 #include "gt4r/app/game_area.h"
@@ -129,10 +130,8 @@ struct PrologueHud::Impl {
     SDL_Renderer* r = nullptr;
     std::map<std::string, Picture> pictures;
     Picture logo;
-    Picture flows;                        // the hybrid's monitor: its palette's indices, its colors, the waves' phase
-    std::vector<u8> flow_index;
-    std::array<u32, 256> flow_palette{};
-    float flow_phase = 0;
+    Picture flows;                        // the hybrid's monitor (race_hybrid_monitor.h)
+    HybridMonitor monitor;
     gt3r::text::FontFile fonts, more_fonts;
     std::map<std::string, const gt3r::text::LatinFont*> font_by_name;
     std::map<std::pair<const gt3r::text::LatinFont*, int>, SDL_Texture*> atlases;
@@ -594,62 +593,17 @@ void PrologueHud::Impl::draw_hybrid(const HudState& s, const Extra& e, float opa
     draw_picture(brake, {x - w, y - h, brake.w, brake.h}, 0x800000C8, opacity * (e.parking_brake ? 1.0f : 0.0f));
 }
 
-// The hybrid's monitor's picture: its palette's indices kept, its colors changed each picture.
+// The hybrid's monitor's picture.
 void PrologueHud::Impl::load_monitor(ByteSpan set) {
-    Bytes copy(set.begin(), set.end());
-    const gt3r::Tex1 tex = gt3r::Tex1::parse(copy);
-    const gt3r::Tex1::Buffer* clut = nullptr;
-    for (const auto& buffer : tex.buffers)
-        if (buffer.width == 16 && buffer.height == 16) clut = &buffer;
-    if (tex.textures.empty() || !clut || size_t(clut->offset) + 1024 > copy.size()) return;
-    const auto decode = [&] {
-        gt3r::GsMemory gs;
-        tex.upload(copy, gs);
-        return tex.decode(gs, 0);
-    };
-    const gt3r::Tex1::Image image = decode();
-    for (u32 k = 0; k < 256; ++k) {
-        u32 x = 0, y = 0;
-        gt3r::csm1_position(k, x, y);
-        u8* at = &copy[clut->offset + 4 * (y * 16 + x)];
-        flow_palette[k] = u32(at[0]) | u32(at[1]) << 8 | u32(at[2]) << 16 | u32(std::min(255, at[3] * 2)) << 24;
-        at[0] = u8(k), at[1] = at[2] = 0, at[3] = 0x80;
-    }
-    const gt3r::Tex1::Image indices = decode();
-    if (indices.width != image.width || indices.rgba.size() != image.rgba.size()) return;
-    flow_index.resize(size_t(image.width) * image.height);
-    for (size_t k = 0; k < flow_index.size(); ++k) flow_index[k] = u8(indices.rgba[k]);
-    flows = {make_texture(image), float(image.width), float(image.height)};
+    gt3r::Tex1::Image image;
+    if (monitor.load(set, image)) flows = {make_texture(image), float(image.width), float(image.height)};
 }
 
 // 0x393718 .. 0x393E50: the energy's flows, lit along their eight colors of the picture's palette in waves (three a second), and the
 // store's eighths, at (26, 425).
 void PrologueHud::Impl::draw_flows(const Extra& e, float opacity) {
-    if (!flows.texture) return;
-    flow_phase = float(std::fmod(double(flow_phase) + 3 * step, 1.0));
-    std::array<u32, 256> colors = flow_palette;
-    struct Flow {
-        u32 row, start, count;
-        bool up;
-        std::array<float, 3> color;
-    };
-    const std::array<float, 3> orange{0.99f, 0.39f, 0.01f}, green{0.2f, 0.93f, 0.11f}, yellow{0.98f, 0.89f, 0}, none{};
-    const int motor = (e.hybrid_flags >> 1) & 3, store = (e.hybrid_flags >> 4) & 3;
-    const Flow list[] = {{0xD, 0, 8, false, e.hybrid_flags & 1 ? orange : none},
-                         {0xC, 0, 8, motor == 1, motor == 1 ? green : motor == 2 ? yellow : none},
-                         {0xB, 0, 8, false, e.hybrid_flags & 8 ? orange : none},
-                         {0xA, 1, 1, false, store == 1 ? green : store == 3 ? yellow : none},
-                         {0xA, 0, 1, false, store == 2 ? yellow : none}};
-    for (const Flow& f : list)
-        for (u32 k = 0; k < f.count; ++k) {
-            const float x = float(k) / float(f.count) + (f.up ? flow_phase : -flow_phase);
-            const float v = (std::sin(x * 2 * kPi) * 0.5f + 0.5f) * 255;
-            colors[f.row * 16 + f.start + k] = u32(v * f.color[0]) | u32(v * f.color[1]) << 8 | u32(v * f.color[2]) << 16 | 0xFF000000u;
-        }
-    for (u32 k = 0; k < 8; ++k) colors[0x90 + k] = float(k + 1) / 8 <= e.hybrid_store ? 0xFF00E3FAu : 0xFF202020u;
-    std::vector<u32> pixels(flow_index.size());
-    for (size_t k = 0; k < pixels.size(); ++k) pixels[k] = colors[flow_index[k]];
-    SDL_UpdateTexture(flows.texture, nullptr, pixels.data(), int(flows.w) * 4);
+    if (!flows.texture || !monitor.loaded()) return;
+    SDL_UpdateTexture(flows.texture, nullptr, monitor.pixels(e.hybrid_flags, e.hybrid_store, step).data(), monitor.width() * 4);
     draw_picture(flows, {left_of(26, flows.w, 4), 425 - flows.h, flows.w, flows.h}, 0x80FFFFFF, opacity);
 }
 

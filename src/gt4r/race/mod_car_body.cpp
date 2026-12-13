@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <type_traits>
 
 namespace gt4r::race {
 
@@ -50,6 +51,19 @@ std::string ModCarBody::key() const {
             k += t;
         }
     }
+    // (its [material.*] sections: two cars of one body may light it apart)
+    for (const gt3r::GlbMaterialSettings& s : materials) {
+        k += "|m" + s.name;
+        auto add = [&](const char* tag, const auto& o) {
+            if (!o) return;
+            char t[64];
+            if constexpr (std::is_same_v<std::decay_t<decltype(*o)>, float>) std::snprintf(t, sizeof t, " %s%.6g", tag, double(*o));
+            else std::snprintf(t, sizeof t, " %s%.6g,%.6g,%.6g", tag, double((*o)[0]), double((*o)[1]), double((*o)[2]));
+            k += t;
+        };
+        add("a", s.ambient), add("d", s.diffuse), add("s", s.specular), add("e", s.emission), add("n", s.shininess);
+        add("r", s.reflection), add("c0=", s.reflection_c0), add("c1=", s.reflection_c1);
+    }
     return k;
 }
 
@@ -69,6 +83,7 @@ std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label,
             out.glb_path = path;
             out.lower = d->model_lower_mm * 0.001f;
             out.lamps = d->lamps;
+            out.materials = d->materials;
             if (!d->paints.empty()) {
                 const std::array<u8, 3>& c = d->paints[size_t(std::max(paint, 0)) % d->paints.size()].second;
                 out.paint = std::array<float, 3>{c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f};

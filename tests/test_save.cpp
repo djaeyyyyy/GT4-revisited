@@ -60,6 +60,7 @@ menu::GameState a_game() {
     s.favorite_cars = {"car40", "car12"};
     s.presents[3] = 0x80000001;
     s.suspended_racecode = "pr_gtworld_1000", s.suspended = 1, s.suspended_session = 2;
+    s.series = {"pr_gtworld_1000", 2, 10, {}}; // (its record as the game writes it: the last race's number, 9)
     s.options["race_laps"] = s32(5), s.options["game_zone"] = std::string("US");
     s.license_record[0x2C * 2] = 0x12;
     return s;
@@ -178,8 +179,32 @@ TEST(save_game_data_round_trip) {
     CHECK(back.suspended == 1 && back.suspended_racecode == "jp_mazda_roadster_0500" && back.suspended_session == 2);
     CHECK(back.series.label == "jp_mazda_roadster_0500" && back.series.races_run == 2 && back.series.race_count == 5 && back.series.entrants.size() == 6);
     if (back.series.entrants.size() == 6) CHECK(back.series.entrants[5].code == 105 && back.series.entrants[5].paint == 5 && back.series.entrants[5].points == 5);
+    // The record keeps the last race's number from 0 (0x3EF0E8: the count - 1); the count comes back from the label, also from
+    // a save that holds the count in that byte.
+    CHECK(save::write_game(c, codes)[0x38870 + 0x22] == 4);
+    menu::GameState count_kept = c; // (the record's bytes as they are, the race count in that byte)
+    count_kept.championship_rest.assign(0x66, 0), count_kept.championship_rest[0] = 5, count_kept.series = {};
+    CHECK(save::read_game(save::write_game(count_kept, codes), back, codes) && back.series.race_count == 5);
+    // Left with Exit before its first race (0x119618, 0x119BD8 whatever the races run): kept with the field drawn at its start.
+    menu::GameState none_run = s;
+    none_run.series = {"jp_mazda_roadster_0500", 0, 5, {}};
+    for (int k = 0; k < 6; ++k) none_run.series.entrants.push_back({u64(200 + k), k + 1, 0});
+    none_run.suspend_series(true);
+    CHECK(none_run.suspended == 1 && none_run.suspended_session == 0);
+    CHECK(save::read_game(save::write_game(none_run, codes), back, codes) && back.suspended == 1 && back.series.races_run == 0);
+    CHECK(back.series.label == "jp_mazda_roadster_0500" && back.series.race_count == 5 && back.series.entrants.size() == 6);
+    for (size_t k = 0; k < back.series.entrants.size(); ++k)
+        CHECK(back.series.entrants[k].code == 200 + k && back.series.entrants[k].paint == s32(k) + 1 && back.series.entrants[k].points == 0);
     c.suspend_series(false);
     CHECK(save::read_game(save::write_game(c, codes), back, codes) && back.suspended == 0 && back.series.entrants.empty());
+    // A series with no label (none started) is closed, not kept.
+    menu::GameState unnamed = s;
+    unnamed.suspended = 0, unnamed.suspended_racecode.clear(), unnamed.series = {};
+    unnamed.suspend_series(true);
+    CHECK(unnamed.suspended == 0 && unnamed.suspended_racecode.empty());
+    // A save that keeps a championship without a race code reads as closed.
+    unnamed.suspended = 1, unnamed.suspended_session = 1;
+    CHECK(save::read_game(save::write_game(unnamed, codes), back, codes) && back.suspended == 0 && back.series.label.empty());
     // Not a game: another length or a broken CRC.
     Bytes bad = payload;
     bad[0x5000] ^= 0x40;

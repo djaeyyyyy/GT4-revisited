@@ -3,6 +3,7 @@
 #include "gt4r/app/app.h"
 
 #include "platform/ios_files.h"
+#include "platform/music_folder.h"
 
 #include <algorithm>
 #include <cmath>
@@ -404,6 +405,12 @@ void FileWindow::open_folder(App& app) {
     if (slot_ || scripted(app)) return;
 #if defined(SDL_PLATFORM_IOS)
     if (gt3r::platform::show_folder_picker(app.window(), answer_slot(slot_))) return;
+#elif defined(SDL_PLATFORM_ANDROID)
+    // (Any folder the picker offers, kept: FolderUse::Saves.)
+    if (!gt3r::platform::start_folder_pick(app.window(), "", gt3r::platform::FolderUse::Saves))
+        slot_->error = "A folder picker could not be shown", slot_->answered = true;
+    else folder_pick_ = true;
+    return;
 #endif
     SDL_ShowOpenFolderDialog(&on_answer<Slot>, new std::shared_ptr<Slot>(slot_), app.window(), nullptr, false);
 }
@@ -421,6 +428,17 @@ void FileWindow::save_file(App& app, const SDL_DialogFileFilter* filters, int co
 
 bool FileWindow::take(std::string& path, std::string& error) {
     if (!slot_) return false;
+    if (folder_pick_) {
+        const std::optional<gt3r::platform::FolderAnswer> answer = gt3r::platform::take_folder_pick();
+        if (!answer) return false;
+        folder_pick_ = false;
+        using Kind = gt3r::platform::FolderAnswer::Kind;
+        const std::lock_guard<std::mutex> lock(slot_->lock);
+        if (answer->kind == Kind::Picked) slot_->path = answer->path;
+        else if (answer->kind == Kind::NotKept) slot_->error = "That folder's app doesn't let the game keep using it: choose another";
+        else if (answer->kind != Kind::Cancelled) slot_->error = "A folder picker could not be shown";
+        slot_->answered = true;
+    }
     {
         const std::lock_guard<std::mutex> lock(slot_->lock);
         if (!slot_->answered) return false;

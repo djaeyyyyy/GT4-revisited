@@ -11,6 +11,7 @@
 #include "render/view3d.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace gt4r::race {
@@ -69,6 +70,19 @@ template <class I = gt3r::render::DrawItem> void scenery_multiply(std::vector<I>
             if (!items[k].late) items[k].pre_fix = fix;
     } else {
         (void)items, (void)first, (void)last, (void)fix;
+    }
+}
+
+// The strength `weight` (its alpha, 0..1) of an item that is added to the frame before the picture's multiply. The engine
+// multiplies an item's color, which the target holds to 1 before the blend weighs it: a bright texel under a small weight would
+// lose the multiply (the brake discs' ring: white-hot texels at a tenth). So the weight takes up to 2 of the scale, as far as 1
+// leaves room, and the color's multiply (DrawItem::pre_fix) that much less: the same product, and the color stays below 1.
+template <class I = gt3r::render::DrawItem> void add_before_multiply(I& item, float weight) {
+    item.alpha = weight;
+    if constexpr (kHasPreFix<I>) {
+        if (weight <= 0 || weight >= 1) return;
+        const int fix = std::clamp(int(std::ceil(128.0f * weight)), 64, 128);
+        item.pre_fix = fix, item.alpha = weight * 128.0f / float(fix);
     }
 }
 

@@ -1,11 +1,11 @@
 #include "gt4r/save/replay_list.h"
 
+#include "gt4r/save/host_files.h"
 #include "gt4r/save/photo_file.h"
 
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 
 namespace gt4r::save {
 
@@ -13,15 +13,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-Bytes read_file(const fs::path& p) {
-    std::ifstream in(p, std::ios::binary);
-    return Bytes((std::istreambuf_iterator<char>(in)), {});
-}
-bool write_file(const fs::path& p, ByteSpan data) {
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-    return bool(out);
-}
+Bytes read_file(const fs::path& p) { return host::read(p.string()).value_or(Bytes{}); }
+bool write_file(const fs::path& p, ByteSpan data) { return host::write(p.string(), data); }
 void put32(Bytes& d, size_t o, u32 v) {
     for (int i = 0; i < 4; ++i) d[o + size_t(i)] = u8(v >> (8 * i));
 }
@@ -55,8 +48,7 @@ ReplayList::ReplayList(std::string card, GameSave::Reader disc, std::string prod
     : card_(std::move(card)), product_(std::move(product)), disc_(std::move(disc)) {}
 
 bool ReplayList::exists() const {
-    std::error_code ec;
-    return !card_.empty() && fs::is_regular_file(fs::path(card_) / folder() / folder(), ec);
+    return !card_.empty() && host::is_file((fs::path(card_) / folder() / folder()).string());
 }
 
 Result ReplayList::load(std::vector<u64>& out) const {
@@ -72,14 +64,12 @@ Result ReplayList::load(std::vector<u64>& out) const {
 Result ReplayList::save(const std::vector<u64>& entries, const std::string& title) const {
     if (card_.empty()) return Result::NoCard;
     const fs::path dir = fs::path(card_) / folder();
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec) return Result::DeviceError;
+    if (!host::make_dirs(dir.string())) return Result::DeviceError;
     if (!write_file(dir / folder(), encode_play_list(entries))) return Result::DeviceError;
-    if (disc_ && !fs::exists(dir / "icon0.ico", ec))
+    if (disc_ && !host::exists((dir / "icon0.ico").string()))
         if (const std::optional<Bytes> icon = disc_("icon/GT4_Playlist_replay.ico")) write_file(dir / "icon0.ico", *icon);
     // icon.sys: the disc's, titled "GRAN TURISMO 4" and the second line, its three icons icon0.ico (as the photos').
-    if (std::optional<Bytes> sys = disc_ && !fs::exists(dir / "icon.sys", ec) ? disc_("icon/icon.sys") : std::nullopt; sys && sys->size() >= 0x1C4) {
+    if (std::optional<Bytes> sys = disc_ && !host::exists((dir / "icon.sys").string()) ? disc_("icon/icon.sys") : std::nullopt; sys && sys->size() >= 0x1C4) {
         Bytes& d = *sys;
         Bytes text = full_width_title("GRAN TURISMO 4");
         const Bytes second = full_width_title(title);
@@ -100,9 +90,7 @@ Result ReplayList::save(const std::vector<u64>& entries, const std::string& titl
 
 Result ReplayList::remove() const {
     if (card_.empty()) return Result::NoCard;
-    std::error_code ec;
-    fs::remove_all(fs::path(card_) / folder(), ec);
-    return ec ? Result::DeviceError : Result::Ok;
+    return host::remove_all((fs::path(card_) / folder()).string()) ? Result::Ok : Result::DeviceError;
 }
 
 } // namespace gt4r::save

@@ -179,6 +179,15 @@ has both axles' parts; 149 axles a caliper, 150 a glowing rotor (test `disc_prol
 parts in each wheel's frame (`CarVisual::build_gt3`), drawn while the eye is outboard of the wheel's face on levels 0 and 1, the
 glow at FIX = 128 x heat^2 x the course's gain (🔎 the gain the race gives Gran Turismo 4's cars, Env0 +0x4C / +0x38: Prologue's
 own source of it not followed). Picture: `~/gt4re-out/prologue8/shots/cmpwb.png` (the Impreza's front wheel without and with).
+**Levels of detail** ✔: Gran Turismo 4's rule ([model.md](model.md)) at Prologue's addresses. The body's callback 0x40EDD8 (v > T: 0,
+v > 0.33 T: 1, else 2, or the level given); the cars' pass `RacePS2Base::vf73` 0x37F730 sets T from the course's Env0 +0x54
+(200 on 33 of the 62 files, 220 on 29), half of it for the car the camera follows (`CameraManager::vf20` 0x3D08A8), and
+gives level -1 in the race view (vf67), 2 in the mirror (vf78 0x380638); a wet road's cars have 2 (vf74 0x3801E8). The size is
+K x 3.0 / depth of the model's origin (0x411338), and **K is Gran Turismo 3's, one unit's width on screen at depth 1**
+(0x4122C8), where Gran Turismo 4 takes the height x 10 / 7. Ours: K = 320 / tan(A / 2), A the race view's lens across a 4:3
+picture; with the chase view's 540.9 another car is at level 0 to 8.1 m and level 1 to 24.6 m (T 200), or 7.4 and 22.4 m
+(T 220), the followed car twice as far. 🔎 K is not measured in the original. The wheels are models of their own at every level
+(Gran Turismo 4's far level draws them as the body's shapes); ours stay at their second level beyond it.
 **Showroom wheels in races** (ours, [model.md](model.md)): the nearest level's rims and tires are those of the car's showroom file
 (`car/menu/<model>`, its `GTTW` and `GTTR`), built by the shared engine (`CarModelOptions::showroom_car`; `race::gt3_near_wheels`)
 and drawn as Gran Turismo 4's are, blurred as they turn; the farther levels keep the race's. They keep their own colors: the

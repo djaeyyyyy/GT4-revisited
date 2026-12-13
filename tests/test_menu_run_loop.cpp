@@ -5,13 +5,20 @@
 
 #include "menu_run_flow.h"
 #include "gt4r/audio/race_playlist.h"
+#include "gt4r/formats/db/race_events.h"
+#include "gt4r/menu/game.h"
 
 #include "gt4r/menu/game_internal.h"
+#include "gt4r/menu/race_natives.h"
+#include "gt4r/save/game_data.h"
 #include "gt4r/sim/ai/grid.h"
+#include "gt4r/sim/ai/entrant.h"
+#include "gt4r/sim/program.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 using script::Value;
 
@@ -215,6 +222,15 @@ TEST(disc_gt_mode_loop_championship) {
     CHECK(f.gt_mode_with_a_car());
     if (f.page() != "TopRoot") return;
     menu::GameState& g = f.rt->game();
+    // Fresh championship start resolves race 1's course even when a stale course was left in the request.
+    if (const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt)) {
+        const ByteSpan race1 = n->db().row("RACE", "jp_mazda_roadster_0501");
+        const std::string race1_course = race1.size() >= 8 ? n->db().label(u64(race1[0] | race1[1] << 8 | race1[2] << 16 | u32(race1[3]) << 24) | u64(34) << 32) : std::string();
+        menu::RaceRequest fresh;
+        fresh.sequence = "championship", fresh.race = "jp_mazda_roadster_0500", fresh.course = "mini";
+        menu::complete_race_request(*f.rt, fresh);
+        CHECK(!race1_course.empty() && fresh.course == race1_course);
+    }
     menu::RaceRequest request = g.race;
     request.sequence = "championship", request.race = "jp_mazda_roadster_0500", request.car = g.garage[0].car, request.garage_slot = 0;
     g.next_sequence = "championship", g.sequence_asked = true;
@@ -468,8 +484,285 @@ TEST(disc_gt_mode_loop_championship_left) {
     f.press({menu::Key::Accept});
     const std::optional<menu::RaceRequest> again = f.rt->race_request();
     CHECK(again && again->sequence == "championship" && again->race == "jp_mazda_roadster_0500" && g.series.races_run == 1);
-    if (again) std::printf("  asked again: %s %s, %d of %d races run\n", again->sequence.c_str(), again->race.c_str(), g.series.races_run, g.series.race_count);
+    if (again) std::printf("  asked again: %s %s on %s, %d of %d races run\n", again->sequence.c_str(), again->race.c_str(), again->course.c_str(), g.series.races_run, g.series.race_count);
+    // It goes on with race 2: race 2's course, and the field that raced race 1 (its entrants, kept in the save).
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt);
+    const ByteSpan race2 = n ? n->db().row("RACE", "jp_mazda_roadster_0502") : ByteSpan();
+    const std::string race2_course = race2.size() >= 8 ? n->db().label(u64(race2[0] | race2[1] << 8 | race2[2] << 16 | u32(race2[3]) << 24) | u64(34) << 32) : std::string();
+    CHECK(again && !race2_course.empty() && again->course == race2_course);
+    // Even if a prior mode left a stale course in the request, a championship always resolves its current session's course.
+    if (again) {
+        menu::RaceRequest stale = *again;
+        stale.course = "tsukuba";
+        menu::complete_race_request(*f.rt, stale);
+        CHECK(stale.course == race2_course);
+        menu::RaceRequest field = *again;
+        CHECK(menu::resumed_championship_field(*f.rt, field) && field.overwrite_enemy_num == 5 && field.entries.size() == 6);
+        for (size_t k = 1; k < field.entries.size() && k < g.series.entrants.size(); ++k)
+            CHECK(field.entries[k] == n->db().label(g.series.entrants[k].code));
+    }
     print_stubs(f);
+    CHECK(f.clean());
+}
+
+namespace {
+
+// The course of a race of the Mazda Roadster cup ("jp_mazda_roadster_05NN"): its RACE row's first code.
+std::string roadster_course(Flow& f, int race) {
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt);
+    const ByteSpan row = n ? n->db().row("RACE", "jp_mazda_roadster_050" + std::to_string(race)) : ByteSpan();
+    return row.size() >= 8 ? n->db().label(u64(row[0] | row[1] << 8 | row[2] << 16 | u32(row[3]) << 24) | u64(34) << 32) : std::string();
+}
+
+// A championship started from its event page (or taken up again: "go on with it?", yes); the sequence's start names the
+// series (start_quick_work).
+Sequence start_cup(Flow& f, const std::string& label) {
+    menu::GameState& g = f.rt->game();
+    menu::RaceRequest request = g.race;
+    request.sequence = "championship", request.race = label, request.car = g.garage[0].car, request.garage_slot = 0;
+    g.major_menu_project = "gtmode", g.major_menu_page = "", g.race.race = request.race;
+    script::Vm& vm = f.rt->vm();
+    vm.call(vm.attribute(vm.lookup("game"), "saveMenuStack"), {});
+    g.next_sequence = "championship", g.sequence_asked = true;
+    f.rt->finish();
+    return Sequence(f, request);
+}
+Sequence start_roadster_cup(Flow& f) { return start_cup(f, "jp_mazda_roadster_0500"); }
+
+// The game saved and loaded again (leaving for GT4R's own menu and coming back: menu::autosave, then the save read anew).
+void save_and_load(Flow& f) {
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt);
+    if (!n) return;
+    const save::Codes codes = n->codes();
+    const Bytes payload = save::write_game(f.rt->game(), codes);
+    menu::GameState loaded;
+    CHECK(save::read_game(payload, loaded, codes));
+    menu::GameState& g = f.rt->game();
+    g.suspended = loaded.suspended, g.suspended_racecode = loaded.suspended_racecode, g.suspended_session = loaded.suspended_session;
+    g.series = loaded.series;
+}
+
+// The kept championship taken up again from the map (the Beginner Hall's "go on with it?", yes): the sequence's request.
+std::optional<menu::RaceRequest> take_up_roadster_cup(Flow& f) {
+    f.map_focus("BeginnerHall");
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "ConfirmDialog");
+    f.press({menu::Key::Accept});
+    for (int i = 0; i < 4 && !f.rt->finished() && f.page() == "ConfirmDialog" && f.focus() != "Yes"; ++i) f.press({menu::Key::Right});
+    f.press({menu::Key::Accept});
+    return f.rt->race_request();
+}
+
+} // namespace
+
+// A championship left with Exit before its first race (0x119618: no race run, kept) is kept with the field drawn at its start
+// (0x3EF0E8, then 0x119BD8 writes the record whatever the races run), saved, and taken up again with the same six entrants
+// (0x1197B8 -> 0x119AE8) on its first race's course.
+TEST(disc_gt_mode_loop_championship_left_before_its_first_race) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    Flow f(*disc);
+    CHECK(f.gt_mode_with_a_car());
+    if (f.page() != "TopRoot") return;
+    menu::GameState& g = f.rt->game();
+    Sequence q = start_roadster_cup(f);
+    CHECK(g.series.label == "jp_mazda_roadster_0500" && g.series.races_run == 0 && g.series.race_count == 5 && g.series.entrants.empty());
+    // The field the race draws at the sequence's start (the race screen's, RaceScreen: entry 0 the player's car).
+    const std::vector<std::pair<std::string, int>> field = {{q.request.car, 0},           {"accord_euror_00", 3}, {"civic_sir2_92", 1},
+                                                            {"focus_rs_02", 0},           {"amuse_s2000_gt1_04", 2}, {"ac_427_sc_66", 5}};
+    menu::record_championship_field(*f.rt, field);
+    CHECK(g.series.entrants.size() == 6);
+    // Drawn again (a kept series' own field) it is not replaced.
+    menu::record_championship_field(*f.rt, {{q.request.car, 0}, {"falcon_xr8_race_00", 0}});
+    CHECK(g.series.entrants.size() == 6);
+    // A new championship is not a kept one: no field taken from the series for it.
+    menu::RaceRequest fresh = q.request;
+    CHECK(!menu::championship_kept(g) && !menu::resumed_championship_field(*f.rt, fresh));
+    // Exit before any race: kept, 0 races run.
+    g.suspend_series(true);
+    CHECK(q.leave() && g.suspended == 1 && g.suspended_racecode == "jp_mazda_roadster_0500" && g.suspended_session == 0);
+    save_and_load(f);
+    CHECK(g.suspended == 1 && g.series.races_run == 0 && g.series.race_count == 5 && g.series.entrants.size() == 6);
+    const std::optional<menu::RaceRequest> again = take_up_roadster_cup(f);
+    CHECK(again && again->sequence == "championship" && again->race == "jp_mazda_roadster_0500" && g.series.races_run == 0);
+    CHECK(again && again->course == roadster_course(f, 1));
+    CHECK(menu::championship_kept(g));
+    if (!again) return;
+    menu::RaceRequest resumed = *again;
+    CHECK(menu::resumed_championship_field(*f.rt, resumed) && resumed.overwrite_enemy_num == 5 && resumed.entries.size() == 6);
+    for (size_t k = 1; k < resumed.entries.size() && k < field.size(); ++k) {
+        CHECK(resumed.entries[k] == field[k].first && resumed.entry_paints[k] == field[k].second);
+        std::printf("  entrant %zu: %s paint %d\n", k, resumed.entries[k].c_str(), resumed.entry_paints[k]);
+    }
+    CHECK(f.clean());
+}
+
+// A championship left after three of its races (#502): saved, loaded again, and taken up again on its fourth race's course
+// (0x3EF388: the session's code the series' label with races run + 1 for its last two digits; each race's RACE row names its
+// course, so the order is the event's own), the points as they were.
+TEST(disc_gt_mode_loop_championship_course_order_after_resuming) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    Flow f(*disc);
+    CHECK(f.gt_mode_with_a_car());
+    if (f.page() != "TopRoot") return;
+    menu::GameState& g = f.rt->game();
+    Sequence q = start_roadster_cup(f);
+    for (int k = 1; k <= 3; ++k) {
+        q.request.race = "jp_mazda_roadster_050" + std::to_string(k), q.request.course = roadster_course(f, k);
+        q.fill();
+        menu::RaceResult r = q.result(0);
+        r.kind = menu::RaceResult::Kind::Championship, r.series = "jp_mazda_roadster_0500";
+        q.ran(r);
+    }
+    CHECK(g.series.races_run == 3 && g.series.entrants.size() == 6);
+    const std::vector<menu::GameState::Series::Entrant> standings = g.series.entrants;
+    g.suspend_series(true);
+    CHECK(q.leave() && g.suspended_session == 3);
+    save_and_load(f);
+    // The game's request still naming the series' first course, as the event's page leaves it: the session's own row decides.
+    g.race.course = roadster_course(f, 1);
+    for (int k = 1; k <= 5; ++k) std::printf("  race %d: %s\n", k, roadster_course(f, k).c_str());
+    const std::optional<menu::RaceRequest> again = take_up_roadster_cup(f);
+    CHECK(again && again->sequence == "championship" && g.series.races_run == 3);
+    CHECK(again && !roadster_course(f, 4).empty() && again->course == roadster_course(f, 4));
+    if (again) std::printf("  taken up again: race 4 on %s\n", again->course.c_str());
+    CHECK(g.series.entrants.size() == standings.size());
+    for (size_t k = 0; k < standings.size() && k < g.series.entrants.size(); ++k) CHECK(g.series.entrants[k].points == standings[k].points);
+    CHECK(f.clean());
+}
+
+// The Tuning Car Grand Prix as the original runs it (US disc, PCSX2), through the race side's own calls (RaceScreen:
+// menu::resumed_championship_field before the grid is drawn, menu::championship_start_places for its places,
+// menu::record_championship_field once the race is built). Drawn: the NISMO R34 R-tune, RUF BTR, Opera S2000, Mine's Evo VI,
+// Spoon S2000 and the player, in that order on the grid. Left before race 1 and taken up again: the same five, lined up RUF,
+// Opera, Spoon, NISMO, Mine's, the player last (0x119AE8, 0x119008 -> 0x3EE9F8). Race 1 run (Opera 10, RUF 6, Spoon 4, NISMO 3,
+// Mine's 2, the player 1), left and taken up again: race 2 on Fuji Speedway '90s, the same order whatever the points.
+TEST(disc_gt_mode_loop_championship_tuning_car_grand_prix_taken_up_again) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    if (disc->info().region != "us") SKIP("the reference run is the US disc's");
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    Flow f(*disc);
+    CHECK(f.gt_mode_with_a_car());
+    if (f.page() != "TopRoot") return;
+    menu::GameState& g = f.rt->game();
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt);
+    db::SpecDb* sdb = n ? n->db().db.get() : nullptr;
+    CHECK(sdb != nullptr);
+    if (!sdb) return;
+    const db::RaceEvents events(*sdb, [disc](const std::string& p) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(p);
+        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+    });
+    const sim::Program program = sim::Program::load(*disc);
+    // The grid's entries as the race side gives them: each opponent with the event's parts (draw_grid), the player as sold.
+    auto entries_of = [&](const std::vector<std::string>& cars, const std::string& race) {
+        std::vector<std::pair<std::string, std::optional<sim::Equipment>>> out;
+        const std::optional<db::RaceEvent> e = events.event(race);
+        if (!e) return out;
+        std::vector<sim::ai::GridEntry> grid;
+        for (const std::string& car : cars) {
+            sim::ai::GridEntry ge;
+            ge.car = car;
+            for (const db::Opponent& o : events.pool(*e))
+                if (o.car == car) ge.parts = o.parts, ge.param = o.param, ge.enemy = o.enemy;
+            grid.push_back(ge);
+        }
+        const std::vector<sim::Equipment> eq = sim::ai::grid_equipment(*sdb, program, events, grid, 1);
+        for (size_t i = 0; i < cars.size(); ++i) out.emplace_back(cars[i], i == 0 || i >= eq.size() ? std::nullopt : std::optional<sim::Equipment>(eq[i]));
+        return out;
+    };
+    const std::vector<std::string> drawn = {g.garage[0].car, "r34_gtr_rtune_99", "btr_86", "opera_s2000_04", "mines_evo6_00", "spoon_s2000_00"};
+    // (RUF 1st, Opera 2nd, Spoon 3rd, NISMO 4th, Mine's 5th, the player 6th: places by entry)
+    const std::vector<int> taken_up_places = {5, 3, 0, 1, 4, 2};
+    auto take_up = [&](int race) {
+        Sequence again = start_cup(f, "pr_tuning_0500");
+        const std::optional<menu::RaceRequest> asked = f.rt->race_request();
+        const std::string label = "pr_tuning_050" + std::to_string(race);
+        const ByteSpan row = n->db().row("RACE", label);
+        const std::string course = row.size() >= 8 ? n->db().label(u64(rd32(row, 0)) | u64(rd32(row, 4)) << 32) : std::string();
+        CHECK(asked && !course.empty() && asked->course == course && g.series.races_run == race - 1);
+        if (asked) std::printf("  taken up again: race %d on %s\n", race, asked->course.c_str());
+        menu::RaceRequest grid_q = asked ? *asked : again.request;
+        CHECK(menu::resumed_championship_field(*f.rt, grid_q) && grid_q.entries.size() == drawn.size());
+        for (size_t k = 1; k < grid_q.entries.size() && k < drawn.size(); ++k) CHECK(grid_q.entries[k] == drawn[k]);
+        std::vector<std::string> cars = {drawn[0]};
+        cars.insert(cars.end(), grid_q.entries.begin() + std::min<size_t>(1, grid_q.entries.size()), grid_q.entries.end());
+        const std::optional<std::vector<int>> places = menu::championship_start_places(*f.rt, entries_of(cars, label));
+        CHECK(places && *places == taken_up_places);
+        return again;
+    };
+
+    // Entered anew: the drawn order (no places), the field kept in the series from the start.
+    Sequence q = start_cup(f, "pr_tuning_0500");
+    CHECK(g.series.label == "pr_tuning_0500" && g.series.race_count == 5 && !menu::championship_kept(g));
+    CHECK(!menu::championship_start_places(*f.rt, entries_of(drawn, "pr_tuning_0501")));
+    std::vector<std::pair<std::string, int>> field;
+    for (size_t k = 0; k < drawn.size(); ++k) field.emplace_back(drawn[k], 0);
+    menu::record_championship_field(*f.rt, field);
+    CHECK(g.series.entrants.size() == 6);
+    // Exit before race 1; GT4R's menu and back (saved, loaded); taken up again.
+    g.suspend_series(true);
+    CHECK(q.leave() && g.suspended == 1 && g.suspended_session == 0);
+    save_and_load(f);
+    Sequence r1 = take_up(1);
+    // Race 1: Opera, RUF, Spoon, NISMO, Mine's, the player.
+    menu::RaceResult r = r1.result(5);
+    r.race = "pr_tuning_0501", r.kind = menu::RaceResult::Kind::Championship, r.series = "pr_tuning_0500";
+    const int order[] = {3, 2, 5, 1, 4, 0};
+    for (size_t i = 0; i < r.order.size(); ++i) r.order[i].entry = order[i], r.order[i].car = drawn[size_t(order[i])];
+    r1.ran(r);
+    const s32 points[] = {1, 3, 6, 10, 2, 4};
+    CHECK(g.series.races_run == 1 && g.series.entrants.size() == 6);
+    for (size_t k = 0; k < 6 && k < g.series.entrants.size(); ++k) CHECK(g.series.entrants[k].points == points[k]);
+    g.suspend_series(true);
+    CHECK(r1.leave() && g.suspended_session == 1);
+    save_and_load(f);
+    // Race 2 (Fuji Speedway '90s), in the same order whatever the points.
+    take_up(2);
+    for (size_t k = 0; k < 6 && k < g.series.entrants.size(); ++k) CHECK(g.series.entrants[k].points == points[k]);
+    CHECK(f.clean());
+}
+
+// A retired championship race: the others' rows moved up with their points, the player last with none (0x11A2D8); and
+// abandoning the kept championship clears its races run and points, so entering it again begins at Race 1 (#481).
+TEST(disc_gt_mode_championship_retired_rows_and_abandon) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc);
+    CHECK(f.gt_mode_with_a_car());
+    if (f.page() != "TopRoot") return;
+    menu::GameState& g = f.rt->game();
+    menu::RaceRequest q = g.race;
+    q.sequence = "championship", q.race = "pr_classic_0500", q.car = g.garage[0].car, q.garage_slot = 0;
+    menu::complete_race_request(*f.rt, q);
+    const std::string race1_course = q.course;
+    CHECK(!race1_course.empty());
+    // Retiring Race 1 awards 0 to the player and 10/6/4/3/2 to the opponents and exposes them on QuickWork::rows.
+    menu::start_quick_work(*f.rt, q);
+    menu::RaceResult retired;
+    retired.kind = menu::RaceResult::Kind::Championship, retired.series = "pr_classic_0500", retired.race = "pr_classic_0501";
+    retired.course = race1_course, retired.garage_slot = 0, retired.finished = false, retired.place = 5;
+    for (int i = 0; i < 6; ++i) retired.order.push_back({i == 5 ? 0 : i + 1, g.garage[0].car, 0, false, 0});
+    f.rt->race_finished(retired);
+    CHECK(g.series.races_run == 1 && g.series.entrants.size() == 6 && g.series.entrants[0].points == 0 && g.series.entrants[1].points == 10);
+    const menu::QuickWork& w = menu::quick_work(g);
+    CHECK(w.rows.size() == 6 && w.rows[0].weight == 10 && w.rows[0].power == 10 && w.rows[5].weight == 0 && w.rows[5].power == 0);
+    // Suspending, then abandoning via GT mode's abandonRace(), must clear series so re-entering starts at Race 1.
+    g.suspend_series(true);
+    CHECK(g.suspended == 1 && g.suspended_session == 1);
+    script::Vm& vm = f.rt->vm();
+    vm.call(vm.attribute(vm.lookup("game"), "abandonRace"), {});
+    CHECK(g.suspended == 0 && g.series.label.empty() && g.series.races_run == 0 && g.series.entrants.empty());
+    menu::RaceRequest fresh = q;
+    fresh.course = "tsukuba";
+    menu::complete_race_request(*f.rt, fresh);
+    CHECK(fresh.course == race1_course);
+    menu::start_quick_work(*f.rt, fresh);
+    CHECK(g.series.label == "pr_classic_0500" && g.series.races_run == 0 && g.series.entrants.empty());
     CHECK(f.clean());
 }
 
@@ -806,4 +1099,136 @@ TEST(disc_gt_mode_event_after_arcade_opponents) {
     CHECK(race && race->race == "am_sunday_0001");
     if (race) std::printf("  %s: overwrite_enemy_num %d, %zu scripted\n", race->race.c_str(), race->overwrite_enemy_num, sim::ai::scripted_entries(*race).size());
     CHECK(race && race->overwrite_enemy_num == 0 && sim::ai::scripted_entries(*race).empty());
+}
+
+// A two-race mod championship (`events/*.ini`): listed in Beginner Hall as `<series>_0200`, Next after race 1, GrandPrize
+// and Exit (no Next) after race 2, `wonRace` true, and re-entering starts anew at race 1 without script errors.
+TEST(disc_mod_event_two_race_championship) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r_test_mod_champ";
+    std::filesystem::create_directories(dir / "copa_calle" / "events");
+    const std::filesystem::path ini = dir / "copa_calle" / "events" / "copa_calle.ini";
+    {
+        std::ofstream out(ini);
+        out << "[event]\n"
+               "title = Street Touring Car Cup\n"
+               "description = Custom 2-race street championship.\n"
+               "picture = banner.png\n"
+               "league = r/beginner/beginner\n"
+               "championship = yes\n"
+               "prizes = 12000, 8000, 5000, 3000, 2000, 1000\n"
+               "bonus = 40000\n"
+               "base = am_sunday_0001\n"
+               "[entry]\n"
+               "license = B\n"
+               "[field]\n"
+               "opponents = accord_euror_00, civic_sir2_92, focus_rs_02\n"
+               "[race1]\n"
+               "course = tsukuba\n"
+               "laps = 1\n"
+               "cars = 5\n"
+               "[race2]\n"
+               "course = mini\n"
+               "laps = 1\n"
+               "cars = 5\n";
+    }
+    const std::string list = "copa_calle\t" + ini.string() + "\n";
+    Flow f(*disc, "US", {}, true, {}, {}, [disc, list](const std::string& path) -> std::optional<Bytes> {
+        if (path == "mods/.cars") return Bytes(list.begin(), list.end());
+        const gt3r::Volume::Entry* e = disc->volume().find(path);
+        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+    });
+    CHECK(f.gt_mode_with_a_car());
+    if (f.page() == "TopRoot") {
+        menu::GameState& g = f.rt->game();
+        script::Vm& vm = f.rt->vm();
+        // A stale suspended code (e.g. from an uninstalled or edited mod event) clears itself cleanly.
+        g.series = {"am_x_copa_calle_copa_calle_0500", 2, 5, {}};
+        g.suspend_series(true);
+        CHECK(vm.call(vm.attribute(vm.lookup("game"), "isSuspended"), {}).i == 0 && !g.suspended && g.series.label.empty());
+
+        const Value is_champ = vm.lookup("GTmodeProject::isChampionship");
+        const Value subs_fn = vm.lookup("GTmodeProject::extractSubRaceCode");
+        const Value code_val[1] = {Value::string("am_x_copa_calle_copa_calle_0200")};
+        CHECK(vm.call(is_champ, code_val).truthy());
+        const Value subs = vm.call(subs_fn, code_val);
+        CHECK(subs.items() && subs.items()->size() == 2 && (*subs.items())[0].as_string() == "am_x_copa_calle_copa_calle_0201" &&
+              (*subs.items())[1].as_string() == "am_x_copa_calle_copa_calle_0202");
+
+        // Run the 2-race championship to completion and verify GrandPrize + clean close.
+        g.major_menu_project = "gtmode", g.race.race = "am_x_copa_calle_copa_calle_0200";
+        menu::RaceRequest request = g.race;
+        request.sequence = "championship", request.race = "am_x_copa_calle_copa_calle_0200", request.car = g.garage[0].car, request.garage_slot = 0;
+        g.next_sequence = "championship", g.sequence_asked = true;
+        f.rt->finish();
+        CHECK(g.series.label == "am_x_copa_calle_copa_calle_0200" && g.series.races_run == 0 && g.series.race_count == 2);
+        Sequence q(f, request);
+        const s64 money = g.money;
+        int prize_pages_last = 0;
+        for (int k = 1; k <= 2; ++k) {
+            q.request.race = "am_x_copa_calle_copa_calle_020" + std::to_string(k);
+            q.fill();
+            q.work().set("SessionNumber", g.series.races_run);
+            q.work().set("IsFinalSession", g.series.race_count > 0 && g.series.races_run + 1 >= g.series.race_count ? 1 : 0);
+            CHECK(q.menus({menu::Key::Accept}) == "COMMAND_START");
+            menu::RaceResult r = q.result(0);
+            r.kind = menu::RaceResult::Kind::Championship, r.series = "am_x_copa_calle_copa_calle_0200";
+            const s64 paid = q.ran(r);
+            CHECK(paid == 12000 && g.series.races_run == k && g.series.race_count == 2);
+            if (k == 1) CHECK(q.work().get("GrandPrize") == 0);
+            else CHECK(q.work().get("GrandPrize") == 40000 && q.work().get("SeriesRank") == 0);
+            f.rt->start_project(q.project);
+            f.rt->settle();
+            int pages_shown = 0;
+            for (; pages_shown < 2 && f.page() == "PrizeRoot"; ++pages_shown) {
+                for (int i = 0; i < 30000 && !prize_counted(f); ++i) f.rt->update();
+                f.rt->settle();
+                f.press({menu::Key::Accept});
+            }
+            if (k == 2) prize_pages_last = pages_shown;
+            CHECK(f.page() == "AfterRoot");
+            if (k < 2) {
+                CHECK(f.focus_on("Next"));
+                f.press({menu::Key::Accept});
+                CHECK(f.rt->finished() && q.work().take_command() == "COMMAND_NEXT_RACE");
+                q.work().set("IsSessionFinished", 0), q.work().set("canReplay", 0);
+            } else {
+                CHECK(widget(f, "Next") && !widget(f, "Next")->visible() && f.focus_on("Exit"));
+                f.press({menu::Key::Accept});
+                CHECK(f.rt->finished() && q.work().take_command() == "COMMAND_EXIT");
+                g.suspend_series(false);
+            }
+        }
+        CHECK(prize_pages_last == 2 && g.money == money + 12000 + 12000 + 40000);
+        CHECK(q.leave() && f.clean());
+        CHECK(vm.call(vm.lookup("GTmodeProject::wonRace"), code_val).truthy());
+
+        // Re-launching the championship starts cleanly at race 1 (not a non-existent race 3), and suspending after race 1
+        // resumes on race 2's course (`mini`), not race 1's (`tsukuba`).
+        g.major_menu_project = "gtmode", g.major_menu_page.clear(), g.race.race = "am_x_copa_calle_copa_calle_0200";
+        vm.call(vm.attribute(vm.lookup("game"), "saveMenuStack"), {});
+        g.next_sequence = "championship", g.sequence_asked = true;
+        f.rt->finish();
+        CHECK(g.series.label == "am_x_copa_calle_copa_calle_0200" && g.series.races_run == 0 && g.series.race_count == 2);
+        Sequence q2(f, request);
+        q2.request.race = "am_x_copa_calle_copa_calle_0201";
+        q2.fill();
+        q2.work().set("SessionNumber", g.series.races_run);
+        q2.work().set("IsFinalSession", 0);
+        CHECK(q2.menus({menu::Key::Accept}) == "COMMAND_START" && f.clean());
+        menu::RaceResult r1 = q2.result(0);
+        r1.kind = menu::RaceResult::Kind::Championship, r1.series = "am_x_copa_calle_copa_calle_0200";
+        q2.ran(r1);
+        g.suspend_series(true);
+        CHECK(q2.leave() && f.page() == "TopRoot" && vm.call(vm.attribute(vm.lookup("game"), "isSuspended"), {}).i == 1);
+        f.map_focus("BeginnerHall");
+        f.press({menu::Key::Accept});
+        CHECK(f.page() == "ConfirmDialog" && (f.disc.info().region == "jp" || f.text_of("message").find("Street Touring Car Cup") != std::string::npos));
+        if (f.focus() != "Yes") f.press({menu::Key::Left});
+        f.press({menu::Key::Accept});
+        const std::optional<menu::RaceRequest> resumed = f.rt->race_request();
+        CHECK(resumed && resumed->sequence == "championship" && resumed->course == "mini" && g.series.races_run == 1 && f.clean());
+    }
+    std::filesystem::remove_all(dir);
 }

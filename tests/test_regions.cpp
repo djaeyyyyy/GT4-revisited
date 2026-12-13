@@ -392,6 +392,38 @@ static void race_display_language(Disc* d) {
     }
 }
 
+// Every language's pack of a disc: the dial faces it lacks come from another of the disc's packs, and a face two packs have is the
+// same picture in both.
+TEST(disc_regions_dial_faces_in_every_language) {
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game == Game::Prologue) continue;
+        const auto read = [&](const std::string& path) {
+            const gt3r::Volume::Entry* e = disc->volume().find(path);
+            return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+        };
+        const std::shared_ptr<const gt3r::CoreImage> image = disc->program_image();
+        std::vector<race::DialFace> faces = race::read_rev_faces(image->program, image->load_address);
+        for (const race::DialFace& f : race::read_speed_faces(image->program, image->load_address, false)) faces.push_back(f);
+        for (const char* language : {"JP", "US", "GB", "FR", "DE", "ES", "IT", "TW", "KR", "CN"}) {
+            const std::optional<Bytes> file = read("race_display/gt4/" + std::string(language) + "/display.gpb");
+            if (!file) continue;
+            ++ran;
+            const menu::ImagePack pack = menu::ImagePack::parse(*file);
+            size_t lacked = 0;
+            for (const race::DialFace& f : faces) {
+                const std::optional<Bytes> found = race::find_dial_face(read, f.picture);
+                CHECK(found.has_value());
+                const menu::ImagePack::Entry* own = pack.find("image/" + f.picture + ".png");
+                if (!own) ++lacked;
+                else if (found) CHECK(pack.read(*own) == *found);
+            }
+            std::printf("  %s %s: %zu of %zu faces from another pack\n", disc->info().serial.c_str(), language, lacked, faces.size());
+        }
+    }
+    if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
+}
+
 TEST(disc_regions_japan_race_display_language) {
     Disc* d = release_disc("SCPS_170.01");
     if (!d) SKIP("needs Gran Turismo 4 (Japan), SCPS-17001 (GT4R_DISC)");

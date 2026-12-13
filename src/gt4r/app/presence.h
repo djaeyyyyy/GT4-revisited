@@ -52,8 +52,9 @@ public:
     static std::string app_id(App& app); // [discord] app_id, else kDiscordAppId ("" none)
     std::string status_text(App& app) const; // one line for Settings
 
-    // Joining from Discord, for the online lobby (the engine's client's).
-    std::optional<std::string> take_join() { return client_.take_join(); }
+    // Joining from Discord, for the online lobby (the engine's client's secret), or a join link opened while the game runs
+    // (the engine's net/join_link.h).
+    std::optional<std::string> take_join();
 
     // The activity a text makes (tests).
     static gt3r::platform::DiscordActivity activity(const PresenceText& t, long long since);
@@ -66,6 +67,7 @@ private:
     double next_ask_ = 0; // seconds (SDL ticks)
     std::string disc_;    // the disc the clock started for ("" none)
     long long since_ = 0; // Unix seconds: the session's start
+    unsigned android_link_frames_ = 0; // Android: frames since the activity was last asked for a link
 };
 
 Presence& discord_status(); // the process-wide one

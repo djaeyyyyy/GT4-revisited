@@ -175,6 +175,8 @@ public:
     // (0x34DB30, rules_start's start_hold). 0: none.
     void set_start_delay(size_t car, u32 steps);
     double time() const { return double(steps_) * double(kStep); }
+    // Seconds of steps run at all, the start's countdown's too (the race display's animations).
+    double run_time() const { return double(run_steps_) * double(kStep); }
     const RoadGround& ground() const { return *ground_; }
     // A car's record in the vehicle step (the engine's mirror of the car record).
     const gt3r::sim::exact::Car& record(size_t i) const { return cars_[i]; }
@@ -472,7 +474,7 @@ private:
     bool loose_ = false;
     u8 course_kind_ = 0, course_road_ = 0;
     float pending_ = 0;
-    u64 steps_ = 0;
+    u64 steps_ = 0, run_steps_ = 0;
     std::vector<u8> posed_;
     std::vector<Shown> shown_;
     std::vector<CarContact> car_contacts_;

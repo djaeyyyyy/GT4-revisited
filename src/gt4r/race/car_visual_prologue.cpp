@@ -13,6 +13,7 @@
 #include "formats/model/brake_model.h"
 #include "formats/model/car_model.h"
 #include "gt4r/race/car_pose.h"
+#include "gt4r/race/race_particles.h"
 #include "race/lamp_glows.h"
 #include "race/wheel_fx.h"
 
@@ -81,8 +82,10 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
     const Bytes named = with_info_named(file_in);
     const ByteSpan file(named);
     gt3_file_ = true;
+    far_wheel_face_ = false; // (the wheels are not the body's shapes at any level)
     try {
         lamps_ = gt3r::race::CarLampSet::parse(gt3r::CarFile::parse(file).info);
+        spark_points_ = read_spark_points_gt3(gt3r::CarFile::parse(file).info);
     } catch (const std::exception&) {
     }
     // The camera mounts: the info block's +0x68 count, +0x6C offset, 0x40 bytes each, their first 0x20 bytes Gran Turismo 4's
@@ -164,7 +167,7 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
             for (const scene::Mesh& mesh : body.meshes) lods_ = std::max(lods_, mesh.lod + 1);
             if (!opt.showroom_car.empty()) {
                 occluder_.add(body), occluder_.build();
-                rim_cover_.add(body_cover(body)), rim_cover_.build(); // (the rims the body hides: rim_hidden)
+                build_rim_cover(body); // (the rims the body hides: rim_hidden)
             }
             if (opt.hood_profile) hood_ = hood_camera_profile(body, spec_.wheelbase);
             for (int w = 0; w < 4; ++w) {

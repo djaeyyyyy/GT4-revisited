@@ -7,13 +7,17 @@
 #include "gt4r/net/version_check.h"
 
 #include "base/config.h"
+#include "base/log.h"
+#include "net/join_link.h"
 #include "net/rendezvous.h"
 #include "net/session.h"
+#include "platform/android_activity.h"
 
 #include <SDL3/SDL.h>
 
 #include <ctime>
 #include <map>
+#include <thread>
 
 namespace gt4r {
 
@@ -52,6 +56,16 @@ void Presence::set_enabled(App& app, bool on) {
 
 void Presence::startup(App& app, bool allowed) {
     allowed_ = allowed && supported();
+    // Join links (gt4r://join/<CODE>; the engine's net/join_link.h), with or without the status: registered for this user
+    // (in the background: Linux runs xdg-mime), and taken from copies started with one while this one runs.
+    if (allowed_) {
+        std::thread([] {
+            if (!gt3r::platform::discord::register_url_scheme(gt3r::net::join_link_config().scheme, "GT4 Revisited"))
+                LOG_WARN("Could not register the %s:// join links", gt3r::net::join_link_config().scheme.c_str());
+        }).detach();
+        std::string error;
+        if (!gt3r::net::join_links().open(&error)) LOG_WARN("Join links from other copies: %s", error.c_str());
+    }
     apply(app);
 }
 
@@ -69,7 +83,15 @@ void Presence::apply(App& app) {
     }
 }
 
-void Presence::shutdown() { client_.stop(); }
+void Presence::shutdown() {
+    client_.stop();
+    gt3r::net::join_links().close();
+}
+
+std::optional<std::string> Presence::take_join() {
+    if (std::optional<std::string> secret = client_.take_join()) return secret;
+    return gt3r::net::join_links().take();
+}
 
 gt3r::platform::DiscordActivity Presence::activity(const PresenceText& t, long long since) {
     gt3r::platform::DiscordActivity a;
@@ -84,6 +106,27 @@ gt3r::platform::DiscordActivity Presence::activity(const PresenceText& t, long l
 }
 
 void Presence::frame(App& app, const Screen* top) {
+    // A join link opened while the game runs (the engine's net/join_link.h) opens as a Join from Discord below. Other
+    // copies' links are answered every frame, so they never start a second copy.
+    gt3r::net::join_links().poll();
+#if defined(SDL_PLATFORM_ANDROID)
+    // Android opens a link in the game's activity (GT3Activity.takeJoinLink), at launch or while it runs.
+    if (++android_link_frames_ % 30 == 0) {
+        std::string link = gt3r::platform::with_activity_method("takeJoinLink", "()Ljava/lang/String;", [](JNIEnv* env, jobject act, jmethodID m) {
+            return gt3r::platform::take_java_string(env, static_cast<jstring>(env->CallObjectMethod(act, m)));
+        });
+        if (!link.empty()) gt3r::net::join_links().add(std::move(link));
+    }
+#endif
+    if (top && top->update_prompts() && app.disc() && gt3r::net::join_links().waiting()) {
+        std::string server, code;
+        if (gt3r::net::parse_join_link(gt3r::net::join_links().take().value_or(""), server, code)) {
+            gt3r::request_launch_session({gt3r::LaunchSession::Kind::Join, code, server, true});
+            if (top->follows_aspect()) app.pop(); // (the game's title: its menus give way)
+            app.push(make_online_game_screen(app));
+            return; // (`top` is gone)
+        }
+    }
     if (!client_.running()) return;
     // A Join clicked in Discord on the home screen or the game's title: the home screen's Online battle opens and joins
     // through the friend's relay server (gt3r::LaunchSession). In an open lobby the lobby takes it instead.

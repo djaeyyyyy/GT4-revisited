@@ -301,7 +301,8 @@ Offsets inside the block are from the block's start; the offsets it holds are fr
                          a formula car's single rear light is here too), 0x70 bytes each
 +0x20 u32 count, u32 -> tail lamps (0x70 bytes)
 +0x28 u32 count, u32 -> brake lamps (0x70 bytes)
-+0x30 u32 count, u32 -> 0x10-byte records (one per car): f32 x3 ❓ (R34: 0, 0, 1.329)
++0x30 u32 count, u32 -> spark points (one on 793 cars, two on peug0014; 0x10 bytes): f32 x3 position under
+                         the car (R34: 0, 0, 1.329), specs/physics.md "The sparks and the leaves"
 +0x38 u32 count, u32 -> exhaust ends (1 or 2; 0x18 bytes): f32 x3 position, f32 x3 direction
 +0x40 u32 count, u32 -> camera mounts (25 on every car; 0x20 bytes)
 +0x48 u32 count, u32 -> suspension links (six open-wheel cars; 0x38 bytes)
@@ -378,7 +379,26 @@ switch reads; ids not listed do nothing and read 0. Uses counted on the 807 `car
 
 The second entry point (level of detail, command 0x07; 0x4539A8): a level forced by the race
 when model +0x8C is not negative (-1 when made); else, with T the car's threshold (model +0x90:
-220 when made, 200 set for every car at the race's start): v > T: 0, v > 0.33 T: 1, else 2.
+220 when made, 200 set for every car at the race's start, then set anew for each picture, below): v > T: 0, v > 0.33 T: 1,
+else 2. The cars' pass (`RacePS2Base::vf112` 0x340950) gives every car it draws both values: T is the course's (Env0 +0x54:
+200 on 52 courses of the US disc, 220 on 57, 440 on `ss_gion`), **half of it for the car the camera follows**
+(`CameraManager::vf44` 0x373DC0), which so keeps each level twice as far; the level is -1 in the race view and in a split
+screen's halves and **2 in the mirror** (vf120 0x341E50). The cars mirrored in a wet road have 2 (vf113 0x341710).
+❓ The photo mode's level.
+
+**Draw order.** The cars' pass lists the cars it draws, each with its position's dot product with the view's direction
+(the camera's vf9 0x44F2F0: its −z axis, the way it looks), sorts the list largest first (0x3407D8) and draws the cars
+in that order: far to near along the view. The mirror's pass (vf120) runs the same pass with the mirror's camera. Each
+car's program runs its draws in model order, opaque and blended passes interleaved: a part drawn after a decal that
+wrote no depth covers it where the part lies in front of the body (the Ford GT's plate in its recess, drawn after the
+stripe running down the tail), and the glass leaves its depth before the cabin behind it. Here each body is drawn so
+(`render::DrawItem::model_order`), the cars far to near by the same key (`race_world.cpp`, `far_to_near`). Ours: each
+car's opaque passes first write their depth alone, the nearest car first, before the course
+(`render::DrawItem::depth_prepass`, `DrawOptions::prepass_first`): drawn far to near, the cars would otherwise shade the
+hidden parts of the cars behind them and of the course (a long lens on six cars together: 49-50 fps on an Adreno 650,
+56-57 with it, as fast as the cars in their list's order with the blended passes after every opaque one). A mod's
+body of its own (a glTF) is not drawn in model order: its file lists its parts in any order, so its blended ones come
+after the opaque ones.
 The race bodies' switch is the first 0x07 at the program's top level (outside every push). On 785
 of the US disc's 807 `car/lod` bodies it comes right after a 0x22 at the program's start and the
 far level calls callback 46 (below); on 16 it follows the four wheels' constructs, each of which
@@ -399,9 +419,26 @@ is drawn whole (level 0) at every distance (`CarVisual::level`). Every other bod
 **K** (the view's factor, kept at 0x8465E4) measured in the original's saved states: 721.2 in the
 chase view at Tsukuba's start, 121.4 in a wide start shot, 1851.6 in a replay shot, 3905.6 in a
 telephoto opening pass. A car 3.0 in size in the chase view is at level 0 nearer than 10.8 m
-of depth, level 1 to 32.8 m, level 2 beyond. (The race view here: K = 721.2 / tan(A / 2), A the
+of depth and level 1 to 32.8 m with T 200 (220: 9.8 and 29.8 m; 440: 4.9 and 14.9 m), level 2 beyond; the followed car
+twice as far. (The race view here: K = 721.2 / tan(A / 2), A the
 lens's angle across a 4:3 picture, calibrated on the chase view, which this race view draws at
 90 degrees 🔎 the lens itself is judged: camera.md.)
+
+**Car detail in races** (ours; `[video] car_detail`, Settings → Display → Car detail in races, the shared engine's
+`render::CarDetail`): *Original*, the default, is the rule above. *Full* draws every
+car at level 0 in every view, the mirror and a wet road's reflection too. *High* starts from that rule (the shared engine's
+`render/detail_budget.h`, `render/detail_plan.h`), with turning showroom rims at the fewest copies (4 on a car that rule draws
+at level 0, one a sample beyond; never more than 32, 16 on another car than the followed one), and finds by trying how many triangles the picture may have at 60 frames
+a second: each second without a missed frame adds some while a car could use them, missed frames take them away and that many
+are not tried again for 15 s (30 s, then up to 2 minutes after more; 15 s again in the next race and after a minute without a
+miss). The pixels a turning rim's copies paint count too, 32 as a triangle, so a wheel close to the camera gets fewer copies
+in the same picture. Frames that miss one after the other (two within a quarter of a second) halve the added detail at once;
+it comes back by steps after a second (up to 4 s when it happens again), and the limit itself goes down only when it had just
+been raised or this happens three times. What is left over the course and the cars at the game's levels goes to level 0 for
+the cars largest on screen first (the followed car counts as twice its size), then to their showroom rims' copies. It goes before the dynamic resolution both ways: added
+detail goes first when frames are slow, and the resolution rises once the cars need no more or can have no more. A split
+screen, the mirror, photo mode and a VR headset keep the game's rule (the free photo mode every car at level 0, a wet
+road's reflection too).
 
 **Showroom wheels in races** (ours; `[video] showroom_wheels`, Settings → Display → Showroom wheels in races): level 0's wheels
 and tires are the showroom model's (`car/menu/<model>`: its wheel set's four models and its tire sets, reshaped for the
@@ -410,7 +447,8 @@ none), on the race body and in the same places; level 1 and the far level keep t
 (`CarVisual::Options::showroom_car`, `showroom_wheel`). The showroom rim has no turning picture: while the race would show
 the turning one, it is drawn as copies of itself turned back about its axle over the last step's turn
 (`render::DrawItem::spin_turn`, with its filter's mask from the rim's disc and the tire's inner ring), plain where the
-renderer has no such copies (OpenGL ES). A rim the car's own body hides from the eye is drawn once, without copies
+renderer has no such copies (OpenGL ES). Phones and tablets draw half as many copies at every size on screen
+(`render::DrawOptions::spin_copy_gap`). A rim the car's own body hides from the eye is drawn once, without copies
 (`race::rim_hidden`: no sight line from the eye reaches either face's centre or 18 points on two rings of it past the body's
 nearest level, less its glass and the see-through parts of its pictures, `race::body_cover`: the Audi R8 Race Car's
 body runs flat over its rear wheels and the Bentley Speed 8's over all four, the openings cut out by the picture): the chase and roof views' own rims, whose copies cost the most and would not show (Paris, the chase view
@@ -433,7 +471,11 @@ nothing behind that layer, even through its transparent spots. That color is lai
 times a slope weight (full for surfaces up to 85° from facing along the axle, none from 89°); the showroom alpha is kept. Layers
 drawn over others (added, multiplied, laid on a surface already drawn) and reflection passes are neither read nor written. The
 cars named in the save folder's `car wheel texture choice.txt` (Developer tools' Car wheel texture choice) keep the showroom
-picture whole.
+picture whole. Many menus' rims also carry a highlight layer added over the rim, lit by the
+specular-only program whose byte is not clamped (`scene::Material::specular_local`, the GS taking its low 8 bits); made for
+the showroom's light, under a course's stronger one it passes 255 and each channel wraps on its own, so in a race it is
+drawn as an ordinary clamped highlight (`clamp_rim_highlights`: the lights' specular terms alone from the infinite viewer, the
+shininess four times the layer's: in the lighting's exponent steps 16 for a layer's shininess of 3 up, 8 from 1.5, else 4).
 
 **The far level** (level 2) draws the wheels as shapes of the body, binding with callback 46
 the wheel set's last texture set (its far level's turning face) to slot 2; no wheel or brake
@@ -510,7 +552,11 @@ their added shape (an orange ring picture, unlit, no depth writes), whose streng
 The race's sponsor gives the glow per wheel (vf24, 0x3D75F0): **heat² x `Env0` +0x4C / `Env0`
 +0x38**, heat the simulation's wheel +0xA4 (0x3F3A28 read at the step's end: the brake's heat,
 0..1, physics.md); the environment reached as car +0x08 -> +0x04 -> +0x80 (the same chain
-reads +0xEA0 and +0x1794). Tsukuba: 0.2 / 2.0, so a disc at full heat adds its ring at 0.1.
+reads +0xEA0 and +0x1794). Tsukuba: 0.2 / 2.0, so a disc at full heat adds its ring at 0.1
+of the half-strength picture, a fifth of the finished one once the picture's scale multiplies it (course.md). The ring's
+brightest texels are (255, 217, 0), so the weight is applied before the multiply: a color doubled first would be cut to
+(255, 255, 0), half as strong and greener. The body's program draws the rotor and the caliper's back, then the ring, then the
+caliper's blended face, which covers the ring.
 Callback 15 + i goes on:
 
 5. rotate about x by the spin angle
@@ -809,10 +855,15 @@ vertices, 0.5 m wide) whose symbol `CRANIUM` = 0 draws it at the skeleton's node
 the ten single-seat racers (cockpit kind 0x11, `pscl0001`, `audi0015`...) carry a whole figure:
 `SKINNING` = 0 (the suit, by the bones), `SCAPULA` = 1 (empty), `CRANIUM` = 2 (the helmet). A car
 without a set (0x3B5438, by the info block's cockpit kind) takes a file of `character/`: kind 1
-one of {driver2, driver, driver3} by the car's number mod 3, 2 driver4, 5 and 7 classic1, 6
+one of {driver2, driver, driver3} by the car's figure number mod 3, 2 driver4, 5 and 7 classic1, 6
 classic2, 0x0A driver_nike, 0x0E driver, 0x0F driver_mtr with a co-driver, else driver_nike;
 other kinds none (0x20 never comes here: those cars have their own set). On this disc only
-`cthm0001` (kind 1) and `toyt0030` (0x0F) go that way. `character/driver.mdl`: five models,
+`cthm0001` (kind 1) and `toyt0030` (0x0F) go that way, and the open bodies of `car/open/` (none has a set; the MR-S's
+is kind 1, its roofed body's a board of kind 0x20). **The figure number**: RaceBase::vf38 passes RaceCarModel +0x345C when
+it is 0, 1 or 2, else -1, and then 0x3B5438 takes the car's slot (+0x14) mod 3. Every car is made with +0x345C = 2
+(0x3B4BD0); Arcade's single race (0x111498) and 0x112620 set the player's car to 2, the other race launchers to the game
+object's byte +0x3D0 (❓ not traced), a replay to its record's. So kind 1 is `driver3` (the orange and red suit and red
+helmet), as the original shows on an open MR-S at Tsukuba; `driver` and `driver2` wear white. `character/driver.mdl`: five models,
 `RHAND_BONE` 0 and `LHAND_BONE` 1 (the gloves), `SKINNING` 2, `CRANIUM2` 3, `CRANIUM` 4, 20 bones.
 **Cockpit kind 0 with a set of its own** (`nike0001`, the Nike One; `ford0013`, the Model T, which Single Race refuses):
 0x3B5700 sets RaceCarModel +0x1670 for them (0x38FE30 succeeds), and 0x403260 resets the driver's record and stops there
@@ -839,7 +890,7 @@ StandardComputeDriverPostureCaller → 0x3B19F0 → 0x3B2568, with a flag that i
 0x390F70 → 0x38DB30). The class of a figure by the cockpit kind (0x38D710 ...): 0 none, 0x10 / 0x11 *torso* (the
 single-seaters), 0x20 / 0x21 *board* (the closed cars' head and shoulders), else whole.
 - **A board sits still**: one posture when the car is made (0x3B4040: hands on the wheel, feet on the pedals, the eyes 5 m
-  ahead), in the car's frame. ✔ Every bone of the six closed cars of `03-race/state_before_first_corner_chase`.
+  ahead), in the car's frame. ✔ Every bone of the six closed cars of `03-race/state_before_first_corner_chase`. Its draw program turns culling off (GTM1 command 0x2E), so the board shows from behind as well as from the front and sides; ours keeps that (`DriverModels`, `program_cull`).
 - **A torso moves** (0x3B2708), in the **course's** frame: the legs off, plain hands on the wheel, no twist of the body, the
   head by the gaze. So the feet keep (+-0.089, -0.920, 0) in saved states, as if never posed, and the upper body holds places
   in the course.

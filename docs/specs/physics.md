@@ -594,10 +594,31 @@ call the harness makes (§9).
   brings its record's (+0x498 of it); a Gran Turismo mode race's opponents all 0.
 - **The wheels' emits (0x3668F0 / 0x3667A8, phase 19 after 0x344040).** Each wheel of the layout (a category 6 car: each of
   its two groups once, at the middle of the pair, by the wheel whose ground record +0x14 is larger) hands a 0x3C-byte
-  record to the course's smoke (0x395C70) and, on a triangle whose flags have bit 5, spray (0x395C98) pools: +0x00 the
-  wheel, +0x04 its surface, +0x08 the point, +0x14 heading + steer, +0x18 .. +0x28 the ground (+0x28 less its normal y x
-  0.05), +0x2C wheel +0xBC, +0x30 the slip ratio, +0x34 the hub's and +0x38 the rim's speed. Nothing of the car is written.
-  ❓ A triangle with bit 5: none met on the courses tried.
+  record to the course's smoke (0x395C70) and, on a triangle whose flags have bit 5, to its leaf maker (0x395C98): +0x00 the
+  wheel, +0x04 its surface, +0x08 the point (the hub's x and z, the car's +0x104 / +0x108 plus the wheel's +0x0C / +0x10, at
+  the wheel's ground height +0x8C: ours the hub's x and z on the road under it, for the smoke and the leaves), +0x14 heading +
+  steer, +0x18 .. +0x28 the ground (+0x28 less its normal y x 0.05), +0x2C wheel +0xBC, +0x30 the slip ratio, +0x34 the hub's
+  and +0x38 the rim's speed. Nothing of the car is written.
+  The courses with such triangles: `autumn`, `r_autumn` (1,312 each), `mini`, `r_mini` (372 each); Prologue's `mini`.
+- **The sparks and the leaves** (`race/race_particles.*`; the ParticleManager: Gran Turismo 4 0x3C1EC0, its step 0x3C2780, its
+  draw 0x3C2838; Prologue 0x3994B8, 0x399DB0, 0x399E68). One pool of 128 for both; a full pool makes no more. Drawn at the
+  picture's full size before the smoke, in the one-player view and the photos, not in a split screen's halves. The particles'
+  motion and draw are the shared engine's (`sim/exact/sparks.*`, `leaves.*`), with these numbers:
+  - Sparks (RaceCarModel::vf34 0x390980, Prologue's vf31 0x3A5690): a car at 100 km/h or more whose body is over a paved
+    road (materials 0, 1, 7, 9 and Gran Turismo 4's 10, 11, 12). Each spark point of its model (model.md, info +0x30) that is
+    below the road's plane throws 200 sparks a metre of depth, 5 to 20, from 5 cm above a plane they then bounce on: the
+    plane under the car's wheels in Gran Turismo 4 (0x390660), the road's in Prologue.
+  - A spark's numbers are Gran Turismo 3's but the largest half-width, 2 cm (3), the density, 300 (500), and Gran Turismo 4's
+    kick, 0.0085 (0.025, Prologue's too).
+  - Leaves (0x3C2160, Prologue 0x399790): for a wheel on ground with bit 5, (the rim's speed less the hub's) x a random 0.5 ..
+    0.95; from 2 m/s on one leaf a step. It starts with 0.85 of the car's velocity and that speed at 75 to 85 degrees from the
+    ground's normal, behind a spinning wheel and ahead of a locked one. One of eight shapes, 1 g, 10 to 14 cm across, a
+    plate that turns and falls in the air, gone below the ground.
+  - A leaf's light: the course's car light 0 by the road's light under the wheel that threw it, over the picture's scale (`Env0`
+    +0x38). 🔎 Prologue's, taken as the same.
+  - Here they follow the cars shown, so replays have them; their random numbers are their own, not the race's register. They
+    come with the tire smoke: the race's smoke setting off, there are none.
+  - A film keeps them (photo.md "Films", `PTCL`) and developing it puts them back.
 - **The course's smoke pool** (0x3E75E8 a puff, 0x3E7A58 the step from RacePS2Base::vf74, 0x3E8BA8 a puff's color) runs
   the shared engine's tire smoke rules (`TyreSmoke`): the kind by the surface from the table 0x6A3A00 (0, 0, 1, 2, 3, 4,
   5, then 0 to 11 and 5 from 12 on), none when the kind's opacity (Env0 +0x4D0 + 0x44 k + 0x0C) is under 0.01 or the
@@ -609,7 +630,11 @@ call the harness makes (§9).
   original's chase view off Tsukuba's first corner (reference `10-sound/tsukuba_start_chase_view_throttle_held.mp4`, the
   Ka at 31 mph on the dirt) shows a faint brown haze behind the car in a few frames only. Our wheels hand the pool the
   program's +0xBC (`WheelState::smoke`). ❓ The per-kind counter 0x3E75E8 keeps at the pool's +0x08 + 4 k (back to 0
-  past +0x40) has no reader found; the distance fade of a course with Env0 +0x10 bit 0x40000 is not read.
+  past +0x40) has no reader found.
+- **A puff's light and fade** (the same in Prologue: 0x39E818, 0x39FCC0). Its color is the kind's x (s + (1 - s) x a), s the
+  course's Env0 +0x910 and a the sun's light on the road under the wheel that made it (the emit's +0x18); it keeps it for its
+  life. On a course with Env0 +0x10 bit 18 (0x40000) its alpha is multiplied by the visibility of the course's fog at its depth
+  (course.md, Env0 +0x70 / +0x74), its color not fogged: 49 of Gran Turismo 4's courses, none of Prologue's.
 - **The spring rate (0x35D248)** is the axle's, but for a car of category 1 (none on the US disc) sitting down (car +0x788
   not 0): the wheels give up their springs in turn, seven steps apart, in an order by the car's index.
 - **Between phases 12 and 13**, 0x3F12B0 and 0x3F1368 run only while the race object's virtual 83 answers yes (0x3C0E78:

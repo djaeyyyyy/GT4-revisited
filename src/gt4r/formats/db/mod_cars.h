@@ -9,6 +9,7 @@
 // reads them (SpecDb). The car then works wherever a disc car does: the race builds it from its rows, the menus read its
 // name, price and paints, a save keeps it by its code.
 
+#include "formats/model/gltf.h"
 #include "race/car_lamp_list.h"
 #include "gt4r/formats/db/specdb.h"
 
@@ -41,6 +42,8 @@ struct ModCarDef {
     std::optional<u32> price;
     std::optional<u8> category; // GENERIC_CAR +0x11: 0 normal, 1 racing, 2 tuning, 3 concept
     bool for_sale = true;       // [dealer] for_sale
+    bool list_new = true;       // [dealer] list: on the dealer's New cars page (`new`, `both`)
+    bool list_legendary = false; // ... and/or its Legendary (classic) cars page (`legendary`, `both`)
     bool fit_body = true;       // [car] fit_body: the borrowed body stretched to the car's dimensions
 
     // [body]
@@ -76,6 +79,8 @@ struct ModCarDef {
     std::string wheel;
     float model_lower_mm = 0;
     gt3r::race::ModLamps lamps; // [lamps]: a body of its own's lamp glows (the engine's race/car_lamp_list.h)
+    // [material.<name>]: a body of its own's lighting and reflections per material by name (the engine's formats/model/gltf.h)
+    std::vector<gt3r::GlbMaterialSettings> materials;
     std::vector<std::pair<std::string, std::array<u8, 3>>> paints; // [paints] name = #RRGGBB, in order (a body of its own)
     // The mod's folder (the one cars/ is in), with its slash: the files the car names are under it.
     std::string folder() const;

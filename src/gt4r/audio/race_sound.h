@@ -70,6 +70,25 @@ bool racing_music(RaceMusic kind);
 const char* race_start_group(RaceMusic kind);
 const char* race_goal_group(RaceMusic kind);
 
+// B-spec's position-change chime (0x3D9A80 -> 0x3D9104 -> 0x393548: effect 0x30 "chime" at the
+// menus' effect level). Compares the race order once per frame while B-spec is active; returns true
+// when any car changes place and the race clock is at least 1,000 ms (0x3E8).
+struct BspecOrderChime {
+    std::vector<size_t> order;
+    void reset() { order.clear(); }
+    bool step(std::span<const size_t> current, s64 race_time_ms) {
+        if (current.empty()) return false;
+        if (order.size() != current.size()) {
+            order.assign(current.begin(), current.end());
+            return false;
+        }
+        bool changed = false;
+        for (size_t i = 0; i < current.size(); ++i)
+            if (order[i] != current[i]) order[i] = current[i], changed = true;
+        return changed && race_time_ms >= 1000;
+    }
+};
+
 class RaceSound {
 public:
     RaceSound(gt3r::Vfs& vfs, gt3r::VoiceMixer& mixer, SoundDriver& driver, std::shared_ptr<SoundLibrary> library, const RaceSoundTables& tables,
@@ -139,8 +158,11 @@ public:
     size_t recorded_steps() const { return recorded_.size(); }
     // A run begins (also a retry): its kind of music, and by its start (the race information's +0xB4, 0x3C0208): 1 and 2 (a
     // hold of 8 or 10 s) the kind's start jingle, -1 (rolling) the racing music at once (rolling()), any other nothing until
-    // the start.
-    void begin_run(RaceMusic kind, int start);
+    // the start. `as_replay`: a recorded race of the disc's run again as its replay (the Replay Theater's, the title's
+    // time-out's: the program's load_replay plays them in the race's replay mode): heard with the replay's options, the
+    // master rising over 3 s as a replay's (replay()), the start as the run has it and the play list's next piece chosen at
+    // once (its caption shows before the start; first_song()), played at the start.
+    void begin_run(RaceMusic kind, int start, bool as_replay = false);
     // Ours: the racing music's next song, or the one heard before this one (-1), while the racing music plays. After a
     // song before, the next ones are those heard again, in turn, then new ones from the list. On the pause the song
     // waits silent until the race goes on.
@@ -148,6 +170,8 @@ public:
     // Ours: the racing song playing (none while no racing music plays), and its title and artist (the streamed
     // music's index for a disc piece, the file's tags for one of the player's songs).
     RaceSong now_playing() const { return racing_ ? song_ : RaceSong{}; }
+    // The run's first racing song (a replay plays it again; a recorded race's, chosen at its beginning); none before.
+    RaceSong first_song() const { return first_song_; }
     bool song_info(const RaceSong& s, std::string& title, std::string& artist) const;
     // The race's start jingle (before the count) and finish jingle (0x3A0228; the license tests' display, 0x3BD330, plays
     // none at their finish).
@@ -190,6 +214,7 @@ private:
     void send(Held& h, float left, float right, float pitch);
     bool play_effect(const char* name, float level);
     bool play_stream(const char* group, int number, bool racing);
+    RaceSong next_racing();
     bool play_racing();
     bool play_song(const RaceSong& s);
     float stream_level(bool racing) const;
@@ -224,6 +249,9 @@ private:
     // (the live run's step of START, kept here), as its recording has it.
     size_t start_step_ = SIZE_MAX, replay_piece_step_ = SIZE_MAX;
     bool replay_ = false;
+    bool run_as_replay_ = false; // a recorded race run as its replay (begin_run): the replay's options, the start heard live
+    bool first_queued_ = false;  // its first piece chosen, not yet played (rolling() plays it)
+    bool replay_levels() const { return replay_ || run_as_replay_; }
     bool intro_ = false; // the run began with its kind's start jingle (begin_run): its replay plays it again
     bool designer_shot_ = false, free_run_duck_ = false;
     void duck();

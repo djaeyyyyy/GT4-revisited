@@ -323,6 +323,17 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
                 else if (key == "lower_mm") {
                     if (const auto n = num()) d.model_lower_mm = float(*n);
                 } else known = false;
+            } else if (sn.rfind("material.", 0) == 0) {
+                // [material.<name>]: the settings of the body's materials whose names contain <name>
+                const std::string name = sec.name.substr(9);
+                if (name.empty()) return fail("[" + sec.name + "]: give a material name ([material.paint])");
+                auto it = std::find_if(d.materials.begin(), d.materials.end(),
+                                       [&](const gt3r::GlbMaterialSettings& m) { return to_lower(m.name) == to_lower(name); });
+                if (it == d.materials.end()) it = d.materials.insert(d.materials.end(), gt3r::GlbMaterialSettings{name});
+                std::string e;
+                const int r = gt3r::parse_glb_material_key(*it, key, v, &e);
+                if (r < 0) return fail("[" + sec.name + "] " + e);
+                known = r > 0;
             } else if (sn == "lamps") {
                 std::string e;
                 const int r = gt3r::race::parse_lamps_key(d.lamps, key, v, &e);
@@ -339,7 +350,13 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
                 d.paints.push_back({key_raw, {u8(rgb >> 16), u8(rgb >> 8), u8(rgb)}});
             } else if (sn == "dealer") {
                 if (key == "for_sale") d.for_sale = yes(v);
-                else if (key == "description") d.description = v;
+                else if (key == "list") {
+                    const std::string w = to_lower(v);
+                    if (w == "new") d.list_new = true, d.list_legendary = false;
+                    else if (w == "legendary" || w == "legend" || w == "classic") d.list_new = false, d.list_legendary = true;
+                    else if (w == "both") d.list_new = d.list_legendary = true;
+                    else return fail("[dealer] list: new, legendary or both, not '" + v + "'");
+                } else if (key == "description") d.description = v;
                 else if (key == "picture") d.picture = v;
                 else if (key == "thumb") d.thumb = v;
                 else if (key == "logo") d.logo = v;

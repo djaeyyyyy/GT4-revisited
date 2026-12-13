@@ -68,3 +68,52 @@ TEST(disc_menu_championship_grid_race_two) {
     for (size_t i = 0; i < grid.size(); ++i) entries.emplace_back(race1[i], i == 0 ? std::nullopt : std::optional<sim::Equipment>(eq[i]));
     CHECK((menu::championship_grid_places(*f.rt, entries) == std::vector<int>{5, 3, 0, 1, 2, 4}));
 }
+
+// A Tuning Car Grand Prix left with Exit before its first race and taken up again (the original on the US disc, PCSX2): drawn,
+// race 1's grid was the NISMO R34 R-tune, RUF BTR, Opera S2000, Mine's Evo VI, Spoon S2000, the player's R34 last; taken up
+// again (0x119AE8, then 0x3EE9F8 for the kept flag, 0x119008) the RUF BTR, Opera S2000, Spoon S2000, NISMO R34, Mine's Evo VI,
+// the player last; after race 1 taken up again on race 2, the same order (by the cars, not the points).
+TEST(disc_menu_championship_grid_taken_up_again) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc, "US");
+    f.rt->boot();
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt);
+    menu::Database& d = n->db();
+    db::SpecDb* sdb = d.db.get();
+    CHECK(sdb && d.showroom());
+    if (!sdb || !d.showroom()) return;
+    const db::RaceEvents events(*sdb, [disc](const std::string& p) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(p);
+        if (!e) return std::nullopt;
+        return disc->volume().read(*e);
+    });
+    const sim::Program program = sim::Program::load(*disc);
+    for (const char* race : {"pr_tuning_0501", "pr_tuning_0502"}) {
+        const std::optional<db::RaceEvent> e = events.event(race);
+        CHECK(e.has_value());
+        if (!e) return;
+        // The drawn order (the series' entrants as kept), entry 0 the player's.
+        const char* const drawn[] = {"r34_gtr_v2_nur_02", "r34_gtr_rtune_99", "btr_86", "opera_s2000_04", "mines_evo6_00", "spoon_s2000_00"};
+        std::vector<sim::ai::GridEntry> grid;
+        for (const char* car : drawn) {
+            sim::ai::GridEntry g;
+            g.car = car;
+            for (const db::Opponent& o : events.pool(*e))
+                if (o.car == car) g.parts = o.parts, g.param = o.param, g.enemy = o.enemy;
+            grid.push_back(g);
+        }
+        const std::vector<sim::Equipment> eq = sim::ai::grid_equipment(*sdb, program, events, grid, 1);
+        std::vector<std::pair<std::string, std::optional<sim::Equipment>>> entries;
+        for (size_t i = 0; i < grid.size(); ++i) {
+            entries.emplace_back(drawn[i], i == 0 ? std::nullopt : std::optional<sim::Equipment>(eq[i]));
+            const std::optional<sim::ShowroomFigures> fig = i < eq.size() ? d.showroom()->figures(eq[i]) : std::nullopt;
+            std::printf("  %s %-18s %d kg %d PS\n", race, drawn[i], fig ? int(fig->weight) : 0, fig ? gt3r::ee::to_int(fig->power) : 0);
+        }
+        const std::vector<int> places = menu::championship_grid_places(*f.rt, entries);
+        for (int p : places) std::printf(" %d", p);
+        std::printf("\n");
+        // RUF 1st, Opera 2nd, Spoon 3rd, NISMO 4th, Mine's 5th, the player 6th.
+        CHECK((places == std::vector<int>{5, 3, 0, 1, 4, 2}));
+    }
+}

@@ -8,9 +8,52 @@
 #include "gt4r/base/types.h"
 #include "gt4r/formats/course/runway.h"
 
+#include <optional>
 #include <vector>
 
 namespace gt4r::race {
+
+// The race's overall best lap and its section times (race +0x928: 16 section times + lap time at +0x968;
+// 0x3C0C60 records each car's current-lap sections via 0x3B6A00, and 0x3C0CC8 -> 0x3BB8C8 replaces the
+// race's best when any car completes a faster lap). DynamicsConductorFreePractice (Free Qualify and
+// Course Practice: vf19 0x3F5028, vf21 0x3F5150) diffs section and lap crossings against this record,
+// with no car picture beside the gap and nothing shown until a lap has been completed.
+struct SessionBestLap {
+    s64 lap_ms = -1;
+    std::vector<s64> sections;
+    std::vector<std::vector<s64>> cur_sections;
+
+    void reset() { lap_ms = -1, sections.clear(), cur_sections.clear(); }
+
+    void section_crossed(size_t car, size_t section, s64 ms) {
+        if (ms < 0) return;
+        if (cur_sections.size() <= car) cur_sections.resize(car + 1);
+        auto& cur = cur_sections[car];
+        if (cur.size() <= section) cur.resize(section + 1, -1);
+        cur[section] = ms;
+    }
+
+    std::optional<s64> section_gap(size_t section, s64 ms) const {
+        if (lap_ms <= 0 || ms < 0 || section >= sections.size() || sections[section] < 0) return std::nullopt;
+        return ms - sections[section];
+    }
+
+    std::optional<s64> lap_gap(s64 ms) const {
+        if (lap_ms <= 0 || ms <= 0) return std::nullopt;
+        return ms - lap_ms;
+    }
+
+    bool lap_finished(size_t car, s64 ms) {
+        bool improved = false;
+        if (ms > 0 && (lap_ms <= 0 || ms < lap_ms)) {
+            lap_ms = ms;
+            sections = car < cur_sections.size() ? cur_sections[car] : std::vector<s64>{};
+            improved = true;
+        }
+        if (car < cur_sections.size()) cur_sections[car].clear();
+        return improved;
+    }
+};
 
 // The road file's (RNW4, course slot 55) checkpoint list `list` (+0x38 u16 the lists, +0x58 -> {u32 count,
 // u32 -> f32[count]} each): its distances; empty without it. Prologue's road (GTRW, slot 28): +0x22 u16 records, +0x24 ->

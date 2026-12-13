@@ -12,8 +12,10 @@
 //   vsync = on               ; on | off
 //   limit_60fps = off        ; on: displays faster than 60 Hz get about 60 frames a second
 //   show_fps = off           ; on: the frames drawn a second in the top left corner
+//   fps_resolution = off     ; on: with show_fps, the 3D resolution now beside them (Developer tools)
 //   msaa = 4                 ; 1 | 2 | 4 | 8 (phones and tablets: 2)
 //   anisotropy = 4           ; 1 | 2 | 4 | 8 | 16
+//   texture_compression = off ; on: GPU block-compress large (>= 512x512) static model textures (BC7 / ASTC 4x4 / BC3)
 //   render_scale = auto      ; auto | 0.5 .. 4.0, the 3D views' size beside the screen's
 //   dynamic_resolution = off ; on: lowered to keep the frame rate (phones and tablets: on)
 //   gamma = 1.00             ; 0.50 .. 2.00, above 1 lighter
@@ -21,9 +23,13 @@
 //   gpu = auto               ; auto | gles | gles_driver | off (the 2D pages only); taken at the start
 //   loading_page = quick     ; quick | original: the pages between menu projects and before a race
 //   texture_packs = on       ; off: the game's own textures
+//   car_detail = original    ; original: the game's | high: more than that while the frame rate holds | full: every car's nearest model
+//   generate_mod_lods = off  ; on: auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars when car_detail is original or high
+//   draw_distance = original ; original: the game's visibility lists and far plane | unlimited: full course scenery (proxies filtered)
 //   showroom_wheels = on     ; on: cars up close in races get the car menus' rims and tires (phones and tablets: off)
 
 #include "platform/aspect.h"
+#include "render/detail_budget.h"
 #include "platform/render_scale.h"
 
 #include <optional>
@@ -39,10 +45,18 @@ namespace gt4r::settings {
 enum class Gpu { Automatic, Gles, GlesDriver, Off };
 // Stretch images to 16:9: Automatic while an enabled mod has pictures squeezed for a 16:9 TV (squeezed_for_16_9).
 enum class Stretch { Automatic, On, Off };
+// The race cars' models: the game's choice by their size on screen, more than that while the frame rate holds, or every car's
+// nearest model in every view (the shared engine's render::CarDetail, render/detail_budget.h).
+using CarDetail = gt3r::render::CarDetail;
+// Course draw distance in races: Original follows the disc's Vls0 visibility lists and far plane;
+// Unlimited draws all active-course static scenery nodes (with mutually exclusive LOD proxies
+// suppressed) and raises the far plane and gadget cull distance.
+enum class DrawDistance { Original, Unlimited };
 
 struct Video {
     bool fullscreen = false, vsync = true, limit_60fps = false, show_fps = false;
-    bool dynamic_resolution = gt3r::platform::is_mobile(), sharp_menu_models = true, texture_packs = true;
+    bool fps_resolution = false; // the frame rate counter shows the 3D resolution too (Developer tools)
+    bool dynamic_resolution = gt3r::platform::is_mobile(), sharp_menu_models = true, texture_packs = true, texture_compression = false;
     // Stretch images to 16:9: a mod's pictures drawn narrow for a TV that stretches the console's picture to 16:9 (4/3 wider in shape
     // than the disc's) drawn 4/3 wider about their middles, in their shape (app/picture_shape.h); the pages and everything else as they are.
     Stretch stretch_16_9 = Stretch::Automatic;
@@ -50,6 +64,9 @@ struct Video {
     // Race cars' nearest wheels and tires are their showroom models' (race::CarVisual::Options::showroom_car), read as a race
     // loads; off: the race models' (a picture on a disc for the rim).
     bool showroom_wheels = !gt3r::platform::is_mobile();
+    CarDetail car_detail = CarDetail::Original; // (taken at each picture)
+    bool generate_mod_lods = false; // (auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars; taken as a race loads)
+    DrawDistance draw_distance = DrawDistance::Original; // (taken at each picture)
     int msaa = gt3r::platform::default_msaa(gt3r::platform::is_mobile()), anisotropy = 4;
     std::optional<float> render_scale; // none: automatic
     float gamma = 1.0f;

@@ -570,6 +570,48 @@ TEST(sound_driver_voice_records) {
     s.driver().stop_all();
 }
 
+// The voice limit: 46 records as on the console unless raised. One whose voice ended since the last step is still handed out,
+// so a key-on with all 46 out cuts another; a raised limit has room; lowered again, what sounds makes way.
+TEST(sound_driver_voice_limit) {
+    const auto voice = [](bool loop) {
+        Bytes d;
+        for (int i = 0; i < 2; ++i) {
+            d.push_back(0), d.push_back(i == 0 ? (loop ? 6 : 1) : 3);
+            d.insert(d.end(), 14, 0x11);
+        }
+        gt3r::VoiceParams p;
+        p.data = std::make_shared<const Bytes>(std::move(d));
+        return p;
+    };
+    const gt3r::VoiceParams held = voice(true), brief = voice(false);
+    std::vector<s16> out(2 * 400);
+    const auto run = [&](int limit) { // 45 held and one that ends, then one more: how many of the held are cut
+        gt3r::VoiceMixer mixer;
+        mixer.set_voice_limit(limit);
+        audio::SoundDriver driver(mixer);
+        std::vector<gt3r::VoiceId> ids;
+        for (int i = 0; i < 45; ++i) ids.push_back(driver.key_layer(held, 1000 + i));
+        const gt3r::VoiceId last = driver.key_layer(brief, 5000);
+        mixer.mix(out.data(), 400);
+        CHECK(!mixer.playing(last) && mixer.active_voices() == 45);
+        CHECK(mixer.playing(driver.key_layer(held, 2000)));
+        return std::count_if(ids.begin(), ids.end(), [&](gt3r::VoiceId id) { return !mixer.playing(id); });
+    };
+    CHECK(run(gt3r::VoiceMixer::kVoices) == 1);
+    CHECK(run(64) == 0);
+
+    gt3r::VoiceMixer mixer;
+    mixer.set_voice_limit(128);
+    audio::SoundDriver driver(mixer);
+    std::vector<gt3r::VoiceId> ids;
+    for (int i = 0; i < 100; ++i) ids.push_back(driver.key_layer(held, 1000 + i));
+    CHECK(mixer.active_voices() == 100);
+    mixer.set_voice_limit(gt3r::VoiceMixer::kVoices);
+    CHECK(mixer.active_voices() == 100); // (nothing is cut until the next key-on)
+    CHECK(mixer.playing(driver.key_layer(held, 5000)));
+    CHECK(mixer.active_voices() == 46 && !mixer.playing(ids[0]) && mixer.playing(ids[99]));
+}
+
 // --- on the discs ---------------------------------------------------------------------------
 
 TEST(sound_files_on_disc) {
@@ -833,6 +875,19 @@ TEST(sound_menu_music_on_disc) {
         CHECK(menu.keep_music(group));
         if (gt4) CHECK(menu.music_number() == playing + 1);
         CHECK(!menu.start_stream("pcm", "nothing") && menu.music_group().empty());
+        // An empty bgm name (a page whose layout omits bgm, such as GetCarRoot) stops sequenced music,
+        // advances its group to the next piece, and leaves an active stream untouched (0x461928 -> 0x4616A0).
+        CHECK(menu.keep_music(group) && !menu.music_group().empty());
+        const int before_empty = menu.music_number();
+        CHECK(!menu.keep_music("") && menu.music_group().empty());
+        s.advance_seconds(0.5);
+        CHECK(s.driver().voices() == 0);
+        CHECK(menu.keep_music(group));
+        const int pieces = int(menu.library().music_pieces(menu.library().music_group(group)).size());
+        if (gt4 && pieces > 1) CHECK(menu.music_number() == (before_empty + 1) % pieces);
+        CHECK(menu.start_stream("pcm", gt4 ? "get_car" : "racing") && menu.is_playing_stream());
+        CHECK(!menu.keep_music("") && menu.is_playing_stream());
+        menu.stop_stream();
     }
 }
 
@@ -953,7 +1008,7 @@ TEST(sound_page_music_on_disc) {
         CHECK(!file.empty());
         const menu::Widget project = menu::parse_layout(ByteSpan(file));
         size_t named = 0, kept = 0;
-        std::string home, map;
+        std::string home, map, get_car = "unset";
         const std::function<void(const menu::Widget&)> walk = [&](const menu::Widget& w) {
             if (w.type == "RootWindow") {
                 const std::string bgm = w.text("bgm");
@@ -965,17 +1020,21 @@ TEST(sound_page_music_on_disc) {
                 }
                 if (w.name() == "HomeRoot") home = bgm;
                 if (w.name() == "TopRoot") map = bgm;
+                if (w.name() == "GetCarRoot") get_car = bgm;
             }
             for (const menu::Widget& c : w.children()) walk(c);
         };
         walk(project);
         CHECK(named >= 20 && kept >= 5);
-        CHECK(home == "HOME" && map == "MAP");
+        CHECK(home == "HOME" && map == "MAP" && get_car.empty());
         // The page's music through the scripts' sound object.
         audio::OfflineSound s;
         audio::MenuSound menu(vfs, s.driver());
         CHECK(menu.keep_music(map) && menu.music_group() == "map");
+        const int first_map = menu.music_number();
         CHECK(menu.keep_music("keep") && menu.music_group() == "map");
+        CHECK(!menu.keep_music(get_car) && menu.music_group().empty());
+        CHECK(menu.keep_music(map) && menu.music_group() == "map" && menu.music_number() == first_map + 1);
         CHECK(menu.keep_music(home) && menu.music_group() == "home");
     }
 }

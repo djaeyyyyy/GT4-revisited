@@ -1,12 +1,12 @@
 #include "gt4r/save/save_library.h"
 
 #include "gt4r/save/card_image.h"
+#include "gt4r/save/host_files.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
+#include <sstream>
 
 namespace gt4r::save {
 
@@ -14,13 +14,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::time_t file_time(const fs::path& p) {
-    std::error_code ec;
-    const auto t = fs::last_write_time(p, ec);
-    if (ec) return 0;
-    return std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(t - fs::file_time_type::clock::now() +
-                                                                                                                   std::chrono::system_clock::now()));
-}
+std::time_t file_time(const fs::path& p) { return host::mtime(p.string()).value_or(0); }
 
 } // namespace
 
@@ -32,16 +26,17 @@ SaveLibrary::SaveLibrary(std::string data_dir, std::string product) : dir_(std::
 std::string SaveLibrary::marker() const { return (fs::path(dir_) / "games" / ("current-" + product_)).string(); }
 
 bool SaveLibrary::holds_game(const std::string& card) const {
-    std::error_code ec;
-    return !card.empty() && fs::is_regular_file(fs::path(card) / game_ / game_, ec);
+    return !card.empty() && host::is_file((fs::path(card) / game_ / game_).string());
 }
 
 std::string SaveLibrary::current() const {
     if (dir_.empty()) return {};
     const std::string first = (fs::path(dir_) / "memorycard").string();
-    std::ifstream in(marker());
+    const std::optional<std::string> text = host::read_text(marker());
+    std::istringstream in(text.value_or(""));
     std::string name;
-    if (in && std::getline(in, name)) {
+    if (text && std::getline(in, name)) {
+        if (!name.empty() && name.back() == '\r') name.pop_back();
         const fs::path p = fs::path(name).make_preferred(); // (written with '/': Windows' own separator, as cards() names them)
         // (Inside the data folder: "memorycard" or "games/<number>".)
         if (!name.empty() && p.is_relative() && name.find("..") == std::string::npos) {
@@ -56,11 +51,8 @@ std::string SaveLibrary::current() const {
 
 bool SaveLibrary::set_current(const std::string& card) {
     if (dir_.empty()) return false;
-    std::error_code ec;
-    fs::create_directories(fs::path(dir_) / "games", ec);
-    std::ofstream out(marker(), std::ios::trunc);
-    out << fs::path(card).lexically_relative(dir_).generic_string() << "\n";
-    return bool(out);
+    host::make_dirs((fs::path(dir_) / "games").string());
+    return host::write_text(marker(), fs::path(card).lexically_relative(dir_).generic_string() + "\n");
 }
 
 std::vector<std::string> SaveLibrary::cards() const {
@@ -68,11 +60,10 @@ std::vector<std::string> SaveLibrary::cards() const {
     if (dir_.empty()) return out;
     const std::string first = (fs::path(dir_) / "memorycard").string();
     if (holds_game(first)) out.push_back(first);
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(fs::path(dir_) / "games", ec))
-        if (e.is_directory() && holds_game(e.path().string())) out.push_back(e.path().string());
-    // Newest first. Each card's time is read once: file_time() goes through the clocks' present moments, which move
-    // between two reads, and a sort whose order changes while it runs reads past its ends.
+    const fs::path games = fs::path(dir_) / "games";
+    for (const host::HostDirEntry& e : host::entries(games.string()))
+        if (e.dir && holds_game((games / e.name).string())) out.push_back((games / e.name).string());
+    // Newest first, each card's time read once.
     std::vector<std::pair<std::time_t, std::string>> timed;
     for (std::string& card : out) timed.emplace_back(file_time(fs::path(card) / game_ / game_), std::move(card));
     std::sort(timed.begin(), timed.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
@@ -84,23 +75,19 @@ std::vector<std::string> SaveLibrary::cards() const {
 std::string SaveLibrary::new_card() const {
     if (dir_.empty()) return {};
     const std::string first = (fs::path(dir_) / "memorycard").string();
-    std::error_code ec;
-    if (!fs::exists(fs::path(first) / game_, ec)) return first;
+    if (!host::exists((fs::path(first) / game_).string())) return first;
     for (int i = 2;; ++i) {
         char number[16];
         std::snprintf(number, sizeof number, "%04d", i);
         const fs::path p = fs::path(dir_) / "games" / number;
-        if (!fs::exists(p / game_, ec)) return p.string();
+        if (!host::exists((p / game_).string())) return p.string();
     }
 }
 
 bool SaveLibrary::remove(const std::string& card) {
     if (!holds_game(card)) return false;
-    std::error_code ec;
-    fs::remove_all(fs::path(card) / game_, ec);
-    if (ec) return false;
-    std::error_code other;
-    if (fs::path(card).parent_path().filename() == "games") fs::remove(card, other); // (when empty)
+    if (!host::remove_all((fs::path(card) / game_).string())) return false;
+    if (fs::path(card).parent_path().filename() == "games" && host::entries(card).empty()) host::remove(card);
     return true;
 }
 
@@ -108,15 +95,14 @@ u64 SaveLibrary::change_mark(const std::string& card) const {
     if (!holds_game(card)) return 0;
     u64 mark = 0xCBF29CE484222325ull;
     for (const std::string& name : {game_, std::string("garage")}) {
-        std::error_code ec;
-        const fs::path p = fs::path(card) / game_ / name;
-        const auto t = fs::last_write_time(p, ec);
-        const u64 size = ec ? 0 : u64(fs::file_size(p, ec));
-        for (const u64 v : {ec ? u64(0) : u64(t.time_since_epoch().count()), size}) mark = (mark ^ v) * 0x100000001B3ull;
+        const std::string p = (fs::path(card) / game_ / name).string();
+        const std::optional<std::time_t> t = host::mtime(p);
+        const u64 size = host::size(p).value_or(0);
+        for (const u64 v : {t ? u64(*t) : u64(0), size}) mark = (mark ^ v) * 0x100000001B3ull;
         // And the contents: a file's time can be as coarse as a second or two (FAT file systems, some C libraries'), so
         // two saves of the same size in that time would mark the same.
-        std::ifstream in(p, std::ios::binary);
-        for (std::istreambuf_iterator<char> it(in), end; it != end; ++it) mark = (mark ^ u8(*it)) * 0x100000001B3ull;
+        if (const std::optional<Bytes> b = host::read(p))
+            for (const u8 c : *b) mark = (mark ^ c) * 0x100000001B3ull;
     }
     return mark ? mark : 1;
 }

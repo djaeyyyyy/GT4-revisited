@@ -17,6 +17,9 @@
 // The engine's extra controls (binding targets beyond the virtual pad's 16 buttons): Nitrous is one.
 #include "input/extra_controls.h"
 
+#include <array>
+#include <optional>
+
 namespace gt3r {
 class IniDocument;
 class TouchControls;
@@ -57,6 +60,12 @@ std::vector<gt3r::Binding> original_race_copy(const gt3r::Binding& menu);
 // layout. R1 is Change view on the modern layout only: Nitrous on the original's, and with a steering wheel the wheel's R
 // button, which a new game's configuration makes shift up.
 bool take_touch_camera(const gt3r::TouchControls& controls, gt3r::PadState& pad);
+// Their REAR (drive.look), which presses L1, the same way: the race's Look back (RaceInput::kBackView) on every layout, held.
+bool take_touch_look_back(const gt3r::TouchControls& controls, gt3r::PadState& pad);
+// Their look around (a finger on the open screen), which points their pad's right stick: taken off `pad` and returned (x right,
+// y ahead, as RaceInput::stick's right stick), for the race to turn the view by on every layout. The original layout's right
+// stick accelerates and brakes, so it never reaches the player's pad. nullopt: no finger looks around.
+std::optional<std::array<float, 2>> take_touch_look(const gt3r::TouchControls& controls, gt3r::PadState& pad);
 
 // Whether the player's pad is read as the console's (above).
 bool console_layout(const gt3r::InputManager& input, int player);

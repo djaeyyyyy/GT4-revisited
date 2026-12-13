@@ -7,6 +7,7 @@
 #include "formats/tex1.h"
 #include "gt4r/menu/image_pack.h"
 #include "gt4r/menu/layout.h"
+#include "gt4r/menu/picture_place.h"
 #include "gt4r/menu/text_table.h"
 
 #include <functional>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace gt4r::menu {
@@ -49,6 +51,8 @@ public:
     // page's pack has none. Decoded once. `plain`: with its alpha as it is stored, else as a picture face draws it, which in
     // Prologue is another scale (face_alpha).
     const gt3r::Tex1::Image* image(const std::string& page, const std::string& path, bool plain = false);
+    // Where the art of a picture `image` gave lies, against the disc's; null when it is not a texture pack's, drawn for a 16:9 TV.
+    const PicturePlace* place(const gt3r::Tex1::Image* picture) const;
     // Prologue's picture faces draw in a vertex alpha of 63 (0x2B4BA8: half the color's alpha, halved again by 0x1D7240): their
     // pictures keep alpha as 0 .. 255, where the others' 128 is whole.
     void set_face_alpha(bool on) { face_alpha_ = on; }
@@ -69,6 +73,7 @@ private:
         Bytes file;
         std::optional<ImagePack> pack;
         std::map<std::string, std::unique_ptr<gt3r::Tex1::Image>> images;
+        std::unordered_map<const gt3r::Tex1::Image*, PicturePlace> places; // of the texture packs' among them
     };
     Pack& pack_of(const std::string& page);
 

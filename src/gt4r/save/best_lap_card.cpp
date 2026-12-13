@@ -1,12 +1,12 @@
 #include "gt4r/save/best_lap_card.h"
 
 #include "gt4r/save/codec.h"
+#include "gt4r/save/host_files.h"
 #include "gt4r/save/photo_file.h"
 
 #include <chrono>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <random>
 
 namespace gt4r::save {
@@ -20,11 +20,7 @@ u32 chance() {
     return random();
 }
 
-bool write_file(const fs::path& p, ByteSpan data) {
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-    return bool(out);
-}
+bool write_file(const fs::path& p, ByteSpan data) { return host::write(p.string(), data); }
 
 } // namespace
 
@@ -39,14 +35,12 @@ Result write_best_lap(const std::string& card, const std::string& product, const
                       const std::vector<u32>& picture, const std::string& title, const std::string& over, std::string* folder_out) {
     if (card.empty()) return Result::NoCard;
     if (data.empty()) return Result::InvalidFile;
-    std::error_code ec;
-    if (!over.empty() && over.find_first_of("/\\") == std::string::npos && is_best_lap_folder(over)) fs::remove_all(fs::path(card) / over, ec);
+    if (!over.empty() && over.find_first_of("/\\") == std::string::npos && is_best_lap_folder(over)) host::remove_all((fs::path(card) / over).string());
     std::string folder;
-    for (int tries = 0; tries < 64 && (folder.empty() || fs::exists(fs::path(card) / folder, ec)); ++tries)
+    for (int tries = 0; tries < 64 && (folder.empty() || host::exists((fs::path(card) / folder).string())); ++tries)
         folder = product + "B" + folder_letters(u64(chance()) << 10 ^ chance());
     const fs::path dir = fs::path(card) / folder;
-    fs::create_directories(dir, ec);
-    if (ec) return Result::DeviceError;
+    if (!host::make_dirs(dir.string())) return Result::DeviceError;
     if (!write_file(dir / folder, scramble(data, 0, chance(), FileKind::Replay))) return Result::DeviceError;
     if (!write_file(dir / "thumbnail", encode_particulars(p, chance()))) return Result::DeviceError;
     if (const std::optional<Bytes> ico = disc ? disc(best_lap_icon(p.license)) : std::nullopt) {

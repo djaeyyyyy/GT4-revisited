@@ -12,6 +12,7 @@
 
 #include "gt4r/menu/no_card.h"
 #include "gt4r/menu/runtime_internal.h"
+#include "gt4r/save/host_files.h"
 
 #include "base/log.h"
 
@@ -138,22 +139,12 @@ Runtime::~Runtime() {
 void Runtime::save_options() {
     if (config_.data_dir.empty()) return;
     const std::string file = config_.data_dir + "/gt4r-options.txt";
-    if (std::FILE* f = std::fopen(file.c_str(), "wb")) {
-        const std::string t = game_->options_text();
-        std::fwrite(t.data(), 1, t.size(), f);
-        std::fclose(f);
-    } else note("the options could not be kept in " + file);
+    if (!host::write_text(file, game_->options_text())) note("the options could not be kept in " + file);
 }
 
 void Runtime::load_options() {
     if (config_.data_dir.empty()) return;
-    std::FILE* f = std::fopen((config_.data_dir + "/gt4r-options.txt").c_str(), "rb");
-    if (!f) return;
-    std::string t;
-    char buf[4096];
-    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) t.append(buf, n);
-    std::fclose(f);
-    game_->options_from_text(t);
+    if (const std::optional<std::string> t = host::read_text(config_.data_dir + "/gt4r-options.txt")) game_->options_from_text(*t);
 }
 
 void Runtime::note(std::string line) {
@@ -292,6 +283,7 @@ void Runtime::install_natives() {
         const std::string path = a[0].to_string();
         bool found = project_->has_entry(current_page() ? current_page()->name : std::string(), path);
         for (const auto& page : open_pages()) found = found || project_->has_entry(page->name, path);
+        if (!found) found = mod_picture_size(*this, path).has_value();
         return Value::integer(found);
     };
     update->method("existGpbBinary", exists_fn);
@@ -497,6 +489,23 @@ Project* Runtime::project_of(const LiveWidget& page) {
     return project_.get();
 }
 
+std::shared_ptr<LiveWidget> Runtime::borrowed_page(const std::string& project, const std::string& page, Project*& files) {
+    files = nullptr;
+    Borrowed& b = borrowed_[project];
+    if (!b.tried) {
+        b.tried = true;
+        if (read_("projects/" + project + "/" + project + ".mproject")) try {
+            b.files = load_project_files(project, config_.language);
+            b.root = LiveWidget::build(b.files->layout(), nullptr, this);
+        } catch (const std::exception&) {
+            b.files.reset(), b.root.reset();
+        }
+    }
+    if (!b.root) return nullptr;
+    files = b.files.get();
+    return b.root->child(page);
+}
+
 std::shared_ptr<LiveWidget> Runtime::common_page(const std::string& name) {
     if (common_widget_)
         if (auto p = common_widget_->child(name)) return p;
@@ -532,6 +541,7 @@ std::string Runtime::translate(const Value& module, const std::string& page, con
 // ---------------------------------------------------------------------------------------------
 
 void Runtime::unload_project() {
+    page_music_.clear();
     running_.clear();
     events_.clear();
     pages_.clear();
@@ -960,6 +970,7 @@ void Runtime::step_frame_objects() {
         ++i;
     }
     step_transition(transition, ready, !transition_shown || transition_shown());
+    step_page_music();
     for (const auto& page : pages_) {
         if (!held) step_widgets(*this, *page);
         pack_page(*page);
@@ -1049,10 +1060,13 @@ void Runtime::open_page(const std::shared_ptr<LiveWidget>& page, bool replace, s
             if (c) fresh_cars(*c);
     };
     fresh_cars(*page);
-    // A page that names its music: the same as the scripts' keepMusic of it.
-    if (page->data.has("bgm")) {
-        const Value group = Value::string(page->data.text("bgm"));
-        sound("sound", "keepMusic", Args(&group, 1));
+    // A page's root window calls keepMusic with its bgm string (mRootWindow::vf90 0x23502C;
+    // empty when the layout omits bgm, stopping sequenced music without touching streams).
+    // Prologue's layouts name no music, so leave its music untouched when bgm is absent.
+    // Behind a transition the last page's music plays on until the page comes in (step_page_music).
+    if (!is_prologue() || page->data.has("bgm")) {
+        page_music_.push_back(page->data.text("bgm"));
+        step_page_music();
     }
     // onInitialize(context), then the focus goes to the page's first widget when the script
     // gave it none. The function is called in the script's own call, so it can wait.
@@ -1085,6 +1099,23 @@ void Runtime::open_pages(std::vector<std::weak_ptr<LiveWidget>> pages, size_t at
     std::function<void()> then;
     if (at + 1 < pages.size()) then = [this, pages, at] { open_pages(pages, at + 1, false); };
     open_page(page, replace, std::move(then));
+}
+
+// The opened pages' music, in order, once no transition hides the page. The program's page start (mRootWindow::vf90 0x234D60) runs
+// onInitialize, then keepMusic, and only then lets the transition come in (0x24D328), so the music changes as the page
+// shows (recordings of the original's map and GT Auto: the old music goes on 0.6 to 1.3 s after the press).
+void Runtime::step_page_music() {
+    if (page_music_.empty() || page_hidden()) return;
+    for (const std::string& name : std::exchange(page_music_, {})) {
+        const Value group = Value::string(name);
+        sound("sound", "keepMusic", Args(&group, 1));
+    }
+}
+
+// A transition is covering the page, or has covered it and waits for the next one.
+bool Runtime::page_hidden() {
+    const int phase = transition_phase(vm_->attribute(render_context_, "transition"));
+    return phase == 0 || phase == 1;
 }
 
 void Runtime::close_page(const std::shared_ptr<LiveWidget>& page) {
@@ -1200,8 +1231,11 @@ void Runtime::set_pad(const Pad& pad) {
         }
 }
 
-// The context's event mask lets no event through at 0 (the photo map's drags).
+// The context's event mask lets no event through at 0 (the photo map's drags). None either while a transition hides the
+// page: the program's event thread is in startPage until the next page is built, and the keys queued meanwhile are thrown
+// away as that page goes up (0x22FBE0 -> 0x250B98).
 bool Runtime::keys_taken() {
+    if (page_hidden()) return false;
     const Value mask = vm_->attribute(render_context_, "event_mask");
     return !mask.is_number() || s32(mask.as_float()) != 0 || mask.as_float() != 0;
 }
@@ -1214,12 +1248,13 @@ bool Runtime::held() const {
     return top.task && top.task->state == script::Task::State::Waiting && !top.looping;
 }
 
-void Runtime::key(Key k, bool repeat) {
-    if (!keys_taken() || held()) return;
+bool Runtime::key(Key k, bool repeat) {
+    if (!keys_taken() || held()) return false;
     Event e;
     e.kind = Event::Kind::Key, e.key = k, e.repeat = repeat;
     events_.push_back(std::move(e));
     last_input_frame_ = frame_;
+    return true;
 }
 
 bool Runtime::take_key(Key k) {

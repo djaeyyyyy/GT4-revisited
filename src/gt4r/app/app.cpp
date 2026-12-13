@@ -11,6 +11,7 @@
 
 #include "app/button_prompts.h"
 #include "app/online_lobby.h"
+#include "net/join_link.h"
 #include "base/file.h"
 #include "base/log.h"
 #include "base/log_file.h"
@@ -265,12 +266,14 @@ bool App::init(int argc, char** argv) {
     }
     if (!run_.windowless) set_window_icon(window_);
     gt3r::render::GpuOptions gpu;
-    gpu.msaa = video_.msaa, gpu.anisotropy = video_.anisotropy, gpu.vsync = video_.vsync && !run_.windowless;
+    gpu.msaa = video_.msaa, gpu.anisotropy = video_.anisotropy, gpu.texture_compression = video_.texture_compression;
+    gpu.vsync = video_.vsync && !run_.windowless;
     gpu.gles = video_.gpu == settings::Gpu::Gles || video_.gpu == settings::Gpu::GlesDriver;
     // The Vulkan pipelines built in one run, kept for the next (the Android build's SDL, android/fetch-sdl.sh; other builds' SDL
     // ignores it).
     gpu.pipeline_cache = user_data_dir() + "vulkan_pipelines.cache";
     gpu.angle = video_.gpu != settings::Gpu::GlesDriver;
+    gpu.stencil = true; // the cars' reflections on the frame alpha (CarVisual::Options::frame_alpha), where the device has one
     bool use_gpu = video_.gpu != settings::Gpu::Off;
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--no-gpu") use_gpu = false;
@@ -328,6 +331,8 @@ bool App::init(int argc, char** argv) {
         const bool has_value = i + 1 < argc;
         if (a == "--host") online = {gt3r::LaunchSession::Kind::Host, {}, {}};
         else if (a == "--join" && has_value) online = {gt3r::LaunchSession::Kind::Join, argv[++i], {}};
+        else if (std::string server, code; gt3r::net::parse_join_link(a, server, code)) // gt4r://join/<CODE>
+            online = {gt3r::LaunchSession::Kind::Join, code, server, true};
         else if (a == "--browse" && has_value) browse_ = argv[++i];
         else if (a == "--shot" && has_value) shot_path_ = argv[++i];
         else if (a == "--screen" && has_value) start_ = argv[++i];
@@ -378,6 +383,7 @@ bool App::init(int argc, char** argv) {
         else if (start_ == "database") push(make_database_screen(*this));
         else if (start_ == "settings") push(make_settings_screen(*this));
         else if (start_ == "quickrace") push(make_quick_race_screen(*this));
+        else if (start_ == "eventcreator") push(make_event_creator_screen(*this));
         else if (start_ == "cameraeditor") { // the camera editor: a new camera, or GT4R_CAMERA_EDITOR=<id>'s
             std::vector<gt3r::race::CustomCamera> cams = gt3r::race::load_custom_cameras(config_);
             const char* id = SDL_getenv("GT4R_CAMERA_EDITOR");
@@ -744,10 +750,12 @@ SDL_AppResult App::iterate() {
                 if (drive.held & (1u << b)) ov.buttons |= u16(1u << b), ov.pressure[b] = 255;
             ov.connected = ov.buttons != 0 || drive.steer != 0 || drive.sticks[0] != 0 || drive.sticks[1] != 0 || drive.sticks[2] != 0 || drive.sticks[3] != 0;
             if (player == 0) menu_pad_ = ov;
-            if (player == 0) touch_camera_ = false;
+            if (player == 0) touch_camera_ = touch_look_back_ = false, touch_look_.reset();
             if (player == 0 && !ov.connected && touch_ui_) { // (the on-screen controls when no script plays)
                 ov = touch_.controls().pad();
                 touch_camera_ = input::take_touch_camera(touch_.controls(), ov);
+                touch_look_back_ = input::take_touch_look_back(touch_.controls(), ov);
+                touch_look_ = input::take_touch_look(touch_.controls(), ov);
             }
             input_->set_overlay(player, ov);
         }
@@ -867,10 +875,16 @@ SDL_AppResult App::iterate() {
         if (!scripted_) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kAppName, "The graphics driver stopped responding, so the game has to close.", window_);
         return SDL_APP_FAILURE;
     }
+    // Automatic car detail first: a slow frame takes the added detail away before the resolution, and it grows before the
+    // resolution does. One of them at a time judges the frames.
+    const size_t detail_was = detail_.budget();
+    detail_.frame(wall_ms);
+    if (detail_.budget() != detail_was) LOG_INFO("Car detail: %zu triangles a picture (%.1f FPS)", detail_.budget(), fps_shown_);
     // (The menus hold it: their 3D is light, and their slow frames are loads and scripts a smaller picture would not help.)
-    if (dynamic_on_ && (screens_.empty() || !screens_.back()->holds_dynamic_resolution()))
-        if (const float s = dynamic_.frame(wall_ms, double(SDL_GetTicksNS() - before_present) / 1e6); s != gpu_->render_scale()) {
+    if (const double ms = detail_.for_resolution(wall_ms); dynamic_on_ && ms >= 0 && (screens_.empty() || !screens_.back()->holds_dynamic_resolution()))
+        if (const float s = dynamic_.frame(ms, double(SDL_GetTicksNS() - before_present) / 1e6); s != gpu_->render_scale()) {
             LOG_INFO("Dynamic resolution: %d %%", int(std::lround(s * 100)));
+            if (s > gpu_->render_scale()) detail_.resolution_went_up();
             gpu_->set_render_scale(s);
         }
     end_ticks_ = SDL_GetTicksNS();
@@ -928,7 +942,10 @@ SDL_AppResult App::event(const SDL_Event& e) {
     if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) input_->window_focus_gained();
     if (audio_ && (e.type == SDL_EVENT_AUDIO_DEVICE_ADDED || e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED)) audio_->device_event(e);
     mouse_event(e);
-    if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && (screens_.empty() || !screens_.back()->takes_dropped_file(e.drop.data))) {
+    // macOS hands a join link (gt4r://join/<CODE>; the engine's net/join_link.h) to the game as a dropped file.
+    if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && gt3r::net::is_join_link(e.drop.data))
+        gt3r::net::join_links().add(e.drop.data);
+    else if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && (screens_.empty() || !screens_.back()->takes_dropped_file(e.drop.data))) {
         const std::string path = e.drop.data;
         const bool zip = path.size() > 4 && gt3r::to_lower(path.substr(path.size() - 4)) == ".zip";
         if (!zip) request_disc(path);

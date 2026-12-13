@@ -13,6 +13,16 @@
 
 using namespace gt4r;
 
+TEST(car_body_size_level) {
+    // Level 0 above the limit, 1 above 0.33 of it; half the limit (the followed car's) keeps each level twice as far.
+    const auto at = [](float depth, float k, float limit) { return race::size_level(k * 3.0f / depth, limit); };
+    CHECK(at(10.7f, 721.2f, 200) == 0 && at(10.9f, 721.2f, 200) == 1);
+    CHECK(at(32.7f, 721.2f, 200) == 1 && at(32.9f, 721.2f, 200) == 2);
+    CHECK(at(21.5f, 721.2f, 100) == 0 && at(21.7f, 721.2f, 100) == 1);
+    CHECK(at(65.4f, 721.2f, 100) == 1 && at(65.7f, 721.2f, 100) == 2);
+    CHECK(at(7.3f, 540.9f, 220) == 0 && at(7.5f, 540.9f, 220) == 1); // (Prologue's factor)
+}
+
 TEST(car_body_shown_level) {
     // Every level drawn: the program's own; an empty middle level: the farther one; the farther ones empty: the nearer.
     const bool all[3] = {true, true, true}, middle[3] = {true, false, true}, near_only[3] = {true, false, false};
@@ -122,4 +132,16 @@ TEST(disc_wheel_face_sets) {
         ran = true;
     }
     if (!ran) SKIP("no US disc");
+}
+
+TEST(mod_car_body_levels) {
+    // A mod's body of its own: all three levels, one alone, and files that leave one out (the next nearer is drawn).
+    const auto at = [](std::array<bool, 4> drawn) {
+        return std::array<int, 3>{race::own_level(0, drawn.data(), 4), race::own_level(1, drawn.data(), 4), race::own_level(2, drawn.data(), 4)};
+    };
+    using Levels = std::array<int, 3>;
+    CHECK(at({true, true, true, false}) == (Levels{0, 1, 2}));
+    CHECK(at({true, false, false, false}) == (Levels{0, 0, 0}));
+    CHECK(at({true, true, false, false}) == (Levels{0, 1, 1}));
+    CHECK(at({true, false, true, false}) == (Levels{0, 0, 2}));
 }

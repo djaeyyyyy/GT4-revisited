@@ -184,6 +184,50 @@ TEST(menu_cross_transition) {
     if (p.blocks) CHECK((*p.blocks)[0] < (*p.blocks)[31] && (*p.blocks)[0] >= 1);
 }
 
+// A page opened behind a transition: its music is asked for, and keys are taken, only as the transition comes in (issue #535).
+TEST(menu_transition_holds_keys_and_music) {
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
+    script::Vm& vm = rt.vm();
+    const std::shared_ptr<menu::LiveWidget> project = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
+    name string {"TestProject"}
+    children [3] {
+        RootWindow { name string {"Dialog"} bgm string {"keep"} }
+        RootWindow { name string {"Map"} bgm string {"MAP"} }
+        RootWindow { name string {"Shop"} bgm string {"SHOP"} }
+    }
+})")));
+    auto music = [&rt] { return rt.sound_calls().empty() ? std::string() : rt.sound_calls().back().args.at(0).as_string(); };
+    auto phase = [&] { return menu::transition_phase(vm.attribute(rt.context(), "transition")); };
+    rt.open_page(project->child("Map"), true);
+    CHECK(music() == "MAP" && rt.key(menu::Key::Right)); // (no transition: at once)
+    rt.update();
+    for (const char* kind : {"MCrossTransition", "MColorTransition", "MBlockTransition"}) {
+        rt.open_page(project->child("Map"), true);
+        for (int i = 0; i < 120; ++i) rt.update();
+        CHECK(music() == "MAP" && phase() == -1);
+        bool ready = false;
+        rt.transition_ready = [&ready] { return ready; };
+        const script::Value t = call(vm, vm.lookup("menu"), kind);
+        assign(vm, rt.context(), "transition", t);
+        call(vm, t, "panOutIn", {rt.context()});
+        CHECK(phase() == 0 && !rt.key(menu::Key::Accept));
+        for (int i = 0; i < 20; ++i) rt.update();
+        CHECK(phase() == 1);
+        rt.open_page(project->child("Shop"), true);
+        for (int i = 0; i < 10; ++i) rt.update();
+        CHECK(rt.current_page()->name == "Shop" && music() == "MAP" && !rt.key(menu::Key::Accept));
+        const size_t calls = rt.sound_calls().size();
+        rt.open_page(project->child("Dialog"), false); // (a dialog that keeps the music does not lose its page's)
+        ready = true;
+        rt.update();
+        CHECK(phase() == 2 && rt.sound_calls().size() == calls + 2 && rt.key(menu::Key::Accept));
+        if (rt.sound_calls().size() == calls + 2) CHECK(rt.sound_calls()[calls].args.at(0).as_string() == "SHOP" && music() == "keep");
+        for (int i = 0; i < 120; ++i) rt.update();
+        CHECK(phase() == -1 && rt.sound_calls().size() == calls + 2); // (asked for once)
+        rt.transition_ready = nullptr;
+    }
+}
+
 // The text: a pair's spacing, the space, the first glyph of a word, each line aligned by itself;
 // measured against the original's first dialog (US disc, its font hn_14).
 TEST(disc_menu_text_layout) {

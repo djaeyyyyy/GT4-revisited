@@ -1,12 +1,13 @@
 #include "gt4r/save/card_image.h"
 
+#include "gt4r/save/host_files.h"
+
 #include "formats/ps2/memcard.h"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
-#include <fstream>
 
 namespace gt4r::save {
 
@@ -52,14 +53,11 @@ CardImageResult import_card(ByteSpan image, const std::string& card, const std::
         r.message = "the card holds no " + name + " folder";
         return r;
     }
-    std::error_code ec;
     const fs::path to = fs::path(card) / name;
-    fs::remove_all(to, ec);
-    fs::create_directories(to, ec);
+    host::remove_all(to.string());
+    host::make_dirs(to.string());
     for (const gt3r::ps2::McFile& f : game->files) {
-        std::ofstream out(to / f.name, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(f.data.data()), std::streamsize(f.data.size()));
-        if (!out) {
+        if (!host::write((to / f.name).string(), f.data)) {
             r.message = "cannot write " + (to / f.name).string();
             return r;
         }
@@ -76,16 +74,14 @@ Bytes export_card(const std::string& card, std::optional<ByteSpan> base, std::st
     };
     const std::string name = game_folder_name(product);
     const fs::path from = fs::path(card) / name;
-    std::error_code ec;
-    if (!fs::exists(from / name, ec)) return fail("no saved game in " + from.string());
+    if (!host::exists((from / name).string())) return fail("no saved game in " + from.string());
     gt3r::ps2::McDir dir;
     dir.name = name;
-    for (const fs::directory_entry& e : fs::directory_iterator(from, ec)) {
-        if (!e.is_regular_file()) continue;
-        std::ifstream in(e.path(), std::ios::binary);
+    for (const host::HostDirEntry& e : host::entries(from.string())) {
+        if (e.dir) continue;
         gt3r::ps2::McFile f;
-        f.name = e.path().filename().string();
-        f.data.assign(std::istreambuf_iterator<char>(in), {});
+        f.name = e.name;
+        f.data = host::read((from / e.name).string()).value_or(Bytes{});
         dir.files.push_back(std::move(f));
     }
     std::stable_sort(dir.files.begin(), dir.files.end(), [&name](const gt3r::ps2::McFile& a, const gt3r::ps2::McFile& b) {
@@ -93,10 +89,7 @@ Bytes export_card(const std::string& card, std::optional<ByteSpan> base, std::st
         return x != y ? x < y : a.name < b.name;
     });
     // The folder's time: its game data file's.
-    if (const auto t = fs::last_write_time(from / name, ec); !ec) {
-        const auto system = std::chrono::time_point_cast<std::chrono::system_clock::duration>(t - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-        dir.time = std::chrono::duration_cast<std::chrono::seconds>(system.time_since_epoch()).count();
-    }
+    if (const std::optional<std::time_t> t = host::mtime((from / name).string())) dir.time = *t;
     std::vector<gt3r::ps2::McDir> dirs;
     try {
         if (base) {
@@ -113,18 +106,16 @@ Bytes export_card(const std::string& card, std::optional<ByteSpan> base, std::st
 CardImageResult import_dropped_card(const std::string& card, const std::string& product) {
     CardImageResult r;
     const std::string name = game_folder_name(product);
-    std::error_code ec;
-    if (card.empty() || fs::exists(fs::path(card) / name / name, ec)) return r;
+    if (card.empty() || host::exists((fs::path(card) / name / name).string())) return r;
     std::vector<fs::path> images;
-    for (const fs::directory_entry& e : fs::directory_iterator(card, ec)) {
-        std::string ext = e.path().extension().string();
+    for (const host::HostDirEntry& e : host::entries(card)) {
+        std::string ext = fs::path(e.name).extension().string();
         for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
-        if (e.is_regular_file() && (ext == ".ps2" || ext == ".mcd")) images.push_back(e.path());
+        if (!e.dir && (ext == ".ps2" || ext == ".mcd")) images.push_back(fs::path(card) / e.name);
     }
     std::sort(images.begin(), images.end());
     for (const fs::path& p : images) {
-        std::ifstream in(p, std::ios::binary);
-        const Bytes image((std::istreambuf_iterator<char>(in)), {});
+        const Bytes image = host::read(p.string()).value_or(Bytes{});
         r = import_card(image, card, product);
         if (r.ok) {
             r.message += " (from " + p.filename().string() + ")";

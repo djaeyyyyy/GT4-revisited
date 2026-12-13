@@ -39,6 +39,7 @@
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/save_editor.h"
 #include "gt4r/race/drive_camera.h"
+#include "gt4r/save/host_files.h"
 #include "gt4r/script/vm.h"
 
 #include "app/text_keyboard.h"
@@ -752,13 +753,7 @@ private:
         rt->boot();
         menu::hold_every_license(*rt); // (nothing to unlock: an event that asks for a license offers A-spec)
         // The player's options (the view, the units, the sound's volumes) as the data folder keeps them, read only.
-        if (std::FILE* f = std::fopen((app.save_dir() + "/gt4r-options.txt").c_str(), "rb")) {
-            std::string t;
-            char buf[4096];
-            for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) t.append(buf, n);
-            std::fclose(f);
-            rt->game().options_from_text(t);
-        }
+        if (const std::optional<std::string> t = host::read_text(app.save_dir() + "gt4r-options.txt")) rt->game().options_from_text(*t);
         // The first view: the one the last race was left in ([cameras] last_view, kept by every race), as in the player's game.
         if (const std::string last = app.config().get("cameras", "last_view").value_or(""); !last.empty())
             rt->game().options["view_type"] = std::string(race::DriveCamera::option(std::atoi(last.c_str())));

@@ -131,7 +131,8 @@ private:
 };
 
 // The system's window that chooses a file or a folder. Its answer waits here until the page takes it (the window may outlive it). A
-// scripted run answers by the environment: GT4R_DIALOG=<path>.
+// scripted run answers by the environment: GT4R_DIALOG=<path>. A folder on Android: the system's folder picker (SDL has no folder
+// window there), its answer the folder's tree URI, read and written through its provider (save/host_files.h).
 class FileWindow {
 public:
     void open_file(App& app, const SDL_DialogFileFilter* filters, int count); // (the filters must live on)
@@ -145,6 +146,7 @@ private:
     struct Slot;
     bool scripted(App& app);
     std::shared_ptr<Slot> slot_;
+    bool folder_pick_ = false; // (Android: the engine's folder picker answers, platform/music_folder.h)
 };
 
 } // namespace gt4r

@@ -73,6 +73,19 @@ int laps_without_request(const GameState& g, const std::string& sequence, bool p
 // completed with the test's own course and car whatever the game's driven car. False (the request as it was) when the test
 // has no next.
 bool next_license_request(Runtime& rt, RaceRequest& request);
+// The championship under way is the one kept (left with Exit, 0x119BD8, and not closed since): its kept flag (game+0x38C20,
+// read by the sequence's start 0x1197B8) and its label the kept one.
+bool championship_kept(const GameState& game);
+// A new championship's field as its sequence draws it at its start (0x3EF0E8 clears the series' six entrants, the race its
+// code names enters them): each entrant's car and paint, 0 the player's, no points. Kept in the series from then on, so a
+// championship left before its first race is saved with the field it would have raced (0x119BD8 writes the six entrants
+// whatever the races run). Nothing when the series already has its entrants (a kept one taken up again).
+void record_championship_field(Runtime& rt, const std::vector<std::pair<std::string, int>>& cars);
+// A championship entered again after it was left (its entrants kept in the save, GameState::Series; 0x119AE8, also when it was
+// left before its first race): the field as it was, into the request's entry table (entries 1 .. its opponents: each entrant's
+// car, paint, and the first entry of the race's pool with that car not taken yet, for its parts). False (the request as it was)
+// for a championship not kept, one whose request already names its opponents, or one with no opponents kept.
+bool resumed_championship_field(Runtime& rt, RaceRequest& request);
 // The race menus' work as a sequence makes it anew (0x127E60, then its own fill): what its pages show before a run.
 void start_quick_work(Runtime& rt, const RaceRequest& request);
 

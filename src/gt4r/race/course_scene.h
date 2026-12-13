@@ -23,11 +23,77 @@
 #include <future>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace gt4r::race {
 
 namespace render = gt3r::render;
+
+// Per-node bounds and triangle count used to detect mutually exclusive LOD proxy meshes
+// in slot 1 scenery when drawing unlimited distance (ignoring Vls0 culling).
+struct ProxyNodeInfo {
+    bool valid = false;
+    float mn[3] = {1e9f, 1e9f, 1e9f}, mx[3] = {-1e9f, -1e9f, -1e9f};
+    u32 tris = 0;
+    u32 lists2 = 0, lists8 = 0;
+};
+
+struct CourseProxyFilter {
+    std::vector<u16> kept_nodes;      // static invariant max-detail non-conflicting set (slot 2 nodes, proxies removed)
+    std::vector<u8> suppressed_mask;  // 1 if static node was dropped (unused or low-detail proxy); animated nodes stay 0
+    std::vector<std::vector<u16>> rivals; // per dropped node: the kept nodes overlapping it (left out where a list names it)
+    size_t dropped_unused = 0;
+    size_t dropped_proxies = 0;
+    size_t conflict_pairs = 0;
+
+    // Builds a static, invariant max-detail node set from per-node bounds (`info`), unique
+    // slot 2 and slot 8 Vls0 lists, and all static scenery node IDs:
+    //  1. Drops nodes never referenced by any slot 2 list (unused alternate-layout / dead meshes).
+    //  2. Builds the conflict graph of pairs that never co-occur in slot 2 and overlap >= 50% of
+    //     the smaller box's volume.
+    //  3. Resolves every conflict statically once (preferring slot 8 nodes and higher total
+    //     detail over low-detail proxy shells) so the drawn node set never swaps or pops in
+    //     as the camera moves.
+    static CourseProxyFilter build(std::vector<ProxyNodeInfo>& info, const std::vector<u16>& all_nodes,
+                                   const std::vector<std::vector<u16>>& slot2_lists,
+                                   const std::vector<std::vector<u16>>& slot8_lists);
+
+    // Emits `active_list` whole and in its order (nothing the original draws from there goes
+    // missing), followed by the nodes of `kept_nodes` that are not in it and do not stand in for
+    // a node it names (`rivals`).
+    void select(const std::vector<u16>& active_list, std::vector<u8>& scratch_state, std::vector<u16>& out) const;
+};
+
+// Conservative 128x72 software occlusion depth buffer (inv_w = 1/w, larger = nearer) used by
+// Unlimited draw distance to skip distant non-Vls0 nodes completely hidden behind solid opaque
+// foreground walls/hills without altering any visible pixel.
+struct SoftwareOccluder {
+    static constexpr int kW = 128;
+    static constexpr int kH = 72;
+    static constexpr int kTileW = 8;
+    static constexpr int kTileH = 8;
+    static constexpr int kTilesX = kW / kTileW; // 16
+    static constexpr int kTilesY = kH / kTileH; // 9
+
+    struct Tri {
+        float v[3][3];
+        bool double_sided = false;
+    };
+
+    void clear();
+    void rasterize_triangle(const render::Mat4& view_proj, const Tri& tri);
+    // Applies a 1-pixel 5-tap cross conservative min-erosion (keeping interior seams watertight while
+    // eroding all exterior silhouettes inward by 1 full cell) and builds coarse tile minimums.
+    void build_tiles();
+    // True only when the entire AABB (expanded by 0.15 m) is strictly behind solid occluders
+    // across every pixel it covers. Never culls boxes crossing or behind the near plane.
+    bool aabb_occluded(const render::Mat4& view_proj, const float mn[3], const float mx[3]) const;
+
+    std::array<float, kW * kH> raw_{};
+    std::array<float, kW * kH> buf_{};
+    std::array<float, kTilesX * kTilesY> tile_min_{};
+};
 
 class CourseScene {
 public:
@@ -44,7 +110,8 @@ public:
     // is reset after it), then the scenery's models named by the view's list for `eye` (with
     // `fade`: those drawn whole and, dithered, those coming or going).
     void add_items(std::vector<render::DrawItem>& items, const render::Vec3& eye, View view = View::Race,
-                   const gt3r::race::SceneryFade* fade = nullptr) const;
+                   const gt3r::race::SceneryFade* fade = nullptr, const std::vector<u16>* nodes_override = nullptr,
+                   float gadget_distance = 400.0f) const;
     // The driving line on the road, drawn after the scenery: off until asked for. Prologue's is the course's own (slot 27), in the
     // mirror too; a Gran Turismo 4 license test's is a model set of its own (`crs/bestline/`), in the race view alone.
     void set_driving_line(bool on) { line_shown_ = on; }
@@ -53,8 +120,10 @@ public:
     // The models drawn after the cars (slot 17), all of them.
     void add_after_items(std::vector<render::DrawItem>& items) const;
     // The cars' reflection picture: its sky (slot 23) turned by `sky_rotation`, then slot 5 by
-    // slot 6's list for `eye`. False when the course has neither.
-    bool add_env_items(std::vector<render::DrawItem>& items, const render::Vec3& eye, const render::Mat4& sky_rotation) const;
+    // slot 6's list for `eye`. `fade`: stepped towards that list by `dt` seconds, the models coming or going blended by their
+    // weight (null: the list as it is). False when the course has neither.
+    bool add_env_items(std::vector<render::DrawItem>& items, const render::Vec3& eye, const render::Mat4& sky_rotation,
+                       gt3r::race::SceneryFade* fade = nullptr, float dt = 0) const;
 
     // The course's animated models (flags, people who step back from the road): the start of a
     // race, a step of it, and once per drawn frame their shapes as they are now (with the colors below).
@@ -85,6 +154,14 @@ public:
     const std::vector<u16>* visible_nodes(const render::Vec3& eye, View view = View::Race) const {
         return vis_[size_t(view)].visible(eye.x, eye.y, eye.z);
     }
+    // The scenery nodes of the unlimited draw distance for a camera at `eye`: `base_view`'s list
+    // whole, then every other node the proxy filter keeps that does not stand in for one the list
+    // names (CourseProxyFilter::select). The pointer stays the same while the view's list does.
+    const std::vector<u16>* unlimited_nodes(const render::Vec3& eye, View base_view = View::Race) const;
+    // `nodes` less the nodes not in `base_view`'s list that lie outside the frustum of `view_proj`
+    // or are conservatively hidden behind solid walls and hills near the camera (SoftwareOccluder).
+    const std::vector<u16>* cull_unlimited(const std::vector<u16>* nodes, const render::Vec3& eye, View base_view,
+                                           const render::Mat4& view_proj) const;
     // The environment block's values (fog, lights, sun, shadows), as the shared engine reads them.
     const gt3r::race::SunParams& env() const { return env_; }
     // The race view's far plane (m): Env0 +0x20, which the one-view draw puts on the screen every picture (0x33EB9C); every
@@ -132,11 +209,13 @@ private:
     };
     // The scenery's animated models in `nodes` (null: all of them) shaped and in animated_.gpu, with those made before this frame.
     void make_animated(const std::vector<u16>* nodes) const;
-    // `cluts`: the set's color animations are played (clut_animations_).
+    // `cluts`: the set's color animations are played (clut_animations_). `adjust`: run on the built model before it is uploaded.
     std::unique_ptr<render::GpuModel> build(render::GpuContext& ctx, int slot, const std::string& label, bool keep, bool sheen,
-                                            gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false);
+                                            gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false,
+                                            void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr);
     std::unique_ptr<render::GpuModel> build_set(render::GpuContext& ctx, ByteSpan set, const std::string& label, bool keep, bool sheen,
-                                                gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false);
+                                                gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false,
+                                                void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr);
 
     Bytes data_;
     course::CourseFile file_;
@@ -165,6 +244,19 @@ private:
     mutable std::vector<GadgetLight> gadget_light_;
     std::array<gt3r::course::Visibility, 5> vis_; // slot 1's lists per View
     gt3r::course::Visibility env_vis_;            // slot 5's
+    std::vector<u16> all_scenery_nodes_;
+    u16 max_scenery_node_ = 0;
+    mutable bool proxy_table_built_ = false;
+    mutable std::vector<ProxyNodeInfo> proxy_info_;
+    mutable CourseProxyFilter proxy_filter_;
+    mutable std::vector<u8> seen_nodes_;
+    mutable std::unordered_map<const std::vector<u16>*, std::vector<u16>> unlimited_lists_;
+    mutable std::vector<u16> culled_nodes_;
+    mutable std::vector<u8> culled_extra_;
+    mutable std::vector<SoftwareOccluder::Tri> occ_tris_;
+    mutable std::vector<u32> occ_node_start_;
+    mutable SoftwareOccluder occ_;
+    void build_proxy_table() const;
     gt3r::race::Occluder occluder_;
     std::future<void> occluder_job_; // builds its tree; occluder() waits for it (after occluder_: it ends first)
     render::ItemLights lights_;
