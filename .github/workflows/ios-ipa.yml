@@ -11,6 +11,18 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Patch iOS file picker
+        run: |
+          set -euo pipefail
+          test -f patches/ios_files.cpp || { echo 'patches/ios_files.cpp not found'; exit 1; }
+          TARGET=$(find . -path '*/platform/ios_files.cpp' -not -path './patches/*' | head -n 1)
+          if [ -z "$TARGET" ]; then
+            TARGET=$(find . -name 'ios_files.cpp' -not -path './patches/*' | head -n 1)
+          fi
+          test -n "$TARGET" || { echo 'Target ios_files.cpp not found'; exit 1; }
+          echo "Patching $TARGET with patches/ios_files.cpp"
+          cp -f patches/ios_files.cpp "$TARGET"
+
       - name: Configure (unsigned, same as the repo's ios job)
         run: cmake -S . -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
 
