@@ -74,9 +74,11 @@ const SDL_DialogFileFilter kDiscFilters[] = {
     {"All files", "*"},
 };
 
+#if !defined(SDL_PLATFORM_IOS)
 void SDLCALL on_dialog(void* user, const char* const* files, int) {
     if (files && files[0]) static_cast<App*>(user)->request_disc(files[0]);
 }
+#endif
 
 // The process's resident memory in bytes (0 where it is not read).
 size_t resident_bytes() {
@@ -506,12 +508,15 @@ void App::show_open_dialog() {
     }
 #if defined(SDL_PLATFORM_IOS)
     // iOS: the Files app's picker (SDL has no file dialog there); the image is read where it is, never copied.
-    if (gt3r::platform::show_document_picker(window_, kDiscFilters, SDL_arraysize(kDiscFilters), [this](std::string path) {
+    if (!gt3r::platform::show_document_picker(window_, kDiscFilters, SDL_arraysize(kDiscFilters), [this](std::string path) {
             if (!path.empty()) request_disc(std::move(path));
-        }))
-        return;
-#endif
+        })) {
+        LOG_WARN("iOS document picker could not be presented");
+    }
+    return;
+#else
     SDL_ShowOpenFileDialog(on_dialog, this, window_, kDiscFilters, SDL_arraysize(kDiscFilters), nullptr, false);
+#endif
 }
 
 void App::request_disc(std::string path) {
@@ -697,6 +702,7 @@ SDL_AppResult App::iterate() {
     SDL_UnlockMutex(dialog_mutex_);
     if (!mod.empty() && disc_) push(make_settings_screen(*this, kModsPage, mod)); // a .zip dropped: the Mods page installs it
     if (!chosen.empty()) {
+        LOG_INFO("Opening picked disc image: %s", chosen.c_str());
         last_error_ = open_disc(chosen);
         if (last_error_.empty()) {
             screens_.clear();
@@ -704,6 +710,12 @@ SDL_AppResult App::iterate() {
             push(make_hub_screen());
             if (config_.get("game", "start").value_or("game") != "hub") push(make_game_screen(*this)); // the game from power on
         }
+#if defined(SDL_PLATFORM_IOS)
+        else if (!scripted_) {
+            const std::string msg = "Could not open disc image:\n" + chosen + "\n\n" + last_error_;
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kAppName, msg.c_str(), window_);
+        }
+#endif
     }
 
     apply_screen_changes();
