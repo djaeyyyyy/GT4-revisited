@@ -127,7 +127,7 @@ public:
         ws.split_screen = true;
         // (a car the computer drives: its driver, the computer drivers' own, takes it for the whole run)
         for (size_t i = 0; i < kPlayers; ++i)
-            if (setup.auto_drive[i]) ws.computer_cars = u8(ws.computer_cars | 1u << i);
+            if (setup.auto_drive[i]) ws.computer_cars |= 1u << i;
         ws.own_hold = setup.skip == 0;
         ws.laps = setup.rules.laps;
         ws.options = setup.options;

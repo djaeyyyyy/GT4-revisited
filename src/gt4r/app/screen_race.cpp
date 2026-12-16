@@ -879,7 +879,7 @@ public:
                 // In single file behind the line: the last place the course's distance back, its spacing
                 // between places (docs/formats/race_flow.md "Which start a course has").
                 e.start_speed = setup.start_speed, e.start_kind = setup.start_kind;
-                e.start_distance = float(sim::rules::rolling_start_distance(-int(std::lround(setup.start_back)), int(std::lround(setup.start_spacing)), setup.cars, e.grid_place));
+                e.start_distance = float(sim::rules::rolling_start_distance_for_grid(-int(std::lround(setup.start_back)), int(std::lround(setup.start_spacing)), setup.cars, e.grid_place));
             }
             if (size_t(i) < setup.test_starts.size()) e.start_speed = setup.test_starts[size_t(i)][0] / 3.6f, e.start_distance = setup.test_starts[size_t(i)][1];
             if (i == 0 && setup.row_start_kmh > 0) e.start_speed = float(setup.row_start_kmh) / 3.6f, e.start_distance = float(setup.row_start_m);
@@ -2804,7 +2804,7 @@ public:
             if (target < h.letters.size()) std::swap(h.letters[0], h.letters[target]);
         }
         const race::RaceFlow& flow = shown_flow();
-        h.place = flow.place(target);
+        h.place = flow.place(target), h.car_count = int(flow.car_count());
         // The best lap's ghost while its lap runs: counted in Position, and its mark on the map (✔ 25-sound-cars: Position 2 and
         // the ghost's mark beside the player's).
         if (target == 0 && !replaying_ && ghost_car()) h.place = place_with_ghost(h.place), h.cars.push_back({ghost_car()->position.x, ghost_car()->position.z});
@@ -4818,6 +4818,7 @@ public:
                 if (online_ && result_exit_) result_exit_ = false, result_->restart(), race_->board().touch();
                 leave = result_exit_;
             } else {
+                if (m.vertical()) result_scroll_ += m.vertical();
                 leave = m.pressed(PadButton::Cross) && !online_;
             }
             if (online_ && leave_online_asked(m)) {
@@ -7216,9 +7217,20 @@ private:
     }
 
     void open_results(App& app) {
-        result_tried_ = true, result_exit_ = false, points_phase_ = 0, ranking_shown_.clear();
+        result_tried_ = true, result_exit_ = false, result_scroll_ = 0, points_phase_ = 0, ranking_shown_.clear();
         trophy_kind_ = -1, inset_shown_ = true;
         entered_name_.clear();
+        // Native result.strb only has 6 fixed rows; use the scrollable results table for larger grids.
+        if (!is_license(sequence_) && race_ && race_->flow().results().size() > 6) {
+            const std::vector<race::RaceFlow::ResultRow> rows = race_->flow().results();
+            constexpr int kVisible = 12;
+            for (size_t i = 0; i < rows.size(); ++i)
+                if (rows[i].car == 0 && int(i) >= kVisible) {
+                    result_scroll_ = std::max(0, int(i) - kVisible / 2);
+                    break;
+                }
+            return;
+        }
         const bool ahead = results_read_.valid();
         if (ahead) { // (read while the race ran: waited for here only if it is still reading)
             const ResultMovies read = results_read_.get();
@@ -7413,19 +7425,28 @@ private:
     // the game's results movie.)
     void draw_results(Ui& ui) {
         const std::vector<race::RaceFlow::ResultRow> rows = race_->flow().results();
-        const float w = 360, row = 16, h = 40 + row * float(rows.size()), x = (ui.width() - w) / 2, y = (Ui::kHeight - h) / 2;
-        ui.fill(x, y, w, h, Color{0, 0, 0, 170});
-        ui.text_center(y + 8, hud_ ? hud_->word("RaceResult") : std::string("RESULT"), colors::kText);
-        for (size_t i = 0; i < rows.size(); ++i) {
+        constexpr size_t kMaxVisible = 12;
+        const size_t visible = std::min(rows.size(), kMaxVisible);
+        const int max_scroll = int(rows.size() > visible ? rows.size() - visible : 0);
+        result_scroll_ = std::clamp(result_scroll_, 0, max_scroll);
+        const float w = 380, row = 16, h = 40 + row * float(visible), x = (ui.width() - w) / 2, y = (Ui::kHeight - h) / 2;
+        ui.fill(x, y, w, h, Color{0, 0, 0, 185});
+        std::string title = hud_ ? hud_->word("RaceResult") : std::string("RESULT");
+        if (rows.size() > visible)
+            title += " (" + std::to_string(result_scroll_ + 1) + "-" + std::to_string(result_scroll_ + int(visible)) + " / " + std::to_string(rows.size()) + ")";
+        ui.text_center(y + 8, title, colors::kText);
+        for (size_t k = 0; k < visible; ++k) {
+            const size_t i = size_t(result_scroll_) + k;
             const race::RaceFlow::ResultRow& r = rows[i];
-            const float ry = y + 30 + row * float(i);
+            const float ry = y + 30 + row * float(k);
             const Color c = r.car == 0 ? colors::kAccent : colors::kText;
             ui.text(x + 12, ry, std::to_string(i + 1), c);
-            ui.text(x + 40, ry, Ui::clip(race_->car_name(r.car), 200), c);
+            ui.text(x + 42, ry, Ui::clip(race_->car_name(r.car), 215), c);
             const std::string t = r.finished ? race::format_lap_time(r.total_ms) : std::string("--'--.---");
             ui.text_right(x + w - 12, ry, t, c);
         }
-        ui.text_center(y + h + 4, Ui::expand_prompts("{Cross}: OK"), colors::kDim);
+        const std::string hint = rows.size() > visible ? "{Up}/{Down}: Scroll   {Cross}: OK" : "{Cross}: OK";
+        ui.text_center(y + h + 4, Ui::expand_prompts(hint), colors::kDim);
     }
 
     // Prologue's license tests that start on the move: the player's car from its row, the others' from the test's case.
@@ -7722,6 +7743,7 @@ private:
     bool results_asked_ = false;
     std::unique_ptr<race::StrobePlayer> result_;
     bool result_tried_ = false, result_exit_ = false;
+    int result_scroll_ = 0;
     int points_phase_ = 0; // a championship's results movie: 0 the times, 1 Drivers Point, 2 the points added, 3 Point Ranking
     std::vector<size_t> ranking_shown_; // the finishing row each row of the points pages names
     std::shared_ptr<const race::StrobeMovie> license_movie_;

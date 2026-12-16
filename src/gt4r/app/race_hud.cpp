@@ -829,9 +829,11 @@ void RaceHud::Impl::draw_top(const HudState& s) {
     if (const DisplayPlace* p = cur->find(element::kPositionWord); p && s.show_position && !s.license) draw_at("JP/position", *p, kNeutral, o);
     if (const DisplayPlace* p = cur->find(element::kPosition); p && s.show_position && !s.license) {
         const DisplayRect at = draw_at("position_base", *p, kNeutral, o);
-        const int digit = std::clamp(s.place, 0, 9);
-        draw_text(font("FC_26"), at.x + at.w / 2 - 1 + (digit == 1 ? 4.0f : 0.0f), at.y + at.h - 19, kCentered | kMiddleOfLine, kTextGray, o,
-                  std::string(1, char('0' + digit)));
+        const int pos = std::clamp(s.place, 0, 99);
+        const float squeeze = pos >= 10 ? 0.72f : 1.0f;
+        const float x_nudge = pos == 1 ? 4.0f : 0.0f;
+        draw_text(font("FC_26"), at.x + at.w / 2 - 1 + x_nudge, at.y + at.h - 19, kCentered | kMiddleOfLine, kTextGray, o,
+                  std::to_string(pos), squeeze);
     }
     // A license test that counts cones (RaceLicenseDisplay: set up 0x3BD974 .. 0x3BD9D8, shown by vf2 0x3BCE70 while the test's
     // cone count 0x35DF00 is over 0, on the display's fader): in place of the lap count, the cones knocked down of the test's
