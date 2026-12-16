@@ -198,10 +198,10 @@ std::vector<Pick> pick(const PickInput& in, ProgramRandom& random) {
         while (int(out.size()) < count) {
             const size_t idx = out.size();
             const Pick& src = out[idx % base];
-            const int colors = in.paints ? in.paints(src.label) : 0;
+            const int colors = in.paints ? in.paints(src.car) : 0;
             const int cycle = int(idx / base);
             const int paint = colors > 0 ? (src.paint + cycle) % colors : src.paint;
-            out.push_back({src.label, paint});
+            out.push_back({src.car, paint});
         }
     }
     return out;
