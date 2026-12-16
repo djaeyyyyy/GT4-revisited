@@ -134,7 +134,7 @@ bool all_soft(const ex::Car& c, const WheelLayout& l, const std::array<u32, 32>&
 // The race's pass-by states (conductor + 0xCD7C, kept by 0x4146E8 after the per-car phases) and the gap matrices the race's
 // order keeps (conductor + 0xCCC8 laps, signed bytes, and + 0xCCEC gaps along the course, per pair of cars i, j).
 struct PassBy {
-    static constexpr int kCars = 6;
+    static constexpr int kCars = 32;
     std::array<std::array<u8, kCars>, kCars> state{}; // + 0x4C + 6 i + j: 2 and 3 a car passing (§)
     std::array<std::array<s8, kCars>, kCars> laps{};
     std::array<std::array<F, kCars>, kCars> gap{};

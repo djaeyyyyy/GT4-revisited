@@ -64,6 +64,10 @@ StartTables start_tables(const Program& program);
 // is the last place's distance, +0x6F (metres) the gap between places and +0x6E the speed (km/h). The
 // car at grid place `place` of `count` starts at offset + (count - place - 1) x spacing.
 int rolling_start_distance(int offset, int spacing, int count, int place);
+// Expanded-grid variant: identical to rolling_start_distance for count <= 6; for larger grids,
+// keeps P1 at the vanilla leader distance and compresses spacing within [8, spacing] so backmarkers
+// fit inside the course lap length without pushing P1 past the start line.
+int rolling_start_distance_for_grid(int offset, int spacing, int count, int place, float lap_length = 0.0f);
 
 // 0x36BF68: the gear for a start at v (m/s): reverse for v < 0; first for a one-speed gearbox (kind 3)
 // or a stepless one of kind 1; else the first gear g (1 .. gears - 1) whose up-shift speed less 2,000 rpm

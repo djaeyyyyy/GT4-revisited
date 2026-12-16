@@ -270,11 +270,66 @@ Session::Session(db::SpecDb& db, const Program& program, std::shared_ptr<const c
         } else if (gt4_rules_ && size_t(want) < road_->grid.size()) {
             at = road_->grid[size_t(want)]; // (the place as the road has it: the set-up's query finds the road from 5 m above)
         } else if (size_t(want) >= places.size()) {
-            at = places[0];
-            const float back = 8.0f * float(want);
-            at.pos.x -= std::sin(at.heading) * back, at.pos.z -= std::cos(at.heading) * back;
-            GroundHit h;
-            if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+            // Dynamically generate extra start-grid slots behind the native grid along the track spline:
+            // two-by-two staggered on wide roads, falling back to single-file on narrow/rally courses.
+            float last_v = 0.0f;
+            if (road_->length > 0.0f && ground_->distance_along(places.back().pos, last_v)) {
+                const int extra = want - int(places.size());
+                float row_step = 8.0f;
+                if (places.size() >= 2) {
+                    const Vec3& a = places[places.size() - 2].pos;
+                    const Vec3& b = places.back().pos;
+                    const float dx = a.x - b.x, dz = a.z - b.z;
+                    const float d = std::sqrt(dx * dx + dz * dz);
+                    if (d >= 4.0f && d <= 20.0f) row_step = std::clamp(d * 1.5f, 7.0f, 11.0f);
+                }
+                const auto wrap_v = [&](float v) {
+                    v = std::fmod(v, road_->length);
+                    if (v < 0.0f) v += road_->length;
+                    return v;
+                };
+                const float probe_v = wrap_v(last_v - row_step * float(extra / 2 + 1));
+                Vec3 probe_mid, probe_dir, probe_road;
+                ground_->middle_at(probe_v, probe_mid, probe_dir);
+                float road_width = 0.0f;
+                const bool have_road = ground_->road_middle(probe_v, start.material, probe_mid, probe_road, &road_width);
+                const bool two_by_two = have_road && road_width >= 7.5f;
+                const float back_dist = two_by_two
+                    ? row_step * float(extra / 2 + 1) + (extra % 2 == 1 ? row_step * 0.5f : 0.0f)
+                    : 7.5f * float(extra + 1);
+                const float v = wrap_v(last_v - back_dist);
+                Vec3 mid, dir, road_mid;
+                ground_->middle_at(v, mid, dir);
+                float width = road_width;
+                if (ground_->road_middle(v, start.material, mid, road_mid, &width)) mid = road_mid;
+                const float dir_len = std::sqrt(dir.x * dir.x + dir.z * dir.z);
+                const float fx = dir_len > 1e-4f ? dir.x / dir_len : std::sin(places[0].heading);
+                const float fz = dir_len > 1e-4f ? dir.z / dir_len : std::cos(places[0].heading);
+                const float rx = fz, rz = -fx;
+                at.pos = mid;
+                at.heading = std::atan2(fx, fz);
+                if (two_by_two) {
+                    const float side = (extra % 2 == 0) ? -1.0f : 1.0f;
+                    const float max_lat = std::max(0.0f, width * 0.5f - 1.6f);
+                    const float lat = std::min(2.0f, max_lat) * side;
+                    at.pos.x += rx * lat;
+                    at.pos.z += rz * lat;
+                }
+                RoadGround::WallHit wh;
+                if (ground_->nearest_wall(at.pos, 1.5f, wh)) {
+                    const float push = 1.5f - wh.distance;
+                    at.pos.x += wh.normal.x * push;
+                    at.pos.z += wh.normal.z * push;
+                }
+                GroundHit h;
+                if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+            } else {
+                at = places[0];
+                const float back = 8.0f * float(want);
+                at.pos.x -= std::sin(at.heading) * back, at.pos.z -= std::cos(at.heading) * back;
+                GroundHit h;
+                if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+            }
         }
         if (prologue_ && kind == 0 && !e.place && !road_->grid.empty()) at.heading = road_->grid[0].heading; // (0x3B6D5C: every car the first place's)
         if (e.line_start) at.pos = {e.line_start->x.host(), e.line_start->z.host(), -e.line_start->y.host()}, at.heading = (e.line_start->heading - kPi).host();
