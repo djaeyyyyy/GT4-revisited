@@ -258,11 +258,68 @@ Session::Session(db::SpecDb& db, const Program& program, std::shared_ptr<const c
         } else if (gt4_rules_ && size_t(want) < road_->grid.size()) {
             at = road_->grid[size_t(want)]; // (the place as the road has it: the set-up's query finds the road from 5 m above)
         } else if (size_t(want) >= places.size()) {
-            at = places[0];
-            const float back = 8.0f * float(want);
-            at.pos.x -= std::sin(at.heading) * back, at.pos.z -= std::cos(at.heading) * back;
-            GroundHit h;
-            if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+            // Dynamically generate extra start-grid slots behind the native grid along the track spline:
+            // two-by-two staggered on wide roads, falling back to single-file on narrow/rally courses.
+            float last_v = 0.0f;
+            if (road_->length > 0.0f && ground_->distance_along(places.back().pos, last_v)) {
+                const int extra = want - int(places.size());
+                float row_step = 8.0f;
+                if (places.size() >= 2) {
+                    const Vec3& a = places[places.size() - 2].pos;
+                    const Vec3& b = places.back().pos;
+                    const float dx = a.x - b.x, dz = a.z - b.z;
+                    const float d = std::sqrt(dx * dx + dz * dz);
+                    if (d >= 4.0f && d <= 20.0f) row_step = std::clamp(d * 1.5f, 7.0f, 11.0f);
+                }
+                const auto wrap_v = [&](float v) {
+                    v = std::fmod(v, road_->length);
+                    if (v < 0.0f) v += road_->length;
+                    return v;
+                };
+                // Probe road width at the candidate row to choose two-by-two vs. single-file layout.
+                const float probe_v = wrap_v(last_v - row_step * float(extra / 2 + 1));
+                Vec3 probe_mid, probe_dir, probe_road;
+                ground_->middle_at(probe_v, probe_mid, probe_dir);
+                float road_width = 0.0f;
+                const bool have_road = ground_->road_middle(probe_v, start.material, probe_mid, probe_road, &road_width);
+                const bool two_by_two = have_road && road_width >= 7.5f;
+                const float back_dist = two_by_two
+                    ? row_step * float(extra / 2 + 1) + (extra % 2 == 1 ? row_step * 0.5f : 0.0f)
+                    : 7.5f * float(extra + 1);
+                const float v = wrap_v(last_v - back_dist);
+                Vec3 mid, dir, road_mid;
+                ground_->middle_at(v, mid, dir);
+                float width = road_width;
+                if (ground_->road_middle(v, start.material, mid, road_mid, &width)) mid = road_mid;
+                const float dir_len = std::sqrt(dir.x * dir.x + dir.z * dir.z);
+                const float fx = dir_len > 1e-4f ? dir.x / dir_len : std::sin(places[0].heading);
+                const float fz = dir_len > 1e-4f ? dir.z / dir_len : std::cos(places[0].heading);
+                const float rx = fz, rz = -fx; // horizontal right normal
+                at.pos = mid;
+                at.heading = std::atan2(fx, fz);
+                if (two_by_two) {
+                    const float side = (extra % 2 == 0) ? -1.0f : 1.0f;
+                    const float max_lat = std::max(0.0f, width * 0.5f - 1.6f);
+                    const float lat = std::min(2.0f, max_lat) * side;
+                    at.pos.x += rx * lat;
+                    at.pos.z += rz * lat;
+                }
+                // Keep extra slots clear of trackside walls and pit walls.
+                RoadGround::WallHit wh;
+                if (ground_->nearest_wall(at.pos, 1.5f, wh)) {
+                    const float push = 1.5f - wh.distance;
+                    at.pos.x += wh.normal.x * push;
+                    at.pos.z += wh.normal.z * push;
+                }
+                GroundHit h;
+                if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+            } else {
+                at = places[0];
+                const float back = 8.0f * float(want);
+                at.pos.x -= std::sin(at.heading) * back, at.pos.z -= std::cos(at.heading) * back;
+                GroundHit h;
+                if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+            }
         }
         if (prologue_ && kind == 0 && !e.place && !road_->grid.empty()) at.heading = road_->grid[0].heading; // (0x3B6D5C: every car the first place's)
         if (e.line_start) at.pos = {e.line_start->x.host(), e.line_start->z.host(), -e.line_start->y.host()}, at.heading = (e.line_start->heading - kPi).host();
@@ -1045,7 +1102,6 @@ void Session::step_once(std::span<const race::CarInput> inputs, const Decider& d
     // (❓ the race flow counts its countdown down after the step)
     if (countdown_ > 0) --countdown_;
     if (!countdown) ++steps_;
-    ++run_steps_;
 }
 
 void Session::step(std::span<const race::CarInput> inputs, float dt) {
@@ -1096,34 +1152,20 @@ void Session::publish(size_t i) {
     }
     s.accel_side = c.a_y.host(), s.accel_up = c.heave_acc.host();
     s.rolling = (gt4_rules_ || prologue_) && c.driver_kind == 1;
-    // (Gran Turismo 4's rules: the body and the wheels where the game draws them.)
-    // The body's four wheel slots mapped to the physics' wheels (RaceCarParamSponsor::vf2 0x3D6C18:
-    // 1 the two-wheeler's 0, 0, 1, 1; 2 the tadpole three-wheeler's 0, 0, 1, 2; 3 the delta
-    // three-wheeler's 0, 1, 2, 2; else each slot its own wheel).
-    static constexpr u8 kSlots[4][4] = {{0, 1, 2, 3}, {0, 0, 1, 1}, {0, 0, 1, 2}, {0, 1, 2, 2}};
-    const bool placed = gt4_rules_ && !prologue_ && i < layouts_.size();
-    const u8 kind = i < layouts_.size() && layouts_[i].kind < 4 ? layouts_[i].kind : 0;
-    const size_t wheel_count = placed && layouts_[i].count < 4 ? layouts_[i].count : 4;
     // A wheel back on the ground: loaded at this step's end after a step without load.
     s.landed = false;
-    for (size_t w = 0; w < wheel_count; ++w) {
+    for (size_t w = 0; w < 4; ++w) {
         const bool air = (c.w[w].flags & 1) != 0 || c.g[w].miss;
         if (x.airborne[w] && !air) s.landed = true;
         x.airborne[w] = air;
     }
+    // (Gran Turismo 4's rules: the body and the wheels where the game draws them.)
+    const bool placed = gt4_rules_ && !prologue_ && i < layouts_.size();
     s.body_placed = placed;
-    // Step each physics wheel's spin angle once before mapping slots, so shared slots do not double-step.
-    for (size_t w = 0; w < wheel_count; ++w) {
-        const size_t a = placed ? (layouts_[i].axle[w] & 1) : (w >> 1);
-        const float radius = c.p.tire_radius[a].host();
-        const float spin_rate = radius > 0 ? c.w[w].rim_speed.host() / radius : 0;
-        x.spin[w] = std::fmod(x.spin[w] + spin_rate * kStep, 6.2831855f);
-    }
-    for (size_t slot = 0; slot < 4; ++slot) {
-        const size_t w = kSlots[kind][slot];
+    for (size_t w = 0; w < 4; ++w) {
         const ex::Wheel& wheel = c.w[w];
-        race::WheelState& o = s.wheels[slot];
-        const size_t a = placed && w < layouts_[i].count ? (layouts_[i].axle[w] & 1) : (slot >> 1);
+        race::WheelState& o = s.wheels[w];
+        const size_t a = w >> 1;
         const float radius = c.p.tire_radius[a].host();
         o.on_ground = !(wheel.flags & 1) && !c.g[w].miss;
         o.ground = wheel.ground.host(), o.ground_given = true;
@@ -1131,7 +1173,7 @@ void Session::publish(size_t i) {
         // while the tire is on it; off the ground it hangs where it was at rest under the body.
         const float px = c.pos.x.host() + wheel.hub.x.host(), py = c.pos.z.host() + wheel.hub.z.host(), pz = -(c.pos.y.host() + wheel.hub.y.host());
         if (placed && w < layouts_[i].count) {
-            // As the game draws a wheel (RaceCarParamSponsor's virtual 10: 0x3D72A0 -> 0x344AA8, 0x344B40, 0x344C08), in the body's frame
+            // As the game draws a wheel (RaceCarParamSponsor's virtual 10: 0x344AA8, 0x344B40, 0x344C08), in the body's frame
             // at 0x344040's point (the center of gravity less P +0x50 along the forward axis): across, the wheel's half track at
             // its travel (+0x08); up, its axle's suspension offset (P block +0x0C) less its suspension travel (+0x94), the road's
             // bump in it, loaded or not; along, half the wheelbase (P +0x18) ahead for a wheel ahead of the center of gravity
@@ -1151,19 +1193,22 @@ void Session::publish(size_t i) {
         }
         o.steer = -wheel.steer.host();
         o.spin_rate = radius > 0 ? wheel.rim_speed.host() / radius : 0;
+        x.spin[w] = std::fmod(x.spin[w] + o.spin_rate * kStep, 6.2831855f);
         o.spin = x.spin[w];
         o.travel = c.p.susp[a].x_static.host() - wheel.susp.host();
         o.slip = std::clamp(wheel.slip_intensity.host(), 0.0f, 1.0f);
         o.slip_angle = c.t[size_t(w)].slip_angle.host(), o.slip_ratio = wheel.slip_ratio.host();
-        o.slip_speed = wheel.rim_speed.host() - wheel.hub_vx.host();
         o.brake_heat = wheel.brake_heat.host();
         o.surface = x.kinds[w];
         o.material = x.materials[w];
         o.smoke = std::clamp(wheel.smoke_emit.host(), 0.0f, 1.0f);
     }
-    // The flaps and speed parts by the same wheel slots (0x3D6C18). (The game's 0x3450A8 blends the last step's and this
-    // one's by car +0x554 for a draw between steps; a step is drawn here as it ends.)
+    // The flaps by the body's wheel slot (0x3D6C18 by the layout's kind: 1 the two-wheeler's 0, 0, 1, 1; 2 0, 0, 1, 2; 3 0, 1,
+    // 2, 2; else each slot its own wheel). (The game's 0x3450A8 blends the last step's and this one's by car +0x554 for a
+    // draw between steps; a step is drawn here as it ends.)
     {
+        static constexpr u8 kSlots[4][4] = {{0, 1, 2, 3}, {0, 0, 1, 1}, {0, 0, 1, 2}, {0, 1, 2, 2}};
+        const u8 kind = i < layouts_.size() && layouts_[i].kind < 4 ? layouts_[i].kind : 0;
         for (size_t k = 0; k < 4; ++k) s.flaps[k] = c.w[kSlots[kind][k]].flap.host();
         // The part that changes with speed by the same slots (RaceCarModel::vf3 0x390C90 takes RaceCarParamSponsor's virtual
         // 26, 0x3F2E10, slot by slot until a slot's part is past the kind's: that slot and the later ones keep 0).
@@ -1342,7 +1387,7 @@ std::unique_ptr<Session> Session::solo(size_t car) const {
     s->crossings_set_ = crossings_set_;
     if (car < back_.size()) s->back_ = {back_[car]};
     s->loose_ = loose_, s->course_kind_ = course_kind_, s->course_road_ = course_road_;
-    s->steps_ = steps_, s->run_steps_ = run_steps_;
+    s->steps_ = steps_;
     return s;
 }
 

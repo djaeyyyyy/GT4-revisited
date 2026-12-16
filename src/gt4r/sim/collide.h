@@ -24,7 +24,7 @@ namespace gt4r::sim::collide {
 
 using gt3r::ee::F;
 
-constexpr int kMaxBodies = 6; // the pair tables' size (+0x4AC / +0x4C4)
+constexpr int kMaxBodies = 32; // expanded from vanilla 6 (+0x4AC / +0x4C4) for up to 32-car grids
 
 // The road's walls as the step reads them (the road's +0x84 point records, +0x8C index lists, each triangle's +0x08
 // word: its list's start in the low 24 bits, its length in the high 8).
