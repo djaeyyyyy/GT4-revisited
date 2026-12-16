@@ -250,8 +250,9 @@ Session::Session(db::SpecDb& db, const Program& program, std::shared_ptr<const c
         // a rolling start's on the road's middle at its distance along the course (❓ the program's on the course's
         // driving line there, 0x34C5E0 through the line object 0x46ADE8: the session has no line). The start's kind
         // (the conductor's virtual +0xF0): 0 the grid, 1 a rolling start at or past the line, 2 before it.
+        const size_t native_count = std::min<size_t>(places.size(), 6);
         const int want = e.grid_place >= 0 ? e.grid_place : int(i);
-        course::Runway::Place at = places[size_t(want) % places.size()];
+        course::Runway::Place at = places[size_t(want) % native_count];
         int kind = e.grid_kind;
         if (e.place) {
             at = *e.place; // (the section's own start place: a plain grid start)
@@ -267,18 +268,26 @@ Session::Session(db::SpecDb& db, const Program& program, std::shared_ptr<const c
             at.pos = point, at.heading = std::atan2(dir.x, dir.z);
             GroundHit h;
             if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
-        } else if (gt4_rules_ && size_t(want) < road_->grid.size()) {
+        } else if (gt4_rules_ && size_t(want) < std::min<size_t>(road_->grid.size(), 6)) {
             at = road_->grid[size_t(want)]; // (the place as the road has it: the set-up's query finds the road from 5 m above)
-        } else if (size_t(want) >= places.size()) {
-            // Dynamically generate extra start-grid slots behind the native grid along the track spline:
-            // two-by-two staggered on wide roads, falling back to single-file on narrow/rally courses.
+        } else if (size_t(want) >= native_count) {
+            // Dynamically generate extra start-grid slots behind the native 6-car grid by walking
+            // incrementally backward from the main-track grid center so road_middle never jumps
+            // across a pit wall into the pit lane on wide checkpoint gates (e.g. Tokyo R246, Sarthe).
+            const course::Runway::Place& tail = places[native_count - 1];
             float last_v = 0.0f;
-            if (road_->length > 0.0f && ground_->distance_along(places.back().pos, last_v)) {
-                const int extra = want - int(places.size());
+            if (road_->length > 0.0f && ground_->distance_along(tail.pos, last_v)) {
+                const int extra = want - int(native_count);
                 float row_step = 8.0f;
-                if (places.size() >= 2) {
-                    const Vec3& a = places[places.size() - 2].pos;
-                    const Vec3& b = places.back().pos;
+                if (native_count >= 3) {
+                    const Vec3& a = places[native_count - 3].pos;
+                    const Vec3& b = tail.pos;
+                    const float dx = a.x - b.x, dz = a.z - b.z;
+                    const float d = std::sqrt(dx * dx + dz * dz);
+                    if (d >= 5.0f && d <= 20.0f) row_step = std::clamp(d, 7.0f, 12.0f);
+                } else if (native_count >= 2) {
+                    const Vec3& a = places[native_count - 2].pos;
+                    const Vec3& b = tail.pos;
                     const float dx = a.x - b.x, dz = a.z - b.z;
                     const float d = std::sqrt(dx * dx + dz * dz);
                     if (d >= 4.0f && d <= 20.0f) row_step = std::clamp(d * 1.5f, 7.0f, 11.0f);
@@ -288,25 +297,43 @@ Session::Session(db::SpecDb& db, const Program& program, std::shared_ptr<const c
                     if (v < 0.0f) v += road_->length;
                     return v;
                 };
-                const float probe_v = wrap_v(last_v - row_step * float(extra / 2 + 1));
-                Vec3 probe_mid, probe_dir, probe_road;
-                ground_->middle_at(probe_v, probe_mid, probe_dir);
+                Vec3 anchor_pos = tail.pos;
+                if (native_count >= 2) {
+                    const Vec3& prev = places[native_count - 2].pos;
+                    anchor_pos = {(prev.x + tail.pos.x) * 0.5f, tail.pos.y, (prev.z + tail.pos.z) * 0.5f};
+                }
+                Vec3 anchor_dir = {std::sin(tail.heading), 0.0f, std::cos(tail.heading)};
                 float road_width = 0.0f;
-                const bool have_road = ground_->road_middle(probe_v, start.material, probe_mid, probe_road, &road_width);
+                Vec3 init_road;
+                const bool have_road = ground_->road_middle(last_v, start.material, anchor_pos, init_road, &road_width);
+                if (have_road) anchor_pos = init_road;
                 const bool two_by_two = have_road && road_width >= 7.5f;
                 const float back_dist = two_by_two
                     ? row_step * float(extra / 2 + 1) + (extra % 2 == 1 ? row_step * 0.5f : 0.0f)
                     : 7.5f * float(extra + 1);
-                const float v = wrap_v(last_v - back_dist);
-                Vec3 mid, dir, road_mid;
-                ground_->middle_at(v, mid, dir);
+                const int walk_steps = std::max(1, int(std::ceil(back_dist / 6.0f)));
+                const float ds = back_dist / float(walk_steps);
+                Vec3 cur_pos = anchor_pos;
+                Vec3 cur_dir = anchor_dir;
                 float width = road_width;
-                if (ground_->road_middle(v, start.material, mid, road_mid, &width)) mid = road_mid;
-                const float dir_len = std::sqrt(dir.x * dir.x + dir.z * dir.z);
-                const float fx = dir_len > 1e-4f ? dir.x / dir_len : std::sin(places[0].heading);
-                const float fz = dir_len > 1e-4f ? dir.z / dir_len : std::cos(places[0].heading);
+                for (int s_idx = 1; s_idx <= walk_steps; ++s_idx) {
+                    const float sv = wrap_v(last_v - ds * float(s_idx));
+                    Vec3 smid, sdir, sroad;
+                    ground_->middle_at(sv, smid, sdir);
+                    const float dl = std::sqrt(sdir.x * sdir.x + sdir.z * sdir.z);
+                    if (dl > 1e-4f) cur_dir = {sdir.x / dl, 0.0f, sdir.z / dl};
+                    const Vec3 guess = {cur_pos.x - cur_dir.x * ds, cur_pos.y, cur_pos.z - cur_dir.z * ds};
+                    float sw = width;
+                    if (ground_->road_middle(sv, start.material, guess, sroad, &sw)) {
+                        cur_pos = sroad;
+                        width = sw;
+                    } else {
+                        cur_pos = guess;
+                    }
+                }
+                const float fx = cur_dir.x, fz = cur_dir.z;
                 const float rx = fz, rz = -fx;
-                at.pos = mid;
+                at.pos = cur_pos;
                 at.heading = std::atan2(fx, fz);
                 if (two_by_two) {
                     const float side = (extra % 2 == 0) ? -1.0f : 1.0f;
