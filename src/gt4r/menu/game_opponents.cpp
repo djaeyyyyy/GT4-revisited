@@ -144,7 +144,7 @@ void dirt_places(std::vector<int>& places, const std::vector<Candidate>& list, i
 }
 
 std::vector<Pick> pick(const PickInput& in, ProgramRandom& random) {
-    const int count = in.count < 6 ? in.count : 5;
+    const int count = std::clamp(in.count, 0, 31);
     const int player = match_category(in.player_category);
     // The list's cars of an allowed category (a car the database lacks keeps the category last read).
     std::vector<Candidate> list;
@@ -191,6 +191,18 @@ std::vector<Pick> pick(const PickInput& in, ProgramRandom& random) {
     for (size_t i = 0; i < places.size(); ++i) {
         if (places[i] < 0) continue;
         out.push_back({list[size_t(places[i])].label, paints[i]});
+    }
+    // For expanded grids (>5 opponents), cycle picked cars with varied paints if the pool had fewer unique cars.
+    if (count > 5 && !out.empty()) {
+        const size_t base = out.size();
+        while (int(out.size()) < count) {
+            const size_t idx = out.size();
+            const Pick& src = out[idx % base];
+            const int colors = in.paints ? in.paints(src.label) : 0;
+            const int cycle = int(idx / base);
+            const int paint = colors > 0 ? (src.paint + cycle) % colors : src.paint;
+            out.push_back({src.label, paint});
+        }
     }
     return out;
 }

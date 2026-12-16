@@ -288,3 +288,23 @@ TEST(sim_disc_rev_counter_faces_of_every_car) {
     }
     if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
 }
+
+TEST(sim_expanded_grid_rolling_start_and_limits) {
+    // Vanilla <= 6-car grids stay bit-exact.
+    for (int place = 0; place < 6; ++place) {
+        CHECK(sim::rules::rolling_start_distance_for_grid(-400, 20, 6, place, 2000.0f) ==
+              sim::rules::rolling_start_distance(-400, 20, 6, place));
+    }
+    // 32-car grid keeps P1 at the vanilla leader distance (-300 m) and fits inside short tracks.
+    const int p1 = sim::rules::rolling_start_distance_for_grid(-400, 20, 32, 0, 1280.0f);
+    const int p32 = sim::rules::rolling_start_distance_for_grid(-400, 20, 32, 31, 1280.0f);
+    CHECK(p1 == -300);
+    CHECK(p32 < p1);
+    CHECK(p32 >= -1240);
+    // Strict monotonic spacing of at least 8 m between adjacent slots.
+    for (int place = 0; place + 1 < 32; ++place) {
+        const int a = sim::rules::rolling_start_distance_for_grid(-400, 20, 32, place, 1280.0f);
+        const int b = sim::rules::rolling_start_distance_for_grid(-400, 20, 32, place + 1, 1280.0f);
+        CHECK(a - b >= 8);
+    }
+}

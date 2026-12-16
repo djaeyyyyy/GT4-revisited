@@ -521,6 +521,9 @@ private:
         } catch (const std::exception& e) {
             LOG_WARN("Quick race: the course's field: %s", e.what());
         }
+        // Allow up to 32 cars on standard multi-car circuits (native GetMaxCarNum >= 6),
+        // while respecting 1-car solo and 2-car rally course limits.
+        if (n >= 6) n = 32;
         return fields_[course] = n;
     }
     void fit_field() {
@@ -556,7 +559,13 @@ private:
             }
             std::vector<PickedCar> out = drawn;
             for (size_t k = out.size(); k < size_t(count) && k < custom_.opponents.size(); ++k) out.push_back(custom_.opponents[k]);
-            while (int(out.size()) < count) out.push_back(drawn[out.size() % drawn.size()]);
+            while (int(out.size()) < count) {
+                const size_t idx = out.size();
+                PickedCar dup = drawn[idx % drawn.size()];
+                const int pcount = int(cars_->paints(dup.label).size());
+                if (pcount > 1) dup.paint = (dup.paint + int(idx / drawn.size())) % pcount;
+                out.push_back(dup);
+            }
             custom_.opponents = out;
         } catch (const std::exception& e) {
             error_ = std::string("Arcade's draw failed: ") + e.what();
@@ -596,7 +605,12 @@ private:
             });
             std::vector<std::string> places;
             const int cars = int(custom_.opponents.size()) + 1;
-            for (int k = 1; k <= cars; ++k) places.push_back(k == 1 ? std::string("1st (pole)") : k == 2 ? "2nd" : k == 3 ? "3rd" : std::to_string(k) + "th");
+            for (int k = 1; k <= cars; ++k) {
+                if (k == 1) { places.push_back("1st (pole)"); continue; }
+                const int mod100 = k % 100, mod10 = k % 10;
+                const char* suf = (mod100 >= 11 && mod100 <= 13) ? "th" : mod10 == 1 ? "st" : mod10 == 2 ? "nd" : mod10 == 3 ? "rd" : "th";
+                places.push_back(std::to_string(k) + suf);
+            }
             const int mine = custom_.place < 0 ? cars - 1 : std::min(custom_.place, cars - 1);
             r.choice("Your place", places, size_t(mine), [this, cars](size_t i) { custom_.place = int(i) == cars - 1 ? -1 : int(i), keep_custom(); });
             std::vector<std::string> levels;

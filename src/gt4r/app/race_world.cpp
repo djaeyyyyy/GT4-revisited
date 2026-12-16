@@ -385,7 +385,9 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
                           app.vfs()->exists("car/open/" + entry->model);
         const bool showroom = setup.showroom_cars && app.vfs()->exists("car/menu/" + entry->model);
         const std::string folder = showroom ? "car/menu/" : open ? "car/open/" : "car/lod/";
-        const std::string key = folder + entry->model + "#" + std::to_string(e.paint) + "#" + wing + "#" + wheel + "#" + std::to_string(lamp_level) + (mod_body ? "#" + mod_body->key() : std::string());
+        // On expanded grids (>6 cars), keep high-res showroom wheels only for player cars to save RAM/VRAM.
+        const bool use_showroom_wheels = showroom_wheels && (setup.entries.size() <= 6 || index < size_t(setup.players));
+        const std::string key = folder + entry->model + "#" + std::to_string(e.paint) + "#" + wing + "#" + wheel + "#" + std::to_string(lamp_level) + (use_showroom_wheels ? "#sw" : "") + (mod_body ? "#" + mod_body->key() : std::string());
         if (const auto [at, fresh] = job_of.try_emplace(key, jobs.size()); fresh) {
             CarJob& job = jobs.add();
             job.key = key, job.label = entry->label, job.spec = spec;
@@ -410,7 +412,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
             }
             if (job.wheel) o.wheel = *job.wheel;
             // Showroom wheels in races: the showroom model's wheels and tires up close (a fitted wheel's showroom file).
-            if (showroom_wheels && !showroom && car::CarFile::is_car(*file)) {
+            if (use_showroom_wheels && !showroom && car::CarFile::is_car(*file)) {
                 job.showroom_car = app.vfs()->read("car/menu/" + entry->model);
                 if (job.showroom_car && car::CarFile::is_car(*job.showroom_car)) {
                     o.showroom_car = *job.showroom_car;
@@ -420,7 +422,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
                 }
             }
             // (Prologue's cars: the showroom file's own rim and tire; it has no fitted wheels)
-            if (showroom_wheels && !showroom && race::CarVisual::is_gt3_car(*file)) {
+            if (use_showroom_wheels && !showroom && race::CarVisual::is_gt3_car(*file)) {
                 job.showroom_car = app.vfs()->read("car/menu/" + entry->model);
                 if (job.showroom_car && race::CarVisual::is_gt3_car(*job.showroom_car)) o.showroom_car = *job.showroom_car;
             }
@@ -2184,13 +2186,30 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
             cinema_aux_active = full || vol;
         }
     }
+    const bool large_grid = n > 6 && !all_nearest();
+    const RVec cam_fwd{-pose.view.at(2, 0), -pose.view.at(2, 1), -pose.view.at(2, 2)};
+    const float max_draw_d2 = (far + 20.0f) * (far + 20.0f);
+    constexpr float kShadowMaxD2 = 140.0f * 140.0f;
+    constexpr float kDriverMaxD2 = 80.0f * 80.0f;
+    std::vector<float> car_d2(n, 0.0f);
+    std::vector<bool> car_visible(n, true);
     m.lights.resize(n);
     for (size_t i = 0; i < n; ++i) {
         const RVec at{cars[i].position.x, cars[i].position.y, cars[i].position.z};
+        if (large_grid) {
+            const float dx = at.x - pose.eye.x, dy = at.y - pose.eye.y, dz = at.z - pose.eye.z;
+            car_d2[i] = dx * dx + dy * dy + dz * dz;
+            const float depth = dx * cam_fwd.x + dy * cam_fwd.y + dz * cam_fwd.z;
+            if (depth < -12.0f || car_d2[i] > max_draw_d2) {
+                car_visible[i] = false;
+                continue;
+            }
+        }
         m.lights[i] = race::car_light(course_->road(), env, at, at.y + 1.0f);
         if (i != focus) race::keep_two_casts(m.lights[i]);
         // A car's shadows go with its body: the in-car view's own car has none (docs/formats/camera.md "In-car view").
         if (int(i) == hidden) continue;
+        if (large_grid && car_d2[i] > kShadowMaxD2) continue;
         const race::CarVisual::ShadowView shadow_view{pose.eye, pose.near};
         car_visuals_[i]->add_shadow_items(m.items, cars[i], &m.lights[i], &shadow_view, skip_headlamp_pool, skip_cast_shadow);
     }
@@ -2222,6 +2241,7 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
     lod_view.forward = RVec{-pose.view.at(2, 0), -pose.view.at(2, 1), -pose.view.at(2, 2)};
     lod_view.k = (224.0f / 0.75f) * (10.0f / 7.0f) / std::max(std::tan(pose.fov * 0.5f), 1e-3f);
     if (split) lod_view.k *= lines / float(Ui::kHeight); // (its lines of the picture)
+    if (large_grid && n > 12) lod_view.k *= 0.80f; // step down to farther LODs slightly earlier on large grids
     // Prologue's factor (0x4122C8) is one unit's width on a picture 640 across: 320 / tan(A / 2), 0.75 of the above.
     if (app_.db()->prologue()) lod_view.across = 0.75f;
     // The limit is the course's, half of it for the car the camera follows (0x340950; Prologue's 0x37F730).
@@ -2267,10 +2287,10 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
     };
     for (const size_t i : far_to_near(cars, n, ahead)) {
         if (ghost_due && render::dot(RVec{cars[i].position.x, cars[i].position.y, cars[i].position.z}, ahead) < ghost_at) add_ghost();
-        if (int(i) == hidden) continue;
+        if (int(i) == hidden || !car_visible[i]) continue;
         const size_t first = m.items.size();
         const race::CarVisual::LodView& lod_view_of = m.detail.nearest(i) ? near_view : view_of(i);
-        m.add_drivers(m.items, i, cars[i], pose.eye, &lod_view_of);
+        if (!large_grid || car_d2[i] <= kDriverMaxD2) m.add_drivers(m.items, i, cars[i], pose.eye, &lod_view_of);
         car_visuals_[i]->add_items(m.items, cars[i], pose.eye, dt, &lod_view_of, !(m.pit_live && m.pit_scene && int(i) == m.pit_shown && m.pit_scene->wheels_off(i)), m.motion(i));
         m.detail.add_items(i, first, m.items.size());
         set_lamp(m.items, first, m.brake_ramp(i, cars[i]));
@@ -2381,9 +2401,28 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
         m.wet_items.clear();
         course_->add_reflection_sky_items(m.wet_items, pose.eye);
         // The cars mirrored in the wet road when the course asks for them (Env0 +0x10 bit 16).
-        if (m.wet.params().cars && !cars_hidden_)
-            for (size_t i = 0; i < std::min(cars.size(), car_visuals_.size()); ++i)
-                if (int(i) != hidden) car_visuals_[i]->add_mirror_items(m.wet_items, cars[i], pose.eye, m.motion(i), all_nearest());
+        if (m.wet.params().cars && !cars_hidden_) {
+            const size_t nw = std::min(cars.size(), car_visuals_.size());
+            if (nw <= 6) {
+                for (size_t i = 0; i < nw; ++i)
+                    if (int(i) != hidden) car_visuals_[i]->add_mirror_items(m.wet_items, cars[i], pose.eye, m.motion(i), all_nearest());
+            } else {
+                std::vector<std::pair<float, size_t>> near_wet;
+                near_wet.reserve(nw);
+                for (size_t i = 0; i < nw; ++i) {
+                    if (int(i) == hidden) continue;
+                    const float dx = cars[i].position.x - pose.eye.x, dy = cars[i].position.y - pose.eye.y, dz = cars[i].position.z - pose.eye.z;
+                    const float d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 <= 120.0f * 120.0f) near_wet.emplace_back(d2, i);
+                }
+                const size_t keep = std::min<size_t>(8, near_wet.size());
+                if (keep < near_wet.size()) std::nth_element(near_wet.begin(), near_wet.begin() + std::ptrdiff_t(keep), near_wet.end());
+                for (size_t k = 0; k < keep; ++k) {
+                    const size_t i = near_wet[k].second;
+                    car_visuals_[i]->add_mirror_items(m.wet_items, cars[i], pose.eye, m.motion(i), all_nearest());
+                }
+            }
+        }
         m.wet.add_buffer_items(m.wet_items, pose.view, pose.eye);
         // The cars' lamp streaks, each car mirrored in the plane under its wheels (RacePS2Base::vf114, after the mirrored cars).
         if (m.streaks.active() && !cars_hidden_) {
@@ -2432,9 +2471,26 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
     // What hides a glow: the scenery and the cars this view draws (their bodies, each in its own frame), as the original's
     // occlusion test reads the finished picture. (The several-view draw tests none.)
     m.glow_bodies.clear();
-    for (size_t i = 0; i < n; ++i)
-        if (int(i) != hidden && !car_visuals_[i]->occluder().empty())
+    if (n <= 6) {
+        for (size_t i = 0; i < n; ++i)
+            if (int(i) != hidden && !car_visuals_[i]->occluder().empty())
+                m.glow_bodies.emplace_back(&car_visuals_[i]->occluder(), render::affine_inverse(car_visuals_[i]->body_matrix(cars[i])));
+    } else {
+        std::vector<std::pair<float, size_t>> near_occ;
+        near_occ.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            if (int(i) == hidden || car_visuals_[i]->occluder().empty()) continue;
+            const float dx = cars[i].position.x - pose.eye.x, dy = cars[i].position.y - pose.eye.y, dz = cars[i].position.z - pose.eye.z;
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 <= 120.0f * 120.0f) near_occ.emplace_back(d2, i);
+        }
+        const size_t keep = std::min<size_t>(8, near_occ.size());
+        if (keep < near_occ.size()) std::nth_element(near_occ.begin(), near_occ.begin() + std::ptrdiff_t(keep), near_occ.end());
+        for (size_t k = 0; k < keep; ++k) {
+            const size_t i = near_occ[k].second;
             m.glow_bodies.emplace_back(&car_visuals_[i]->occluder(), render::affine_inverse(car_visuals_[i]->body_matrix(cars[i])));
+        }
+    }
     const auto hits = [&](const RVec& a, const RVec& b) {
         for (const auto& [body, to_body] : m.glow_bodies)
             if (body->segment_blocked(to_body.transform_point(a), to_body.transform_point(b))) return true;
@@ -2866,14 +2922,37 @@ void RaceWorld::render_mirror(Ui& ui, const SDL_FRect& rect, std::span<const rac
         light_items(m.mirror_items, body, m.ghost_light);
         set_ghost_share(m.mirror_items, first, ghost_share_, v.frame);
     };
+    std::vector<bool> mirror_keep(n, true);
+    if (n > 6) {
+        std::fill(mirror_keep.begin(), mirror_keep.end(), false);
+        std::vector<std::pair<float, size_t>> cands;
+        cands.reserve(n);
+        const float max_d2 = kDepth * kDepth;
+        for (size_t i = 0; i < n; ++i) {
+            if (int(i) == hidden) continue;
+            const float dx = cars[i].position.x - pose.eye.x, dy = cars[i].position.y - pose.eye.y, dz = cars[i].position.z - pose.eye.z;
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > max_d2) continue;
+            const float depth = dx * lod_view.forward.x + dy * lod_view.forward.y + dz * lod_view.forward.z;
+            if (depth < -6.0f) continue;
+            cands.emplace_back(d2, i);
+        }
+        const size_t keep = std::min<size_t>(8, cands.size());
+        if (keep < cands.size()) std::nth_element(cands.begin(), cands.begin() + std::ptrdiff_t(keep), cands.end());
+        for (size_t k = 0; k < keep; ++k) mirror_keep[cands[k].second] = true;
+    }
     for (const size_t i : far_to_near(cars, n, lod_view.forward)) { // (the mirror looks back)
         if (ghost_due && render::dot(RVec{cars[i].position.x, cars[i].position.y, cars[i].position.z}, lod_view.forward) < ghost_at) add_ghost();
-        if (int(i) == hidden) continue;
+        if (int(i) == hidden || !mirror_keep[i]) continue;
         const race::CarLight* light = i < m.lights.size() ? &m.lights[i] : nullptr;
-        const race::CarVisual::ShadowView shadow_view{pose.eye, race::kScreenNear}; // (the mirror's projection: the screen's near plane)
-        car_visuals_[i]->add_shadow_items(m.mirror_items, cars[i], light, &shadow_view);
+        const float dx = cars[i].position.x - pose.eye.x, dy = cars[i].position.y - pose.eye.y, dz = cars[i].position.z - pose.eye.z;
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (n <= 6 || d2 <= 50.0f * 50.0f) {
+            const race::CarVisual::ShadowView shadow_view{pose.eye, race::kScreenNear}; // (the mirror's projection: the screen's near plane)
+            car_visuals_[i]->add_shadow_items(m.mirror_items, cars[i], light, &shadow_view);
+        }
         const size_t first = m.mirror_items.size();
-        m.add_drivers(m.mirror_items, i, cars[i], pose.eye, &lod_view);
+        if (n <= 6 || d2 <= 40.0f * 40.0f) m.add_drivers(m.mirror_items, i, cars[i], pose.eye, &lod_view);
         car_visuals_[i]->add_items(m.mirror_items, cars[i], pose.eye, half <= 0 ? kStep : 0.0f, &lod_view, true, m.motion(i));
         set_lamp(m.mirror_items, first, m.brake_ramp(i, cars[i]));
         if (light) light_items(m.mirror_items, first, *light);

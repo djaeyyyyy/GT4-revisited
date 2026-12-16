@@ -445,8 +445,12 @@ void PrologueHud::Impl::draw_rank(const hr::HudRow& row, int place_now, float op
     const float up = part * digit;
     text(f, x, y - up, kOrange, opacity, std::to_string(whole), false, clip);
     if (part > 0) text(f, x, y - up + digit, kOrange, opacity, std::to_string(whole + 1), false, clip);
-    static const char* const kEnds[] = {"", "s", "n", "r", "t", "t", "t", "t", "t", "t"};
-    if (place_now >= 1 && place_now <= 9) text(f, x + float(int(width(f, "0") * 0.9f)), y, kGray, opacity, kEnds[place_now]);
+    if (place_now >= 1 && place_now <= 99) {
+        const int mod100 = place_now % 100, mod10 = place_now % 10;
+        const char* suf = (mod100 >= 11 && mod100 <= 13) ? "t" : mod10 == 1 ? "s" : mod10 == 2 ? "n" : mod10 == 3 ? "r" : "t";
+        const float offset = place_now < 10 ? float(int(width(f, "0") * 0.9f)) : width(f, std::to_string(place_now)) + 2.0f;
+        text(f, x + offset, y, kGray, opacity, suf);
+    }
 }
 
 // 0x394448 (RaceRichCountDisplay::vf5): "Lap" in DC_12, the lap in FC_26, the slash and the laps at 0.77.

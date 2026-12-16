@@ -454,16 +454,43 @@ void RaceSound::update(std::span<const CarSoundState> states, const SoundListene
     mix_->master = option * fade_ * table;
     const float master = mix_->master;
 
-    // The cars.
+    // The cars. When running expanded grids (>8 cars), cull audio voices to the camera target,
+    // player/split-screen cars, and the nearest 6 AI cars to stay cleanly within SoundDriver's 46-voice pool.
+    const size_t ncars = std::min(states.size(), cars_.size());
+    std::vector<bool> audible(ncars, true);
+    if (ncars > 8) {
+        std::fill(audible.begin(), audible.end(), false);
+        std::vector<std::pair<float, size_t>> dists;
+        dists.reserve(ncars);
+        for (size_t i = 0; i < ncars; ++i) {
+            if (int(i) == target || i == 0 || (i > 0 && i <= more_cameras_.size())) {
+                audible[i] = true;
+                continue;
+            }
+            const float dx = states[i].position.x - camera.position.x;
+            const float dy = states[i].position.y - camera.position.y;
+            const float dz = states[i].position.z - camera.position.z;
+            dists.emplace_back(dx * dx + dy * dy + dz * dz, i);
+        }
+        constexpr size_t kMaxAudibleAi = 6;
+        const size_t keep = std::min(kMaxAudibleAi, dists.size());
+        if (keep < dists.size()) std::nth_element(dists.begin(), dists.begin() + std::ptrdiff_t(keep), dists.end());
+        for (size_t k = 0; k < keep; ++k) audible[dists[k].second] = true;
+    }
     std::vector<std::pair<int, float>> places; // (each car's race position and distance)
-    places.reserve(states.size());
-    for (size_t i = 0; i < states.size() && i < cars_.size(); ++i) {
+    places.reserve(ncars);
+    for (size_t i = 0; i < ncars; ++i) {
         CarSoundState s = states[i];
         // (the recorder keeps the step's strongest of every kind)
         if (contact_[i] > s.contact) s.contact = contact_[i], s.contact_kind = contact_kind_[i];
         contact_[i] = 0;
-        if (i > 0 && i <= more_cameras_.size()) cars_[i]->update(s, more_cameras_[i - 1], true);
-        else cars_[i]->update(s, camera, int(i) == target);
+        if (!audible[i]) {
+            cars_[i]->stop();
+        } else if (i > 0 && i <= more_cameras_.size()) {
+            cars_[i]->update(s, more_cameras_[i - 1], true);
+        } else {
+            cars_[i]->update(s, camera, int(i) == target);
+        }
         places.emplace_back(s.rank, s.course_distance);
     }
 

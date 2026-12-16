@@ -83,7 +83,7 @@ PlannedStart plan_start(const StartRace& r, size_t car, int grid_place, std::opt
     // box's heading; without the line (or the point) its grid place.
     if ((p.start.kind == 6 || p.start.kind == 7) && r.lines) {
         sim::ai::CourseLines::StartPlace at;
-        if (r.lines->box_place(8 - int(car), at)) {
+        if (r.lines->box_place(8 - (int(car) % 6), at)) {
             sim::Entry::LineStart l;
             l.kind = p.start.kind, l.x = at.x, l.y = at.y, l.z = at.h, l.heading = at.heading, l.hint = at.hint;
             p.line = std::move(l);
