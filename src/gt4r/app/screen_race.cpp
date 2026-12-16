@@ -279,7 +279,7 @@ Setup setup_from_env() {
         const std::string k(gt3r::trim(kv.substr(0, eq))), v(gt3r::trim(kv.substr(eq + 1)));
         if (k == "course") s.course = v;
         else if (k == "car") s.car = v;
-        else if (k == "cars") s.cars = std::clamp(std::atoi(v.c_str()), 1, 16);
+        else if (k == "cars") s.cars = std::clamp(std::atoi(v.c_str()), 1, 32);
         else if (k == "view") {
             s.view = v == "in" ? race::DriveCamera::kInCar : v == "roof" ? race::DriveCamera::kRoof : race::DriveCamera::kChase;
             if (v == "back") s.look_back = true;
@@ -4336,7 +4336,7 @@ public:
         if (chosen) {
             setup_.course = chosen->course, setup_.car = chosen->car;
             setup_.paint = u32(std::max(0, chosen->paint));
-            setup_.cars = std::clamp(chosen->cars, 1, 16), setup_.laps = db::event_laps(chosen->laps);
+            setup_.cars = std::clamp(chosen->cars, 1, 32), setup_.laps = db::event_laps(chosen->laps);
             setup_.scripted = true;
             from_menus_ = true;
             // GT4R_AUTODRIVE=1: the computer drives the player's car in every race the menus start (scripted
@@ -6222,14 +6222,23 @@ private:
         const size_t n = race_->car_count();
         std::vector<int> places(n);
         for (size_t i = 0; i < n; ++i) places[i] = std::clamp(race_->entry(i).grid_place, 0, int(n) - 1);
-        w.rows.assign(n, menu::QuickRow{});
+        // GT4's PS2 quick-* menu scripts only have 6 grid row widgets (0..5);
+        // passing >6 entries or playerGridNumber >= 6 crashes the Adhoc VM and bounces back to menu.
+        std::vector<menu::QuickRow> full_rows(n);
         for (size_t i = 0; i < n; ++i) {
-            menu::QuickRow& row = w.rows[size_t(places[i])];
+            menu::QuickRow& row = full_rows[size_t(places[i])];
             row.car = race_->entry(i).label, row.paint = int(race_->entry(i).paint);
             row.tire = q.tire;
         }
-        w.set("numberOfEntries", s32(n));
-        w.set("playerGridNumber", places[0]);
+        const size_t menu_n = std::min<size_t>(n, 6);
+        w.rows.assign(full_rows.begin(), full_rows.begin() + static_cast<std::ptrdiff_t>(menu_n));
+        int menu_player = places.empty() ? 0 : places[0];
+        if (n > 6 && menu_player >= 6) {
+            w.rows[5] = full_rows[size_t(menu_player)];
+            menu_player = 5;
+        }
+        w.set("numberOfEntries", s32(menu_n));
+        w.set("playerGridNumber", menu_player);
         w.set("canReplay", can_replay);
         w.course_label = setup_.course;
         w.race_label = q.race;
@@ -6245,7 +6254,8 @@ private:
             // far in a championship, 0x11A168; none before the first race).
             for (size_t i = 0; i < n; ++i) {
                 const size_t entrant = i; // (the car's number is its entry's, as report_result numbers them)
-                w.rows[size_t(places[i])].power = entrant < g.series.entrants.size() ? g.series.entrants[entrant].points : 0;
+                const size_t slot = (n > 6 && i == 0 && places[0] >= 6) ? 5 : size_t(places[i]);
+                if (slot < w.rows.size()) w.rows[slot].power = entrant < g.series.entrants.size() ? g.series.entrants[entrant].points : 0;
             }
             w.race_label = championship_race();
         }
@@ -6541,14 +6551,27 @@ private:
             // The rows in finishing order with their times; a run the player did not finish: no times.
             const std::vector<race::RaceFlow::ResultRow> rows = flow.results();
             const std::vector<menu::QuickRow> kept = w.rows; // (the result routine's: a championship's points, 0x11A168)
-            w.rows.assign(rows.size(), menu::QuickRow{});
-            for (size_t i = 0; i < rows.size(); ++i) {
+            const size_t menu_n = std::min<size_t>(rows.size(), 6);
+            w.rows.assign(menu_n, menu::QuickRow{});
+            for (size_t i = 0; i < menu_n; ++i) {
                 menu::QuickRow& row = w.rows[i];
                 if (i < kept.size()) row.power = kept[i].power, row.weight = kept[i].weight;
                 row.car = race_->entry(rows[i].car).label, row.paint = int(race_->entry(rows[i].car).paint);
                 row.time_ms = r.finished && rows[i].finished ? rows[i].total_ms : menu::QuickWork::kNoTime;
-                if (rows[i].car == 0) w.set("playerGridNumber", s32(i));
             }
+            for (size_t i = 0; i < rows.size(); ++i) {
+                if (rows[i].car != 0) continue;
+                if (i < menu_n) {
+                    w.set("playerGridNumber", s32(i));
+                } else if (menu_n == 6) {
+                    menu::QuickRow& row = w.rows[5];
+                    row.car = race_->entry(rows[i].car).label, row.paint = int(race_->entry(rows[i].car).paint);
+                    row.time_ms = r.finished && rows[i].finished ? rows[i].total_ms : menu::QuickWork::kNoTime;
+                    w.set("playerGridNumber", 5);
+                }
+                break;
+            }
+            w.set("numberOfEntries", s32(menu_n));
             w.set("IsSessionFinished", 1);
         }
     }
