@@ -495,8 +495,9 @@ s64 Runtime::race_finished(const RaceResult& r) {
     QuickWork& work = quick_work(s);
     auto fill_rows = [&](bool cleared) {
         if (r.order.empty()) return;
-        work.rows.assign(r.order.size(), QuickRow{});
-        for (size_t i = 0; i < r.order.size(); ++i) {
+        const size_t menu_n = std::min<size_t>(r.order.size(), 6);
+        work.rows.assign(menu_n, QuickRow{});
+        for (size_t i = 0; i < menu_n; ++i) {
             QuickRow& q = work.rows[i];
             if (cleared) {
                 q.time_ms = QuickWork::kNoTime;
@@ -504,9 +505,22 @@ s64 Runtime::race_finished(const RaceResult& r) {
             }
             q.car = r.order[i].car, q.paint = r.order[i].paint;
             q.time_ms = r.order[i].finished ? r.order[i].time_ms : QuickWork::kNoTime;
-            if (r.order[i].entry == 0) work.set("playerGridNumber", s32(i));
         }
-        work.set("numberOfEntries", s32(r.order.size()));
+        if (!cleared) {
+            for (size_t i = 0; i < r.order.size(); ++i) {
+                if (r.order[i].entry != 0) continue;
+                if (i < menu_n) {
+                    work.set("playerGridNumber", s32(i));
+                } else if (menu_n == 6) {
+                    QuickRow& q = work.rows[5];
+                    q.car = r.order[i].car, q.paint = r.order[i].paint;
+                    q.time_ms = r.order[i].finished ? r.order[i].time_ms : QuickWork::kNoTime;
+                    work.set("playerGridNumber", 5);
+                }
+                break;
+            }
+        }
+        work.set("numberOfEntries", s32(menu_n));
     };
     // The car's condition: the race's block copied back into the garage car (0x10FA58: the car's +0x6DC into the riding
     // car's record, Status + 0x13DD8, by the Gran Turismo mode sequences that call it), so its distances and its dirt are
@@ -548,7 +562,7 @@ s64 Runtime::race_finished(const RaceResult& r) {
             }
             day.b1 = u8(p), day.word = r.time_ms;
             fill_rows(false);
-            work.set("playerGridNumber", s32(p));
+            work.set("playerGridNumber", s32(std::min(p, 5)));
         }
         if (race == "family") day.type = 8, day.b3 = 2, day.code = d.code(kCourseTable, r.course.empty() ? s.race.course : r.course);
         else day.type = 3, day.code = race_code;
@@ -595,7 +609,7 @@ s64 Runtime::race_finished(const RaceResult& r) {
             for (const RaceResult::Finisher& f : r.order)
                 if (f.entry != 0 && i < work.rows.size()) put(i, f, championship_points(d, int(i), series)), ++i;
             for (const RaceResult::Finisher& f : r.order)
-                if (f.entry == 0 && i < work.rows.size()) put(i, f, 0), work.set("playerGridNumber", s32(i));
+                if (f.entry == 0 && !work.rows.empty()) { const size_t slot = std::min(i, work.rows.size() - 1); put(slot, f, 0), work.set("playerGridNumber", s32(slot)); }
         } else {
             add_points(false);
             // Reserve 15 strictly for DNF in GT4's 4-bit PS2 save rank fields.
@@ -606,7 +620,7 @@ s64 Runtime::race_finished(const RaceResult& r) {
             if (!last && recorded) unit_result(w, 2, u32(p)); // (driven or watched: only the score is the driver's)
             day.b1 = u8(p), day.word = r.time_ms;
             fill_rows(false);
-            work.set("playerGridNumber", s32(p));
+            work.set("playerGridNumber", s32(std::min(p, 5)));
             // 0x11A168: each row (finishing order) the place's points (+0x37C + 4 i, getWeight: the Pts column) and the
             // entrant's points so far (+0x364 + 4 i, getPower: Total).
             for (size_t i = 0; i < work.rows.size() && i < r.order.size(); ++i) {
@@ -661,7 +675,7 @@ s64 Runtime::race_finished(const RaceResult& r) {
         if (r.score >= 0) unit_score(w, r.score);
         day.type = 5, day.b1 = u8(p), day.b2 = 15, day.word = r.time_ms, day.code = race_code;
         fill_rows(false);
-        work.set("playerGridNumber", s32(p));
+        work.set("playerGridNumber", s32(std::min(p, 5)));
         work.set("prize", s32(prize));
         break;
     }
