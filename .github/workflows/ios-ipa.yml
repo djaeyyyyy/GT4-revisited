@@ -3,6 +3,11 @@ name: Build iOS Unsigned IPA
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: "macOS runner (use intel if arm64 queue is congested)"
+        type: choice
+        default: macos-15-intel
+        options: [macos-15-intel, macos-15, macos-26-intel, macos-26]
       build_type:
         description: "CMake build type"
         type: choice
@@ -24,7 +29,7 @@ concurrency:
 
 jobs:
   build-ios-ipa:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -54,9 +59,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-ios-ipa-${{ runner.os }}-${{ github.sha }}
+          key: ccache-ios-ipa-${{ inputs.runner || 'macos-15-intel' }}-${{ github.sha }}
           restore-keys: |
-            ccache-ios-ipa-${{ runner.os }}-
+            ccache-ios-ipa-${{ inputs.runner || 'macos-15-intel' }}-
 
       - name: Configure CMake for iOS (arm64, Ninja)
         run: |
