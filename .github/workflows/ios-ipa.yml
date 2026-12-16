@@ -30,12 +30,7 @@ concurrency:
 jobs:
   build-ios-ipa:
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_BASEDIR: ${{ github.workspace }}
-      CCACHE_NOHASHDIR: "true"
-      CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 1G
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository and submodules
@@ -52,16 +47,15 @@ jobs:
             echo "No patches/ios_files.cpp found; using upstream engine/gt3r ios_files.cpp"
           fi
 
-      - name: Install Ninja and ccache
-        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ninja ccache
-
-      - name: Restore ccache
-        uses: actions/cache@v4
-        with:
-          path: .ccache
-          key: ccache-ios-ipa-${{ inputs.runner || 'macos-15-intel' }}-${{ github.sha }}
-          restore-keys: |
-            ccache-ios-ipa-${{ inputs.runner || 'macos-15-intel' }}-
+      - name: Install Ninja (prebuilt universal binary, no Homebrew)
+        run: |
+          if ! command -v ninja >/dev/null 2>&1; then
+            curl -fsSL https://github.com/ninja-build/ninja/releases/latest/download/ninja-mac.zip -o /tmp/ninja-mac.zip
+            unzip -qo /tmp/ninja-mac.zip -d /tmp/ninja-bin
+            chmod +x /tmp/ninja-bin/ninja
+            echo "/tmp/ninja-bin" >> "$GITHUB_PATH"
+          fi
+          cmake --version
 
       - name: Configure CMake for iOS (arm64, Ninja)
         run: |
@@ -72,15 +66,10 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
             -DGT4R_BUILD_TOOLS=OFF \
-            -DGT4R_BUILD_TESTS=OFF \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            -DGT4R_BUILD_TESTS=OFF
 
       - name: Build gt4r.app (unsigned)
-        run: |
-          ccache -z
-          cmake --build build-ios --target gt4r -j $(sysctl -n hw.ncpu)
-          ccache -s
+        run: cmake --build build-ios --target gt4r -j $(sysctl -n hw.ncpu)
 
       - name: Package gt4r-unsigned.ipa
         run: |
