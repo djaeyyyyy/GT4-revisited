@@ -15,6 +15,8 @@
 
 #include "gt4r/formats/db/specdb_prologue.h"
 
+#include <algorithm>
+
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -534,7 +536,8 @@ s64 Runtime::race_finished(const RaceResult& r) {
             day.b1 = 15, day.word = kNoTime;
             fill_rows(true);
         } else {
-            const int p = std::clamp(place, 0, 15);
+            // Reserve 15 strictly for DNF in GT4's 4-bit PS2 save rank fields (day.b1, unit_result).
+            const int p = std::clamp(place, 0, 14);
             prize = prize_of(p);
             if (p < 6) ++s.rank_counts[size_t(p) + 1];
             s.total_prize_money += prize;
@@ -595,7 +598,8 @@ s64 Runtime::race_finished(const RaceResult& r) {
                 if (f.entry == 0 && i < work.rows.size()) put(i, f, 0), work.set("playerGridNumber", s32(i));
         } else {
             add_points(false);
-            const int p = std::clamp(place, 0, 15);
+            // Reserve 15 strictly for DNF in GT4's 4-bit PS2 save rank fields.
+            const int p = std::clamp(place, 0, 14);
             prize = prize_of(p);
             if (p < 6) ++s.rank_counts[size_t(p) + 1];
             if (!r.watched && r.score >= 0) unit_score(w, r.score);
@@ -620,7 +624,7 @@ s64 Runtime::race_finished(const RaceResult& r) {
             const s32 mine = s.series.entrants[0].points;
             bool won = true;
             int rank = 0;
-            for (size_t k = 1; k < 6; ++k) {
+            for (size_t k = 1; k < std::max<size_t>(6, s.series.entrants.size()); ++k) {
                 const s32 other = k < s.series.entrants.size() ? s.series.entrants[k].points : 0;
                 if (other >= mine) won = false, ++rank;
             }
@@ -632,7 +636,7 @@ s64 Runtime::race_finished(const RaceResult& r) {
                 else if (mod_race && d.code(kRaceTable, series) != kNoCode) unit_result(s.mod_race_units.emplace(series, 0xFFF0u).first->second, 2, 0);
                 day.b2 = 0;
             }
-            if (recorded) unit_result(w, 2, u32(place < 0 ? 15 : place));
+            if (recorded) unit_result(w, 2, u32(place < 0 ? 15 : std::clamp(place, 0, 14)));
             work.set("GrandPrize", s32(grand));
             work.set("SeriesRank", s32(rank));
         }
