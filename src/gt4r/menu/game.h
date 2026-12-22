@@ -241,7 +241,7 @@ struct GameState {
         struct Row {
             u64 kept = 0; // the row's first 8 bytes, as loaded (❓ not named)
             u8 played = 0, enabled = 1;
-            gt3r::s8 order = -1, order2 = -1; // the place in the playing order (-1 none); its copy (the scripts' [3])
+            gt3r::s8 order = -1, order2 = -1; // the place in the playing order (-1 none; the scripts' [3]); on the jukebox's page (their [0])
             u32 kept_tail = 0;
         };
         u32 rows = 0; // 0 until the menus fill the list: then the racing group's pieces

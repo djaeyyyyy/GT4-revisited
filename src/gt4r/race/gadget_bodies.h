@@ -60,6 +60,20 @@ public:
     // And per car the strongest of the step's contacts' impulses |j| (what 0x3E3C48 reports with each).
     const std::vector<float>& impulses() const { return impulses_; }
     const std::vector<Body>& bodies() const { return bodies_; }
+    // The bodies as a suspend checkpoint installs them (docs/formats/suspend.md; each step's contacts and
+    // impulses are the step's own).
+    void set_bodies(std::vector<Body> bodies) {
+        bodies_ = std::move(bodies);
+        moved_ = false;
+        for (const Body& b : bodies_) {
+            if (b.pos.x != b.home.x || b.pos.z != b.home.z || b.awake || b.removed || b.spent != 0 || b.vel.x != 0 || b.vel.y != 0 ||
+                b.vel.z != 0 || b.omega[0] != 0 || b.omega[1] != 0 || b.omega[2] != 0 || b.contact[0] != 2 || b.contact[1] != 2 ||
+                b.contact[2] != 2) {
+                moved_ = true;
+                break;
+            }
+        }
+    }
     // A body has moved from its place (the scene draws it where it is).
     bool moved() const { return moved_; }
 

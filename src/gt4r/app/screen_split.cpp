@@ -887,7 +887,7 @@ private:
     void open_pause(App& app) {
         paused_ = true;
         pause_result_.clear();
-        if (audio::RaceSound* sound = race_->world().sound()) sound->pause(true);
+        race_->world().pause_sound(true);
         if (!pause_movie_) pause_movie_ = load_movie(app, {"menu/common/pause.strb"});
         if (!pause_movie_) return;
         auto host = [this, &app](const std::string& name, const std::vector<race::StrobePlayer::Value>& args) {
@@ -923,7 +923,7 @@ private:
         const std::string result = std::exchange(pause_result_, {});
         paused_ = false;
         pause_.reset();
-        if (audio::RaceSound* sound = race_->world().sound()) sound->pause(false);
+        race_->world().pause_sound(false);
         if (result == "retry") return again();
         if (result == "exit") return race_->replaying() ? leave(app) : run_over(app);
     }

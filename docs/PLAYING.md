@@ -92,7 +92,7 @@ Triangle and Square go back). In races, unless you change it:
 | Change view | Triangle (Y), Select | C, Tab | Select |
 | Look back | right stick pressed | X | the direction buttons' Down; a touch screen's REAR (held) |
 | Look around (in-car and chase views) | right stick | Home, End, Page Up, Page Down | a finger dragged sideways on a touch screen, clear of the buttons |
-| Nitrous | R1, direction buttons' Down | F | R2 button (Controls: *Nitrous*); a touch screen's NOS |
+| Nitrous | R1 | F | R2 button (Controls: *Nitrous*); a touch screen's NOS |
 | The driving line (the B and A license tests, Prologue's lessons 1 to 25) | direction buttons' Down (*Gran Turismo 4* controls: R3) | | R3; a touch screen's racing line button |
 | Pause | Start | Escape, P | Start |
 
@@ -101,15 +101,17 @@ With a manual gearbox, Settings → Controls also lets you bind a **Clutch** ped
 while Gear R is held. Gear controls are unbound by default. When a clutch is bound, the pedal controls the clutch's
 open, slipping and engaged states. The **Clutch starts to grip at** and **Clutch fully engaged at** sliders set the
 pedal's slipping range; without a clutch binding, GT4R operates the clutch for you. Cars without a gearbox of steps
-(stepless, one-speed and hybrid boxes) and electric cars work their own clutch: on those the pedal does nothing. With a
-clutch bound and a manual gearbox the race display shows how far the clutch is pressed in: a blue bar under the speed in
-*Gran Turismo 4*, and in *Prologue* the pedal monitor at the bottom left with a light blue "C" box beside the brake and the
+(stepless, one-speed and hybrid boxes) and electric cars work their own clutch: on those the pedal does nothing.
+The pedal works as in GT3 Revisited: pressed home it opens the clutch, let out it pulls the car away on the engine's torque,
+and the engine never stalls. With a clutch bound and a manual gearbox the race display shows how far the clutch is pressed
+in: a blue bar under the speed in *Gran Turismo 4*, and in *Prologue* the pedal monitor at the bottom left with a light blue "C" box beside the brake and the
 throttle. Without a clutch binding, and in replays, the display is unchanged.
 
 Menus on a keyboard: arrows move, Enter (or W) is Cross, Escape and Backspace Triangle, Space Circle, S Square,
 Q and E L1 and R1, Z and C L2 and R2, P Start, Tab Select. On the name entry a keyboard types: each letter presses the
 page's own key (the game's capital and small letters as its keyboard gives them), Backspace deletes, Enter is the page's
-Enter; its keys can also be chosen with the arrows, or tapped on a phone (whose own keyboard stays closed). F11 switches full screen (remembered), F12 saves a screenshot in `screenshots/` in the data folder. The
+Enter; its keys can also be chosen with the arrows, or tapped on a phone (whose own keyboard stays closed). The app's own text fields (an event's
+title, a race's or a camera's name) open a keyboard that the pad, the mouse or a finger types on; a real keyboard types in them too. F11 switches full screen (remembered), F12 saves a screenshot in `screenshots/` in the data folder. The
 mouse's arrow goes after two seconds without it.
 
 **The game's own Options** work as the console's, but for the controller pages: the button configurations (every pad's and
@@ -157,7 +159,7 @@ rotation = 900           ; how far your wheel turns, lock to lock, as its own dr
 ```
 
 **Settings** (the home screen) has pages for the display, the sound, the controls, the disc and the saves, and the mods.
-Every change is applied at once and kept in `config.ini`; the 3D renderer is taken at the next start (the row says so).
+Every change is applied at once and kept in `config.ini`; the 3D renderer is taken at the next start (the row says so, and names what Automatic took: Vulkan, OpenGL ES or the 2D pages only).
 
 - *Display*: window or full screen; the aspect ratio (Fill the screen, the default on every platform: races and
   replays fill it whatever its shape, and the game's pages stay 4:3 in the middle; or 16:9 or 4:3 throughout); *Stretch images to 16:9*
@@ -172,10 +174,15 @@ Every change is applied at once and kept in `config.ini`; the 3D renderer is tak
   are drawn per triangle and the row says so) or Per triangle (that weight estimated over each triangle as the car loads),
   Automatic by default (per pixel on computers, per triangle on phones and tablets; the choice shows which). The cars in
   races and in the menus take it as they load; Per pixel chosen after a start with Per triangle takes effect at the next
-  start; the menus' cars and prizes at the 3D resolution or the
+  start; *Scenery draw order*: Grouped (the course's solid scenery drawn grouped by model and texture, less GPU and driver
+  time on phones and tablets; distant surfaces at the same depth can show the other way around) or Game's order, Automatic
+  by default (grouped on phones and tablets, the game's order on computers), taken at once; the menus' cars and prizes at the 3D resolution or the
   console's 640x448; *Menu car reflections* (the floor's reflection of the car, its shadow on the stage and the Arcade
   backdrop): Enhanced (the page's size, anti-aliased) or Original (at most 640x480, without anti-aliasing, as the console
-  draws them: less work for the GPU), Automatic by default (Original on phones and tablets); the draw distance in races (Original: the game's own; Unlimited: the rest of the course too, in races and replays, for
+  draws them: less work for the GPU), Automatic by default (Original on phones and tablets); *Weather effects* (the rain,
+  lightning and storm light of mod courses that ask for them, "Mod courses" below): Full (as the course asks), Reduced
+  (fewer raindrops, less work for the GPU) or Off (no rain, no flashes, no thunder, the course's own light), Automatic by
+  default (Full on computers, Reduced on phones and tablets), from the next race; the draw distance in races (Original: the game's own; Unlimited: the rest of the course too, in races and replays, for
   more work each frame); showroom wheels in races (cars up close get the detailed rims and tires of the car menus; off: the race
   wheels, flat rims with painted spokes; on except on phones and tablets); the 3D renderer.
 - *Audio*: the output device; the music's and the effects' volume, on top of the game's own options (both at 100% to start, so the
@@ -212,7 +219,7 @@ limit_60fps = off        ; on: about 60 frames a second on a faster display
 show_fps = off           ; on | off
 fps_resolution = off     ; on: the frame rate counter shows the 3D resolution too (Developer tools)
 gamma = 1.00             ; 0.50 .. 2.00
-msaa = 4                 ; 1 | 2 | 4 | 8
+msaa = auto              ; auto (the benchmark's, else 4; phones and tablets: 2) | 1 | 2 | 4 | 8
 anisotropy = 4           ; 1 | 2 | 4 | 8 | 16
 texture_compression = off ; on: large textures without transparency (mod cars, texture packs) in a quarter of the video memory
                          ;   (tried on the GPU first: one that draws them wrong keeps them uncompressed)
@@ -224,7 +231,7 @@ menu_models = screen     ; screen (at the 3D resolution) | console (640x448)
 menu_car_stage = auto    ; auto (phones and tablets: smaller) | full | smaller (Menu car reflections: Enhanced, Original)
 gpu = auto               ; auto | gles | gles_driver | off
 texture_packs = on       ; on | off
-car_detail = original    ; original (the game's own rule) | high (more while the frame rate holds) | full (every car's nearest model)
+car_detail = auto        ; auto (the benchmark's, else original) | original (the game's own rule) | high (more while the frame rate holds) | full (every car's nearest model)
 generate_mod_lods = off  ; on: simpler far models made for detailed .glb mod cars without their own (car_detail original, high)
 draw_distance = original ; original (the game's visibility lists and far plane) | unlimited (full course scenery, proxies filtered)
 showroom_wheels = on     ; on | off (phones and tablets: off)
@@ -253,6 +260,7 @@ source = yours           ; game | yours | both (unset: yours, the game's until a
 next_race = next         ; next | same
 show_song = on           ; on | off (the song on the race's pause, L1 / R1 there)
 race_song =              ; the song the last race ended on (disc:<piece> or yours:<id>)
+list_position = 0        ; the place the game's music list has come to (written by the game; Quick race goes on from it)
 [saves]
 folder =                 ; empty: the data folder (Android: a picked folder's content:// tree URI)
 [game]
@@ -376,6 +384,8 @@ price = 31500                ; credits (the donor's when left out)
 category = tuning            ; normal | racing | tuning | concept
 donor = impreza_wrx_sti_00   ; needed: every part the file leaves out is the donor's (gt4tool car <disc> lists the labels)
 model = rx8_03               ; optional: another car of the disc whose body and paints it has (else the donor's)
+engine_fits_donor = rx8_03   ; optional: another car of the disc whose NA/turbo/supercharger/intercooler upgrades
+                             ;   the shop sells; the parts as sold stay the donor's
 fit_body = yes               ; that body stretched to the dimensions below (no: drawn as it is)
 [body]
 weight_kg = 1180             ; also front_weight_pct, length_mm, width_mm, height_mm, wheelbase_mm,
@@ -401,6 +411,12 @@ file = models/my_coupe.glb   ; a body of its own (binary glTF, as GT3 Revisited'
                              ;   menu = (the dealers' and showrooms'), race =, day =, eve =, night = (a race's by the time
                              ;   of day), each falling back to the others; lower_mm = moves it down
 wheel = my_rim               ; optional: default rim, a disc wheel or enabled wheel pack label
+exhaust = 0.4 0.3 -2.1, -0.4 0.3 -2.1  ; optional (own GLB): exhaust ends in glTF frame (x y z [dx dy dz], up to 16)
+wing = 0.0 1.1 -2.0 1.5      ; optional (own GLB): fitted GT Auto wing mount and width (m) in glTF frame
+; Optional GLB variant: set extras.gt3r.layer on a scene root to "wing_body" for the complete
+; body with stays but without the stock spoiler. It replaces the default body with a GT Auto
+; wing fitted. Its optional moving poses use wing_speed_part_0 through wing_speed_part_3.
+; Without that variant the default body and its poses are used in both cases.
 [material.paint]             ; a body of its own's materials whose names contain "paint": their lighting and reflection
 specular = 2                 ;   (below); also ambient, diffuse, emission, shininess, reflection_c0, reflection_c1
 reflection = 1
@@ -412,9 +428,23 @@ Carmine Red = #9B1B24
 [opponent]
 races = am_sunday_*          ; Gran Turismo mode's races whose opponents it may be drawn among (gt4tool ai <disc> events
                              ;   lists the labels; * at the end: every race whose label starts so), as sold
-[raw.CHASSIS]                ; bytes of the car's own rows of BRAKE, SUSPENSION, CHASSIS, RACINGMODIFY, DRIVETRAIN,
-0x1D = 120                   ;   GEAR, ENGINE, FRONTTIRE or REARTIRE (docs/formats/database.md): 0x30:u16 = 1000
+[raw.CHASSIS]                ; bytes of the car's own rows of BRAKE, BRAKECONTROLLER, SUSPENSION, CHASSIS, RACINGMODIFY,
+0x1D = 120                   ;   STEER, DRIVETRAIN, GEAR, ENGINE, LSD, FRONTTIRE or REARTIRE (docs/formats/database.md),
+                             ;   its stock rows; [raw.<TABLE>.all] the shop's parts too, [raw.<TABLE>.<n>] one of
+                             ;   them (0 the stock part, then the rest in the disc's order):
+                             ;   0x30:u16 = 1000; an error if the donor has no such part as sold
 ```
+
+Whether GT Auto changes the wing is the donor's: each of the disc's cars says so, most racing cars refusing it.
+`[car] allow_wing = no` blocks replacement (for example, a spoiler baked into the body) and `yes` permits it, in any
+category. For a road car with a removable spoiler, put the original spoiler only in the default body and model the
+stays from the boot surface to the `wing` mount in `wing_body`.
+The two roots can reuse unchanged meshes. GT4R does not identify a spoiler from mesh names.
+
+Use `[raw.SUSPENSION.all]` and `[raw.LSD.all]` for settings that must carry over to shop upgrades.
+Without `.all` the values apply only to stock parts. Set the default and ensure it lies within the
+minimum and maximum of each part, as the game clamps settings when equipping it. Leave the differential
+type and adjustment limits specific to each upgrade unless you intend to replace those too.
 
 The car is made of the donor's rows of the game's own database (docs/formats/database.md "Mod cars"), so it races,
 is sold, tuned, saved and replayed as the game's own cars are; it is drawn with its body car's model stretched to its
@@ -521,11 +551,66 @@ cursor or a finger's drag. Its rim is a rim of the disc (`model = disc:<rim>`,
 the files `wheel/lod/<rim>` and `wheel/menu/<rim>`), a file of the mod's in that format (MDLS), or a binary glTF rim made as
 GT3 Revisited's MODDING.md says ("The rim model"), which a `[shape]` may reshape; the car wears it in the showroom and in
 races. The shop shows the mod's `picture`, else the disc rim's own tile, else one drawn from the rim's face. A save keeps a fitted wheel by a code its label gives; with its mod off the car shows its own wheels.
+With showroom wheels in races on (`[video] showroom_wheels`), a glTF showroom rim (`menu`) keeps its own texture up close in races, unless the
+`[wheel]` section says `race_texture = yes`: then it takes the race rim's (`race`) colors, as a disc rim's showroom wheel does.
+A disc rim has a turning face, its picture blurred, which the races draw once the wheel turns fast; a glTF race rim is the same
+rim turning unless `race_blur = models/<rim>_blur.glb` names one for that (the mod folder's path, made as the race rim; a
+`[shape]` does not reshape it).
 
 The Car database's *Export wheels to shop* button (Select), beside *Export car*, puts the shown car's stock wheels (its rim,
 `wheel/lod/<the car's model>`) into this disc's wheel shop, under the car's maker (Acura's button, after the disc's makers),
 named as the car: the mod `mods/wheels_<disc>/`, one file per car, `<rim>_stock`.
 The button then reads *Remove wheels from shop* and takes them out again (a car wearing them keeps them in the save).
+
+**Mod courses** are text files, `mods/<name>/courses/<label>.ini` (GT3 Revisited's keys, its MODDING.md "Course recipes";
+the label: a-z, 0-9 and _, not a course of the disc). Each is a recipe: the course it starts from, parts of other courses
+put in, and the road's conditions; the game makes the course's files (`crs/<label>` and its drivers' file
+`crs/<label>.ad`) from the disc when a race reads them. Quick race lists the mods' courses after the disc's, under Arcade's
+Single Race.
+
+```ini
+[course]
+name = Autumn Ring Wet      ; as the lists and the menus show it (else the label, also for letters the disc's fonts lack)
+base = autumn               ; the course it starts from: a course of the disc (gt4tool db <disc> courses lists the labels),
+                            ;   or a file of the mod (a course file, or a .glb gt4tool course-glb wrote); without a base
+                            ;   the mod's own course file, files/crs/<label> (with files/crs/<label>.ad)
+surface = tarmac            ; tarmac | dirt | snow: the tires the course asks for (else the base's)
+cars = 6                    ; the most cars in a race on it, yours included, 1 to 6 (else the base's; 6 without a base)
+[parts]                     ; in this order, each from a course of the disc or a file of the mod
+sky = tsukuba_wet           ; scenery, reflection_scenery, road_reflection, after_cars, sky, backdrop, smoke, road,
+                            ;   billboards, environment, ambience, effects (docs/formats/course.md "Course recipes")
+[conditions]
+road = wet                  ; wet | dry: every triangle of the road wet or dry; wet: the course's surface is wet (the
+                            ;   wet tires, the wet surfaces' grip, sound and spray)
+like = tsukuba_wet          ; the wet settings of that course: the road reflection, its lamp streaks, the spray
+```
+
+A course .glb's road layer may be reshaped in a 3D program (vertices moved, triangles added or taken away): the course's
+road is made again around it, and the cars drive on the new shape (the scenery, the walls and the start places stay
+where they were). A course .glb's "scenery" layer replaced by a model made in a 3D program (`[parts] scenery =
+<file>.glb`) becomes the course's scenery: drawn whole, with its own textures (PNG pictures up to 1024 pixels a side, tiled, cut out or
+see-through; GT3 Revisited's MODDING.md "Textures of your own scenery") and its vertex colors, without lighting (docs/formats/course.md "A scenery
+made in a 3D program"). A part is the group of sections that only work together: the road part is the road with its walls, start grid and
+checkpoints, the drivers' lines (the drivers' file), the map, the replay cameras and the cones. A file part takes only the
+part's sections of the file. The course's row in the database is its base's (a course of the disc), else Tsukuba's
+(a rolling start, fuel and B-spec), with the surface and the most cars the recipe gives. A recipe that names only its base gives that course's files byte for byte;
+`gt4tool course-recipe <disc> <ini> <out>` writes what a recipe makes (and `<out>.ad`). What is wrong with a recipe is in
+the log, and its course is left out of the lists.
+
+Of two mods' courses of the same label the one of the mod with the higher priority is taken. A dirt or snow base keeps its
+surface (it cannot be made wet). A mod's event may be raced on a mod course (`course = <label>`).
+
+A mod course may also have **weather**, drawn and played over the race and not part of the course's files:
+
+```ini
+[weather]
+rain = heavy                ; off | light | heavy | 0..1: rain falling round the camera, and its hiss
+lightning = on              ; on | off: the picture flashing now and then, thunder a few seconds after each flash
+darkness = 0.35             ; 0..1: the share of light taken from the picture (an overcast sky comes from [parts])
+```
+
+The flashes come at the same moments in a race, its replay and its photos. Settings > Display > *Weather effects* shows all
+of it, fewer raindrops, or none (docs/formats/course.md "Course recipes" has a thunderstorm on Tsukuba).
 
 **Your music.** MP3, FLAC, WAV and Ogg Vorbis files in the music folder (by default `music/` in the data folder, any
 depth; on Android the Files app shows it as *GT4 Revisited > music*) play as race songs. Settings > Audio > *Race songs*:
@@ -727,6 +812,18 @@ picture alone as `screenshots/GT4R photo <date> <time>.png` in the data folder. 
 back. On a touch screen: a stick, UP and DOWN, ROLL, MENU, SAVE and BACK, the crosshair to focus, a finger on the picture to
 aim and two to zoom. It is not available in a VR headset.
 
+In the Replay Theater and the photo drive, R3 (or the button at the top) switches between the game's own photo pause and
+this photo mode, and the one last used is the one Select opens next time (Settings' "GT4 photo pause"). Opened in place of
+the photo pause, the replay goes on when it closes; opened over a replay held still, it stays held.
+
+Over a replay, this photo mode's "Video export" button (Triangle with Right on a pad) opens the video export's setup over
+the held replay: the replay camera (Normal or Dive), output (MP4, or PNG frames with a WAV where there is no MP4 encoder),
+frame rate, size, aspect, shutter angle, samples a frame, reflections a frame, sound and music, and with the music on the
+song the video starts with (L1 / R1 or a tap on the song box's halves; heard at half its level while the setup is open).
+Record plays the replay again from its start and writes `videos/gt4r-video-<date>-<time>.mp4` in the data folder; the
+screen shows each frame as it builds above a progress panel, and Circle, Start or a tap on the panel stops it, keeping the
+frames written. Back returns to the photo mode. The export is the shared engine's (GT3 Revisited's works the same way).
+
 ## Known problems
 
 The ones a player meets first:
@@ -901,7 +998,7 @@ GT4R_DATA_DIR=<a scratch folder> GT4R_RACE="course=nurburgring,car=ford_gt_05,ca
   the save folder's documents and the user data folder in the Files app are the shared engine's Java, compiled from the
   submodule; the app is ours (`GT4Activity`, the manifest, `org.gt4revisited.gt4r`). The on-screen touch controls are the
   shared engine's (`input/touch_controls`, `app/screen_touch_overlay`): its D-pad and buttons over the game's menus and pauses,
-  its driving controls while the player drives (`Screen::touch_layout`); the title's hint is a button there. Ours: NOS above
+  its driving controls while the player drives, the D-pad and buttons again while the PIT STOP menu is up and while the car is refueled (the button stops it) (`Screen::touch_layout`); the title's hint is a button there. Ours: NOS above
   shift down while the player's own car has nitrous (its meter shown), held the nitrous (`Screen::touch_nitrous`, the engine's
   extra button for kNitrousControl, `[touch] drive.extra`; always shown in the layout editor); a racing line button and, under
   it, a ghost button at the edge over the steering, which show or hide a test's driving line and the best lap's ghost, each only

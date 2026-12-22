@@ -39,6 +39,8 @@ What the app is made of:
   `org.gt4revisited.gt4r`, its name "GT4 Revisited" and its icon (`packaging/make_icon.py`). A
   debug build is a second app beside it: `org.gt4revisited.gt4r.debug`, "GT4R Debug" in the
   launcher and the Files app (`app/src/debug/res`), with its own storage.
+- The license, the third-party notices and the fonts' licenses, under `assets/licenses/`
+  (`copyNotices` in `app/build.gradle`).
 - The version comes from the top-level `CMakeLists.txt`: versionName `x.y.z`, versionCode
   `x*10000 + y*100 + z`.
 

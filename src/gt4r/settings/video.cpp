@@ -2,6 +2,7 @@
 
 #include "base/config.h"
 #include "platform/render_scale.h"
+#include "render/device_test.h"
 #include "render/gamma_pass.h"
 
 #include <algorithm>
@@ -69,7 +70,7 @@ Video Video::load(const gt3r::IniDocument& c) {
     v.texture_compression = flag(c, "texture_compression", v.texture_compression);
     v.showroom_wheels = flag(c, "showroom_wheels", v.showroom_wheels);
     if (const auto t = c.get(kSection, "car_detail"))
-        if (const auto d = gt3r::render::parse_car_detail(*t)) v.car_detail = *d;
+        v.car_detail = gt3r::render::parse_car_detail(*t);
     v.generate_mod_lods = flag(c, "generate_mod_lods", v.generate_mod_lods);
     if (const auto t = c.get(kSection, "draw_distance")) {
         const std::string w = gt3r::to_lower(gt3r::trim(*t));
@@ -81,7 +82,7 @@ Video Video::load(const gt3r::IniDocument& c) {
     }
     v.sharp_menu_models = gt3r::to_lower(c.get(kSection, "menu_models").value_or("screen")) != "console";
     v.quick_loading = gt3r::to_lower(gt3r::trim(c.get(kSection, "loading_page").value_or("quick"))) != "original";
-    if (const auto t = c.get(kSection, "msaa")) v.msaa = step_of(std::atoi(t->c_str()), {1, 2, 4, 8});
+    if (const auto t = c.get(kSection, "msaa"); gt3r::render::device_test::set_by_hand(c, "msaa")) v.msaa = step_of(std::atoi(t->c_str()), {1, 2, 4, 8});
     if (const auto t = c.get(kSection, "anisotropy")) v.anisotropy = step_of(std::atoi(t->c_str()), {1, 2, 4, 8, 16});
     v.render_scale = gt3r::platform::parse_render_scale(c.get(kSection, "render_scale").value_or("auto"));
     {
@@ -90,6 +91,8 @@ Video Video::load(const gt3r::IniDocument& c) {
     }
     if (const auto t = c.get(kSection, "car_reflection_method"))
         v.car_reflections = gt3r::render::parse_car_reflections(*t).value_or(CarReflections::Automatic);
+    v.scenery_sort = gt3r::render::scenery_sort_setting(c);
+    v.weather_effects = gt3r::render::weather_effects_setting(c);
     {
         const std::string t = gt3r::to_lower(gt3r::trim(c.get(kSection, "menu_car_stage").value_or("auto")));
         v.menu_car_stage = t == "full" ? MenuCarStage::Full : t == "smaller" ? MenuCarStage::Smaller : MenuCarStage::Automatic;
@@ -120,19 +123,21 @@ void Video::save(gt3r::IniDocument& c) const {
     on_off("texture_packs", texture_packs, was.texture_packs);
     on_off("texture_compression", texture_compression, was.texture_compression);
     on_off("showroom_wheels", showroom_wheels, was.showroom_wheels);
-    if (car_detail != was.car_detail) c.set(kSection, "car_detail", word(car_detail));
+    if (car_detail != was.car_detail) c.set(kSection, "car_detail", car_detail ? word(*car_detail) : "auto");
     on_off("generate_mod_lods", generate_mod_lods, was.generate_mod_lods);
     if (draw_distance != was.draw_distance) c.set(kSection, "draw_distance", word(draw_distance));
     if (stretch_16_9 != was.stretch_16_9)
         c.set(kSection, "stretch_images_to_16_9", stretch_16_9 == Stretch::On ? "on" : stretch_16_9 == Stretch::Off ? "off" : "auto");
     if (sharp_menu_models != was.sharp_menu_models) c.set(kSection, "menu_models", sharp_menu_models ? "screen" : "console");
     if (quick_loading != was.quick_loading) c.set(kSection, "loading_page", quick_loading ? "quick" : "original");
-    if (msaa != was.msaa) c.set(kSection, "msaa", std::to_string(msaa));
+    if (msaa != was.msaa) c.set(kSection, "msaa", msaa ? std::to_string(*msaa) : "auto");
     if (anisotropy != was.anisotropy) c.set(kSection, "anisotropy", std::to_string(anisotropy));
     if (render_scale != was.render_scale) c.set(kSection, "render_scale", render_scale ? two_digits(*render_scale) : "auto");
     if (smoke_picture != was.smoke_picture) c.set(kSection, "smoke_picture", word(smoke_picture));
     if (car_reflections != was.car_reflections) c.set(kSection, "car_reflection_method", word(car_reflections));
+    if (scenery_sort != was.scenery_sort) c.set(kSection, "scenery_sort", gt3r::render::scenery_sort_word(scenery_sort));
     if (menu_car_stage != was.menu_car_stage) c.set(kSection, "menu_car_stage", word(menu_car_stage));
+    if (weather_effects != was.weather_effects) c.set(kSection, "weather_effects", gt3r::render::weather_effects_word(weather_effects));
     if (gamma != was.gamma) {
         if (gt3r::render::gamma_changes(gamma)) c.set(kSection, "gamma", two_digits(gamma));
         else c.remove(kSection, "gamma");
@@ -145,12 +150,13 @@ void Video::save(gt3r::IniDocument& c) const {
 std::string describe(const Video& v) {
     const auto on = [](bool b) { return b ? "on" : "off"; };
     const char* stretch = v.stretch_16_9 == Stretch::On ? "on" : v.stretch_16_9 == Stretch::Off ? "off" : "auto";
-    char b[768];
+    char b[896];
     std::snprintf(b, sizeof b,
-                  "fullscreen %s, vsync %s, limit_60fps %s, msaa %d, anisotropy %d, texture_compression %s, render_scale %s, smoke_picture %s, car_reflection_method %s, menu_car_stage %s, dynamic_resolution %s, menu_models %s, "
+                  "fullscreen %s, vsync %s, limit_60fps %s, msaa %d, anisotropy %d, texture_compression %s, render_scale %s, smoke_picture %s, car_reflection_method %s, scenery_sort %s, menu_car_stage %s, weather_effects %s, dynamic_resolution %s, menu_models %s, "
                   "texture_packs %s, car_detail %s, generate_mod_lods %s, draw_distance %s, showroom_wheels %s, aspect %s, stretch_images_to_16_9 %s, split_screen %s, gamma %s, gpu %s",
-                  on(v.fullscreen), on(v.vsync), on(v.limit_60fps), v.msaa, v.anisotropy, on(v.texture_compression), v.render_scale ? two_digits(*v.render_scale).c_str() : "auto", word(v.smoke_picture), word(v.car_reflections), word(v.menu_car_stage),
-                  on(v.dynamic_resolution), v.sharp_menu_models ? "screen" : "console", on(v.texture_packs), word(v.car_detail), on(v.generate_mod_lods), word(v.draw_distance), on(v.showroom_wheels),
+                  on(v.fullscreen), on(v.vsync), on(v.limit_60fps), v.msaa.value_or(gt3r::platform::default_msaa(gt3r::platform::is_mobile())), v.anisotropy, on(v.texture_compression), v.render_scale ? two_digits(*v.render_scale).c_str() : "auto", word(v.smoke_picture), word(v.car_reflections), gt3r::render::scenery_sort_word(v.scenery_sort), word(v.menu_car_stage),
+                  gt3r::render::weather_effects_word(v.weather_effects),
+                  on(v.dynamic_resolution), v.sharp_menu_models ? "screen" : "console", on(v.texture_packs), word(v.car_detail.value_or(CarDetail::Original)), on(v.generate_mod_lods), word(v.draw_distance), on(v.showroom_wheels),
                   gt3r::platform::aspect_value(v.aspect), stretch, v.split_side_by_side ? "side_by_side" : "stacked", two_digits(v.gamma).c_str(), gpu_value(v.gpu));
     return b;
 }

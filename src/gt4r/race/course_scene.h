@@ -208,10 +208,17 @@ private:
         AnimatedModels models;
         std::unique_ptr<render::GpuModel> textures, gpu;
         // The frame's shapes are made only for the models a view draws (a course's crowd is hundreds of people, few of them
-        // in a view's list): by model number, the ones in gpu this frame; `all`: every one of them is.
-        std::vector<u8> made;
+        // in a view's list): by model number, the ones in gpu; `all`: every one of them is.
+        std::vector<u8> is_animated; // 1 at model numbers animated by `models`
+        std::vector<u8> made;        // currently resident in `gpu`
+        std::vector<u8> frame_used;  // requested during the current frame (for periodic pruning)
         bool all = false;
-        std::vector<gt3r::scene::Mesh> meshes; // (kept for its storage)
+        bool pose_dirty = true;
+        int prune_counter = 0;
+        std::vector<gt3r::scene::Vertex> verts; // (flat staging for GPU animated updates)
+        std::vector<u32> indices;
+        std::vector<render::GpuModel::MeshInfo> mesh_infos;
+        AnimatedModels::FastCache fast_cache;
     };
     // The scenery's animated models in `nodes` (null: all of them) shaped and in animated_.gpu, with those made before this frame.
     void make_animated(const std::vector<u16>* nodes) const;

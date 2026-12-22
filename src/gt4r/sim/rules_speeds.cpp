@@ -5,6 +5,7 @@
 #include "base/ee_math.h"
 #include "gt4r/sim/convert.h"
 #include "gt4r/sim/program.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <cstring>
 
@@ -146,11 +147,11 @@ void speeds(ex::Car& c, SpeedExtra& x, const WheelLayout& l, const SpeedTables& 
             x.speedo = v - step;
             if (x.speedo < s) x.speedo = s;
         }
-        const F sixtieth = F::raw(0x3C888888);
+        const F dt = StepRate::current().seconds();
         F a = (c.a_y - x.g_follow) * F::raw(0x43480000);
-        a = (a - x.g_follow_v * F::raw(0x41A00000)) * sixtieth;
+        a = (a - x.g_follow_v * F::raw(0x41A00000)) * dt;
         x.g_follow_v = x.g_follow_v + a;
-        x.g_follow = x.g_follow + x.g_follow_v * sixtieth;
+        x.g_follow = x.g_follow + x.g_follow_v * dt;
     }
     free_wheels(c, l);
 }

@@ -11,7 +11,7 @@ Revisited's engine and includes the components below; their notices follow.
 | [libchdr](https://github.com/rtissera/libchdr) | 0.3.0 | BSD-3-Clause | reading `.chd` disc images |
 | LZMA SDK (vendored by libchdr) | 25.01 | Public domain | LZMA-compressed CHD hunks |
 | miniz (vendored by libchdr) | 3.1.1 | MIT, parts Unlicense | Deflate-compressed CHD hunks |
-| zstd (vendored by libchdr) | 1.5.7 | BSD-3-Clause | Zstandard-compressed CHD hunks |
+| zstd (vendored by libchdr) | 1.5.7 | BSD-3-Clause | Zstandard-compressed CHD hunks, suspended-race saves |
 | [Speex](https://github.com/xiph/speex) by the Xiph.org Foundation and contributors (its decoder only) | 1.2.1 | BSD-3-Clause | decoding the Japanese disc's car narrations |
 | [Barlow](https://github.com/jpt/barlow) (Semi Condensed Medium, Condensed SemiBold) | — | SIL Open Font License 1.1 (`Barlow-OFL.txt`) | the font of the app's own pages, built in |
 | [PromptFont](https://shinmera.com/promptfont) by Yukari "Shinmera" Hafner, based on Xolonium by Severin Meyer | 1.10 | SIL Open Font License 1.1 (`PromptFont-OFL.txt`) | controller and keyboard button icons, built in |

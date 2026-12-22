@@ -43,12 +43,15 @@ struct RunMode {
             if (i + 1 >= args.size()) break;
             if (a == "--shot" || a == "--sweep") m.pictures = script = true, ++i;
             else if (a == "--record") m.pictures = m.recording = script = true, ++i;
-            else if (a == "--keys" || a == "--stats") script = true, ++i;
+            else if (a == "--keys" || a == "--stats" || a == "--benchmark") script = true, ++i;
             else if (a == "--pace") {
                 const std::string& v = args[++i];
                 pace = v == "display" ? kPaceDisplay : v == "off" ? 0 : std::atof(v.c_str());
                 if (pace < 0 && pace != kPaceDisplay) pace = 0;
-            } else if (a == "--browse" || a == "--screen" || a == "--shot-frame" || a == "--sweep-out" || a == "--record-frames") ++i;
+            } else if (a == "--browse" || a == "--screen" || a == "--shot-frame" || a == "--sweep-out" || a == "--record-frames" ||
+                       a == "--benchmark-out" || a == "--benchmark-warmup" || a == "--benchmark-timeout" || a == "--benchmark-settings" ||
+                       a == "--benchmark-music" || a == "--msaa" || a == "--render-scale")
+                ++i;
         }
         m.windowless = hidden < 0 ? script : hidden == 1;
         m.scripted = m.pictures || m.windowless;

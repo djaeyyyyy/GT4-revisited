@@ -529,5 +529,5 @@ kinds, 0xFF for no change, the fuel, the mode, 0xFF where it may not be chosen).
 suggested gear cleared; the pace level stays, every player's car having the starting one from the race's start (command 2). The kinds (0x4076E0): those of the fitted kind's class (0x441300: 0 .. 5, 6 .. 10, 11, 12), in a
 Gran Turismo mode race only those the garage's car owns (0x4078D0: the record's bits 0x40 and 0x4D on) and the fitted. A key while it is up
 stops B-spec's 300-step wait (0x35BCC8); it closes with the choice, off the lane, or a step before the wait runs out (0x35BCE8). The help
-line is the race words' `TOOLTIP|PitMenu`, while refuelling `TOOLTIP|Refuel` (Circle stops it: command 2, 0x35BFC0).
+line is the race words' `TOOLTIP|PitMenu`, while refuelling `TOOLTIP|Refuel` (Cross, the line's button, or Circle stops it: command 2, 0x35BFC0).
 

@@ -4,6 +4,7 @@
 #include "gt4r/sim/rules_wear.h"
 
 #include "gt4r/sim/program.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <cstring>
 
@@ -198,7 +199,7 @@ F random_float(u32& state, F scale) {
 }
 
 void flaps(ex::Car& c, const WheelLayout& l, u32& random_state) {
-    const F minus = F::raw(0xBF800000), sixtieth = F::raw(0x3C888888);
+    const F minus = F::raw(0xBF800000), step = StepRate::current().seconds();
     for (u32 i = 0; i < l.count && i < 4; ++i) {
         ex::Wheel& w = c.w[i];
         F x = w.flap, v = w.flap_v;
@@ -212,9 +213,9 @@ void flaps(ex::Car& c, const WheelLayout& l, u32& random_state) {
         a = a - x;
         a = a * F::raw(0x43FA0000);
         a = a - v * F::raw(0x41200000);
-        a = a * sixtieth;
+        a = a * step;
         v = v + a;
-        x = x + v * sixtieth;
+        x = x + v * step;
         if (kOne < x) x = kOne, v = F();
         else if (x < minus) x = minus, v = F();
         w.flap = x, w.flap_v = v;

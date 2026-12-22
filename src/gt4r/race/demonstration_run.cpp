@@ -26,6 +26,7 @@ DemonstrationRun run_demonstration(Disc& disc, db::SpecDb& sdb, const std::strin
         std::string error;
         const std::optional<sim::ai::DemoRun> demo = opt.run ? std::optional<sim::ai::DemoRun>(*opt.run) : sim::ai::DemoRun::load(disc, program, label, &error);
         if (!demo) return r.error = error, r;
+        const sim::StepRate::Scope at_rate(demo->rate);
         r.recorded_ms = demo->recorded_ms();
         gt3r::Volume* vol = &disc.volume();
         const db::RaceEvents events(sdb, [vol](const std::string& p) -> std::optional<Bytes> {
@@ -141,7 +142,7 @@ DemonstrationRun run_demonstration(Disc& disc, db::SpecDb& sdb, const std::strin
             if (!gadgets.placements.empty()) {
                 std::vector<GadgetBodies::Car> boxes;
                 for (size_t i = 0; i < entries.size(); ++i) boxes.push_back(gadget_box(session.record(i), session.cars()[i]));
-                bodies.step(gadgets, *road, boxes, sim::Session::kStep);
+                bodies.step(gadgets, *road, boxes, float(session.step_seconds()));
                 met = bodies.contacts().empty() ? 0 : bodies.contacts()[0];
             }
             const RaceFlow::Events e = flow.step(session.cars());

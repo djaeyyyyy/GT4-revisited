@@ -58,6 +58,8 @@ void step_transition(const script::Value& transition, bool may_come_in, bool sho
 // A page has been opened (mRootWindow's start, Prologue 0x22FB04 -> 0x24AF40): a panOut that covered
 // the screen is over, the new page shows.
 void transition_page_opened(const script::Value& transition);
+// Whether a page has opened since the transition started and is still hidden behind it (its phases 0 and 1).
+bool transition_hides_new_page(const script::Value& transition);
 // Where a transition is: -1 none or over, 0 covering the page, 1 covered, 2 uncovering.
 int transition_phase(const script::Value& transition);
 // Whether the pages' actors and widgets stand still this frame: covered and waiting for the next page (`ready` false).

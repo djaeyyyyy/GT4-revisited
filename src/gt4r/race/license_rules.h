@@ -8,6 +8,7 @@
 #include "gt4r/base/types.h"
 #include "gt4r/race/simulation.h"
 #include "gt4r/sim/program_tables.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <functional>
 #include <optional>
@@ -90,6 +91,7 @@ private:
     u8 bits_ = 0;
     int off_count_ = 0;
     int cones_ = 0;
+    int hz_ = sim::StepRate::current().hz; // (the race's steps a second)
     int frames_ = 0;
     LicenseFail fail_ = LicenseFail::None;
 };

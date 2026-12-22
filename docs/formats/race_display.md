@@ -834,6 +834,9 @@ A picture "in its tint" below: the pack's picture is white where drawn and the o
 - **Pit messages** (RaceDisplay::vf28 0x39D7C8, by F +0x5FA, on the status line 0x228C): 4 `AutoDriveFullThrottle`, 5 `AutoDriveReady`,
   6 `AutoDriveGo`, 7 `PitTooFast`, 8 `PitLastLap`, 9 `PitNoTireWear`, 10 `PitSpeedLimit`, 11 `PitWork`, 12 `PitGetOut`; 1 .. 3 the
   wrong way. (7 .. 9, 11 and 12 without the letters' extra 1.2.)
+- **START out of the pits** (0x3A06B0, the display's information events): event 6, sent as a car comes off the pit lane back onto the
+  course (0x35ADF0), shows START (vf40: the start's middle message, 1.0 s and a fade of 0.15 s) and plays the start's sound, for the
+  display's car alone, driven by the pad or by the B-spec driver. `RaceWorld::left_pits`.
 
 ## B-spec
 

@@ -30,8 +30,10 @@ if (!file("${sdlDir}/android-project").exists()) {
 // The version comes from the top-level CMakeLists.txt (project(GT4Revisited VERSION x.y.z)), the
 // single source: versionName "x.y.z", versionCode x*10000 + y*100 + z (minor and patch stay below
 // 100), so every release has a higher code than the one before.
+// A nightly's x.y.z comes from GT4R_VERSION_NUMBER instead (tools/release/nightly-version.sh), as CMake's does.
+def gt4rVersionNumber = System.getenv('GT4R_VERSION_NUMBER') ?: ''
 def gt4rVersion = {
-    def m = file('../../CMakeLists.txt').text =~ /project\(GT4Revisited VERSION (\d+)\.(\d+)\.(\d+)/
+    def m = (gt4rVersionNumber ? "project(GT4Revisited VERSION ${gt4rVersionNumber}" : file('../../CMakeLists.txt').text) =~ /project\(GT4Revisited VERSION (\d+)\.(\d+)\.(\d+)/
     if (!m.find()) throw new GradleException('No project(GT4Revisited VERSION x.y.z) in CMakeLists.txt')
     def v = [m.group(1) as int, m.group(2) as int, m.group(3) as int]
     if (v[1] > 99 || v[2] > 99) throw new GradleException("Version ${v.join('.')}: minor and patch must stay below 100")
@@ -42,6 +44,24 @@ def gt4rVersion = {
 def gt4rVersionSuffix = System.getenv('GT4R_VERSION_SUFFIX') ?: ''
 if (gt4rVersionSuffix && !(gt4rVersionSuffix ==~ /-[A-Za-z0-9.]+/))
     throw new GradleException("GT4R_VERSION_SUFFIX must look like -dev (got '${gt4rVersionSuffix}')")
+
+// The notices the other packages carry (cmake/Packaging.cmake), in the APK under assets/licenses/.
+def notices = layout.buildDirectory.dir('generated/notices').get().asFile
+def noticeFiles = ['LICENSE'                                          : 'LICENSE',
+                   'THIRD-PARTY-NOTICES.md'                           : 'THIRD-PARTY-NOTICES.md',
+                   'README.md'                                        : 'README.md',
+                   'engine/gt3r/third_party/fonts/barlow/OFL.txt'     : 'Barlow-OFL.txt',
+                   'engine/gt3r/third_party/fonts/promptfont/OFL.txt' : 'PromptFont-OFL.txt']
+if (quest) noticeFiles['engine/gt3r/third_party/openxr/LICENSE'] = 'LICENSE-OpenXR.txt'
+def copyNotices = tasks.register('copyNotices', Sync) {
+    into "${notices}/licenses"
+    noticeFiles.each { path, name ->
+        def source = file("../../${path}")
+        if (!source.exists()) throw new GradleException("${source} is missing: the APK carries it")
+        from(source) { rename { name } }
+    }
+}
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn copyNotices }
 
 android {
     // The package of the generated R class: the engine's activity code is compiled as it is and
@@ -65,6 +85,7 @@ android {
                           // 16 KB page devices (Android 15+): 16 KB-aligned LOAD segments
                           '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
                           "-DGT3R_XR=${quest ? 'ON' : 'OFF'}",
+                          "-DGT4R_VERSION_NUMBER=${gt4rVersionNumber}",
                           "-DGT4R_VERSION_SUFFIX=${gt4rVersionSuffix}"
                 if (compilerLauncher)
                     arguments "-DCMAKE_C_COMPILER_LAUNCHER=${compilerLauncher}", "-DCMAKE_CXX_COMPILER_LAUNCHER=${compilerLauncher}"
@@ -86,6 +107,7 @@ android {
     }
 
     sourceSets.main.java.srcDirs += ["${engineAndroid}/app/src/main/java", "${sdlDir}/android-project/app/src/main/java"]
+    sourceSets.main.assets.srcDirs += notices
     if (quest) sourceSets.main.manifest.srcFile 'src/quest/AndroidManifest.xml'
 
     // The Quest app under its own file name (app-quest-debug.apk, app-quest-release.apk).

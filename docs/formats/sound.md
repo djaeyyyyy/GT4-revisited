@@ -769,8 +769,8 @@ course's emitters by list.
 - **The play list** (the program's MPlayList, 0x437E50 .. 0x4382B0; the live one is the game's
   option object's, the saved one the option block's, [save.md](save.md)): `u32 rows` (the racing
   group's 65), `u16 position` (+4), `u8 shuffle` (+6), `u8 nothing enabled` (+7), `u16 seed` (+8),
-  then 16-byte rows from +0x10: +8 played this round, +9 enabled, +0xA s8 place in the order (-1
-  none). The next piece (0x438170): the position is taken modulo the enabled rows; the row with
+  then 16-byte rows from +0x10: +8 played this round, +9 enabled, +0xA s8 place in the playing order (-1
+  none), +0xB s8 place on the jukebox's page. The next piece (0x438170): the position is taken modulo the enabled rows; the row with
   that place plays unless it played this round (then the next place, the search starting again
   from the second row); the position moves on, and when it comes round to 0 every enabled row is
   marked unplayed (0x437E50: played = not enabled). Ordering (0x437EB8): unshuffled (0x437EF0) the
@@ -783,6 +783,17 @@ course's emitters by list.
   the region's other songs disabled. Seen in the original: the pieces in that order across races
   (Apology For Non-Symmetry, then Born Too Slow, ...), the position kept between races.
   `audio::RacePlaylist` is this list; `RaceSound::set_playlist` takes it.
+- **Who shuffles**: the jukebox's page as it is left (`apply_playlist`): the places on the page in the rows' [0], the playing
+  order in their [3], which Shuffle has drawn with `MRandom`; `play_data`'s setter (0x19E900) puts [0] at +0xB and [3] at +0xA
+  and the position at 0 (0x438150). One draw lasts until the page is left again: every round plays in the same order.
+  `initStraight` and `initShuffle` are 0x437EF0 and 0x437F58. The Japanese disc's rows have no playing order of their own:
+  its `shuffle` setter (0x19BF58 in its program) makes the order again (0x430890).
+- **A LAN race** (`RaceLanBattle::vf103` 0x336DE8) takes no list of the player's: 0x437B10 makes one for each race, every
+  racing piece whose name does not begin `photo_`, shuffled from the word 0x6464DC, or 0x12345678 while that is 0 (as the
+  image has it; 🔎 no writer found, so every race the same order). Ours: an online race takes the next song of the game's
+  play list, as any race, and the lobby's game keeps the place.
+- **A race without a game's list** (Quick race, a race of no menus) goes on in a new game's list from where the last race
+  left its own (ours: `[music] list_position`).
 - **The options** (the game record +0x5C: a flag and a raw value each for menu_bgm, menu_se,
   race_bgm, race_se, replay_bgm, replay_se; raw 0..128, the option page's slider = raw / 8; a new
   game (0x4363A0) has every flag on and 115; so do the original's saved states, the record at

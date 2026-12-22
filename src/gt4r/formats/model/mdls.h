@@ -152,6 +152,14 @@ constexpr int kWheelFaceSlot = 2;
 // (std::signbit); the others C0 = 1, C1 = +0, where the game takes the draw's factors.
 Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats = nullptr, const Scene& scene = {});
 
+// A GTM1 block as a model set (the reverse of to_gtm1 for what both say alike): its programs, shapes (float vertex data,
+// the shape's scale 0 and no packed mark), materials and bounding spheres under this header, a model record per node
+// (+0x08 / +0x0C its sphere, +0x18 its program, no script entry points), its texture sets as one list behind them, no
+// script and no relocation list (+0x04 = the block's size, +0x08 = 0). For a block without paint sets or animators, its
+// texture sets at its end (the shared engine's gtm1_writer.h writes such a block for a model made in a 3D program);
+// others throw FormatError.
+Bytes from_gtm1(ByteSpan gtm1);
+
 // The set's draw of its models (all, or one) through the shared decoder.
 struct Options {
     int model = -1; // -1: every model

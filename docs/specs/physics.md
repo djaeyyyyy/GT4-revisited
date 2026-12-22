@@ -351,6 +351,10 @@ the same. "As the engine's" names the engine's routine (engine/gt3r/src/sim/exac
   else open; a box of kind 4 always locked); each of the layout's wheels' brake torque its pressure times
   its axle's brake torque (P +0x1010 + 4 a), the handbrake (+0x490 x P +0x1018) added on the wheels
   behind the center of gravity (layout +0x3C + w negative); the wheels' flags (2 braked, 1 no load).
+  Ours: a bound clutch pedal in the manual gearbox works the clutch by GT3 Revisited's rules, with none of the game's own clutch
+  under it (`rules::pedal_clutch`; not on the cars `clutch_pedal_works` leaves out): pressed home open, off home slipping, its
+  capacity 1.5 x the full-throttle torque times the pedal, the engine eased over 0.15 s toward the wheel side or idle, locked
+  within 3 rad/s.
 - **The engine's torque** (0x3554A0): as the engine's `engine_torque` (turbo lag, boost 0x34ECF0 /
   0x34EC30 / 0x34EB00, blow-off, spool) with the rev limiter (0x355410: on at the rev limit E +0xCC,
   off 500 rpm below) and the power cap (0x34EA68) of the engine block (§4.3); then 0x354B78 counts the
@@ -1000,9 +1004,8 @@ v1.01's rules. `gt4tool tables <disc>` shows the check, and
   The two routines that address the view follower (0x69F4C8, Europe 0x3457B0: 0.02 for 1/60) and the steering curve
   (0x6A4028, Europe's spec builder 0x3F3E70) have their own sites in the locator. Its tables equal v1.01's except 13
   step counts in the car globals: the pit messages' times (0x6207E4 + 8k: 100 for 120) and special car 1's mood times
-  (0x620880: 150 for 180), the same in seconds. **We race at 60 steps a second on every disc** (never a 50 Hz race), so
-  Europe is served v1.01's counts. The check finds the program's at x 50 / 60. A count rounded differently in the code
-  (for example 29 for v1.01's 34) is a conversion and is not carried.
+  (0x620880: 150 for 180), the same in seconds. **We race at 60 steps a second on every disc**, so
+  Europe is served v1.01's counts; only Europe's own recordings run at 50 (below). The check finds the program's at x 50 / 60.
   - **Europe's own rule**: its spec builder raises the yaw, pitch and roll inertia bytes (spec +0x24 / +0x25 / +0x26) to
     the static block's +0x153 / +0x154 / +0x155 where those are not 0. The values are 0, 0, 4, so the roll's is at least
     4. v1.01 holds the same bytes, but no v1.01 code reads them. ✔ Ported (`sim/car_spec.cpp`).
@@ -1012,12 +1015,14 @@ v1.01's rules. `gt4tool tables <disc>` shows the check, and
     changes. ✔ Ported (`sim/convert.cpp` `europe_share`).
   - **Europe's stopping box** (0x3F9560, a license test's end in the box): the car counts as stopped below 0.4167 m/s
     (1.5 km/h; v1.01 0.2778, 1 km/h), timed by the same share. ✔ Ported (`race/license_rules.cpp`).
-  - **Europe's recordings** (its license tests' `uk*` files, the Replay Theater's `Rdemo<n>p`) are 50 records a second.
-    They play by time at our 60 steps (step k takes record k x 50 / 60, a shift and a mail on a record's first step:
-    `sim::ai::DemoRun::rate`), as a look at them and a check, never on their times. Of the 79 timed license files
-    (`gt4tool race <eu disc> demos uk`), 16 end within 100 ms of their recorded time (10 within 20 ms), most of the B license's straight
-    tests within 20 ms (B-1 +10, B-2 -11, B-3 +4, B-4 +18, B-6 -5, B-7 +4); the rest part from the recorded run, as a 50 Hz
-    run on a 60 Hz step must.
+  - **Europe's recordings** (its license tests' `uk*` files, the Replay Theater's `Rdemo<n>p`) hold 50 records a second and only the
+    controls, so they come out right only at the program's own step. They are raced at it (`sim/step_rate.h`): the step 1/50 s, the
+    step counts as Europe's code has them (120 -> 100, 34 -> 29, 13 -> 11, ...), 60 units of the race clock a step (v1.01 50), a free run
+    taken up at 120 units with its times from (120 - units + the remainder) / 3 ms (0x359EB0). The rate is taken as a race is set
+    up (`StepRate::Scope`) and kept by its session, drivers, pit stops and flow; the app steps and times such a race by it, and a replay
+    kept of one holds it. Every other race is at 60. Special car 1's moods and the pit messages keep v1.01's counts there (shown only).
+    ✔ All 11 replays and 78 of the 79 timed license files end on their recorded times (`gt4tool race <eu disc> demos uk`; the miss is
+    B-13, 96 ms early). Test `disc_europes_recordings_end_on_their_recorded_times`.
   - The license tests' and missions' labels are the program's region's (0x430D20: "uk" + the code, then "jp";
     `db::race_labels`): `ukl0b0001` on Europe's disc, `jpl0b0001` on Japan's, as their RACE rows and demonstration files are.
   - Not rules: the camera's picture height (224 -> 256 lines) and its two aspect factors (1.905 -> 1.667, 1.429 ->

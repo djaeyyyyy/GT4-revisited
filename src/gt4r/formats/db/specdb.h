@@ -5,6 +5,7 @@
 // docs/formats/database.md.
 
 #include "gt4r/base/types.h"
+#include "formats/course/course_weather.h"
 
 #include <functional>
 #include <map>
@@ -139,6 +140,20 @@ public:
     };
     bool car_wheels(const std::string& car_label, WheelLayout& out);
     std::vector<CourseEntry> courses();
+    // The mods' courses (docs/PLAYING.md "Mod courses"): each enabled mod's courses/<label>.ini, the files the reader lists
+    // (gt3r::Vfs::kModCarsList). A course the set takes is a COURSE label numbered by its label (mod_row_id), with its base course's
+    // row (a recipe's `base` by its label, else the disc's first row) with its own surface at +0x10
+    // (course::mod_course_surface); its name stands in courses(). Its course file is crs/<label> as the reader has it
+    // (a recipe's: course_recipe.h). One whose label the disc has, or whose INI is wrong, is left out with its error.
+    // Its [weather] (the shared engine's course_weather.h) is kept here, beside the course file, not in it.
+    struct ModCourse {
+        std::string label, name, mod, file, error;
+        u32 id = 0; // its COURSE row; 0: left out
+        gt3r::course::CourseWeather weather;
+    };
+    const std::vector<ModCourse>& mod_courses();
+    // A course's weather: a loaded mod course's [weather], none for the disc's courses.
+    gt3r::course::CourseWeather course_weather(const std::string& label);
 
     // The mods' cars (mod_cars.h): the cars of the files the reader lists (gt3r::Vfs::kModCarsList), worked out when the first
     // table, label list or pool is read and added to each as it is. `makers` (menu::ProgramTables::makers) match a car's
@@ -198,6 +213,12 @@ private:
     std::unique_ptr<ModCars> mods_;
     std::unique_ptr<ModMakers> makers_of_mods_;
     std::unique_ptr<ModWheels> wheels_;
+    std::vector<ModCourse> mod_courses_;
+    bool courses_ready_ = false; // mod_courses_ worked out: each COURSE table and label list read gets them
+    std::vector<std::pair<u32, Bytes>> mod_course_rows_;
+    void read_mod_courses(std::string_view list);
+    void extend_courses(const std::string& name, Table& t) const;
+    void extend_courses(const std::string& name, Labels& l) const;
     std::unique_ptr<ModEvents> events_;
     void read_mod_makers(bool more);
     std::string dealer_lists_;

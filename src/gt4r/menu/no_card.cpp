@@ -279,4 +279,11 @@ void autosave(Runtime& rt) {
     }
 }
 
+std::optional<ActiveSaveHandle> active_save_handle(Runtime& rt) {
+    const std::shared_ptr<GameNatives> n = natives_of(rt);
+    if (!n || rt.config().console_card || rt.data_dir().empty()) return std::nullopt;
+    save::GameSave& card = n->card();
+    return ActiveSaveHandle{n->card_save, n->codes(), card.card()};
+}
+
 } // namespace gt4r::menu

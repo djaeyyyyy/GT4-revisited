@@ -46,7 +46,7 @@ japanese, korean, big5) holds the names; `UnistrDB` the units and short specific
 
 | Table | Rows x bytes | Contents |
 |---|---|---|
-| `GENERIC_CAR` | 722 x 24 | The cars; labels like `_117_coupe_68`. +0x00 the car's parts as sold {u32 row id, u32 table id 36}, +0x0C u16 model year, +0x11 u8 a kind the spec's byte +0x120 is made from, +0x13 u8 the car's category (2: a rally car, raised on loose courses; 2 .. 4 clear two spec bytes), +0x14 u8 copied into the spec ❓ the rest |
+| `GENERIC_CAR` | 722 x 24 | The cars; labels like `_117_coupe_68`. +0x00 the car's parts as sold {u32 row id, u32 table id 36}, +0x0C u16 model year, +0x11 u8 a kind the spec's byte +0x120 is made from, +0x13 u8 the car's category (2: a rally car, raised on loose courses; 2 .. 4 clear two spec bytes), +0x14 u8 copied into the spec, +0x16 u8 non-zero: GT Auto changes no wing (US: 221 cars; 117 of the 120 racing ones of kind 1) ❓ the rest |
 | `CAR_NAME_<language>` | 804 x 16 | Per car id: three string numbers of `<language>_StrDB`, the first the car's name, then +0x0C u32 the number of the car's description (the same in every language's table; 0 on 33 cars of the US disc: none; cars of one body share one, the Mitsubishi Eclipse GT '95 and the Eagle Talon ESi '97 number 5; [menu.md](menu.md) "The cars' descriptions") |
 | `CAR_VARIATION_<language>` | 722 x 8 | Per car id: the id of its rows in the paint table |
 | `VARIATION<language>` | 3,849 x 52 | A row per paint of a car, the rows of a car sharing an id; labelled `<model>_<n>`, where `<model>` names the car's files (`car/lod/<model>`, `car/menu/<model>`) |
@@ -141,10 +141,11 @@ accessors' addresses are the US program's, v1.01). Code: `src/gt4r/menu/game_nat
 | | +0x14 u8 | The kind of open top (0x448968): 0 a closed car, 1 a convertible with a closed and an open body, 2 an open car (Arcade refuses it in battles and gives it two cars); which body a race draws: [model.md](model.md) "Cars: `CAR4`" |
 | `ENGINE` (113) | +0x00 to +0x14, six u32 | Texts of `UnistrDB`: displacement, layout, valve gear, aspiration, the engine speeds of the power and of the torque |
 | | +0x1A u16, +0x1C u16 | Power in PS; torque in kgf.m x 100 |
-| `DRIVETRAIN` (21) | +0x10 u8 | 0 FR, 1 FF, 2 4WD, 3 MR, 4 RR |
+| `DRIVETRAIN` (21) | +0x0F u8 | 1: the catalog lists the drivetrain; else the car pages write "--" (0x445EB0; 12 cars of the US and European discs, concept and race cars most) |
+| | +0x10 u8 | 0 FR, 1 FF, 2 4WD, 3 MR, 4 RR |
 | `VARIATION<language>` (52) | +0x0C u32 | The paint's name, a text of `<language>_StrDB` |
 | | +0x24 u8 x 3 | The paint's color, red, green, blue |
-| `COURSE` (110 x 22) | +0x10 u8 | The surface: 0 dry, 1 wet, 2 dirt, 3 snow (0x1B2F10) |
+| `COURSE` (110 x 22) | +0x10 u8 | The surface: 0 dry, 1 wet, 2 dirt, 3 snow (0x1B2F10). A mod course's row is its base's with its recipe's surface ([course.md](course.md) "Course recipes") |
 | | +0x11 u8 | The most cars on it (0x1B3030) |
 | `ARCADEINFO_NORMAL` (721 x 65) | 8 x {u32 row, u32 table}, 1 byte | Entries 0 .. 5: the car's Arcade events, rows of `RACE`: entry [difficulty 0 to 2] on a dry course, [3 + difficulty] otherwise (`GetRaceCode` 0x12E150; the level 2 when 3 or more). Entries 6, 7: the car's dirt and snow versions, `ENEMY_CARS` rows (`GetDirtCarCode` 0x12F8B8, `GetSnowCarCode` 0x12FBB0, `ShiftCarCode` 0x12F3E0 by the course's surface; `IsDirtRunnable` 0x12E498: entry 6 not all 0xFF). +0x40: `IsTireNormal` (0x12E388). The natives read the row through 0x448AD0 (the label as a GENERIC_CAR or ENEMY_CARS row, 0x447BB8; the copy puts +0x40 before entries 6 and 7, 0x448B48); a car without a row answers 0 or nothing |
 | `ALLOW_ENTRY` (58 x 480) | 60 x {u32 row, u32 table} | A one-make event's cars, `GENERIC_CAR` rows; a slot of all 0xFF is empty. `getAllowedCarList` (0x1A2BB0) reads all 60 slots and skips the empty ones: they are not the list's end. On the US disc 14 lists have gaps; `reg_jp_mazda_roadster` (the NR-A Roadster Cup, `jp_mazda_roadster_0500` .. `0505`) starts with one and holds 11 MX-5 Miatas, `reg_eureuro_hatch` 40 cars over gaps |
@@ -254,7 +255,11 @@ Code: `mod_cars.*` (the files: docs/PLAYING.md "Mod cars"; the menus' lists: `sr
 - The donor's rows the car names are its sets (the `DEFAULT_PARTS` row its `GENERIC_CAR` row names; `df_pt_`, `df_pt_sim_`,
   `df_pt_d_`, `df_pt_s_<donor>`) and the parts that fit it (its `CARS/` file). Of `BRAKE`, `SUSPENSION`, `CHASSIS`,
   `RACINGMODIFY`, `FRONTTIRE`, `REARTIRE` every one is cloned (the shop's parts take the car's weight, tires and treads too);
-  of `ENGINE`, `DRIVETRAIN`, `GEAR` the stock rows; the other tables' rows (the shop's parts by percent, the shared steering,
+  of `ENGINE`, `DRIVETRAIN`, `GEAR`, `LSD`, `STEER`, `BRAKECONTROLLER` the stock rows (the last three only for the file's
+  `[raw.*]`: the differential, steering lock and brake balance range as sold). `[raw.<TABLE>.all]` or
+  `[raw.<TABLE>.<n>]` also clones that table's shop parts, keeping each one's values unless explicitly overridden. A stock
+  part cloned is the clone in the `CARS/` file too, so fitting stock again fits the car's own. The
+  other tables' rows (the shop's parts by percent, the aids,
   compounds and sizes) stay the donor's. Labels are the donor's with its label replaced by the car's (`ch_<car>_a`).
 - The values written: `CHASSIS` the dimensions and weight (+0x00 .. +0x0D), front weight, the yaw inertia scaled as
   mass x (length² + width²), the center of gravity's term by the height, the widths across the tires and the wheels' tops

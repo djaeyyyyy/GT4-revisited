@@ -49,7 +49,7 @@ std::vector<gt3r::render::Mat4> link_frames(const CarState& s, const CarSpec& sp
 // A state between two steps' for a frame shown between them (`t` 0 at `a`, 1 at `b`): the body's
 // place and axes, the wheels' places, steering, roll and travel blended (the spin through the turn its rate makes over a
 // step, not back across a whole turn where the angle was taken back within one); the rest is `b`'s.
-CarState blend_states(const CarState& a, const CarState& b, float t);
+CarState blend_states(const CarState& a, const CarState& b, float t, float step = 1.0f / 60);
 
 // Whether a wheel shows its turning pictures: it turns more than 5 degrees in a simulation step.
 bool wheel_turning(const WheelState& w, float step);

@@ -10,6 +10,7 @@
 #include "base/ee_math.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/record.h"
+#include "gt4r/sim/step_rate.h"
 #include "sim/exact/build_math.h"
 #include "sim/exact/tick.h"
 
@@ -217,13 +218,13 @@ void standing_start(ex::Car& c, Extra& x, const WheelLayout& l) {
     x.aids.ascc_status = 0, x.aids.tcs_status = 0;
     c.hit_rumble = k0; // (F + 0x610, unplaced)
     x.input.steer_in = 0, x.input.steer_in_last = 0, x.input.steer_seen = 0, x.input.steer_seen_last = 0;
-    x.start.release_count = 30; // 0x353ED8
+    x.start.release_count = StepRate::current().steps(30, 25); // 0x353ED8
     c.x4e5 = 0x7F, c.x4e4 = 0x7F; // (F + 0x605 / + 0x604: the engine sound's levels, unplaced)
     c.turbo_spool = 0;
     wheel_effects(c, x, l);
     c.speed = k0, c.roll_rate = k0, c.lat_speed = k0, c.clutch = 0, c.clutch_req = k0, c.omega = k0, c.pitch_rate = k0;
     c.bump_mask = 0, c.shift_lockout = 0;
-    if (s8(c.control) == 1 || c.driver_kind != 0 || c.pedal_style == 0 || c.pedal_style == 2) c.shift_lockout = 12;
+    if (s8(c.control) == 1 || c.driver_kind != 0 || c.pedal_style == 0 || c.pedal_style == 2) c.shift_lockout = StepRate::current().steps(12, 10);
     x.input.lean_rate = k0;
     c.antihunt = 0, c.kickdown = 0, c.kickdown_timer = 0, c.kickdown_count = 0;
     c.downforce = {k0, k0}, c.a_x = k0, c.a_y = k0, c.heave_acc = k0, c.lat_g = k0, c.yaw_accel = k0, c.drive_sum = k0;
@@ -307,15 +308,15 @@ void car_setup(ex::Car& c, Extra& x, const WheelLayout& l, const StartTables& t,
     // A pit start: held on the stop line for two seconds.
     if (kind == 6 || kind == 7) {
         if (h.to_stop_line && h.to_stop_line() && s8(c.control) != 4) c.driver_kind = 3;
-        c.hold = 120;
+        c.hold = StepRate::current().steps(120, 100);
     }
     x.start.rolling_steps = 0;
     // A rolling start: the computer drives the car on line 6 until it is let go.
     if ((kind >= 2 && kind <= 4) || kind == 8) {
         if (rolling_hold(c, x) && h.to_line6) h.to_line6();
-        c.shift_lockout = 12;
-        if (kind == 3) x.start.rolling_steps = 180;
-        else if (kind == 8) x.start.rolling_steps = 300;
+        c.shift_lockout = StepRate::current().steps(12, 10);
+        if (kind == 3) x.start.rolling_steps = StepRate::current().steps(180, 150);
+        else if (kind == 8) x.start.rolling_steps = StepRate::current().steps(300, 250);
     }
     const F v = kind == 4 ? (h.driver_speed ? h.driver_speed() : k0) : a.speed * kPerKmh;
     if (!(v == k0)) moving_start(c, x.drive, v, h.open_throttle ? h.open_throttle() : true);
@@ -346,7 +347,7 @@ bool release(ex::Car& c, Extra& x, bool line_ok) {
         const u8 k = c.driver_kind;
         done = (k == 2 || k == 3 || k == 4) ? line_ok : true;
     }
-    if (done) c.driver_kind = 0, x.start.release_count = 30;
+    if (done) c.driver_kind = 0, x.start.release_count = StepRate::current().steps(30, 25);
     x.start.rolling_steps = 0;
     return done;
 }
@@ -370,16 +371,18 @@ bool start_hold(ex::Car& c, bool countdown, u32& counter) {
 }
 
 F hold_lift(u32 n, F v, u32& kind) {
-    if (n >= 720) return kind = 0, k0;
-    if (n >= 660) return kind = 1, (v * gt3r::ee::int_to_f(s32(720 - n))) / k60;
-    if (n < 60) return kind = 0, k0;
+    const StepRate rate = StepRate::current();
+    const u32 top = rate.steps(720u, 600u);
+    if (n >= top) return kind = 0, k0;
+    if (n >= rate.steps(660u, 550u)) return kind = 1, (v * gt3r::ee::int_to_f(s32(top - n))) / rate.a_second();
+    if (n < rate.steps(60u, 50u)) return kind = 0, k0;
     return kind = 2, v;
 }
 
 bool hold_lift_body(ex::Car& c, const BodyExtra& b, F v) {
     u32 kind = 0;
     const F front = hold_lift(c.hold, v, kind);
-    const F rear = hold_lift(u32(c.hold) + 15, v, kind);
+    const F rear = hold_lift(u32(c.hold) + StepRate::current().steps(15u, 12u), v, kind);
     const u32 out = kind != 0 ? 1 : 0;
     const F ground = c.ground_pos.z, z = c.pos.z;
     const F lo_front = ground + front, lo_rear = ground + rear;

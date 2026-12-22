@@ -107,7 +107,7 @@ Vec3 unit(const Vec3& v) {
 Vec3 cross3(const Vec3& a, const Vec3& b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 } // namespace
 
-CarState blend_states(const CarState& a, const CarState& b, float t) {
+CarState blend_states(const CarState& a, const CarState& b, float t, float step) {
     CarState s = b;
     if (!(t < 1)) return s;
     t = std::max(t, 0.0f);
@@ -128,7 +128,7 @@ CarState blend_states(const CarState& a, const CarState& b, float t) {
         // plus the rate's turn over a step; the rail simulation's past 1e4), so the step's difference by whole turns
         // nearest the spin rate's over one step.
         float d = q.spin - p.spin;
-        const float turn = 2 * kPi, expected = q.spin_rate * (1.0f / 60);
+        const float turn = 2 * kPi, expected = q.spin_rate * step;
         d += turn * std::round((expected - d) / turn);
         o.spin = p.spin + d * t;
         o.travel = p.travel + (q.travel - p.travel) * t;

@@ -14,6 +14,7 @@
 #include "gt4r/save/game_data.h"
 #include "gt4r/race/mod_car_body.h"
 #include "gt4r/sim/car_spec.h"
+#include "gt4r/sim/equipment.h"
 
 #include "base/file.h"
 
@@ -61,6 +62,12 @@ grip_pct = 105
 
 [wobble]
 x = 1
+
+[raw.STEER]
+0x25 = 33
+
+[raw.LSD]
+0x1A = 20
 )";
 
 // `list` may change after (a mod installed while the game runs).
@@ -109,12 +116,27 @@ TEST(mod_car_file) {
     CHECK(!db::parse_mod_car("[car]\nlabel = ok\nname = x\n", &error) && error.find("donor") != std::string::npos);
     CHECK(!db::parse_mod_car("[car]\nlabel = ok\nname = x\ndonor = y\n[raw.TIRESIZE]\n0 = 1\n", &error));
     CHECK(db::parse_mod_car("[car]\nlabel = ok\nname = x\ndonor = y\n[raw.chassis]\n0x1D = 120\n0x00:u16 = 4000\n", &error));
+    CHECK(db::parse_mod_car("[car]\nlabel = ok\nname = x\ndonor = y\n[raw.LSD]\n0x03 = 1\n[raw.steer]\n0x25 = 30\n[raw.BRAKECONTROLLER]\n0x06 = 5\n", &error));
+    CHECK(!db::parse_mod_car("[car]\nlabel = ok\nname = x\ndonor = y\n[raw.TCSC]\n0x09 = 1\n", &error));
     // [material.<name>]: a body of its own's lighting and reflection per material (the engine's GlbMaterialSettings).
     const std::string base = "[car]\nlabel = ok\nname = x\ndonor = y\n";
     const auto m = db::parse_mod_car(base + "[material.Paint]\nspecular = 2\nshininess = 16\nreflection_c1 = 0.4 0.4 0.4\n", &error);
     CHECK(m && m->materials.size() == 1 && m->materials[0].name == "Paint" && m->materials[0].shininess == 16.0f);
     CHECK(m && m->materials[0].reflection_c1 && (*m->materials[0].reflection_c1)[2] == 0.4f);
     CHECK(!db::parse_mod_car(base + "[material.paint]\nreflection = 3\n", &error) && error.find("reflection") != std::string::npos);
+    // [raw.<TABLE>.all] / [raw.<TABLE>.<n>], [car] engine_fits_donor, [model] exhaust & wing.
+    const auto ext = db::parse_mod_car(
+        base + "engine_fits_donor = rx8_03\n"
+               "[model]\nexhaust = 0.45 0.28 -2.15, -0.45 0.28 -2.15 0.05 0.0 -1.0\nwing = 0.0 1.15 -2.02 1.55\n"
+               "[raw.SUSPENSION.all]\n0x34 = 80\n[raw.SUSPENSION.1]\n0x35 = 95\n",
+        &error);
+    CHECK(ext && ext->engine_fits_donor == "rx8_03");
+    CHECK(ext && ext->exhausts.size() == 2 && std::fabs(ext->exhausts[0].pos[0] - 0.45f) < 1e-6f && std::fabs(ext->exhausts[1].dir[0] - 0.05f) < 1e-6f);
+    CHECK(ext && ext->wing && std::fabs(ext->wing->pos[1] - 1.15f) < 1e-6f && std::fabs(ext->wing->width - 1.55f) < 1e-6f);
+    CHECK(ext && ext->pokes.size() == 2 && ext->pokes[0].row == -2 && ext->pokes[1].row == 1);
+    CHECK(!db::parse_mod_car(base + "[raw.SUSPENSION.bad]\n0x34 = 80\n", &error));
+    CHECK(!db::parse_mod_car(base + "[model]\nexhaust = 1 2\n", &error));
+    CHECK(!db::parse_mod_car(base + "[model]\nwing = 0 1 -2 0\n", &error));
     // A row's id is the label's, whatever else is loaded.
     CHECK(db::mod_row_id("a", "GENERIC_CAR", 0) == db::mod_row_id("a", "GENERIC_CAR", 0));
     CHECK(db::mod_row_id("a", "GENERIC_CAR", 0) != db::mod_row_id("b", "GENERIC_CAR", 0));
@@ -165,7 +187,17 @@ TEST(mod_car_rows) {
 
     // Its own rows where the file changes them, the donor's where it does not.
     CHECK(car->part(db::PartTable::Chassis) != donor->part(db::PartTable::Chassis));
-    CHECK(car->part(db::PartTable::Steer) == donor->part(db::PartTable::Steer));
+    CHECK(car->part(db::PartTable::Brake) != donor->part(db::PartTable::Brake));
+    // STEER and LSD: the stock rows its own, with the file's bytes; the rest of the row the donor's.
+    for (const db::PartTable t : {db::PartTable::Steer, db::PartTable::Lsd}) {
+        const ByteSpan own = db::part_row(sdb, car->part(t)), was = db::part_row(sdb, donor->part(t));
+        CHECK(car->part(t) != donor->part(t) && !own.empty() && own.size() == was.size());
+    }
+    const ByteSpan st = db::part_row(sdb, car->part(db::PartTable::Steer)), lsd = db::part_row(sdb, car->part(db::PartTable::Lsd));
+    CHECK(st.size() > 0x25 && st[0x25] == 33);
+    CHECK(lsd.size() > 0x1A && lsd[0x1A] == 20);
+    const ByteSpan dlsd = db::part_row(sdb, donor->part(db::PartTable::Lsd));
+    CHECK(lsd.size() > 0x1A && lsd.size() == dlsd.size() && std::equal(lsd.begin(), lsd.begin() + 0x1A, dlsd.begin()));
     const std::optional<db::Chassis> ch = db::Chassis::read(db::part_row(sdb, car->part(db::PartTable::Chassis)));
     CHECK(ch && ch->weight_kg == 1180 && ch->length_mm == 4300 && ch->wheelbase_mm == 2500 && ch->front_weight_pct == 52);
     const std::optional<db::Engine> en = db::Engine::read(db::part_row(sdb, car->part(db::PartTable::Engine)));
@@ -766,8 +798,9 @@ TEST(mod_car_body) {
     gt3r::write_host_file((dir / "models" / "own.glb").string(), ByteSpan(glb));
     CHECK(!gt3r::load_glb(glb).meshes.empty());
 
-    std::string list = write_car("gt4r_test_own_26.ini", "[car]\nlabel = gt4r_test_own_26\nname = Own `26\ndonor = _350z_03\n"
-                                                         "[model]\nfile = models/own.glb\nlower_mm = 10\n"
+    std::string list = write_car("gt4r_test_own_26.ini", "[car]\nlabel = gt4r_test_own_26\nname = Own `26\ndonor = impreza_wrx_sti_00\n"
+                                                          "model = rx8_03\n[body]\nlength_mm = 4800\nwheelbase_mm = 2850\n"
+                                                          "[model]\nfile = models/own.glb\nlower_mm = 10\n"
                                                          "[material.paint]\nreflection = 1\n"
                                                          "[paints]\nRed = #FF0000\nPearl White = #E7E5DF\nBlue = #0000FF\n");
     list += write_car("gt4r_test_long_26.ini", "[car]\nlabel = gt4r_test_long_26\nname = Long `26\ndonor = impreza_wrx_sti_00\n"
@@ -801,6 +834,14 @@ TEST(mod_car_body) {
     // The body: its own, in the paint chosen.
     const std::optional<race::ModCarBody> own = race::mod_car_body(sdb, "gt4r_test_own_26", false, 0, 1);
     CHECK(own && own->glb && *own->glb == glb && !own->fit && std::fabs(own->lower - 0.01f) < 1e-6f);
+    // Camera and fallback points come from the visual model, not the mechanical donor.
+    const auto rx = db::car_parts(sdb, "rx8_03");
+    CHECK(rx && own && own->donor_fit);
+    if (rx && own && own->donor_fit) {
+        const auto chassis = db::Chassis::read(db::part_row(sdb, rx->part(db::PartTable::Chassis)));
+        CHECK(chassis && own->donor_fit->from_wheelbase == chassis->wheelbase_mm);
+        CHECK(own->donor_fit->to_wheelbase == 2850 && own->donor_fit->to_length == 4800);
+    }
     CHECK(own && own->materials.size() == 1 && own->materials[0].reflection == 1.0f);
     if (own) { // (its material settings tell its body apart)
         race::ModCarBody other = *own;
@@ -915,4 +956,157 @@ TEST(mod_car_default_wheel) {
     CHECK(race::mod_car_wheel(sdb, "impreza_wrx_sti_00", "bbs_001w") == "bbs_001w");
     db::SpecDb no_default = open_db(*disc, write_car("wheel_plain.ini", kCar));
     CHECK(race::mod_car_wheel(no_default, "gt4r_test_coupe_26").empty());
+}
+
+TEST(mod_car_upgrades_and_body_mounts) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("no Gran Turismo 4 disc");
+    const std::string ini =
+        "[car]\n"
+        "label = gt4r_test_pr_26\n"
+        "name = PR Test `26\n"
+        "donor = impreza_wrx_sti_00\n"
+        "engine_fits_donor = rx8_03\n"
+        "[body]\n"
+        "length_mm = 4600\n"
+        "width_mm = 1900\n"
+        "[model]\n"
+        "exhaust = 0.25 0.30 -2.10, -0.25 0.30 -2.10 0.0 0.05 -1.0\n"
+        "wing = 0.0 1.12 -2.00 1.55\n"
+        "[raw.SUSPENSION.all]\n"
+        "0x34 = 85\n"
+        "[raw.SUSPENSION.1]\n"
+        "0x35 = 111\n";
+    std::string error;
+    const std::optional<db::ModCarDef> def = db::parse_mod_car(ini, &error);
+    CHECK(def);
+    if (!def) return;
+    const std::string racing =
+        "[car]\nlabel = gt4r_test_track_26\nname = Track `26\ndonor = impreza_wrx_sti_00\ncategory = racing\nallow_wing = yes\n"
+        "[raw.SUSPENSION.all]\n0x34 = 30\n0x35 = 150\n0x36 = 85\n"
+        "[raw.LSD.all]\n0x10 = 5\n0x11 = 60\n0x12 = 17\n";
+    const std::string fixed = "[car]\nlabel = gt4r_test_fixed_26\nname = Fixed `26\ndonor = m3_04\ncategory = normal\nallow_wing = no\n";
+    db::SpecDb sdb = open_db(*disc, write_car("gt4r_test_pr_26.ini", ini) + write_car("gt4r_test_track_26.ini", racing) +
+                                        write_car("gt4r_test_fixed_26.ini", fixed));
+    CHECK(sdb.mod_cars().statuses().size() == 3);
+    for (const auto& status : sdb.mod_cars().statuses()) CHECK(status.loaded());
+    const auto track = db::car_parts(sdb, "gt4r_test_track_26");
+    const auto* cars = sdb.table("GENERIC_CAR");
+    CHECK(track && cars);
+    if (!track || !cars) return;
+    const auto track_row = cars->row(track->car_id);
+    CHECK(track_row.size() > 0x16 && track_row[0x11] % 100 == 1 && track_row[0x16] == 0); // (allow_wing in any category)
+    const auto fixed_car = db::car_parts(sdb, "gt4r_test_fixed_26");
+    const auto original = db::car_parts(sdb, "m3_04");
+    CHECK(fixed_car && fixed_car->car_row.size() > 0x16 && fixed_car->car_row[0x16] != 0);
+    CHECK(original && original->car_row.size() > 0x16 && original->car_row[0x16] == 0);
+    const auto shop = sdb.car_file(u64(track->car_id));
+    CHECK(shop && shop->size() >= 8);
+    if (!shop || shop->size() < 8) return;
+    size_t springs = 0, diffs = 0;
+    for (size_t at = 8; at + 16 <= shop->size(); at += 16) {
+        const u32 table = rd32(*shop, at + 4);
+        if (table != u32(db::PartTable::Suspension) && table != u32(db::PartTable::Lsd)) continue;
+        auto fitted = *track;
+        const auto part = db::part_id(table, rd32(*shop, at));
+        if (part == fitted.parts[table - 1]) continue;
+        fitted.parts[table - 1] = part;
+        sim::Equipment eq;
+        CHECK(sim::parts_equipment(sdb, fitted, eq));
+        CHECK(eq.b(sim::Equipment::SpringFront) == 85);
+        CHECK(eq.b(sim::Equipment::LsdSettings + 1) == 17);
+        if (table == u32(db::PartTable::Suspension)) ++springs;
+        else ++diffs;
+    }
+    CHECK(springs && diffs);
+
+    // [raw.SUSPENSION.all] hits every cloned SUSPENSION row; [raw.SUSPENSION.1] hits the first upgrade row only.
+    const db::Table* susp = sdb.table("SUSPENSION");
+    CHECK(susp != nullptr);
+    const std::optional<u32> car_id = sdb.labels("GENERIC_CAR")->id("gt4r_test_pr_26");
+    CHECK(car_id.has_value());
+    if (!susp || !car_id) return;
+    const std::optional<Bytes> fits = sdb.car_file(u64(*car_id));
+    CHECK(fits && fits->size() >= 8);
+    if (!fits || fits->size() < 8) return;
+    u64 n = 0;
+    std::memcpy(&n, fits->data(), 8);
+    std::vector<u32> susp_rows;
+    auto is_asp = [](u32 t) {
+        return t == u32(db::PartTable::NaTune) || t == u32(db::PartTable::TurbineKit) || t == u32(db::PartTable::Supercharger) || t == u32(db::PartTable::Intercooler);
+    };
+    const std::optional<u32> rx8_id = sdb.labels("GENERIC_CAR")->id("rx8_03");
+    const std::optional<Bytes> rx8_fits = rx8_id ? sdb.car_file(u64(*rx8_id)) : std::nullopt;
+    std::set<u64> rx8_asp, mod_asp, stock_asp;
+    if (rx8_fits && rx8_fits->size() >= 8) {
+        u64 rn = 0;
+        std::memcpy(&rn, rx8_fits->data(), 8);
+        for (u64 i = 0; i < rn && 8 + (i + 1) * 16 <= rx8_fits->size(); ++i) {
+            u64 code = 0;
+            std::memcpy(&code, rx8_fits->data() + 8 + i * 16, 8);
+            if (is_asp(u32(code >> 32)) && (*rx8_fits)[8 + i * 16 + 8] != 0) rx8_asp.insert(code);
+        }
+    }
+    for (u64 i = 0; i < n && 8 + (i + 1) * 16 <= fits->size(); ++i) {
+        u64 code = 0;
+        std::memcpy(&code, fits->data() + 8 + i * 16, 8);
+        const u32 t = u32(code >> 32), row = u32(code);
+        if (t == u32(db::PartTable::Suspension)) susp_rows.push_back(row);
+        if (is_asp(t) && (*fits)[8 + i * 16 + 8] != 0) mod_asp.insert(code);
+        else if (is_asp(t)) stock_asp.insert(code);
+    }
+    CHECK(susp_rows.size() >= 2);
+    size_t overrides = 0;
+    for (size_t i = 0; i < susp_rows.size(); ++i) {
+        const ByteSpan r = susp->row(susp_rows[i]);
+        CHECK(r.size() > 0x35 && r[0x34] == 85);
+        if (r.size() > 0x35 && r[0x35] == 111) ++overrides;
+    }
+    CHECK(overrides == 1);
+    // Row 0 is stock (cloned first from DEFAULT_PARTS); row 1 is the first shop upgrade.
+    const std::optional<db::CarParts> cp = db::car_parts(sdb, "gt4r_test_pr_26");
+    CHECK(cp.has_value());
+    if (cp) {
+        const auto donor = db::car_parts(sdb, "impreza_wrx_sti_00");
+        for (const auto t : {db::PartTable::Lsd, db::PartTable::Steer, db::PartTable::BrakeController})
+            CHECK(donor && cp->part(t) == donor->part(t));
+        const ByteSpan stock_s = db::part_row(sdb, cp->part(db::PartTable::Suspension));
+        CHECK(stock_s.size() > 0x35 && stock_s[0x34] == 85 && stock_s[0x35] != 111);
+    }
+    // engine_fits_donor = rx8_03: the RX-8's upgrades in place of the Impreza's, whose stock turbine stays.
+    CHECK(!rx8_asp.empty());
+    CHECK(mod_asp == rx8_asp);
+    CHECK(cp && stock_asp == std::set<u64>{u64(cp->part(db::PartTable::TurbineKit))});
+}
+
+// The wing's flag is the donor's on racing cars too, [raw.<TABLE>.all] writes every table's shop parts, and the stock part in
+// the shop's list is the car's own.
+TEST(mod_car_wing_flag_and_shop_rows) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("no Gran Turismo 4 disc");
+    db::SpecDb sdb = open_db(*disc, write_car("gt4r_test_lm_26.ini", "[car]\nlabel = gt4r_test_lm_26\nname = LM `26\ndonor = nsx_r_proto_lm_01\ncategory = racing\n") +
+                                        write_car("gt4r_test_shop_26.ini", "[car]\nlabel = gt4r_test_shop_26\nname = Shop `26\ndonor = impreza_wrx_sti_00\n"
+                                                                           "[raw.GEAR.all]\n0x16:u16 = 3333\n[raw.LSD]\n0x1A = 20\n"));
+    const auto donor = db::car_parts(sdb, "nsx_r_proto_lm_01"), lm = db::car_parts(sdb, "gt4r_test_lm_26"), car = db::car_parts(sdb, "gt4r_test_shop_26");
+    CHECK(donor && lm && car);
+    if (!donor || !lm || !car) return;
+    CHECK(donor->car_row.size() > 0x16 && lm->car_row.size() > 0x16 && donor->car_row[0x16] == 0 && lm->car_row[0x16] == 0);
+    const auto fits = sdb.car_file(u64(car->car_id));
+    CHECK(fits && fits->size() >= 8);
+    if (!fits) return;
+    size_t gears = 0, stock = 0;
+    for (size_t at = 8; at + 16 <= fits->size(); at += 16) {
+        const u32 table = rd32(*fits, at + 4);
+        const auto part = db::part_id(table, rd32(*fits, at));
+        if (table == u32(db::PartTable::Gear)) {
+            const ByteSpan row = db::part_row(sdb, part);
+            CHECK(row.size() > 0x17 && (row[0x16] | row[0x17] << 8) == 3333);
+            ++gears;
+        }
+        if ((*fits)[at + 8] == 0 && (table == u32(db::PartTable::Gear) || table == u32(db::PartTable::Lsd))) {
+            CHECK(part == car->part(db::PartTable(table)));
+            ++stock;
+        }
+    }
+    CHECK(gears > 1 && stock == 2);
 }

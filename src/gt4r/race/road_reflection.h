@@ -47,6 +47,9 @@ public:
     // Whether GT4's blur and composite are used (the buffer then holds the scenery at full strength).
     bool gt4() const { return gt4_; }
     bool active() const { return wet_.active(); }
+    bool mask_visible(const gt3r::render::Mat4& view, const gt3r::render::Mat4& proj, const gt3r::render::Vec3& eye) const {
+        return wet_.mask_visible(view, proj, eye);
+    }
     const gt3r::race::WetRoadParams& params() const { return wet_.params(); } // (its blur is 0: the passes are ours)
     // The color animations of its sets (slot 9's), played as the course's (CourseScene::restart_colors).
     gt3r::race::ClutAnimations& clut_animations() { return wet_.clut_animations(); }

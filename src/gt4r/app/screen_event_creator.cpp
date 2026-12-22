@@ -18,8 +18,8 @@
 #include "gt4r/app/app.h"
 #include "gt4r/app/car_picker.h"
 #include "gt4r/app/page.h"
+#include "gt4r/app/text_field.h"
 
-#include "app/text_keyboard.h"
 #include "base/file.h"
 #include "base/log.h"
 #include "formats/png_reader.h"
@@ -163,23 +163,20 @@ public:
     }
 
     void on_event(App&, const SDL_Event& e) override {
-        if (typing_ == Typing::None) return;
-        if (e.type == SDL_EVENT_TEXT_INPUT) keys_.close(); // (a real keyboard types: ours is not needed)
-        const gt3r::TextKeyboard::Result r = gt3r::text_field_event(e, typed_text_, !keys_.is_open());
-        if (r != gt3r::TextKeyboard::Result::None) typed_ = r;
+        field_.event(e);
     }
 
     void render(App& app, Ui& ui) override {
         PageState& p = pages_.back();
         build(p);
-        if (typing_ != Typing::None && keys_.is_open()) {
+        if (field_.keyboard_open()) {
             page_header(app, ui, "EVENT CREATOR", typing_label_);
-            return keys_.draw(ui, typed_text_);
+            return field_.draw(ui);
         }
         page_header(app, ui, "EVENT CREATOR", title(p));
         p.rows.render(ui, {20, 28, 380, 17 * 18 + 1});
         side(app, ui, p);
-        if (typing_ != Typing::None) note_ = "Type, then Enter (Esc: cancel): " + typed_text_ + "_";
+        if (typing_ != Typing::None) note_ = "Type, then Enter (Esc: cancel): " + field_.text + "_";
         const std::string hint = p.rows.hint();
         ui.footer(hint + (hint.empty() ? "" : "  ") + "{Triangle}: back");
     }
@@ -985,9 +982,8 @@ private:
     // ---- Typing --------------------------------------------------------------------------------------------------------
     void type(Typing what, std::string label, std::string now) {
         go_ = [this, what, label, now] {
-            typing_ = what, typing_label_ = label, typed_text_ = now, typed_ = gt3r::TextKeyboard::Result::None, typing_started_ = false;
-            if (!Ui::prompts_keyboard())
-                keys_.open(label, "Done", false, what == Typing::Sum ? gt3r::TextKeyboard::Layout::Number : gt3r::TextKeyboard::Layout::Text);
+            typing_ = what, typing_label_ = label;
+            field_.open(app_, label, "Done", now, false, what == Typing::Sum ? TextField::Layout::Number : TextField::Layout::Text);
         };
     }
     void type_sum(u32* v, u32 cap) {
@@ -995,23 +991,12 @@ private:
         type(Typing::Sum, "A sum (credits)", std::to_string(*v));
     }
     void edit_text(App& app) {
-        if (!typing_started_) {
-            typing_started_ = true;
-            window_ = SDL_GetRenderWindow(app.renderer());
-            if (window_) SDL_StartTextInput(window_);
-            return; // (the press that opened it is not its first key)
-        }
-        gt3r::TextKeyboard::Result r = std::exchange(typed_, gt3r::TextKeyboard::Result::None);
-        if (keys_.is_open())
-            if (const gt3r::TextKeyboard::Result pressed = keys_.update(app.menu(), {}, typed_text_); pressed != gt3r::TextKeyboard::Result::None) r = pressed;
-        if (typing_ == Typing::Sum) std::erase_if(typed_text_, [](char c) { return !std::isdigit(static_cast<unsigned char>(c)); });
-        if (r == gt3r::TextKeyboard::Result::None) return;
+        const TextField::Result r = field_.update(app);
+        if (r == TextField::Result::None) return;
         const Typing what = std::exchange(typing_, Typing::None);
-        keys_.close();
-        if (window_) SDL_StopTextInput(window_), window_ = nullptr;
         note_.clear();
-        if (r != gt3r::TextKeyboard::Result::Done) return;
-        const std::string t(gt3r::trim(typed_text_));
+        if (r != TextField::Result::Done) return;
+        const std::string t(gt3r::trim(field_.text));
         if (what == Typing::Title && !t.empty()) ed_.title = t;
         if (what == Typing::Description) ed_.description = t;
         if (what == Typing::Sum && sum_ && !t.empty()) {
@@ -1048,11 +1033,8 @@ private:
     FileWindow picture_window_, export_window_;
 
     Typing typing_ = Typing::None;
-    std::string typing_label_, typed_text_;
-    gt3r::TextKeyboard::Result typed_ = gt3r::TextKeyboard::Result::None;
-    bool typing_started_ = false;
-    SDL_Window* window_ = nullptr;
-    gt3r::TextKeyboard keys_;
+    std::string typing_label_;
+    TextField field_;
     u32* sum_ = nullptr;
     u32 sum_cap_ = 0;
 };

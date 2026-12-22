@@ -7,7 +7,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace gt4r::input {
 
@@ -31,7 +33,57 @@ void WheelSettings::save(gt3r::IniDocument& ini) const {
 std::string engine_word(std::string_view word) { return word == "original" ? "gt3" : std::string(word); }
 std::string our_word(std::string_view engine) { return engine == "gt3" ? "original" : std::string(engine); }
 
+namespace {
+
+// Binding sets kept from before Nitrous was a control of its own on pads and keyboards (no [input] nitrous_control): it was on
+// the race's Down, which keeps the driving line alone, and on R1 and a keyboard's F whatever was bound. What the player bound
+// to Down goes to Nitrous; a set that bound nothing there gets the default, unless that input does something else in it.
+void split_nitrous(gt3r::IniDocument& ini) {
+    if (ini.get("input", "nitrous_control")) return;
+    const std::string nitrous = gt3r::extra_control(kNitrousControl).to_string();
+    struct Set {
+        const char* name;
+        const char* line;  // the layout's own input on Down
+        const char* usual; // Nitrous' default
+    };
+    // (a joystick's set has no defaults, and may be taken for a wheel's later, whose Down looks back: its Down stays as well)
+    for (const Set& set : {Set{"player1.race", "pad.dpdown", "pad.rightshoulder"}, Set{"player2.race", "pad.dpdown", "pad.rightshoulder"},
+                           Set{"player1.keyboard.race", "", "key.F"}, Set{"player2.keyboard.race", "", ""}, Set{"player1.joystick.race", nullptr, ""},
+                           Set{"player2.joystick.race", nullptr, ""}}) {
+        const gt3r::IniDocument::Section* section = ini.find(set.name);
+        if (!section || section->entries.empty() || ini.get(set.name, nitrous)) continue;
+        std::vector<std::string> bound;
+        bool line = false;
+        std::string inputs; // every input of the set
+        for (const auto& [target, sources] : section->entries) {
+            inputs += sources + " | ";
+            if (target != "Down") continue;
+            for (size_t at = 0; at <= sources.size();) {
+                const size_t end = std::min(sources.find('|', at), sources.size());
+                std::string one = sources.substr(at, end - at);
+                one.erase(0, one.find_first_not_of(' '));
+                one.erase(one.find_last_not_of(' ') + 1);
+                if (set.line && *set.line && one == set.line) line = true;
+                else if (!one.empty()) bound.push_back(one);
+                at = end + 1;
+            }
+        }
+        const auto used = [&inputs](std::string_view input) { return !input.empty() && (inputs + " ").find(std::string(input) + " ") != std::string::npos; };
+        std::string to;
+        for (const std::string& one : bound) to += (to.empty() ? "" : " | ") + one;
+        if (to.empty() && *set.usual) to = !used(set.usual) ? set.usual : line ? set.line : "";
+        if (!bound.empty() && set.line) {
+            if (line || (*set.line && !used(set.line))) ini.set(set.name, "Down", set.line);
+            else ini.remove(set.name, "Down");
+        }
+        if (!to.empty()) ini.set(set.name, nitrous, to);
+    }
+}
+
+} // namespace
+
 void translate_config(gt3r::IniDocument& ini) {
+    split_nitrous(ini);
     constexpr std::pair<const char*, const char*> kWords[] = {{"player1", "race"}, {"player1", "rumble"}, {"player2", "race"}, {"player2", "rumble"}, {"ffb", "wheel_mode"}};
     for (const auto& [section, key] : kWords)
         if (const auto v = ini.get(section, key); v && *v == "original") ini.set(section, key, engine_word(*v));
@@ -39,6 +91,7 @@ void translate_config(gt3r::IniDocument& ini) {
 
 void save_config(const gt3r::InputManager& input, gt3r::IniDocument& ini) {
     input.save(ini);
+    ini.set("input", "nitrous_control", "on"); // (its binding sets have Nitrous as its own control: split_nitrous)
     constexpr std::pair<const char*, const char*> kWords[] = {{"player1", "race"}, {"player1", "rumble"}, {"player2", "race"}, {"player2", "rumble"}, {"ffb", "wheel_mode"}};
     for (const auto& [section, key] : kWords)
         if (const auto v = ini.get(section, key)) ini.set(section, key, our_word(*v));
@@ -48,6 +101,8 @@ void register_extra_controls() {
     gt3r::clear_extra_controls();
     gt3r::name_extra_control(kNitrousControl, "Nitrous");
     gt3r::add_extra_control_default(kNitrousControl, "wheel", true, "joy.button6");
+    for (const char* pad : {"pad", "quest"}) gt3r::add_extra_control_default(kNitrousControl, pad, true, "pad.rightshoulder");
+    gt3r::add_extra_control_default(kNitrousControl, "keyboard", true, "key.F");
 }
 
 bool nitrous_held(const gt3r::InputManager& input, int player) {
@@ -69,7 +124,8 @@ std::optional<gt3r::PadTarget> race_target(ButtonAction a) {
     case ButtonAction::Brake: t.button = PadButton::Square; break;
     case ButtonAction::SideBrake: t.button = PadButton::Circle; break;
     case ButtonAction::ReverseGear: t.button = PadButton::Triangle; break;
-    case ButtonAction::Special: t.button = PadButton::Down; break;
+    case ButtonAction::Special: return gt3r::extra_control(kNitrousControl);
+    case ButtonAction::LicenseBestLine: t.button = PadButton::Down; break;
     case ButtonAction::PlayView: t.button = PadButton::R1; break;
     case ButtonAction::BackView: t.button = PadButton::L1; break;
     case ButtonAction::Ghost: t.button = PadButton::Up; break;
@@ -257,10 +313,8 @@ RaceInput modern_input(const PadState& menu, const PadState& race) {
     if (race.down(PadButton::R1)) press(in, ButtonAction::PlayView);
     if (race.down(PadButton::L1)) press(in, ButtonAction::BackView);
     if (race.down(PadButton::Up)) press(in, ButtonAction::Ghost);
-    if (race.down(PadButton::Down)) press(in, ButtonAction::LicenseBestLine); // (the console's R3 looks back here; a test has no use for the nitrous)
-    // The nitrous: the console's R1 (a keyboard's key for it shifts up in races), the direction buttons' Down, the left stick pressed.
-    const bool r1 = menu.down(PadButton::R1) && !race.down(PadButton::R2) && !race.down(PadButton::R1);
-    if (r1 || race.down(PadButton::Down) || menu.down(PadButton::L3)) press(in, ButtonAction::Special);
+    if (race.down(PadButton::Down)) press(in, ButtonAction::LicenseBestLine); // (the console's R3 looks back here)
+    // (the nitrous is the Nitrous control's alone: read_player)
     if (menu.down(PadButton::Select)) press(in, ButtonAction::PlayView);
     if (race.down(PadButton::Start)) press(in, ButtonAction::Pause);
     in.stick = {race.axis_fine(PadAxis::LX), -race.axis_fine(PadAxis::LY), race.axis_fine(PadAxis::RX), -race.axis_fine(PadAxis::RY)};

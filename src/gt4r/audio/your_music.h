@@ -148,6 +148,10 @@ public:
     // The song the last run ended on ([music] next_race = same).
     const RaceSong& last_song() const { return last_; }
     void set_last_song(const RaceSong& s) { last_ = s; }
+    // The place the game's list has come to: where a race without a game's list of its own (Quick race, a race of no menus)
+    // goes on in a new game's list ([music] list_position).
+    int list_position() const { return list_position_; }
+    void set_list_position(int p) { list_position_ = p; }
 
 private:
     gt3r::race::MusicLibrary library_;
@@ -159,6 +163,7 @@ private:
     float loudest_level_ = 0.3f;
     bool last_yours_ = false; // Both in order: whose turn
     RaceSong last_;
+    int list_position_ = 0;
     std::mt19937_64 rng_;
 };
 

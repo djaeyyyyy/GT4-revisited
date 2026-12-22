@@ -81,7 +81,8 @@ public:
     // Whether the car's crew is out: while the pit's camera is on it (0x3D25B0).
     bool active(size_t car) const { return car < cars_.size() && cars_[car].stage > 0 && cars_[car].camera_number >= 5; }
 
-    // The pit's own camera for a car (the race's view gives way to it, 0x3FD620 -> CameraSys::CameraPitIn), as it was at the
+    // The pit's own camera for a car (the race's view gives way to it, 0x3FD620 -> CameraSys::CameraPitIn): from a second after
+    // the car comes on the pit's stretch, down the lane, at the box and away from it (0x3D2788 -> 0x3CBCB0). As it was at the
     // step `before` the last one or at the last; false: none now.
     struct CameraShot {
         render::Vec3 eye{0, 0, 0};
@@ -90,6 +91,9 @@ public:
         int shot = 0;    // counts the cuts
     };
     bool camera(size_t car, CameraShot& out, bool before = false) const;
+    // The place on the car the course's cameras give way to for the rest of the lane, once the pit's camera has let the car go
+    // (0x3D28A0 -> 0x377A60): one of five at random, 0 (in the car) where the car has no such place; -1 none now.
+    int leaving_view(size_t car) const { return car < cars_.size() ? cars_[car].leaving_view : -1; }
 
     // A crew member of a car as it stands (for checks).
     struct Man {
@@ -117,6 +121,10 @@ private:
         // The camera (0x3CBB28, 0x3CC010): its place in the car's sequence, the number it is sent to, the clip picked.
         int camera_sequence = -1, camera_number = -1, camera_pick = 0, camera_clip = -1;
         float camera_time = 0, camera_entry = -1;
+        float camera_clock = 0;        // seconds since the camera has had a number (+0x98)
+        render::Vec3 eye{0, 0, 0};     // its last eye
+        bool came_in = false;          // down the lane since the car was last off the stretch (+0x9290)
+        int leaving_view = -1;
         bool stopping = false;         // on the stop line while on the lane
         bool camera_set = false;
         float cut_yaw = 0;             // the car's heading and place at the last cut
@@ -138,6 +146,7 @@ private:
     float random(float lo, float hi);
     bool wheel_frame(const Stop& c, int k, int which, render::Mat4& out) const;
     void step_camera(Stop& c, float dt);
+    void step_leaving(Stop& c);
     int camera_number(const Stop& c, bool& cut) const;
     bool camera_point(const Stop& c, int kind, const render::Vec3& v, bool direction, render::Vec3& out) const;
     menu::SkeletonMotion::Pose pose_of(const Stop& c, int k) const;

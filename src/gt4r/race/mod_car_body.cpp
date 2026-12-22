@@ -64,6 +64,24 @@ std::string ModCarBody::key() const {
         add("a", s.ambient), add("d", s.diffuse), add("s", s.specular), add("e", s.emission), add("n", s.shininess);
         add("r", s.reflection), add("c0=", s.reflection_c0), add("c1=", s.reflection_c1);
     }
+    if (!exhausts.empty()) {
+        k += "|ex";
+        char t[96];
+        for (const ExhaustSpec& e : exhausts) {
+            std::snprintf(t, sizeof t, " %.4g %.4g %.4g %.4g %.4g %.4g,", double(e.pos[0]), double(e.pos[1]), double(e.pos[2]), double(e.dir[0]), double(e.dir[1]), double(e.dir[2]));
+            k += t;
+        }
+    }
+    if (wing) {
+        char t[64];
+        std::snprintf(t, sizeof t, "|wg %.4g %.4g %.4g %.4g", double(wing->pos[0]), double(wing->pos[1]), double(wing->pos[2]), double(wing->width));
+        k += t;
+    }
+    if (donor_fit) {
+        char t[64];
+        std::snprintf(t, sizeof t, "|df %.0f %.0f %.0f %.0f", double(donor_fit->to_length), double(donor_fit->to_wheelbase), double(donor_fit->to_width), double(donor_fit->to_height));
+        k += t;
+    }
     return k;
 }
 
@@ -83,6 +101,8 @@ std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label,
             out.glb_path = path;
             out.lower = d->model_lower_mm * 0.001f;
             out.lamps = d->lamps;
+            for (const db::ModCarDef::ExhaustSpec& e : d->exhausts) out.exhausts.push_back({e.pos, e.dir});
+            if (d->wing) out.wing = ModCarBody::WingSpec{d->wing->pos, d->wing->width};
             out.materials = d->materials;
             if (!d->paints.empty()) {
                 const std::array<u8, 3>& c = d->paints[size_t(std::max(paint, 0)) % d->paints.size()].second;
@@ -92,8 +112,8 @@ std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label,
             LOG_WARN("Mod car %s: its body %s is not read: the body car's is drawn", label.c_str(), path.c_str());
         }
     }
-    // The borrowed body stretched to the car's dimensions (a body of its own is made to them).
-    if (!out.glb && d->fit_body) {
+    // The borrowed body stretched to the car's dimensions (or donor-to-mod fit for camera/spark/fallback points on an own GLB).
+    if (out.glb || d->fit_body) {
         const std::string body = d->body.empty() ? d->donor : d->body;
         const std::optional<std::array<float, 4>> from = dimensions(db, body), to = dimensions(db, label);
         bool differs = false;
@@ -103,7 +123,8 @@ std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label,
             gt3r::BodyFit f;
             f.from_length = (*from)[0], f.from_wheelbase = (*from)[1], f.from_width = (*from)[2], f.from_height = (*from)[3];
             f.to_length = (*to)[0], f.to_wheelbase = (*to)[1], f.to_width = (*to)[2], f.to_height = (*to)[3];
-            out.fit = f;
+            if (out.glb) out.donor_fit = f;
+            else out.fit = f;
         }
     }
     if (!out.glb && !out.fit) return std::nullopt;

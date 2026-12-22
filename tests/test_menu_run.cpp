@@ -713,8 +713,12 @@ TEST(disc_menu_arcade_next_maker_starts_at_its_first_car) {
         std::string before;
         int makers = 0, longest = 0;
         for (int m = 0; m < 6; ++m) {
-            const std::string maker = f.focus();
-            if (maker == before) break;
+            std::string maker = f.focus();
+            if (maker == before) { // the row's last maker (the Korean disc's first row holds one): the next country's row
+                f.press({menu::Key::Down});
+                maker = f.focus();
+                if (maker == before) break;
+            }
             f.press({menu::Key::Accept});
             CHECK(f.page() == "CarRoot");
             if (f.page() != "CarRoot") break;
@@ -731,6 +735,38 @@ TEST(disc_menu_arcade_next_maker_starts_at_its_first_car) {
             f.press({menu::Key::Right});
         }
         CHECK(makers >= 2 && longest >= 2);
+    }
+    if (!run) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+}
+
+// Back from Arcade's cars to the makers: the page fades out once and the makers fade in (#681).
+TEST(disc_menu_arcade_cars_back_fades_once) {
+    int run = 0;
+    for (const auto& d : test::discs()) {
+        if (d->info().game != Game::GT4) continue;
+        Flow f(*d);
+        CHECK(f.boot_to_title(true));
+        if (f.page() != "TopRoot") continue;
+        f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept}); // single race, a category, a course
+        if (f.page() == "CourseRoot") f.press({menu::Key::Accept});                             // its direction
+        CHECK(f.page() == "MakerRoot");
+        if (f.page() != "MakerRoot") continue;
+        f.press({menu::Key::Accept, menu::Key::Accept});
+        CHECK(f.page() == "CarRoot");
+        if (f.page() != "CarRoot") continue;
+        ++run;
+        f.rt->key(menu::Key::Cancel);
+        int outs = 0;
+        bool rising = false;
+        float last = f.rt->fade_cover();
+        for (int i = 0; i < 180; ++i) {
+            f.rt->update();
+            const float cover = f.rt->fade_cover();
+            if (cover > last && !rising) ++outs, rising = true;
+            if (cover < last) rising = false;
+            last = cover;
+        }
+        CHECK(outs == 1 && last == 0 && f.page() == "MakerRoot" && f.clean());
     }
     if (!run) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
 }

@@ -180,6 +180,7 @@ Bytes WorldRecord::encode() const {
     w.u32v(u32(end.size()));
     for (const race::Vec3& v : end) put_vec(w, v);
     w.u32v(u32(log.size())), w.bytes(log);
+    if (setup.rate.hz != 60) w.u8v(u8(setup.rate.hz)); // (a recording of 50 steps a second; nothing for a race's 60)
     ByteWriter out;
     for (const char* c = kMagic; *c; ++c) out.u8v(u8(*c));
     out.u32v(kVersion);
@@ -225,6 +226,10 @@ WorldRecord WorldRecord::decode(ByteSpan b) {
     const u32 log = r.u32v();
     const ByteSpan lb = r.bytes(log);
     w.log.assign(lb.begin(), lb.end());
+    if (r.at < r.d.size()) {
+        w.setup.rate.hz = r.u8v();
+        if (w.setup.rate.hz != 50 && w.setup.rate.hz != 60) throw FormatError("race record: a step rate not known");
+    }
     return w;
 }
 

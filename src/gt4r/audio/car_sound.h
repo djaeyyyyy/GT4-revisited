@@ -163,12 +163,12 @@ struct CameraVelocity {
     using View = std::array<int, 8>;
 
     void reset() { last_.reset(); }
-    std::optional<race::Vec3> step(const race::Vec3& eye, const View& view, bool cut = false) {
+    std::optional<race::Vec3> step(const race::Vec3& eye, const View& view, bool cut = false, float steps_a_second = 60.0f) {
         const std::optional<Step> was = std::exchange(last_, Step{eye, view});
         if (!was || cut || was->view != view) return std::nullopt;
         const race::Vec3 d{eye.x - was->eye.x, eye.y - was->eye.y, eye.z - was->eye.z};
         if (d.x * d.x + d.y * d.y + d.z * d.z > 100.0f) return std::nullopt; // (10 m)
-        return race::Vec3{d.x * 60.0f, d.y * 60.0f, d.z * 60.0f};
+        return race::Vec3{d.x * steps_a_second, d.y * steps_a_second, d.z * steps_a_second};
     }
 
 private:

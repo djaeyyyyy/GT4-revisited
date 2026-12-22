@@ -145,7 +145,8 @@ stands at the moment's place; a file without one (the next speed, driver +0x28, 
 start, the car is the player's. Ours runs the test to there with empty records, unseen, then puts the car at the recorder's moment.
 ✔ Test `license_best_laps_end_as_they_were_driven`: the disc's demonstrations cut at that moment, standing and moving starts, end on
 the same times.
-+0x148 is the music's play list (0x810 bytes) 🔎. The European disc's own (`p`) run at 50 steps a second.
++0x148 is the music's play list (0x810 bytes) 🔎. The European disc's own (`p`) hold 50 records a second and are raced at 50 steps a second
+(`docs/specs/physics.md` "The releases"): 11 of 11 end on their recorded times.
 
 **They come out as recorded.** ✔ Through the program's own race step (`gt4r_diff <disc> floats replays <name> run`) the twelve races, A-spec and
 B-spec, one to five computer cars, pit stops among them, end on their recorded times and best laps to the millisecond, Rdemo9's lap

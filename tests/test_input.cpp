@@ -214,8 +214,9 @@ TEST(input_modern_layout) {
     CHECK(in.views == (RaceInput::kPlayView | RaceInput::kBackView));
     race = pad_of({PadButton::L2, PadButton::R2});
     CHECK(modern_input({}, race).frame.shift == 0);
-    CHECK(modern_input({}, pad_of({PadButton::Down})).frame.nitrous == 1 && modern_input(pad_of({PadButton::L3}), {}).frame.nitrous == 1);
-    CHECK(modern_input(pad_of({PadButton::R1}), {}).frame.nitrous == 1 && modern_input(pad_of({PadButton::R1}), pad_of({PadButton::R2})).frame.nitrous == 0);
+    // No button fires the nitrous by itself: only the Nitrous control does (test_nitrous_control.cpp).
+    CHECK(modern_input({}, pad_of({PadButton::Down})).frame.nitrous == 0 && modern_input({}, pad_of({PadButton::Down})).special == RaceInput::kBestLine);
+    CHECK(modern_input(pad_of({PadButton::R1, PadButton::L3}), {}).frame.nitrous == 0);
     CHECK(modern_input(pad_of({PadButton::Select}), {}).views == RaceInput::kPlayView);
 }
 
@@ -745,7 +746,8 @@ TEST(input_original_as_custom) {
     b.set_race_layout(DeviceKind::Pad, "gt3");
     CHECK(b.bind(DeviceKind::Pad, true, target("Circle"), src("pad.north"), false));
     const gt3r::Profile& race = b.set(DeviceKind::Pad, true, Set::Controller);
-    CHECK(has(race, target("Down"), src("pad.rightshoulder")));                              // R1: the nitrous
+    CHECK(has(race, gt3r::extra_control(kNitrousControl), src("pad.rightshoulder")));         // R1: the nitrous
+    CHECK(has(race, target("Down"), src("pad.rightstick")));                                 // R3: the driving line
     CHECK(!has(race, target("R1"), src("pad.rightshoulder")) && !has(race, target("Down"), src("pad.dpdown"))); // (Down: nothing)
     CHECK(has(race, target("R1"), src("pad.back")));                                         // Select: the view
     CHECK(has(race, target("Cross"), src("pad.righty-")) && has(race, target("Square"), src("pad.righty+"))); // the right stick's halves

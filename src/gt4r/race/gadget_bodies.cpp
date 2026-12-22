@@ -202,7 +202,7 @@ unsigned GadgetBodies::step(const Gadgets& g, const course::Runway& road, std::s
         const Gadgets::Kind& k = g.kinds[size_t(b.kind)];
         b.hits = 0;
         // A once-only kind that met a car is gone 1.7 s later.
-        if (b.spent != 0 && float(++b.spent) * (1.0f / 60) > 1.7f) {
+        if (b.spent != 0 && float(++b.spent) * dt > 1.7f) {
             b.removed = true;
             continue;
         }

@@ -109,11 +109,12 @@ void StartCamera::begin(const CameraMotion* motion, bool replay, int hold_steps,
     prologue_.begin(nullptr, false, 0);
     motion_ = motion && !motion->clips.empty() ? motion : nullptr;
     replay_ = replay;
-    left_ = std::max(0, replay ? hold_steps + 60 : hold_steps - 60);
+    rate_ = sim::StepRate::current();
+    left_ = std::max(0, replay ? hold_steps + rate_.hz : hold_steps - rate_.hz);
     clip_ = -1, t_ = 0, dissolve_ = 0;
     grid_pos_ = grid.pos, grid_heading_ = grid.heading;
     car_pos_ = car.position, car_heading_ = car_heading(car);
-    if (motion_ && left_ > 0) clip_ = choose(float(left_) / 60);
+    if (motion_ && left_ > 0) clip_ = choose(float(left_) / float(rate_.hz));
 }
 
 bool StartCamera::step() {
@@ -124,9 +125,9 @@ bool StartCamera::step() {
     // Its end (CameraPathanim vf10 0x37DAF8 hands the camera manager a 1 s dissolve outside a replay, +0x1D0; the race's
     // fader 0x33C794 takes the frame's time over it from the frozen picture's weight).
     if (left_ == 0 && !replay_) dissolve_ = 1;
-    const int c = choose(float(left_) / 60);
+    const int c = choose(float(left_) / float(rate_.hz));
     if (c != clip_) clip_ = c, t_ = 0;
-    else t_ += 1.0f / 60;
+    else t_ += rate_.length();
     return left_ > 0;
 }
 

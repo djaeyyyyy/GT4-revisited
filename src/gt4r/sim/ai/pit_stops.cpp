@@ -56,6 +56,7 @@ PitStops::PitStops(const Field& field, const Program& program, size_t cars, PitH
 
 void PitStops::before(const Field& field, std::span<race::CarInput> inputs) {
     (void)field;
+    const StepRate::Scope at_rate(rate_);
     for (size_t i = 0; i < cars_.size() && i < inputs.size(); ++i) {
         PitCar& c = cars_[i];
         HoldEvents e;
@@ -79,7 +80,7 @@ void PitStops::before(const Field& field, std::span<race::CarInput> inputs) {
         if (!held) continue;
         // At 645 with tires served: the stop's record takes the tires fitted (0xFE: the car's own kind again; a choice the
         // kind chosen).
-        if (c.hold == 0x285 && (svc & 0xC0)) {
+        if (c.hold == rate_.steps(0x285, 0x21A) && (svc & 0xC0)) {
             const std::pair<int, int> own = hooks_.tires ? hooks_.tires(i) : std::pair<int, int>{-1, -1};
             StopRecord& r = records_[i][0];
             if (chose_f == 0xFE) r.front = own.first;
@@ -113,6 +114,7 @@ bool PitStops::in_stretch(size_t car, float lap) const {
 }
 
 void PitStops::after(const Session& session, Field& field) {
+    const StepRate::Scope at_rate(rate_);
     const F L(field.lines().lap());
     for (size_t i = 0; i < cars_.size() && i < session.cars().size(); ++i) {
         if (session.posed(i)) continue; // (an online race's other cars: their owners' machines run their stops)
@@ -208,7 +210,7 @@ void PitStops::after(const Session& session, Field& field) {
             case PitAction::Refuel:
                 if (hooks_.fuel && hooks_.set_fuel && hooks_.tank) {
                     F fuel = hooks_.fuel(i);
-                    pit_refuel(c, fuel, hooks_.tank(i), F(1.0f / 60.0f), race_.refuel_rate);
+                    pit_refuel(c, fuel, hooks_.tank(i), rate_.fifty() ? rate_.seconds() : F(1.0f / 60.0f), race_.refuel_rate);
                     hooks_.set_fuel(i, fuel);
                 } else {
                     c.service &= u16(~0x100); // (no fuel counted: nothing to put in)

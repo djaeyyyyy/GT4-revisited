@@ -3,7 +3,8 @@
 
 #define SDL_MAIN_USE_CALLBACKS 1
 #include "gt4r/app/app.h"
-#include "gt3r_version.h"
+#include "gt4r/app/app_identity.h"
+#include "base/build_info.h"
 #include "gt4r_version.h"
 #include "net/join_link.h"
 
@@ -43,7 +44,9 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
     for (int i = 1; i < argc; ++i)
         if (!std::strcmp(argv[i], "--version")) {
             to_console();
-            std::printf("GT4 Revisited %s (engine %s)\n", GT4R_VERSION, GT3R_VERSION);
+            gt4r::name_the_engine();
+            std::fputs(gt3r::build_info_text().c_str(), stdout);
+            std::fflush(stdout);
             return SDL_APP_SUCCESS;
         }
     for (int i = 1; i < argc; ++i)
@@ -92,8 +95,14 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
                         "  --headless          any run without a window (GT4R_HEADLESS=1)\n"
                         "  --pace <n>          frames a second of a run without a window that goes by\n"
                         "                      the clock (default 60; display: its rate; off: not held)\n"
+                        "  --benchmark <file>  benchmark a host GT4RRPL2 replay deterministically, writing JSON\n"
+                        "                      to --benchmark-out <file> (--benchmark-warmup <n>,\n"
+                        "                      --benchmark-timeout <s>, --benchmark-settings canonical|inherit,\n"
+                        "                      --benchmark-music fixed|off|inherit, --msaa <n>, --render-scale <x>,\n"
+                        "                      --gles, --gles-driver)\n"
                         "  --no-gpu            2D screens only\n"
-                        "  --version           the version, then quit\n");
+                        "  GT4R_PROFILE=1      log a hierarchical frame profiler report on exit\n"
+                        "  --version           the version and what it was built from, then quit\n");
             return SDL_APP_SUCCESS;
         }
     // A join link when a copy is already running: that copy opens it, and this one ends here.

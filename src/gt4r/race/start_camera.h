@@ -8,6 +8,7 @@
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/race/drive_camera.h"
 #include "gt4r/race/start_camera_prologue.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <array>
 #include <string>
@@ -86,6 +87,7 @@ private:
     const CameraMotion* motion_ = nullptr;
     bool replay_ = false;
     int left_ = 0; // steps
+    sim::StepRate rate_; // (the race's, as it began)
     int clip_ = -1;
     float t_ = 0;
     float dissolve_ = 0;

@@ -146,6 +146,78 @@ TEST(pit_scene_stop_disc) {
     if (!ran) SKIP("the American disc is not among GT4R_DISC");
 }
 
+// The pit's camera through a whole visit, on every Gran Turismo 4 disc: a second after the car comes on the pit's stretch it has
+// the view, down the lane, at the box and on the way out; then the view down the rest of the lane until the car leaves it.
+TEST(pit_scene_camera_disc) {
+    using race::PitScene;
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        const gt3r::Volume::Entry* e = disc->volume().find("pit/pit_001");
+        if (!e) e = disc->volume().find("pit/pit_001_PAL");
+        if (!e) continue; // (Prologue)
+        ++ran;
+        PitScene scene(nullptr, disc->volume().read(*e));
+        PitScene::CarSizes s;
+        s.filler = {0.85f, 0.684f, 1.832f}, s.filler_axis = {-1, 0, 0}, s.known = true;
+        scene.set_car(0, s);
+        PitScene::Car c;
+        c.has_box = true;
+        const auto step = [&](float z, float speed) {
+            c.body = gt3r::render::Mat4::identity();
+            c.body.m[14] = z, c.position = {0, 0.5f, z}, c.velocity = {0, 0, -speed};
+            c.hub[0] = {-0.762f, 0.02f, -1.332f}, c.hub[1] = {0.762f, 0.02f, -1.332f};
+            c.hub[2] = {-0.767f, 0.02f, 1.332f}, c.hub[3] = {0.767f, 0.02f, 1.332f};
+            scene.step({&c, 1}, 0, 1 / 60.0f, {});
+        };
+        PitScene::CameraShot shot;
+        step(200, 20);
+        CHECK(!scene.camera(0, shot));
+        // The lane, 20 m/s: the race's own view for a second, then the pit's, which keeps by the car; the crew is not out yet.
+        c.stage = 1, c.kind = 2, c.service = 0x1C;
+        float z = 200;
+        for (int i = 0; i < 50; ++i) step(z -= 20 / 60.0f, 20);
+        CHECK(!scene.camera(0, shot));
+        for (int i = 0; i < 250; ++i) {
+            step(z -= 20 / 60.0f, 20);
+            if (i < 20) continue;
+            CHECK(scene.camera(0, shot) && !scene.active(0));
+            CHECK(gt3r::render::length(shot.eye - c.position) < 15);
+        }
+        CHECK(scene.leaving_view(0) < 0);
+        // The box.
+        c.kind = 3, c.service = 0x1C0;
+        for (int i = 0; i < 60; ++i) step(0, 0);
+        CHECK(scene.camera(0, shot) && scene.active(0));
+        for (int stage = 2; stage < 5; ++stage) {
+            c.stage = stage;
+            for (int i = 0; i < (stage == 3 ? 600 : 60); ++i) {
+                step(0, 0);
+                CHECK(scene.camera(0, shot) && scene.leaving_view(0) < 0);
+            }
+        }
+        // Away: the pit's camera to 30 m from the box, then one place on the car to the lane's end.
+        c.stage = 5, c.kind = 4, c.service = 0;
+        for (z = 0; z > -29; z -= 0.25f) step(z, 15);
+        CHECK(scene.camera(0, shot) && scene.leaving_view(0) < 0);
+        for (z = -31; z > -32; z -= 0.25f) step(z, 15);
+        CHECK(!scene.camera(0, shot));
+        const int view = scene.leaving_view(0);
+        CHECK(view == 0 || (view >= 21 && view <= 24));
+        for (; z > -90; z -= 0.25f) step(z, 15);
+        CHECK(scene.leaving_view(0) == view);
+        c.stage = 0, c.kind = 5;
+        step(z, 15);
+        CHECK(scene.leaving_view(0) < 0 && !scene.camera(0, shot));
+        // A start from the box (a qualifying run's): neither.
+        scene.reset();
+        c.stage = 5, c.kind = 4;
+        for (int i = 0; i < 90; ++i) step(0, 0);
+        CHECK(!scene.camera(0, shot) && scene.leaving_view(0) < 0);
+    }
+    if (!ran) SKIP("no Gran Turismo 4 disc among GT4R_DISC");
+}
+
 // The sounds' times of a stop against the original's recording (26-endurance/family_cup_bspec_pit_stop_whole_race.mp4, the
 // effects found by their samples): tires and fuel, the hold counter's stages.
 TEST(pit_scene_sounds_disc) {

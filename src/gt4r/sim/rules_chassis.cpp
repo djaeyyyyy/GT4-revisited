@@ -4,6 +4,7 @@
 
 #include "base/ee_math.h"
 #include "gt4r/sim/program.h"
+#include "gt4r/sim/step_rate.h"
 #include "sim/exact/build_math.h"
 
 namespace gt4r::sim::rules {
@@ -113,10 +114,10 @@ void lateral_yaw(ex::Car& c, ChassisExtra& x, const TireExtra& t, const WheelLay
     c.yaw_accel = torque * c.p.inv_yaw_inertia;
     // 0x350D40: the yaw acceleration's follower.
     {
-        const F k60 = F::raw(0x3C888888);
+        const F step = StepRate::current().seconds();
         const F e = c.yaw_accel - x.yaw_follow;
-        x.yaw_follow_v = x.yaw_follow_v + (e * F::raw(0x43FA0000) - x.yaw_follow_v * F::raw(0x41A00000)) * k60;
-        x.yaw_follow = x.yaw_follow + x.yaw_follow_v * k60;
+        x.yaw_follow_v = x.yaw_follow_v + (e * F::raw(0x43FA0000) - x.yaw_follow_v * F::raw(0x41A00000)) * step;
+        x.yaw_follow = x.yaw_follow + x.yaw_follow_v * step;
     }
     const F r = c.yaw_rate + c.yaw_accel * dt;
     const F hi = F::raw(0x40C90FDA), lo = F::raw(0xC0C90FDA);

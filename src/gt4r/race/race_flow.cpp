@@ -19,11 +19,11 @@ std::vector<int> grid_places(size_t entries, size_t player) {
     return place;
 }
 
-int start_hold_steps(StartType type, int given_seconds) {
+int start_hold_steps(StartType type, int given_seconds, int hz) {
     switch (type) {
-    case StartType::Given: return std::max(0, given_seconds) * 60;
-    case StartType::Eight: return 8 * 60;
-    case StartType::Ten: return 10 * 60;
+    case StartType::Given: return std::max(0, given_seconds) * hz;
+    case StartType::Eight: return 8 * hz;
+    case StartType::Ten: return 10 * hz;
     default: return 0;
     }
 }
@@ -49,6 +49,7 @@ int start_crossings(float v, float lap_length, std::span<const float> sectors, f
 
 void RaceFlow::begin(const FlowSetup& setup, std::span<const CarState> cars) {
     setup_ = setup;
+    rate_ = sim::StepRate::current();
     cars_.assign(cars.size(), CarRecord{});
     for (size_t i = 0; i < cars.size(); ++i) {
         CarRecord& r = cars_[i];
@@ -67,7 +68,7 @@ void RaceFlow::begin(const FlowSetup& setup, std::span<const CarState> cars) {
     }
     signal_start_ = false;
     claims_.clear();
-    hold_total_ = hold_ = start_hold_steps(setup.start, setup.start_seconds);
+    hold_total_ = hold_ = start_hold_steps(setup.start, setup.start_seconds, rate_.hz);
     clock_ = 0;
     finishers_ = 0;
     player_finish_steps_ = -1;
@@ -170,8 +171,8 @@ void RaceFlow::resume(size_t car, int crossings, s64 base_ms, s64 clock, float v
 void RaceFlow::cross(size_t i, float was, float now, Events& ev) {
     using gt3r::ee::F;
     CarRecord& r = cars_[i];
-    const F prev(was), cur(now), lap(setup_.lap_length), half = F::raw(0x3F000000), fifty = F::raw(0x42480000);
-    auto units = [&](F share) { return s64(gt3r::ee::to_int((share * fifty).bits)); };
+    const F prev(was), cur(now), lap(setup_.lap_length), half = F::raw(0x3F000000), step = gt3r::ee::int_to_f(rate_.clock_units());
+    auto units = [&](F share) { return s64(gt3r::ee::to_int((share * step).bits)); };
     if (prev <= cur) {
         if (prev + lap * half < cur) { // backwards over the line
             r.back = r.back < 250 ? u8(r.back + 1) : u8(250); // (0x358608: at most 250)
@@ -242,7 +243,7 @@ RaceFlow::Events RaceFlow::step(std::span<const CarState> cars) {
     if (hold_ > 0) {
         // The hold: counted down before the step, the clock stands; a beep at each of the last three whole seconds.
         --hold_;
-        if (hold_ > 0 && hold_ < 240 && hold_ % 60 == 0) ev.beep = true;
+        if (hold_ > 0 && hold_ < 4 * rate_.hz && hold_ % rate_.hz == 0) ev.beep = true;
         if (hold_ > 0) {
             for (size_t i = 0; i < cars.size(); ++i) cars_[i].prev_v = cars[i].course_v;
             return ev;
@@ -256,7 +257,7 @@ RaceFlow::Events RaceFlow::step(std::span<const CarState> cars) {
             cars_[i].prev_v = cars[i].course_v;
         }
     // The clock's step (virtual 15, after the crossings: a rolling start's first in the step the line is taken).
-    if (clock_running_) clock_ = std::min<s64>(clock_ + kClockPerStep, 0x405F7DFD);
+    if (clock_running_) clock_ = std::min<s64>(clock_ + rate_.clock_units(), 0x405F7DFD);
     if (was_started) ++started_steps_;
     else if (ev.start) started_steps_ = 0;
     if (player_finish_steps_ >= 0 && !ev.player_finished) ++player_finish_steps_;
@@ -269,7 +270,7 @@ void RaceFlow::finish_now(size_t car, float share) {
     CarRecord& r = cars_[car];
     r.finished = true;
     r.finish_order = finishers_++;
-    r.finish_units = std::max<s64>(0, clock_ - kClockPerStep + s64(gt3r::ee::to_int((gt3r::ee::F(std::clamp(share, 0.0f, 1.0f)) * gt3r::ee::F::raw(0x42480000)).bits)));
+    r.finish_units = std::max<s64>(0, clock_ - rate_.clock_units() + s64(gt3r::ee::to_int((gt3r::ee::F(std::clamp(share, 0.0f, 1.0f)) * gt3r::ee::int_to_f(rate_.clock_units())).bits)));
     if (car == setup_.player) player_finish_steps_ = 0;
 }
 
@@ -436,12 +437,12 @@ bool ResultBoard::take_changed(size_t row) {
     return c;
 }
 
-CountdownMessage countdown_message(int left, int total, bool display_full, int steps_since_start, bool start_signal) {
+CountdownMessage countdown_message(int left, int total, bool display_full, int steps_since_start, bool start_signal, int hz) {
     CountdownMessage out;
     if (left > 1 && total > 0) {
         // Each whole second n left is written when n x 60 + 1 steps are left (0x39D390), shown 0.8 s with a fade of
         // 0.15 s; 4 and more only while the display is full, with no fade.
-        const int n = (left + 58) / 60, at = n * 60 + 1;
+        const int n = (left + hz - 2) / hz, at = n * hz + 1;
         if (n > 0 && at <= total && (n < 4 || display_full)) out.seconds = n, out.steps = at - left, out.hold = 0.8f, out.fade = n < 4 ? 0.15f : 0.0f;
     } else if (left == 0 && steps_since_start >= 0 && start_signal) {
         // START at the release: 1.0 s and a fade of 0.15 s.

@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 using script::Value;
 
@@ -499,10 +500,17 @@ TEST(disc_gt_mode_loop_championship_left) {
         stale.course = "tsukuba";
         menu::complete_race_request(*f.rt, stale);
         CHECK(stale.course == race2_course);
-        menu::RaceRequest field = *again;
+        menu::RaceRequest field = g.race; // (the menus' own request, as the race screen reads it: it names no sequence)
         CHECK(menu::resumed_championship_field(*f.rt, field) && field.overwrite_enemy_num == 5 && field.entries.size() == 6);
         for (size_t k = 1; k < field.entries.size() && k < g.series.entrants.size(); ++k)
             CHECK(field.entries[k] == n->db().label(g.series.entrants[k].code));
+        // The race takes the game's kept request as its own sequence's, also after a license test's Next left "license" there:
+        // the championship's field and its paints, not a test's pool in order.
+        const std::string left = std::exchange(f.rt->game().race.sequence, "license");
+        menu::RaceRequest kept = menu::kept_race_request(f.rt->game(), "championship");
+        CHECK(kept.sequence == "championship" && kept.race == again->race);
+        CHECK(menu::resumed_championship_field(*f.rt, kept) && kept.entries == field.entries && kept.entry_paints == field.entry_paints);
+        f.rt->game().race.sequence = left;
     }
     print_stubs(f);
     CHECK(f.clean());
@@ -580,7 +588,7 @@ TEST(disc_gt_mode_loop_championship_left_before_its_first_race) {
     menu::record_championship_field(*f.rt, {{q.request.car, 0}, {"falcon_xr8_race_00", 0}});
     CHECK(g.series.entrants.size() == 6);
     // A new championship is not a kept one: no field taken from the series for it.
-    menu::RaceRequest fresh = q.request;
+    menu::RaceRequest fresh = g.race;
     CHECK(!menu::championship_kept(g) && !menu::resumed_championship_field(*f.rt, fresh));
     // Exit before any race: kept, 0 races run.
     g.suspend_series(true);
@@ -592,7 +600,7 @@ TEST(disc_gt_mode_loop_championship_left_before_its_first_race) {
     CHECK(again && again->course == roadster_course(f, 1));
     CHECK(menu::championship_kept(g));
     if (!again) return;
-    menu::RaceRequest resumed = *again;
+    menu::RaceRequest resumed = g.race; // (the menus' own request, as the race screen reads it: it names no sequence)
     CHECK(menu::resumed_championship_field(*f.rt, resumed) && resumed.overwrite_enemy_num == 5 && resumed.entries.size() == 6);
     for (size_t k = 1; k < resumed.entries.size() && k < field.size(); ++k) {
         CHECK(resumed.entries[k] == field[k].first && resumed.entry_paints[k] == field[k].second);
@@ -689,7 +697,7 @@ TEST(disc_gt_mode_loop_championship_tuning_car_grand_prix_taken_up_again) {
         const std::string course = row.size() >= 8 ? n->db().label(u64(rd32(row, 0)) | u64(rd32(row, 4)) << 32) : std::string();
         CHECK(asked && !course.empty() && asked->course == course && g.series.races_run == race - 1);
         if (asked) std::printf("  taken up again: race %d on %s\n", race, asked->course.c_str());
-        menu::RaceRequest grid_q = asked ? *asked : again.request;
+        menu::RaceRequest grid_q = g.race; // (the menus' own request, as the race screen reads it: it names no sequence)
         CHECK(menu::resumed_championship_field(*f.rt, grid_q) && grid_q.entries.size() == drawn.size());
         for (size_t k = 1; k < grid_q.entries.size() && k < drawn.size(); ++k) CHECK(grid_q.entries[k] == drawn[k]);
         std::vector<std::string> cars = {drawn[0]};
@@ -1080,6 +1088,59 @@ TEST(disc_menu_jukebox_library) {
         CHECK(f.focus() == "list_box");
         f.press({menu::Key::Accept, menu::Key::Down, menu::Key::Accept});
         CHECK(f.clean() && list->list_drag == -1);
+        ++runs;
+    }
+    if (!runs) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+}
+
+// The jukebox's Shuffle: its page leaves the list with the places on the page as they were and a drawn playing order, which
+// the races play by (0x19E900, 0x438170); initStraight and initShuffle make the playing order again.
+TEST(disc_menu_jukebox_shuffle) {
+    int runs = 0;
+    for (const auto& d : test::discs()) {
+        if (d->info().game != Game::GT4) continue;
+        Flow f(*d);
+        f.rt->game().next_menu_arg = "MusicRoot";
+        f.rt->boot();
+        f.rt->start_project("slide");
+        f.rt->settle();
+        const menu::GameState::PlayList& list = f.rt->game().bgm_playlist;
+        const auto places = [&](bool playing) {
+            std::vector<int> v;
+            for (u32 i = 0; i < list.rows; ++i)
+                if (list.row[i].enabled) v.push_back(playing ? list.row[i].order : list.row[i].order2);
+            return v;
+        };
+        const std::vector<int> straight = places(true);
+        std::vector<int> every(straight.size());
+        for (size_t i = 0; i < every.size(); ++i) every[i] = int(i);
+        const auto complete = [&](std::vector<int> v) { return std::sort(v.begin(), v.end()), v == every; };
+        CHECK(straight.size() > 2 && complete(straight));
+        script::Vm& vm = f.rt->vm();
+        const script::Value playlist = vm.attribute(vm.attribute(vm.lookup("main::game"), "option"), "bgm_playlist");
+        if (f.rt->play_row_fields == 4) {
+            // As the page applies it when it is left: rows of [place on the page, played, enabled, place in the playing order].
+            const std::vector<script::Value> rows = *vm.attribute(playlist, "play_data").items();
+            std::vector<script::Value> turned;
+            for (const script::Value& row : rows) {
+                std::vector<script::Value> r = *row.items();
+                if (r[2].truthy()) r[3] = script::Value::integer(s32(straight.size()) - 1 - s32(r[3].as_float()));
+                turned.push_back(script::Value::array(std::move(r)));
+            }
+            f.rt->game().bgm_playlist.position = 3;
+            vm.member(playlist, "play_data")->set(vm, script::Value::array(std::move(turned)));
+            CHECK(list.position == 0 && places(false) == straight && places(true) != straight && complete(places(true)));
+        } else { // (the Japanese disc: setting `shuffle` makes the order)
+            vm.member(playlist, "shuffle")->set(vm, script::Value::integer(1));
+            CHECK(list.shuffle == 1 && places(true) != straight && complete(places(true)));
+            vm.member(playlist, "shuffle")->set(vm, script::Value::integer(0));
+            CHECK(list.shuffle == 0 && places(true) == every);
+        }
+        const u16 seed = list.seed;
+        vm.call(vm.attribute(playlist, "initShuffle"), {});
+        CHECK(places(true) != straight && complete(places(true)) && list.seed != seed && list.position == 0 && !list.none);
+        vm.call(vm.attribute(playlist, "initStraight"), {});
+        CHECK(places(true) == every);
         ++runs;
     }
     if (!runs) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");

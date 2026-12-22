@@ -3,6 +3,7 @@
 #include "test_framework.h"
 
 #include "formats/model/gtm1.h"
+#include "formats/model/gtm1_writer.h"
 #include "render/view3d.h"
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/course/runway.h"
@@ -186,6 +187,68 @@ TEST(mdls_becomes_gtm1) {
         CHECK(fd[0].env_c0[0] == 1 && fd[0].env_c1[0] == 0 && std::signbit(fd[0].env_c1[0]));
         CHECK(fd[1].env_c0[0] == 1 && fd[1].env_c1[0] == 0 && !std::signbit(fd[1].env_c1[0]));
     }
+}
+
+// A GTM1 block as a model set (mdls::from_gtm1): the same triangles, positions and colors decoded through both, the model
+// records' spheres the block's; its texture sets carried as they are.
+TEST(mdls_from_gtm1) {
+    gt3r::gtm1::Source s;
+    s.materials.push_back(Bytes(0x50, 0));
+    for (int n = 0; n < 2; ++n) {
+        gt3r::gtm1::SourceChunk c;
+        gt3r::gtm1::SourcePacket p;
+        p.gif = {0, 0x3005u << 15, 0x5}; // (a strip, Gouraud, no texture)
+        p.strips = {4};
+        p.pos = {{0, 0, float(n)}, {1, 0, float(n)}, {0, 1, float(n)}, {1, 1, float(n) + 0.5f}};
+        p.colors = {{0x40, 0x80, 0xFF, 0x80}, {1, 2, 3, 0x80}, {0x10, 0x20, 0x30, 0x80}, {0xFF, 0, 0, 0x80}};
+        c.packets.push_back(p);
+        s.chunks.push_back(std::move(c));
+        gt3r::gtm1::SourceNode node;
+        node.sphere = {0.5f, 0.5f, float(n), 1.0f + float(n)};
+        node.program = {{0x04, {u8(n)}, 0}, {0x00, {}, 0}};
+        s.nodes.push_back(std::move(node));
+    }
+    const Bytes g = gt3r::gtm1::write_gtm1(s);
+    const Bytes m = mdls::from_gtm1(g);
+    const mdls::Header h = mdls::read_header(m);
+    CHECK(h.models == 2 && h.shapes == 2 && h.materials == 1 && h.texture_lists == 0 && !h.script && h.size == m.size());
+    float r;
+    std::memcpy(&r, m.data() + h.model_table + 0x28 + 0x08, 4);
+    CHECK(r == 2.0f && gt3r::rd32(m, h.model_table + 0x1C) == ~0u);
+    const gt3r::scene::Model a = gt3r::gtm1::decode_gtm1(g, {}, "gtm1"), b = mdls::build_model(m);
+    CHECK(a.meshes.size() == b.meshes.size() && a.meshes.size() == 2);
+    for (size_t i = 0; i < a.meshes.size() && i < b.meshes.size(); ++i) {
+        CHECK(a.meshes[i].indices.size() == b.meshes[i].indices.size() && a.meshes[i].vertices.size() == b.meshes[i].vertices.size());
+        for (size_t v = 0; v < a.meshes[i].vertices.size() && v < b.meshes[i].vertices.size(); ++v) {
+            CHECK(std::equal(a.meshes[i].vertices[v].pos, a.meshes[i].vertices[v].pos + 3, b.meshes[i].vertices[v].pos));
+            CHECK(a.meshes[i].vertices[v].color == b.meshes[i].vertices[v].color);
+        }
+    }
+    // With texture sets: each where the list says, whole, at 64-byte steps; data that is no set is refused.
+    auto set_of = [](u8 fill) {
+        Bytes t(0x40, fill);
+        std::memcpy(t.data(), "Tex1", 4);
+        gt3r::wr32(t, 0x0C, u32(t.size()));
+        return t;
+    };
+    s.texsets = {set_of(1), set_of(2)}, s.texset_table = {1, 0, 1};
+    const Bytes w = mdls::from_gtm1(gt3r::gtm1::write_gtm1(s));
+    const mdls::Header wh = mdls::read_header(w);
+    CHECK(wh.texture_lists == 1 && wh.texture_sets == 3 && wh.shapes == 2 && wh.size == w.size());
+    const u32 list = gt3r::rd32(w, wh.texture_table);
+    for (u32 i = 0; i < 3; ++i) {
+        const u32 at = gt3r::rd32(w, list + 4 * i);
+        const Bytes& want = s.texsets[s.texset_table[i]];
+        CHECK((at & 63) == 0 && at + want.size() <= w.size() && std::equal(want.begin(), want.end(), w.begin() + at));
+    }
+    s.texsets = {Bytes(16, 0)}, s.texset_table = {0};
+    bool refused = false;
+    try {
+        mdls::from_gtm1(gt3r::gtm1::write_gtm1(s));
+    } catch (const FormatError&) {
+        refused = true;
+    }
+    CHECK(refused);
 }
 
 TEST(disc_models_decode) {

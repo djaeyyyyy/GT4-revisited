@@ -15,6 +15,7 @@
 #include "gt4r/race/replay_script.h"
 #include "gt4r/race/race_log.h"
 #include "gt4r/race/replay_file.h"
+#include "gt4r/race/replay_start.h"
 #include "gt4r/race/gadgets.h"
 #include "gt4r/race/gadget_bodies.h"
 #include "gt4r/formats/course/runway_gtrw.h"
@@ -805,6 +806,46 @@ TEST(race_log_round_trip) {
         threw = true;
     }
     CHECK(threw);
+}
+
+// A saved replay's start, read back from its log: the hold's whole length from its first step, else a start on the move by the
+// conductor, with the step the player's car was let go in.
+TEST(race_replay_start_from_log) {
+    // `hold` steps of hold as the race logs them (the step's count already taken), then the race; the player's car let go after
+    // step `released` (0: never), another car before it.
+    const auto log = [](int hold, int released) {
+        race::LogWriter w;
+        const std::vector<race::CarInput> in(2);
+        const auto release = [&](int car) {
+            race::ByteWriter b;
+            b.s32v(car);
+            w.op(race::LogOp::ReleaseStart, b);
+        };
+        for (int k = 1; k <= 700; ++k) {
+            const int left = std::max(0, hold - k + 1); // (RaceFlow::hold_left before the step)
+            w.step(in, left > 1, true, u32(std::max(0, left - 1)));
+            if (k == released - 1) release(1);
+            if (k == released) release(0);
+        }
+        return w.bytes();
+    };
+    using race::Conductor;
+    using race::StartType;
+    CHECK(race::replay_start(log(600, 0), Conductor::Other, 0, 0).type == StartType::Ten);
+    CHECK(race::replay_start(log(480, 0), Conductor::License, 0, 0).type == StartType::Eight);
+    CHECK(race::replay_start(log(500, 0), Conductor::Other, 0, 0, 50).type == StartType::Ten); // (a recording of 50 steps a second)
+    CHECK(race::replay_start(log(400, 0), Conductor::Other, 0, 0, 50).type == StartType::Eight);
+    const race::ReplayStart given = race::replay_start(log(420, 0), Conductor::Other, 0, 0);
+    CHECK(given.type == StartType::Given && given.seconds == 7);
+    const race::ReplayStart rolling = race::replay_start(log(0, 300), Conductor::Other, 22, 0);
+    CHECK(rolling.type == StartType::Rolling && rolling.release_step == 300 && rolling.hand_over_step == -1);
+    const race::ReplayStart free = race::replay_start(log(0, 180), Conductor::Other, 22, 3);
+    CHECK(free.type == StartType::Rolling && free.hand_over_step == 180);
+    const race::ReplayStart moving = race::replay_start(log(0, 120), Conductor::Mission, 22, 0);
+    CHECK(moving.type == StartType::Moving && moving.release_step == 120);
+    CHECK(race::replay_start(log(0, 0), Conductor::Other, 0, 0).type == StartType::None);
+    CHECK(race::replay_start(log(0, 0), Conductor::Other, 22, 6).type == StartType::None); // (a pit start)
+    CHECK(race::replay_start({}, Conductor::Other, 0, 0).type == StartType::None);
 }
 
 TEST(race_gadgets_disc) {

@@ -34,6 +34,8 @@ public:
     const std::vector<Row>& rows() const { return rows_; }
     int position() const { return position_; }
     void set_position(int p) { position_ = p; }
+    // A round under way at place `p` of the order: the places before it played.
+    void resume(int p);
     bool shuffle() const { return shuffle_; }
     void set_shuffle(bool s, u16 seed) { shuffle_ = s, seed_ = seed; }
     u16 seed() const { return seed_; }

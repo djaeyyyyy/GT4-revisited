@@ -71,7 +71,8 @@ struct Database {
         int ps = 0;
         float torque = 0; // kgf.m
         std::string displacement, layout, valves, aspiration, power_rpm, torque_rpm;
-        int drivetrain = -1;
+        int drivetrain = -1; // the car pages' (0x145EF0): -1 where the row lists none ("--")
+        int drive = -1;      // the row's own (0x445E20), listed or not; -1: no row
         int length = 0, height = 0, weight = 0; // mm, mm, kg; 0: not known
         std::vector<Paint> paints;
     };

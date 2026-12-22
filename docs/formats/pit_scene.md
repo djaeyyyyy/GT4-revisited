@@ -80,8 +80,10 @@ a metre; 0x3D1BE0 keeps it level at the man's height, with no rise along a slopi
 
 ## The cameras (`fn_003CBB28`, `fn_003CBD00`, `fn_003CC010`, `fn_003CB2C0`; `CameraSys::CameraPitIn`)
 
-The race's view gives way to the pit's camera while its number is 5 or more (`fn_003FD620` mode 1 by `fn_003D2840`), and
-the crew is drawn only then. Number 4 on the lane (nothing shown), 8 from the driver's kind 3 (25 m before the box) or
+The race's view gives way to the pit's camera while it has a number and has had one for a second (`fn_003FD620` mode 1 by
+RacePS2Base::vf135, `fn_003D2788`, `fn_003CBCB0`): the view the player drives in, the course's cameras (B-spec's) and the car's own
+places alike (0x374E90, 0x3751F0, 0x3754F0). The crew is drawn only while the number is 5 or more (`fn_003D2840`). Number 4 on the
+lane (the car from above and behind, looking steeply down), 8 from the driver's kind 3 (25 m before the box) or
 5 m from it, 12 at stage 2, 14 at 3 and 4, 16 once every wheel is on (or none is changed: a cut), 20 leaving, within 30 m
 of the box, then -1. The sequence by the filler's side: `pitcam_fuel_FR` / `RR` (right, ahead of or behind the middle),
 `_R` (rear), `_FL` / `_RL`, `_F`, `_unknown` (info bit 2), `pitcam_tire_unknown` (bit 3). An entry that begins picks one
@@ -99,7 +101,17 @@ up) and `TargetCoord`:
 | 7 | where the car was at the cut |
 
 ✔ Against the states' eyes and targets. The picture is held by hand: the view turned about x and y by two values that go
-a twenty-fifth of the way (0.1 x 0.4) to a random -1 .. 1 (a new one with 0.15 a step), x 1.4 x lens / 80.
+a twenty-fifth of the way (0.1 x 0.4) to a random -1 .. 1 (a new one with 0.15 a step), x 1.4 x lens / 80. That is from number 8 on
+(0x3D2928); on the lane the 0.1 is the car's speed squared from 10 to 80 km/h as 0 .. 1, a new value comes with 0.3 a step, and the
+turn is x 0.7 x lens / 80, only while the camera itself moves faster than 0.5 m/s.
+
+**Taking over and letting go**: the pit's camera comes on with a dissolve of 0.5 s (0x377898); its own cuts have none. It lets go to
+the player's view with the race's own dissolve. Under the course's cameras (B-spec) the rest of the lane, stage 5, is seen from a place
+on the car (mode 3: vf137, `fn_003D28A0`, 0x377A60): one of five at random (0x6211A0: 21, 22, 23, 24, 0), in the car where the car has
+no such place, dissolved to over 0.5 s; the course's cameras come back at the lane's end. Only for a car that came in along the lane
+(+0x9290), not one that starts in its box. ✔ `26-endurance/family_cup_bspec_pit_stop_whole_race.mp4`: the look down from 1'05.5, the
+crew from the box, the car driving away from the camera, the in-car view from 1'43 to the lane's end. SCPS-17001 v1.05's cameras are
+the same code and values.
 
 ## The sounds
 

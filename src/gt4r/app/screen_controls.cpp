@@ -416,14 +416,14 @@ private:
         const bool wheel = in.wheel_steering(player_);
         std::vector<Binding> out{axis("Steer (an axis)", gt3r::InputSource::Half::Full), axis("Steer left", gt3r::InputSource::Half::Negative), axis("Steer right", gt3r::InputSource::Half::Positive),
                                  button("Accelerate", PadButton::Cross), button("Brake", PadButton::Square), button("Handbrake", PadButton::Circle), button("Reverse", PadButton::Triangle)};
+        // The nitrous (player_controls.h kNitrousControl): the engine's extra control, on every device.
+        Binding nitrous;
+        nitrous.label = "Nitrous", nitrous.target = gt3r::extra_control(input::kNitrousControl);
         if (wheel) {
             for (const Binding& b : {button("Right paddle", PadButton::R1), button("Left paddle", PadButton::L1), button("Lever: shift up", PadButton::R2), button("Lever: shift down", PadButton::L2),
                                      button("Change view", PadButton::Select, true), button("Look back (wheel's Down)", PadButton::Down), button("Ghost (wheel's Up)", PadButton::Up),
                                      button("Pause", PadButton::Start)})
                 out.push_back(b);
-            // The wheel's nitrous (player_controls.h kNitrousControl): the engine's extra control, read into the game's key.
-            Binding nitrous;
-            nitrous.label = "Nitrous", nitrous.target = gt3r::extra_control(input::kNitrousControl);
             out.push_back(nitrous);
         } else {
             // The look round the car after Look back, as the shared engine's settings have it (gt3r::race_action_name): the
@@ -434,7 +434,7 @@ private:
             ahead.halves = true;
             for (const Binding& b : {button("Shift up", PadButton::R2), button("Shift down", PadButton::L2), button("Change view", PadButton::R1), button("Look back", PadButton::L1),
                                      axis(H::Full, gt3r::PadAxis::RX), ahead, axis(H::Negative, gt3r::PadAxis::RX), axis(H::Positive, gt3r::PadAxis::RX),
-                                     button("Nitrous", PadButton::Down), button("Ghost", PadButton::Up), button("Pause", PadButton::Start)})
+                                     nitrous, button("Driving line (license tests)", PadButton::Down), button("Ghost", PadButton::Up), button("Pause", PadButton::Start)})
                 out.push_back(b);
         }
         return out;

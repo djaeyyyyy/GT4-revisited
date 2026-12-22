@@ -8,10 +8,12 @@
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/image_pack.h"
+#include "gt4r/menu/kanji_font.h"
 #include "gt4r/formats/db/race_labels.h"
 #include "gt4r/menu/earlier_saves.h"
 #include "gt4r/menu/game_network.h"
 #include "gt4r/menu/game_bspec.h"
+#include "gt4r/audio/race_playlist.h"
 #include "gt4r/formats/sound/sound_index.h"
 #include "gt4r/menu/game_opponents.h"
 #include "gt4r/sim/ai/bspec_skill.h"
@@ -161,6 +163,26 @@ float ProgramRandom::next01() {
 // The car database's name tables for a menus' language (db::names_language).
 static std::string database_language(const std::string& code) { return db::names_language(code); }
 
+// Whether the menus' fonts have every letter of a mod's text: the Latin fonts' (to U+00FF), the language's double-byte font's
+// and the full-width forms drawn as Latin letters (text_layout.cpp). `language`: the menus' ("US").
+static bool menus_can_show(std::string_view text, FileReader& read, const std::string& language) try {
+    std::u32string wide;
+    for (const char32_t c : decode_utf8(text))
+        if (c > 0xFF && !(c >= 0xFF01 && c <= 0xFF5E)) wide += c;
+    if (wide.empty()) return true;
+    for (const std::string& path : kanji_font_paths(language)) {
+        const std::optional<Bytes> file = read(path);
+        if (!file) continue;
+        const KanjiFont font = KanjiFont::parse(*file);
+        return !font.faces.empty() && std::all_of(wide.begin(), wide.end(), [&](char32_t c) {
+            return std::all_of(font.faces.begin(), font.faces.end(), [&](const KanjiFace& f) { return f.cell(u32(c)) >= 0; });
+        });
+    }
+    return false;
+} catch (const std::exception&) { // (a font that cannot be read draws nothing: menu_page_drawer.h logs it)
+    return false;
+}
+
 db::SpecDb* Database::get(const RuntimeConfig& config) {
     const std::string want = database_language(rt ? rt->language() : config.language);
     if (tried && (!db || want == language)) return db.get();
@@ -194,6 +216,9 @@ db::SpecDb* Database::get(const RuntimeConfig& config) {
         cars = db->cars();
         for (size_t i = 0; i < cars.size(); ++i) by_label[cars[i].label] = i;
         courses = db->courses();
+        // The mods' courses, as the menus' own text has the disc's (by the label when the menus' fonts lack a letter of the name).
+        for (const db::SpecDb::ModCourse& c : db->mod_courses())
+            if (c.id) rt->add_text("CourseName", c.label, menus_can_show(c.name, rt->reader(), rt->language()) ? c.name : c.label);
     } catch (const std::exception& e) {
         rt->note(std::string("no car database: ") + e.what());
         db.reset();
@@ -324,7 +349,7 @@ const Database::Spec& Database::spec(const std::string& label) {
             if (const ByteSpan r = chassis->row(*id); r.size() >= 0x0E) sp.weight = u16at(r, 0x0C), sp.length = u16at(r, 0x08), sp.height = u16at(r, 0x0A);
     if (const std::optional<u32> id = part(10))
         if (const db::Table* trains = db->table("DRIVETRAIN"))
-            if (const ByteSpan r = trains->row(*id); r.size() > 0x10) sp.drivetrain = r.size() > 0x0F && r[0x0F] == 1 ? r[0x10] : -1;
+            if (const ByteSpan r = trains->row(*id); r.size() > 0x10) sp.drive = r[0x10], sp.drivetrain = r[0x0F] == 1 ? r[0x10] : -1;
     // The paints: the car's rows of VARIATION<language>; paint c is the row whose +0x04 is
     // c + 1 (0x4458D0).
     const db::Labels* cars_ = db->labels("GENERIC_CAR");
@@ -507,13 +532,13 @@ for (const char* nothing : {"applyRaceDisplayMode", "applyMenuDisplayMode"})
         option->method(nothing, [](Vm&, const Value&, Args) { return Value{}; });
     install_controllers(s, *option);
     // The music and slide-show play lists (GameState::PlayList): `play_data` is a row a piece of
-    // the streamed `racing` group, each [place in the order, played, enabled, the place's copy]
+    // the streamed `racing` group, each [place on the jukebox's page, played, enabled, place in the playing order] (0x19E900:
+    // the last is the row's +0xA, which the races play by; a shuffled list's is the scripts' own draw)
     // ([played, enabled, place] on the Japanese disc, whose scripts write and read rows of three:
     // Runtime::play_row_fields) (the configuration's init_raceplaylist writes them: places for the region's pieces, -1 and
     // disabled for the others). A list not filled yet has the group's count of rows (the disc's
     // bgm/<region>/ads.inf, its third group; ❓ the slide show's list as long, as a saved game
-    // has it). ❓ initShuffle is taken as the program's making of the order again: position 0,
-    // every enabled row unplayed, "none" when no row is enabled.
+    // has it). initStraight (0x437EF0) and initShuffle (0x437F58) make the playing order again.
     for (const auto& [list_name, list] : {std::pair<const char*, GameState::PlayList*>{"bgm_playlist", &s->bgm_playlist}, {"slide_playlist", &s->slide_playlist}}) {
         auto p = std::make_shared<Object>("MPlayList");
         GameState::PlayList* l = list;
@@ -535,7 +560,7 @@ for (const char* nothing : {"applyRaceDisplayMode", "applyMenuDisplayMode"})
             for (u32 i = 0; i < rows(); ++i) {
                 const GameState::PlayList::Row& row = l->row[i];
                 if (r->play_row_fields == 3) out.push_back(Value::array({number(row.played), number(row.enabled), number(row.order)}));
-                else out.push_back(Value::array({number(row.order), number(row.played), number(row.enabled), number(row.order2)}));
+                else out.push_back(Value::array({number(row.order2), number(row.played), number(row.enabled), number(row.order)}));
             }
             return Value::array(std::move(out));
         }, [s, l, rows, r](const Value& v) {
@@ -551,21 +576,34 @@ for (const char* nothing : {"applyRaceDisplayMode", "applyMenuDisplayMode"})
                     row.played = u8((*d)[0].as_float() != 0), row.enabled = u8((*d)[1].as_float() != 0), row.order = row.order2 = gt3r::s8((*d)[2].as_float());
                 } else {
                     r->play_row_fields = 4;
-                    row.order = gt3r::s8((*d)[0].as_float()), row.played = u8((*d)[1].as_float() != 0), row.enabled = u8((*d)[2].as_float() != 0), row.order2 = gt3r::s8((*d)[3].as_float());
+                    row.order2 = gt3r::s8((*d)[0].as_float()), row.played = u8((*d)[1].as_float() != 0), row.enabled = u8((*d)[2].as_float() != 0);
+                    row.order = d->size() > 3 ? gt3r::s8((*d)[3].as_float()) : row.order2;
                 }
             }
             // ❓ "none" follows the rows given (a saved game after the configuration's list has 0).
-            l->none = 1;
+            l->none = 1, l->position = 0; // (the order from its first place: 0x438150)
             for (u32 i = 0; i < rows(); ++i)
                 if (l->row[i].enabled) l->none = 0;
         });
-        p->method("initShuffle", [s, l, rows](Vm&, const Value&, Args) {
-            bool any = false;
-            for (u32 i = 0; i < rows(); ++i) l->row[i].played = !l->row[i].enabled, any |= l->row[i].enabled != 0;
-            l->none = !any, l->position = 0;
-            return Value{};
+        const auto remake = [l, rows](bool shuffled) {
+            audio::RacePlaylist order(rows());
+            for (size_t i = 0; i < order.rows().size(); ++i) order.rows()[i].enabled = l->row[i].enabled != 0;
+            order.set_shuffle(shuffled, l->seed);
+            order.build();
+            l->none = 1, l->position = 0, l->seed = order.seed();
+            for (size_t i = 0; i < order.rows().size(); ++i) {
+                const audio::RacePlaylist::Row& made = order.rows()[i];
+                l->row[i].played = made.played, l->row[i].order = gt3r::s8(made.order);
+                if (made.enabled) l->none = 0;
+            }
+        };
+        for (const bool shuffled : {false, true}) // (the list's `shuffle` stays as it is)
+            p->method(shuffled ? "initShuffle" : "initStraight", [remake, shuffled](Vm&, const Value&, Args) { return remake(shuffled), Value{}; });
+        // (the Japanese disc's rows have no playing order of the scripts': there setting `shuffle` makes it, 0x430890 in its program)
+        p->property("shuffle", [s, l] { return number(l->shuffle); }, [l, r, remake](const Value& v) {
+            l->shuffle = v.truthy();
+            if (r->play_row_fields == 3) remake(l->shuffle != 0);
         });
-        p->property("shuffle", [s, l] { return number(l->shuffle); }, [s, l](const Value& v) { l->shuffle = v.truthy(); });
         option->set(list_name, object_value(p));
     }
     return option;

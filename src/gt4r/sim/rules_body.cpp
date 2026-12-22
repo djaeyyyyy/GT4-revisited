@@ -1,6 +1,7 @@
 // Gran Turismo 4's suspension and attitude (rules_body.h).
 
 #include "gt4r/sim/rules_body.h"
+#include "gt4r/sim/step_rate.h"
 
 #include "base/ee_math.h"
 #include "sim/exact/build_math.h"
@@ -330,8 +331,9 @@ F spring_rate(const ex::Car& c, const WheelLayout& l, int w, u8 category, u8 sit
     const int index = c.index;
     int turn = (w + index) % 4;
     if ((index & 7) >= 4) turn = 3 - turn;
-    if (int(sit) < 7 * turn) return k;
-    int n = 1 - (int(sit) - 7 * turn);
+    const int apart = StepRate::current().steps(7, 6); // (the wheels' steps apart)
+    if (int(sit) < apart * turn) return k;
+    int n = 1 - (int(sit) - apart * turn);
     if (n < 0) n = 0;
     return k * gt3r::ee::int_to_f(n);
 }

@@ -1,6 +1,7 @@
 #include "gt4r/race/drive_camera.h"
 
 #include "race/camera_rig.h" // (roll_share_up)
+#include "gt4r/sim/step_rate.h"
 
 #include <algorithm>
 #include <cmath>
@@ -63,13 +64,15 @@ float DriveCamera::draw() {
 }
 
 void DriveCamera::Spring::step(float input) {
-    v += ((input - x) * 750.0f + v * -17.0f) / 60.0f;
-    x += v / 60.0f;
+    const float hz = float(sim::StepRate::current().hz);
+    v += ((input - x) * 750.0f + v * -17.0f) / hz;
+    x += v / hz;
 }
 
 void DriveCamera::Shaker::step(float input) {
-    v += ((input - u) - 12.0f * v) / 60.0f;
-    x += v / 60.0f;
+    const float hz = float(sim::StepRate::current().hz);
+    v += ((input - u) - 12.0f * v) / hz;
+    x += v / hz;
     u = input;
 }
 
@@ -303,13 +306,15 @@ ViewPose DriveCamera::custom_pose(const CarState& car, const Mat4& body, std::sp
         }
     }
     const RVec eye0 = driver_eye(mounts);
-    const RVec e = eye0 + spin.transform_point(c.mount == Mount::Hood ? gt3r::race::hood_camera_eye(hood, dims, c) - eye0 : c.offset);
+    const RVec e = eye0 + spin.transform_point(c.mount == Mount::Hood   ? gt3r::race::hood_camera_eye(hood, dims, c) - eye0
+                                             : c.mount == Mount::Roof ? gt3r::race::roof_camera_eye(hood, dims, c) - eye0
+                                                                      : c.offset);
     d = spin.transform_point(d), du = spin.transform_point(du);
     // Would the body block the view? The eye over the body's footprint and near it, the body behind it, looking back across
-    // it (local z is back).
+    // it (local z is back). (A roof camera's look back is over the roof, the way it was set up to see.)
     const RVec lo = hood.valid ? hood.bounds_min : shape.lo, hi = hood.valid ? hood.bounds_max : shape.hi;
     const bool over = e.x > lo.x - 0.1f && e.x < hi.x + 0.1f && e.z > lo.z - 0.1f && e.z < hi.z + 0.1f && e.y > lo.y - 0.5f && e.y < hi.y + 0.6f;
-    const bool blocks = over && e.z < hi.z - 0.3f && d.z > 0.2f;
+    const bool blocks = over && e.z < hi.z - 0.3f && d.z > 0.2f && c.mount != Mount::Roof;
     p.eye = origin + r * e.x + u * e.y - f * e.z;
     // Body roll (the car's mounts): the eye stays on the car while the view rolls with that share of the body's roll.
     if (c.mount != Mount::Follow) u = gt3r::race::roll_share_up(f, u, c.body_roll);

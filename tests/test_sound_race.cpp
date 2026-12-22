@@ -75,8 +75,15 @@ TEST(sound_race_playlist) {
     list.set_position(0);
     list.rows()[2].played = true;
     CHECK(list.next() == 5 && list.next() == 7);
+    // A round taken up at a place (the next race of a list of no saved game): the places before it played.
+    audio::RacePlaylist later = audio::RacePlaylist::in_order(8, {5, 2, 7});
+    later.resume(1);
+    CHECK(later.position() == 1 && later.next() == 2 && later.next() == 7 && later.next() == 5);
+    later.resume(5); // (a longer list's place)
+    CHECK(later.next() == 7);
     // Nothing enabled: nothing to play.
     audio::RacePlaylist empty(4);
+    empty.resume(3);
     CHECK(empty.next() == -1);
     // The program's random numbers: 2^31 is 0.5, 2^30 a quarter, and the state steps by 17 s + 17.
     CHECK(audio::RacePlaylist::random_float(0x80000000u) == 0.5f && audio::RacePlaylist::random_float(0x40000000u) == 0.25f);

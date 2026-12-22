@@ -1,5 +1,7 @@
 #include "gt4r/sim/ai/drivers.h"
 
+#include "gt4r/sim/suspend_snapshot.h"
+
 #include "base/ee_math.h"
 #include "gt4r/sim/ai/drivers_prologue.h"
 #include "gt4r/sim/ai/ee_math.h"
@@ -26,7 +28,6 @@ namespace {
 
 constexpr float kPi = std::numbers::pi_v<float>;
 constexpr float kKmh = 1.0f / 3.6f;
-constexpr float kStep = Session::kStep;
 
 
 // The zone cells around a car (0x4694F8's bytes +0x48 ..).
@@ -108,21 +109,39 @@ struct Field::Near {
 
 std::optional<course::AiData> Field::read(Disc& disc, const std::string& course) {
     gt3r::Volume& vol = disc.volume();
-    const gt3r::Volume::Entry* e = vol.find("crs/" + course + ".ad");
-    if (!e) { // Prologue: the lines and sets in the course file (ai_line_course.h)
-        const gt3r::Volume::Entry* c = vol.find("crs/" + course);
-        if (!c) return std::nullopt;
-        const Bytes file = vol.read(*c);
-        if (!course::CourseFile::looks_like_course(file)) return std::nullopt;
-        return course::ai_from_course(course::CourseFile::parse(file), file);
+    return read(
+        [&vol](const std::string& path) -> std::optional<Bytes> {
+            const gt3r::Volume::Entry* e = vol.find(path);
+            return e ? std::optional<Bytes>(vol.read(*e)) : std::nullopt;
+        },
+        course);
+}
+
+std::optional<course::AiData> Field::read(const Reader& read, const std::string& course) {
+    std::optional<Bytes> data = read("crs/" + course + ".ad");
+    if (!data || data->empty()) { // Prologue (and a mod course made from one: an empty drivers' file): the lines and sets in the course file (ai_line_course.h)
+        const std::optional<Bytes> file = read("crs/" + course);
+        if (!file || !course::CourseFile::looks_like_course(*file)) return std::nullopt;
+        return course::ai_from_course(course::CourseFile::parse(*file), *file);
     }
-    const Bytes data = vol.read(*e);
-    if (!course::AiData::looks_like(data)) return std::nullopt;
-    return course::AiData::parse(data);
+    if (!course::AiData::looks_like(*data)) return std::nullopt;
+    return course::AiData::parse(*data);
 }
 
 std::unique_ptr<Field> Field::open(Disc& disc, const std::string& course, const Session& session, std::span<const size_t> computer, const Pace& pace) {
-    const std::optional<course::AiData> data = read(disc, course);
+    gt3r::Volume& vol = disc.volume();
+    return open(
+        disc,
+        [&vol](const std::string& path) -> std::optional<Bytes> {
+            const gt3r::Volume::Entry* e = vol.find(path);
+            return e ? std::optional<Bytes>(vol.read(*e)) : std::nullopt;
+        },
+        course, session, computer, pace);
+}
+
+std::unique_ptr<Field> Field::open(Disc& disc, const Reader& reader, const std::string& course, const Session& session,
+                                   std::span<const size_t> computer, const Pace& pace) {
+    const std::optional<course::AiData> data = read(reader, course);
     if (!data) throw std::runtime_error("ai: no driver file crs/" + course + ".ad");
     const Program program = Program::load(disc);
     return std::make_unique<Field>(session, *data, program, computer, pace);
@@ -403,7 +422,7 @@ u8 Field::shift_factor(size_t car) const {
 void Field::apply_start_delays(Session& session) {
     for (const auto& dp : drivers_)
         if (dp && dp->index < 32 && pace_.start_delay[size_t(dp->index)] > 0 && pace_.standing_start)
-            session.set_start_delay(dp->car, u32(60 * pace_.start_delay[size_t(dp->index)]));
+            session.set_start_delay(dp->car, u32(step_rate_.hz * pace_.start_delay[size_t(dp->index)]));
 }
 
 void Field::apply_shift_factors(Session& session) const {
@@ -900,7 +919,7 @@ void Field::speed_control(Driver& d, F vt, F gain) {
     d.throttle = thr;
     if (!(d.mode == 3 || d.mode == 4) && !(d.kind >= 2 && d.kind <= 4)) vt = vt + k::kmh20;
     if (thr == k::zero && vt < v) d.brake = k::one;
-    if (thr != k::one && thr != k::zero) d.shift_lock = 12;
+    if (thr != k::one && thr != k::zero) d.shift_lock = step_rate_.steps(12, 10);
 }
 
 // 0x465078's PD steering (T[2] of 2 or more, racing): the steering moved at a rate summed from five terms and their rates
@@ -990,7 +1009,7 @@ void Field::set_kind(Driver& d, int kind) {
     const int was = d.kind;
     d.kind = kind;
     // (SCPS-17001 v1.05's 0x45D238: kind 5 after kind 4 too)
-    if (kind == 6 || (kind < 7 && kind == 5 && (was != 4 || tables_.japan))) d.stop_count = 120;
+    if (kind == 6 || (kind < 7 && kind == 5 && (was != 4 || tables_.japan))) d.stop_count = step_rate_.steps(120, 100);
 }
 
 // 0x464E40: the outputs cleared (0x464ED8), the steering straightened.
@@ -1032,8 +1051,8 @@ void Field::stop(Driver& d, F steer) {
         return;
     }
     d.throttle = hold_speed(d, c.speed - k::kmh1);
-    if (d.stop_count < 30) {
-        const F f = int_f(d.stop_count) * F::raw(0x3D088888);
+    if (d.stop_count < step_rate_.steps(30, 25)) {
+        const F f = int_f(d.stop_count) * step_rate_.half_second();
         d.throttle = d.throttle * f;
         d.brake = (kOne - f) * F::raw(0x3F4CCCCC);
     }
@@ -1463,7 +1482,7 @@ void Field::traffic(Driver& d) {
         else pick = (L >= 0 && d.status != 3) ? L : (R >= 0 && d.status != 4) ? R : -1;
         if (pick >= 0) {
             request_line(d, pick, false);
-            d.cooldown = 180;
+            d.cooldown = step_rate_.steps(180, 150);
             if (d.control == 1 && d.kind == 0) bspec_experience(d, 2, session_->record(d.car).speed);
             cn = F();
         }
@@ -1519,7 +1538,7 @@ void Field::decide(Driver& d) {
             if (long_start) look = look + (int_f(left) * F::raw(0x43480000)) / F::raw(0x459C4000);
             else look = look + (int_f(left) * F::raw(0x42200000)) / F::raw(0x44FA0000);
         }
-        if (d.stop_count && !tables_.japan) look = look + int_f(d.stop_count) * F::raw(0x3EAAAAAA); // (not in SCPS-17001 v1.05's 0x45D668)
+        if (d.stop_count && !tables_.japan) look = look + int_f(d.stop_count) * F::raw(step_rate_.steps(0x3EAAAAAAu, 0x3ECCCCCCu)); // (not in SCPS-17001 v1.05's 0x45D668)
     }
     d.look = look.host();
     F ax, ay;
@@ -1638,7 +1657,7 @@ void Field::decide(Driver& d) {
             else if (hit_front && v < k::kmh1 && -k::kmh1 < v) d.state = 1;
             else if (hit_rear && k::deg45 < aeps) d.state = 2;
         }
-        if (d.state != before) d.state_hold = 180;
+        if (d.state != before) d.state_hold = step_rate_.steps(180, 150);
     }
     const bool slew = t.steer_mode < 2 || d.state != 0; // (T[2] of 2 or more, racing: the PD steering, pd_steer)
     const int moving = k::kmh2 < v ? 1 : v < -k::kmh2 ? -1 : 0;
@@ -1739,7 +1758,7 @@ void Field::decide(Driver& d) {
                 next = d.p.pit_speed + k::kmh2;
                 if (d.v_next < next) next = d.v_next;
             }
-        } else if (z.follow >= 0 && d.cooldown < 120) {
+        } else if (z.follow >= 0 && d.cooldown < step_rate_.steps(120, 100)) {
             F vo = session_->record(size_t(z.follow)).speed;
             if (d.status <= 0 || d.status >= 6) vo = vo - k::kmh5;
             else if (d.status < 3) vo = vo - k::kmh20;
@@ -1776,7 +1795,7 @@ void Field::decide(Driver& d) {
             }
             ++d.arc_ticks;
         }
-        if (!(d.arc_ticks < 6001)) d.arc_ticks = 6000;
+        if (const int top = step_rate_.steps(6000, 5000); !(d.arc_ticks < top + 1)) d.arc_ticks = u16(top);
         d.throttle = d.throttle * scale;
         int rank = ranks_[d.car];
         session_->rank(d.car, rank);
@@ -1806,7 +1825,7 @@ void Field::decide(Driver& d) {
             // Without a limit: a speed falling by 1 km/h a step, its share over the count's last 30 steps.
             if (!lim) {
                 vt = c.speed - k::kmh1;
-                if (d.stop_count < 30) share = int_f(d.stop_count) * F::raw(0x3D088888);
+                if (d.stop_count < step_rate_.steps(30, 25)) share = int_f(d.stop_count) * step_rate_.half_second();
             }
             --d.stop_count;
         }
@@ -1885,7 +1904,7 @@ void Field::hold(std::span<race::CarInput> inputs) {
         if (d.blip == 0) {
             if (rpm < 3 * up / 4) d.blip = 1;
         } else if (rpm >= 15 * up / 16) d.blip = 0;
-        d.applied_throttle = std::clamp(d.applied_throttle + (d.blip ? 4.0f : -4.0f) * kStep, 0.0f, 1.0f);
+        d.applied_throttle = std::clamp(d.applied_throttle + (d.blip ? 4.0f : -4.0f) * step_rate_.length(), 0.0f, 1.0f);
         race::CarInput in;
         in.throttle = d.applied_throttle;
         in.computer = d.control != 0, in.control = u8(d.control == 1 ? 1 : 2);
@@ -1935,7 +1954,7 @@ void Field::incidents_after(Driver& d) {
     d.was_off = off;
     if (d.state == 2 && d.prev_state != 2) ++d.inc.spins;
     d.prev_state = d.state;
-    if (steps_ > 600 && std::fabs(st.speed) < 5 * kKmh) d.inc.stuck_seconds += kStep;
+    if (steps_ > 600 && std::fabs(st.speed) < 5 * kKmh) d.inc.stuck_seconds += step_rate_.length();
 }
 
 void Field::begin_step(bool near_pass) {
@@ -1955,18 +1974,18 @@ void Field::begin_step(bool near_pass) {
         // The filtered lateral acceleration (0x35DC08): a second-order follower of F +0x554 at 1/60 s.
         if (F x; cars.lat_filter(i, x)) lat_x_[i] = x;
         else {
-            const F k60 = F::raw(0x3C888888);
+            const F dt = step_rate_.seconds();
             const F a = (cars.record(i).a_y - lat_x_[i]) * F::raw(0x43480000) - lat_v_[i] * F::raw(0x41A00000);
-            lat_v_[i] = lat_v_[i] + a * k60;
-            lat_x_[i] = lat_x_[i] + lat_v_[i] * k60;
+            lat_v_[i] = lat_v_[i] + a * dt;
+            lat_x_[i] = lat_x_[i] + lat_v_[i] * dt;
         }
         // The speed along the course (0x358608: the distance's change x 60, across the line by a lap).
         const F s(cars.state(i).course_v);
         if (F r; cars.course_rate(i, r)) rate_[i] = r;
         else {
             const F lap(lines_.lap()), was = last_s_[i];
-            if (was <= s) rate_[i] = (was + lap * kHalf < s ? s - (was + lap) : s - was) * F::raw(0x42700000);
-            else rate_[i] = (s + lap * kHalf < was ? (s + lap) - was : s - was) * F::raw(0x42700000);
+            if (was <= s) rate_[i] = (was + lap * kHalf < s ? s - (was + lap) : s - was) * step_rate_.a_second();
+            else rate_[i] = (s + lap * kHalf < was ? (s + lap) - was : s - was) * step_rate_.a_second();
         }
         last_s_[i] = s;
     }
@@ -1980,7 +1999,7 @@ void Field::begin_step(bool near_pass) {
 
 void Field::end_step() {
     ++steps_;
-    clock_ = std::min<u32>(clock_ + 50, 0x405F7DFD);
+    clock_ = std::min<u32>(clock_ + u32(step_rate_.clock_units()), 0x405F7DFD);
 }
 
 // The throttle pedal the driver's wanted throttle makes (0x464F38): slewed by the step in the arcs.
@@ -2056,7 +2075,7 @@ void Field::blip(Driver& d, u32 count) {
     const ex::Car& c = session_->record(d.car);
     const F rank = int_f(c.rank);
     const int up = s32(session_->extra(d.car).drive.d.up_rpm), rpm = s32(c.rpm);
-    if (count >= 13) {
+    if (count >= step_rate_.steps(13u, 11u)) {
         if (d.blip == 0) {
             if (rpm < ((3 * up) >> 2)) d.blip = 1;
         } else if (!(rpm < (15 * up) / 16)) d.blip = 0;
@@ -2136,3 +2155,180 @@ void Field::drive(std::span<race::CarInput> inputs) {
 }
 
 } // namespace gt4r::sim::ai
+
+
+// ---- the suspend snapshot's access (sim/suspend_snapshot.h, docs/formats/suspend.md) --------------------------------
+//
+// The driver object and the proximity record are complete only here, so the field's capture and install are here.
+// Everything serialized is deterministic race state; the setup-derived tables, lines, pace and spreads are rebuilt
+// with the race, and the incidents' bookkeeping never decides a step.
+
+namespace gt4r::sim::suspend {
+
+using ai::Field;
+
+namespace {
+
+gt3r::ee::F fbits(u32 b) { return gt3r::ee::F::raw(b); }
+
+void need_driver(bool ok, const char* message) {
+    if (!ok) throw gt3r::FormatError(std::string("GT4ESNAP: ") + message);
+}
+
+void capture_driver(const Field::Driver& d, DriverSnapshot& out) {
+    out.car = s32(d.car), out.control = d.control, out.index = d.index, out.drive_class = d.drive_class;
+    out.p = d.p;
+    out.line = d.line, out.prev_line = d.prev_line, out.next = d.next, out.mode = d.mode, out.next_kind = d.next_kind;
+    out.v_cur_bits = d.v_cur.bits, out.v_next_bits = d.v_next.bits, out.blend_bits = d.blend.bits;
+    out.arc_ticks = d.arc_ticks;
+    out.state = d.state, out.status = d.status, out.state_hold = d.state_hold;
+    out.cooldown = d.cooldown;
+    out.start_flag = d.start_flag, out.stop_count = d.stop_count, out.pit = d.pit;
+    out.overtake = d.overtake ? 1 : 0, out.pace = d.pace, out.shift = d.shift;
+    out.pace_brake_bits = d.pace_brake.bits, out.pace_corner_bits = d.pace_corner.bits;
+    out.offset_bits = d.offset.bits;
+    out.rand = d.rand;
+    out.corner_mult_bits = d.corner_mult.bits, out.brake_mult_bits = d.brake_mult.bits, out.alongside_mult_bits = d.alongside_mult.bits;
+    for (size_t k = 0; k < 5; ++k) out.pd_last_bits[k] = d.pd_last[k].bits;
+    out.pd_rate_bits = d.pd_rate.bits;
+    out.suggest_on = d.suggest.on ? 1 : 0, out.suggest_speed_bits = d.suggest.speed.bits, out.suggest_firm = d.suggest.firm ? 1 : 0;
+    out.record = d.record;
+    out.car_class = d.car_class;
+    out.steer_bits = d.steer.bits, out.throttle_bits = d.throttle.bits, out.brake_bits = d.brake.bits;
+    out.reverse = d.reverse ? 1 : 0, out.shift_lock = d.shift_lock;
+    out.applied_throttle = d.applied_throttle;
+    out.prev_state = d.prev_state;
+    out.s = d.s;
+    out.hit_front = d.hit_front ? 1 : 0, out.hit_rear = d.hit_rear ? 1 : 0;
+    out.blip = d.blip;
+    out.look = d.look;
+    out.eps_bits = d.eps.bits, out.aim_x_bits = d.aim_x.bits, out.aim_y_bits = d.aim_y.bits;
+    out.brake_dist = d.brake_dist, out.brake_to = d.brake_to;
+    out.kind = d.kind;
+    out.event_done = d.event_done ? 1 : 0;
+}
+
+void install_driver(Field::Driver& d, const DriverSnapshot& in) {
+    need_driver(s32(d.car) == in.car, "driver car mismatch");
+    d.control = in.control, d.index = in.index, d.drive_class = in.drive_class;
+    d.p = in.p;
+    d.line = in.line, d.prev_line = in.prev_line, d.next = in.next, d.mode = in.mode, d.next_kind = in.next_kind;
+    d.v_cur = fbits(in.v_cur_bits), d.v_next = fbits(in.v_next_bits), d.blend = fbits(in.blend_bits);
+    d.arc_ticks = in.arc_ticks;
+    d.state = in.state, d.status = in.status, d.state_hold = in.state_hold;
+    d.cooldown = in.cooldown;
+    d.start_flag = in.start_flag, d.stop_count = in.stop_count, d.pit = in.pit;
+    d.overtake = in.overtake != 0, d.pace = in.pace, d.shift = in.shift;
+    d.pace_brake = fbits(in.pace_brake_bits), d.pace_corner = fbits(in.pace_corner_bits);
+    d.offset = fbits(in.offset_bits);
+    d.rand = in.rand;
+    d.corner_mult = fbits(in.corner_mult_bits), d.brake_mult = fbits(in.brake_mult_bits), d.alongside_mult = fbits(in.alongside_mult_bits);
+    for (size_t k = 0; k < 5; ++k) d.pd_last[k] = fbits(in.pd_last_bits[k]);
+    d.pd_rate = fbits(in.pd_rate_bits);
+    d.suggest.on = in.suggest_on != 0, d.suggest.speed = fbits(in.suggest_speed_bits), d.suggest.firm = in.suggest_firm != 0;
+    d.record = in.record;
+    d.car_class = in.car_class;
+    d.steer = fbits(in.steer_bits), d.throttle = fbits(in.throttle_bits), d.brake = fbits(in.brake_bits);
+    d.reverse = in.reverse != 0, d.shift_lock = in.shift_lock;
+    d.applied_throttle = in.applied_throttle;
+    d.prev_state = in.prev_state;
+    d.s = in.s;
+    d.hit_front = in.hit_front != 0, d.hit_rear = in.hit_rear != 0;
+    d.blip = in.blip;
+    d.look = in.look;
+    d.eps = fbits(in.eps_bits), d.aim_x = fbits(in.aim_x_bits), d.aim_y = fbits(in.aim_y_bits);
+    d.brake_dist = in.brake_dist, d.brake_to = in.brake_to;
+    d.kind = in.kind;
+    d.event_done = in.event_done != 0;
+}
+
+} // namespace
+
+FieldSnapshot FieldAccess::capture(const Field& f) {
+    need_driver(!f.prologue_, "Prologue drivers cannot suspend");
+    FieldSnapshot out;
+    out.hold_count = f.hold_count_;
+    out.spread_live = f.spread_live_ ? 1 : 0;
+    out.steps = f.steps_;
+    out.first_step = f.first_step_ ? 1 : 0;
+    out.step_rate_fifty = f.step_rate_.fifty() ? 1 : 0;
+    out.clock = f.clock_;
+    out.band_slow_bits = f.band_.slow.bits, out.band_slow_start_bits = f.band_.slow_start.bits, out.band_slow_full_bits = f.band_.slow_full.bits;
+    out.band_fast_bits = f.band_.fast.bits, out.band_fast_start_bits = f.band_.fast_start.bits, out.band_fast_full_bits = f.band_.fast_full.bits;
+    out.band_global_bits = f.band_.global.bits;
+    out.band_mode = f.band_.mode, out.band_on = f.band_.on ? 1 : 0;
+    out.limit_player = f.limit_player_, out.limit_computer = f.limit_computer_;
+    const size_t n = f.ranks_.size();
+    need_driver(f.near_.size() == n && f.lat_v_.size() == n && f.lat_x_.size() == n && f.rate_.size() == n &&
+                    f.last_s_.size() == n && f.scale_.size() == n,
+                "field per-car vector mismatch");
+    need_driver(f.marks_.size() <= n, "field marks vector mismatch"); // (lazily sized by set_marks; short is false, false)
+    out.ranks.resize(n);
+    for (size_t i = 0; i < n; ++i) out.ranks[i] = f.ranks_[i];
+    out.near.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        const Field::Near& z = f.near_[i];
+        NearSnapshot& o = out.near[i];
+        o.zone = z.zone;
+        o.gap_left_bits = z.gap_left.bits, o.gap_right_bits = z.gap_right.bits, o.contact_bits = z.contact.bits;
+        o.follow = z.follow, o.chain = z.chain, o.threat = z.threat;
+        o.threat_gap_bits = z.threat_gap.bits, o.threat_rate_bits = z.threat_rate.bits;
+    }
+    out.marks.resize(n);
+    for (size_t i = 0; i < n; ++i)
+        out.marks[i] = i < f.marks_.size() ? std::array<u8, 2>{u8(f.marks_[i][0] ? 1 : 0), u8(f.marks_[i][1] ? 1 : 0)} : std::array<u8, 2>{0, 0};
+    out.lat_v_bits.resize(n), out.lat_x_bits.resize(n), out.rate_bits.resize(n), out.last_s_bits.resize(n), out.scale_bits.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        out.lat_v_bits[i] = f.lat_v_[i].bits, out.lat_x_bits[i] = f.lat_x_[i].bits, out.rate_bits[i] = f.rate_[i].bits;
+        out.last_s_bits[i] = f.last_s_[i].bits, out.scale_bits[i] = f.scale_[i].bits;
+    }
+    for (size_t i = 0; i < f.drivers_.size(); ++i) {
+        if (!static_cast<bool>(f.drivers_[i])) continue;
+        DriverSnapshot d;
+        capture_driver(*f.drivers_[i], d);
+        out.drivers.push_back(d);
+    }
+    return out;
+}
+
+void FieldAccess::install(Field& f, const FieldSnapshot& in) {
+    need_driver(!f.prologue_, "Prologue drivers cannot suspend");
+    need_driver(in.ranks.size() == f.ranks_.size(), "driver car count mismatch against the rebuilt race");
+    f.hold_count_ = in.hold_count;
+    f.spread_live_ = in.spread_live != 0;
+    f.steps_ = in.steps;
+    f.first_step_ = in.first_step != 0;
+    need_driver(f.step_rate_.fifty() == (in.step_rate_fifty != 0), "step rate mismatch against the rebuilt race");
+    f.clock_ = in.clock;
+    f.band_.slow = fbits(in.band_slow_bits), f.band_.slow_start = fbits(in.band_slow_start_bits), f.band_.slow_full = fbits(in.band_slow_full_bits);
+    f.band_.fast = fbits(in.band_fast_bits), f.band_.fast_start = fbits(in.band_fast_start_bits), f.band_.fast_full = fbits(in.band_fast_full_bits);
+    f.band_.global = fbits(in.band_global_bits);
+    f.band_.mode = in.band_mode, f.band_.on = in.band_on != 0;
+    f.limit_player_ = in.limit_player, f.limit_computer_ = in.limit_computer;
+    const size_t n = in.ranks.size();
+    for (size_t i = 0; i < n; ++i) {
+        f.ranks_[i] = in.ranks[i];
+        Field::Near& z = f.near_[i];
+        const NearSnapshot& o = in.near[i];
+        z.zone = o.zone;
+        z.gap_left = fbits(o.gap_left_bits), z.gap_right = fbits(o.gap_right_bits), z.contact = fbits(o.contact_bits);
+        z.follow = o.follow, z.chain = o.chain, z.threat = o.threat;
+        z.threat_gap = fbits(o.threat_gap_bits), z.threat_rate = fbits(o.threat_rate_bits);
+        if (i < f.marks_.size() || in.marks[i][0] || in.marks[i][1]) {
+            if (f.marks_.size() <= i) f.marks_.resize(i + 1, {false, false});
+            f.marks_[i] = {in.marks[i][0] != 0, in.marks[i][1] != 0};
+        }
+        f.lat_v_[i] = fbits(in.lat_v_bits[i]), f.lat_x_[i] = fbits(in.lat_x_bits[i]), f.rate_[i] = fbits(in.rate_bits[i]);
+        f.last_s_[i] = fbits(in.last_s_bits[i]), f.scale_[i] = fbits(in.scale_bits[i]);
+    }
+    std::vector<u8> installed(f.drivers_.size(), 0);
+    for (const DriverSnapshot& d : in.drivers) {
+        need_driver(d.car >= 0 && size_t(d.car) < f.drivers_.size(), "driver car out of range");
+        need_driver(static_cast<bool>(f.drivers_[size_t(d.car)]), "driver for a car the rebuilt race does not drive");
+        install_driver(*f.drivers_[size_t(d.car)], d);
+        installed[size_t(d.car)] = 1;
+    }
+    for (size_t i = 0; i < f.drivers_.size(); ++i) need_driver(!static_cast<bool>(f.drivers_[i]) || installed[i], "a driven car is missing from the snapshot");
+}
+
+} // namespace gt4r::sim::suspend

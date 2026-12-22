@@ -166,8 +166,10 @@ next picture at 0x4A22C0). Here a call is a task that keeps its frames across th
   events (the table at 0x6192A0 is read by 0x251EF0, under `mUpdateContextPS2` slot 64) is not followed to the thread
   that runs it. A page opened behind a transition takes none until the transition comes in: the program's `startPage`
   (0x22BC20) holds the event thread until the page is built, and the keys queued meanwhile are thrown away as it goes up
-  (0x22FBE0 → 0x250B98). Queued script events and watchers wait too until the transition starts coming in: the event
-  thread is in `startPage` until then.
+  (0x22FBE0 → 0x250B98). Queued script events and watchers wait too, from the page's opening until the transition starts
+  coming in: the event thread is in `startPage` until then. Before `startPage` they run, the page fading or not: Arcade's
+  `CarRoot`, left with cancel, starts the transition and queues `_start_page`, which starts it again in the same picture and
+  calls `startPage`, so the page fades out once.
 
 ### Events and keys
 

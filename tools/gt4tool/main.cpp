@@ -54,6 +54,8 @@ namespace tool { int cmd_ai(Disc& disc, const std::vector<std::string>& args); }
 namespace tool { int cmd_sweep(Disc& disc, const std::vector<std::string>& args); } // cmd_sweep.cpp
 namespace tool { int cmd_textures(Disc& disc, const std::vector<std::string>& args); } // cmd_textures.cpp
 namespace tool { int cmd_pcsx2_pack(Disc& disc, const std::vector<std::string>& args); } // cmd_textures.cpp
+namespace tool { int cmd_course_glb(Disc& disc, const std::vector<std::string>& args); } // cmd_course.cpp
+namespace tool { int cmd_course_recipe(Disc& disc, const std::vector<std::string>& args); } // cmd_course.cpp
 namespace tool { int cmd_photo(Disc& disc, const std::vector<std::string>& args); } // cmd_photo.cpp
 namespace tool { int cmd_movies(Disc& disc, const std::vector<std::string>& args); } // cmd_movies.cpp
 namespace tool { int cmd_looks(Disc& disc, const std::vector<std::string>& args); } // cmd_looks.cpp
@@ -647,6 +649,10 @@ const Command kCommands[] = {
     {"modcar", "<disc> <mods folder | a mod's folder> [disc:<label> ...] (cmd_modcar.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_modcar(d, a); }},
     {"car-lamps", "<disc> <car label>: its lamps as a mod car's [lamps] section (cmd_carlamps.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_carlamps(d, a); }},
     {"cardb", "<disc> list | <car label> [specs | curve | parts | events] (cmd_cardb.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_cardb(d, a); }},
+    {"course-glb", "<disc> <course> <out.glb> [nomodels] [notextures]; course-import <course.glb> <out> takes no disc (cmd_course.cpp)", 2,
+     [](Disc& d, const Args& a) { return gt4r::tool::cmd_course_glb(d, a); }},
+    {"course-recipe", "<disc> <mod>/courses/<label>.ini <out>: the course file a recipe makes, its drivers' file as <out>.ad (cmd_course.cpp)", 2,
+     [](Disc& d, const Args& a) { return gt4r::tool::cmd_course_recipe(d, a); }},
     {"script-ops", "<disc> [sweep [cars=N]]: the scripts' operators and float formats; the Car database's script calls on every car (cmd_script_ops.cpp)", 0, [](Disc& d, const Args& a) { return gt4r::tool::cmd_script_ops(d, a); }},
 };
 
@@ -655,11 +661,13 @@ const Command kCommands[] = {
 namespace gt4r::tool { int sim_main(int argc, char** argv); void sim_usage(); } // cmd_sim.cpp
 namespace gt4r::tool { int sound_main(int argc, char** argv); } // cmd_sound_compare.cpp
 namespace gt4r::tool { int menudraw_main(int argc, char** argv); } // cmd_menudraw.cpp
+namespace gt4r::tool { int course_main(int argc, char** argv); } // cmd_course.cpp
 
 int main(int argc, char** argv) {
     if (const int r = gt4r::tool::sim_main(argc, argv); r >= 0) return r;
     if (const int r = gt4r::tool::sound_main(argc, argv); r >= 0) return r;
     if (const int r = gt4r::tool::menudraw_main(argc, argv); r >= 0) return r;
+    if (const int r = gt4r::tool::course_main(argc, argv); r >= 0) return r;
     if (argc >= 3)
         for (const Command& c : kCommands) {
             if (std::strcmp(argv[1], c.name) != 0) continue;

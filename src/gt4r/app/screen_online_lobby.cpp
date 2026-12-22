@@ -9,6 +9,7 @@
 
 #include "gt4r/app/car_picker.h"
 #include "gt4r/app/online.h"
+#include "gt4r/app/race_common.h"
 
 #include "app/online_lobby.h"
 #include "app/text_keyboard.h"
@@ -82,6 +83,7 @@ public:
                 app.pop();
             return;
         }
+        if (playlist_) playlist_to(*playlist_, rt_.game().bgm_playlist); // (the last race's songs: the next one goes on from them)
         search_.poll();
         lobby_update(app.menu());
     }
@@ -755,6 +757,7 @@ private:
         start.car = mine.label, start.paint = int(mine.paint), start.cars = int(online.cars.size()), start.laps = online.rules.laps;
         start.online = std::make_shared<const net::OnlineRace>(std::move(online));
         start.options = rt_.game().options;
+        start.playlist = playlist_ = playlist_from(rt_.game().bgm_playlist);
         if (audio::AppSound* sound = app_.sound()) sound->menu().stop_music(), sound->menu().stop_stream();
         try {
             app_.push(make_race_screen(app_, start));
@@ -861,6 +864,7 @@ private:
     mutable std::array<int, 2> tires_{-1, -1};
     mutable std::vector<int> choices_;
     int garage_at_ = kDiscCar;
+    std::shared_ptr<audio::RacePlaylist> playlist_; // the last race's music
     bool ready_ = false, starting_ = false, code_written_ = false;
     float power_factor_ = 1;
     std::string power_name_ = "PS";

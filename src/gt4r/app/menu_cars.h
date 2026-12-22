@@ -173,6 +173,7 @@ private:
     Target stage_target_;        // the backdrops' picture (the page's size with MSAA; on phones and tablets at most 640 x 480, one sample)
     Target focus_targets_[2];    // its blurred 320x224 copies (1-sample)
     Target shadow_target_;       // the stage's thrown shadow on phones and tablets (640 x 480, one sample)
+    std::unique_ptr<gt3r::render::GpuModel> shadow_quad_; // full-viewport quad laying shadow_target_ behind the car in v3
     std::vector<gt3r::render::DrawItem> shadow_items_;
     // The car-selection stage: its backdrops (menu/select/bg.mdl's models), camera and light
     // motions, and its time.

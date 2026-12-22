@@ -120,9 +120,9 @@ public:
     ViewPose pose(const CarState& car, const gt3r::render::Mat4& body, std::span<const CameraMount> mounts, int mount, bool look_back) const;
 
     // Ours: one of the player's own cameras (engine race/custom_cameras.h): its eye an offset from the driver's eye (the in-car
-    // place) in its mount's frame at the model's origin, that frame the body's (Body, Hood, Incar) or the chase view's own
-    // heading and pitch, level (Follow); a bonnet camera at the seat `body_shape`'s profile gives. Looking aside or back turns it
-    // round the driver's eye. The car is left out when the camera hides it, or when the camera is on or in the body looking
+    // place) in its mount's frame at the model's origin, that frame the body's (Body, Hood, Roof, Incar) or the chase view's own
+    // heading and pitch, level (Follow); a bonnet or roof camera at the seat `body_shape`'s profile gives. Looking aside or back turns it
+    // round the driver's eye. The car is left out when the camera hides it, or when a non-roof camera is on or in the body looking
     // back across it (`body_shape`'s box). Its sound: the chase's for Follow, the in-car one for the others.
     struct BodyShape {
         const gt3r::race::HoodCameraProfile* hood = nullptr;

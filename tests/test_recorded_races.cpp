@@ -51,6 +51,51 @@ TEST(recorded_races_end_on_their_recorded_times) {
     CHECK(exact == ran);
 }
 
+// Europe's recordings (its program steps 50 times a second): the Replay Theater's `Rdemo<n>p` and the license tests' `uk*`, each raced at
+// its own step (sim/step_rate.h), end on their recorded times; a race set up after them steps at 60 again.
+TEST(disc_europes_recordings_end_on_their_recorded_times) {
+    Disc* disc = nullptr;
+    for (const std::unique_ptr<Disc>& d : test::discs())
+        if (d->info().game == Game::GT4 && d->info().serial == "SCES_517.19") disc = d.get();
+    if (!disc) SKIP("needs Gran Turismo 4 (Europe), SCES-51719 (GT4R_DISC)");
+    gt3r::Volume* vol = &disc->volume();
+    const sim::Program program = sim::Program::load(*disc);
+    db::SpecDb sdb(
+        [vol](const std::string& path) -> std::optional<Bytes> {
+            const gt3r::Volume::Entry* e = vol->find(path);
+            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+        },
+        [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    int exact = 0, ran = 0;
+    for (int n = 0; n <= 10; ++n) {
+        const std::string name = "Rdemo" + std::to_string(n) + "p";
+        const gt3r::Volume::Entry* e = vol->find("replay/" + name + "/" + name);
+        if (!e) continue;
+        std::string error;
+        std::optional<sim::ai::DemoRun> run = sim::ai::DemoRun::load_replay(vol->read(*e), program, name, &error);
+        CHECK(run && run->rate.hz == 50);
+        if (!run) continue;
+        race::RecordedRace race(*disc, sdb, std::move(*run));
+        CHECK(race.session().step_rate().hz == 50 && sim::StepRate::current().hz == 60);
+        for (size_t k = race.run().steps() + 50; k > 0; --k) race.step();
+        ++ran;
+        if (race.exact()) ++exact;
+        else std::printf("  %s: %lld ms, recorded %d\n", name.c_str(), race.laps().empty() ? -1LL : (long long)race.laps().back(), race.run().recorded_ms());
+    }
+    int tests = 0, tests_exact = 0;
+    for (const char* label : {"ukl0b0001", "ukl0b0008", "ukl0b0016", "uklib0013", "uklib0015", "uklib0016"}) {
+        const race::DemonstrationRun r = race::run_demonstration(*disc, sdb, label, {});
+        CHECK(r.ran);
+        ++tests, tests_exact += r.ended_ms == r.recorded_ms;
+        if (r.ended_ms != r.recorded_ms) std::printf("  %s: %d ms, recorded %d\n", label, r.ended_ms, r.recorded_ms);
+    }
+    CHECK(sim::StepRate::current().hz == 60);
+    std::printf("  %d of %d replays and %d of %d license recordings on their recorded times\n", exact, ran, tests_exact, tests);
+    CHECK(ran == 11);
+    CHECK(exact == ran);
+    CHECK(tests_exact == tests);
+}
+
 // A race of ours kept as the program keeps one (race/race_recording.h): made from a disc recording's race, its file is the disc's,
 // byte for byte (the header's every field, the entries, the stream, the cipher and its key), and its scrambled card file reads back.
 TEST(a_race_kept_as_the_program_keeps_it) {

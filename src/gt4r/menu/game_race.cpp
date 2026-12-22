@@ -278,7 +278,8 @@ bool resumed_championship_field(Runtime& rt, RaceRequest& q) {
     const std::shared_ptr<GameNatives> n = natives_of(rt);
     const GameState& s = rt.game();
     // (0x1197B8: the kept flag, game+0x38C20, whatever the races run; 0x119AE8 the six entrants from the record)
-    if (!n || q.sequence != "championship" || !championship_kept(s) || q.overwrite_enemy_num > 0 || s.series.entrants.size() < 2) return false;
+    // (the request's own sequence is not asked: the menus' request, GameState::race, names none)
+    if (!n || !championship_kept(s) || q.overwrite_enemy_num > 0 || s.series.entrants.size() < 2) return false;
     Database& d = n->db();
     std::vector<std::pair<std::string, int>> pool;
     for (const std::string& label : db::race_labels(q.race, rt.region()))

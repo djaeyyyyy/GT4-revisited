@@ -122,7 +122,7 @@ TEST(ai_demo_played_as_the_program) {
 }
 
 // B-8's recording (the same file under every region's name) names its car by the Japanese database's rows (the Roadster, car
-// 498): the Japanese database builds it, the US database files that car under other rows and builds nothing from them. There the
+// 498): the Japanese and Korean databases build it, the US database files that car under other rows and builds nothing from them. There the
 // demonstration runs the test's own car (the event's, miata_j_lim_91) and, as on the Japanese disc, starts as the test does:
 // on the move in the run-up to the section's start (Motegi's, 3133.7 m), handed over there.
 TEST(ai_demo_car_not_in_the_database) {
@@ -133,10 +133,11 @@ TEST(ai_demo_car_not_in_the_database) {
         const sim::Program program = sim::Program::load(*disc);
         if (!program.known() || (program.release() != sim::Release::Us && program.release() != sim::Release::Japan)) continue;
         ++seen;
-        const bool us = program.release() == sim::Release::Us;
+        const std::string region = disc->info().region; // (the labels' letters too: "kr" on the Korean disc, whose program is the US release's)
+        const bool us = region == "us";
         db::SpecDb sdb = sim::ai::open_specdb(*disc);
-        const auto b8 = sim::ai::DemoRun::load(*disc, program, us ? "usl0b0008" : "jpl0b0008");
-        const auto b1 = sim::ai::DemoRun::load(*disc, program, us ? "usl0b0001" : "jpl0b0001");
+        const auto b8 = sim::ai::DemoRun::load(*disc, program, region + "l0b0008");
+        const auto b1 = sim::ai::DemoRun::load(*disc, program, region + "l0b0001");
         CHECK(b8.has_value() && b1.has_value());
         if (!b8 || !b1) continue;
         CHECK((sim::ai::builds_on(sdb, program, b8->entries()[0].equipment)) == (!us));
@@ -155,7 +156,7 @@ TEST(ai_demo_car_not_in_the_database) {
         CHECK((r.course) == (std::string("motegi")));
         CHECK(first_v > 3000 && first_v < 3133.7f);
         CHECK(std::fabs(first_speed * 3.6f - 80) < 1);
-        if (!us) CHECK((r.ended_ms) == (15163));
+        if (region == "jp") CHECK((r.ended_ms) == (15163));
     }
     if (seen == 0) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
 }

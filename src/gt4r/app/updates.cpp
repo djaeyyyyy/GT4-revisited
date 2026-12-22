@@ -156,17 +156,15 @@ bool scripted_run = false; // (set by App each frame: a scripted run opens no br
 
 } // namespace
 
-bool Updates::open_download() const {
-    if (!scripted_run) return open_url(links().download);
-    LOG_INFO("Scripted run: not opening %s", links().download.c_str());
+bool open_web_page(const std::string& url) {
+    if (!scripted_run) return open_url(url);
+    LOG_INFO("Scripted run: not opening %s", url.c_str());
     return true;
 }
 
-bool Updates::open_notes() const {
-    if (!scripted_run) return open_url(links().notes);
-    LOG_INFO("Scripted run: not opening %s", links().notes.c_str());
-    return true;
-}
+bool Updates::open_download() const { return open_web_page(links().download); }
+
+bool Updates::open_notes() const { return open_web_page(links().notes); }
 
 // --- the dialog ---
 

@@ -38,7 +38,7 @@ struct WheelSettings {
 };
 
 // Nitrous (the game's Special: the nitrous of a car that has it) as an extra control of the engine's: bound on any device, and by
-// default on a wheel's R2 button (joy.button6 on the usual USB wheels), where the Driving Force Pro's own layout has it. Pressed,
+// default on a pad's R1, a keyboard's F and a wheel's R2 button (joy.button6 on the usual USB wheels), where the Driving Force Pro's own layout has it. Pressed,
 // it presses the key the player's button configuration gives Special (the Driving Force Pro's R2, the Driving Force's R1, the
 // DualShock 2's R1), so the game reads it as its own.
 constexpr size_t kNitrousControl = 0;
@@ -82,7 +82,8 @@ RaceInput modern_input(const gt3r::PadState& menu, const gt3r::PadState& race);
 // auto / modern / original. The engine's "gt3" in each is its word for the original's.
 std::string engine_word(std::string_view word);
 std::string our_word(std::string_view engine);
-// Those words of a config as the engine reads them; call before InputManager::load.
+// Those words of a config as the engine reads them, and binding sets from before Nitrous was a control of its own brought up to
+// date; call before InputManager::load.
 void translate_config(gt3r::IniDocument& ini);
 // The input layer's settings into a config, in those words.
 void save_config(const gt3r::InputManager& input, gt3r::IniDocument& ini);

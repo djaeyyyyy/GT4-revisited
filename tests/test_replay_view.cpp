@@ -181,6 +181,21 @@ TEST(replay_effect_settings) {
     d.set("video", "lighting_shading", "full"), d.set("video", "replay_trail", "on");
     const race::ReplayEffectSettings full = race::ReplayEffectSettings::load(d);
     CHECK(full.use_hdr() && full.use_full_lighting() && full.use_shutter_blur() && !full.use_ps2_trail());
+    CHECK(full.ray_tracing == race::ReplayEffectSettings::RayTracing::Off && full.rt_mode() == 0);
+
+    // Ray tracing tiers: off / shadows / standard / full, gated on Full lighting.
+    d.set("video", "ray_tracing", "shadows");
+    CHECK(race::ReplayEffectSettings::load(d).rt_mode() == 1);
+    d.set("video", "ray_tracing", "standard");
+    CHECK(race::ReplayEffectSettings::load(d).rt_mode() == 2);
+    d.set("video", "ray_tracing", "full");
+    const race::ReplayEffectSettings rt_full = race::ReplayEffectSettings::load(d);
+    CHECK(rt_full.ray_tracing == race::ReplayEffectSettings::RayTracing::Full && rt_full.rt_mode() == 3);
+    CHECK(race::describe(rt_full).find("ray_tracing full") != std::string::npos);
+    d.set("video", "lighting_shading", "hdr");
+    CHECK(race::ReplayEffectSettings::load(d).rt_mode() == 0);
+    d.set("video", "lighting_shading", "full");
+    d.set("video", "ray_tracing", "off");
 
     d.set("video", "replay_trail", "trail");
     const race::ReplayEffectSettings classic_trail = race::ReplayEffectSettings::load(d);
@@ -222,8 +237,9 @@ TEST(replay_effects_gates) {
     gt3r::render::DrawOptions live_full, replay_full, replay_nodof, replay_stddof;
     fx.apply(live_full, pose, proj, {}, full, 5000);
     CHECK(live_full.cinema.tier1 && live_full.cinema.tier2 && live_full.cinema.tier3 && live_full.cinema.tier4);
-    CHECK(live_full.cinema.motion_blur && !live_full.cinema.bokeh_dof);
+    CHECK(!live_full.cinema.motion_blur && !live_full.cinema.bokeh_dof);
     fx.apply(replay_full, pose, proj, v, full, 5000);
+    CHECK(replay_full.cinema.motion_blur);
     CHECK(replay_full.cinema.bokeh_dof && replay_full.cinema.auto_dof_focus > 0);
     full.depth_of_field = race::ReplayEffectSettings::DepthOfField::Standard;
     fx.apply(replay_stddof, pose, proj, v, full, 5000);

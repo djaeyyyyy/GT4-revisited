@@ -6,12 +6,12 @@
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/rules_effects.h"
 #include "gt4r/sim/rules_steer.h"
+#include "gt4r/sim/step_rate.h"
 
 namespace gt4r::sim::rules {
 
 namespace {
 const F kZero = F(), kOne = F::raw(0x3F800000), kHalf = F::raw(0x3F000000), kQuarter = F::raw(0x3E800000);
-const F kStep = F::raw(0x3C888888); // 1/60
 constexpr gt3r::sim::Program kWrap = gt3r::sim::Program::ConceptGenevaAsia; // 0x36CB90's turn constants
 
 // 0x344858 .. 0x3449A8: a value at the step's blend between the last step's and this one's.
@@ -25,8 +25,9 @@ void follow(F d, const std::array<F, 4>& k, F& v, F& x) {
     if (lim < d) d = lim;
     else if (d < -lim) d = -lim;
     F a = k[2] * (d * k[1] - x) - k[3] * v;
-    v = v + a * kStep;
-    x = x + v * kStep;
+    const F step = StepRate::current().seconds();
+    v = v + a * step;
+    x = x + v * step;
 }
 } // namespace
 
@@ -120,16 +121,17 @@ void view_start(const ex::Car& c, ViewState& v) {
 }
 
 void view_follow(ex::Car& c, ViewState& v, const FeelTables& t) {
+    const F step = StepRate::current().seconds();
     F a = angle_diff(c.heading, v.heading) * t.view_heading_gain;
     a = a - v.heading_rate * t.view_heading_damp;
-    const F m = (v.heading_acc + a) * kHalf * kStep;
+    const F m = (v.heading_acc + a) * kHalf * step;
     v.heading_acc = a;
     v.heading_rate = v.heading_rate + m;
-    v.heading = ex::angle_wrap(v.heading + v.heading_rate * kStep, kWrap);
+    v.heading = ex::angle_wrap(v.heading + v.heading_rate * step, kWrap);
     c.lag_heading_diff = angle_diff(c.heading, v.heading);
     F p = angle_diff(c.pitch, v.pitch) * F::raw(0x41A00000) - v.pitch_rate * F::raw(0x41200000); // 20, 10
-    v.pitch_rate = v.pitch_rate + p * kStep;
-    v.pitch = ex::angle_wrap(v.pitch + v.pitch_rate * kStep, kWrap);
+    v.pitch_rate = v.pitch_rate + p * step;
+    v.pitch = ex::angle_wrap(v.pitch + v.pitch_rate * step, kWrap);
     c.lag_pitch_diff = angle_diff(c.pitch, v.pitch);
 }
 

@@ -30,6 +30,8 @@ struct ModWheel {
     std::string brand_logo; // host path of the brand's logo ([brand] logo; empty: none)
     std::string disc_rim; // the disc rim it is drawn from ("disc:<rim>"), else empty
     bool for_sale = true;
+    bool race_texture = false; // [wheel] race_texture: its .glb showroom rim, up close in races, with the race rim's colors
+    std::string race_blur;     // [wheel] race_blur: host path of the .glb race rim drawn while the wheel turns (empty: none)
     u32 row = 0; // its WHEEL row id
 };
 

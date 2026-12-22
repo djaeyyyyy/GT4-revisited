@@ -4,6 +4,7 @@
 
 #include "base/ee_math.h"
 #include "gt4r/sim/program.h"
+#include "gt4r/sim/step_rate.h"
 
 namespace gt4r::sim::rules {
 
@@ -27,7 +28,6 @@ const F kHundredKmh = F::raw(0x41DE38E2);  // 100 km/h
 const F kFollowSpring = F::raw(0x43FA0000), kFollowDamp = F::raw(0x41A00000); // 500, 20
 const F kTcsDamp = F::raw(0x42480000);     // 50
 const F kTcsLead = F::raw(0x3F8CCCCC);     // 1.1
-const F kTick = F::raw(0x3C888888);        // 1 / 60
 const F kHold = F::raw(0x3FC00000), kHoldStart = F::raw(0x3E199999); // 1.5, 0.15
 const F kHundred = F::raw(0x42C80000);
 const F kFloor = F::raw(0x3A83126E);       // 0.001, a unit low
@@ -386,9 +386,10 @@ void tcs(ex::Car& c, AidExtra& x, const TireExtra& t, const DriveExtra& d, const
         return;
     }
     // At speed the throttle follows a damped target a tenth above the limited throttle.
-    const F rate = x.tcs_throttle_v + ((c.throttle * f * kTcsLead - x.tcs_throttle) * kFollowSpring - x.tcs_throttle_v * kTcsDamp) * kTick;
+    const F tick = StepRate::current().seconds();
+    const F rate = x.tcs_throttle_v + ((c.throttle * f * kTcsLead - x.tcs_throttle) * kFollowSpring - x.tcs_throttle_v * kTcsDamp) * tick;
     x.tcs_throttle_v = rate;
-    x.tcs_throttle = x.tcs_throttle + rate * kTick;
+    x.tcs_throttle = x.tcs_throttle + rate * tick;
     if (c.throttle < x.tcs_throttle) x.tcs_throttle = c.throttle, x.tcs_throttle_v = k0;
     else if (x.tcs_throttle < k0) x.tcs_throttle = k0, x.tcs_throttle_v = k0;
     if (x.tcs_throttle < c.throttle) {

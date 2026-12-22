@@ -92,13 +92,13 @@ void LicenseJudge::count_time(bool counting) {
         frames_ = 0;
         return;
     }
-    if (rules_.time_limit != 0 && frames_ < rules_.time_limit * 60) ++frames_;
+    if (rules_.time_limit != 0 && frames_ < rules_.time_limit * hz_) ++frames_;
 }
 
 int LicenseJudge::seconds_left() const {
     if (rules_.time_limit == 0) return -1;
     if (frames_ == 0) return -1;
-    return rules_.time_limit - frames_ / 60;
+    return rules_.time_limit - frames_ / hz_;
 }
 
 } // namespace gt4r::race

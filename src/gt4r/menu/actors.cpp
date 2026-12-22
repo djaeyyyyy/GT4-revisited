@@ -481,6 +481,7 @@ struct Transition : Object {
     enum Kind { kColor, kCross, kBlock } kind = kColor;
     int mode = kNone, state = 3;
     bool active = false;
+    bool page_up = false; // a page has opened since it started (transition_page_opened)
     float cover = 0, stride = 1.0f / 15.0f;
     float t = 0;      // cross: the in half's progress, 1 to 0
     bool at_end = false;
@@ -498,7 +499,7 @@ struct Transition : Object {
         return float((seed >> 8) & 0xFFFF) / 65536.0f;
     }
     void start(int how) {
-        active = true, mode = how, at_end = false;
+        active = true, mode = how, at_end = false, page_up = false;
         if (kind == kColor) {
             state = how == kIn ? 1 : 0, cover = how == kIn ? 1.0f : 0.0f;
         } else if (kind == kCross) {
@@ -633,8 +634,15 @@ bool transition_defers_focus(const Value& transition) {
 }
 
 void transition_page_opened(const Value& transition) {
-    if (const auto t = transition.as<Transition>())
+    if (const auto t = transition.as<Transition>()) {
+        t->page_up = true;
         if (t->mode == Transition::kOut && t->state != 0) t->active = false, t->state = 3, t->cover = 0;
+    }
+}
+
+bool transition_hides_new_page(const Value& transition) {
+    const auto t = transition.as<Transition>();
+    return t && t->active && t->state <= 1 && t->page_up;
 }
 
 void step_transition(const Value& transition, bool may_come_in, bool shown) {

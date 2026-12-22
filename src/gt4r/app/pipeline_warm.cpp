@@ -28,6 +28,19 @@ void add_frame_alpha_keys(std::vector<PipelineKey>& keys) {
             add(BlendMode::Opaque, c, true, AlphaWrite::Write, true, stencil);
             add(BlendMode::Alpha, c, true, AlphaWrite::Write, true, stencil);
             add(BlendMode::Opaque, c, false, AlphaWrite::Only, true, stencil);
+            // Fast-path variants of GT4's frame-alpha car passes (avoids mid-race sync builds).
+            if (c != CullMode::Front) {
+                for (bool fu : {false, true}) {
+                    PipelineKey& fa = add(BlendMode::Alpha, c, true, AlphaWrite::Write, true, stencil);
+                    fa.fast_plain = true, fa.fast_uvr = fu, fa.no_discard = true;
+                    PipelineKey& ao = add(BlendMode::Opaque, c, false, AlphaWrite::Only, true, stencil);
+                    ao.fast_plain = true, ao.fast_uvr = fu;
+                    if (stencil == 2 && c == CullMode::Back) {
+                        PipelineKey& aoc = add(BlendMode::Opaque, c, false, AlphaWrite::Only, true, stencil);
+                        aoc.fast_plain = true, aoc.fast_uvr = fu, aoc.clipped = true;
+                    }
+                }
+            }
         }
         for (u8 stencil : {u8(2), u8(3)}) add(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Write, false, stencil); // (the reflections)
         add(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Write, true, 2); // (the glints)
@@ -43,7 +56,17 @@ void add_frame_alpha_keys(std::vector<PipelineKey>& keys) {
     // The alpha over the whole picture: before the cars, and where they cover a transparent one.
     for (u8 stencil : {u8(2), u8(4)}) add(BlendMode::Opaque, CullMode::None, false, AlphaWrite::Only, false, stencil).alpha_fill = true;
     for (CullMode c : culls) {
-        for (u8 stencil : {u8(1), u8(2)}) add(BlendMode::Opaque, c, true, AlphaWrite::Write, true, stencil).cover = true;
+        for (u8 stencil : {u8(1), u8(2)}) {
+            add(BlendMode::Opaque, c, true, AlphaWrite::Write, true, stencil).cover = true;
+            if (c != CullMode::Front) {
+                for (bool fu : {false, true}) {
+                    for (bool nd : {false, true}) {
+                        PipelineKey& fc = add(BlendMode::Opaque, c, true, AlphaWrite::Write, true, stencil);
+                        fc.cover = true, fc.fast_plain = true, fc.fast_uvr = fu, fc.no_discard = nd;
+                    }
+                }
+            }
+        }
         for (u8 stencil : {u8(2), u8(3)}) add(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Keep, false, stencil);
         add(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Keep, true, 2);
         // The glass: as it is, where its alpha is full, and its coverage laid again at the end.

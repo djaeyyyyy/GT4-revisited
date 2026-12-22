@@ -2,9 +2,11 @@
 // pages, the asset browser.
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/suspend_resume.h"
 #include "gt4r/settings/wheel_choice.h"
 #include "gt4r/app/screen_saves.h"
 #include "gt4r/app/page.h"
+#include "gt4r/race/suspend_ux.h"
 
 #include "base/log.h"
 #include "gt4r/formats/course/course_file.h"
@@ -73,7 +75,11 @@ public:
 
     void update(App& app, double) override {
         const MenuInput& m = app.menu();
-        if (items_.empty() || disc_ != app.disc()) build(app);
+        const std::string stamp = !developer_ && app.disc() ? suspend_saves_of(app).stamp() : std::string();
+        if (items_.empty() || disc_ != app.disc() || stamp != suspend_stamp_) {
+            suspend_stamp_ = stamp;
+            build(app);
+        }
         sel_ = std::clamp(sel_ + m.vertical(), 0, int(items_.size()) - 1);
         bool press = m.pressed(PadButton::Cross);
         for (const RowPointer::Hit& h : mouse_.read(app)) sel_ = h.row, press = press || h.click;
@@ -95,6 +101,7 @@ public:
                 case 5: app.push(make_menu_viewer(app)); break;
                 case 6: app.push(make_race_screen(app)); break;
                 case 7: app.push(make_game_screen(app)); break;
+                case 32: app.push(make_suspended_screen(app)); break;
                 case 26: app.push(make_quick_race_screen(app)); break;
                 case 30: app.push(make_event_creator_screen(app)); break;
                 case 28: app.push(make_online_game_screen(app)); break;
@@ -166,6 +173,12 @@ private:
             const bool prologue = app.disc()->info().game == Game::Prologue;
             // GT3 Revisited's main menu's order and words for what this app has; Saved games and Controls are this app's own.
             items_.push_back({"Play", "", prologue ? "Gran Turismo 4 Prologue from the start: the opening movie, then the title." : "Gran Turismo 4 from the start: the opening movie, then the title.", 7});
+            if (!prologue) {
+                const std::vector<race::suspend::SuspendedRun> runs = suspend_saves_of(app).runs();
+                if (!runs.empty())
+                    items_.push_back({"Resume race", race::suspend::run_title(runs.front()),
+                                      "Continue a suspended race.", 32});
+            }
             if (prologue) items_.push_back({"Quick race", "", "Arcade's single race on any of its courses with any of its cars. Nothing is saved to your game.", 26});
             else items_.push_back({"Quick race", "", "Any event of the game with any car: Gran Turismo mode's races, the license tests, the missions and Arcade's single race. Nothing is unlocked and nothing is saved to your game.", 26});
             if (!prologue) items_.push_back({"Event creator", "", "Make your own Gran Turismo mode events: courses, opponents, prizes and a picture for each.", 30});
@@ -212,6 +225,7 @@ private:
     bool developer_ = false;
     std::vector<Item> items_;
     const Disc* disc_ = nullptr;
+    std::string suspend_stamp_;
     RowPointer mouse_;
     int sel_ = 0;
     std::string error_;

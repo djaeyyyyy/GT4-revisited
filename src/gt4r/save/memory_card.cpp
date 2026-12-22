@@ -373,6 +373,54 @@ Result GameSave::load(GameState& s) {
 
 Bytes GameSave::payload(const GameState& s) const { return prologue_ ? write_prologue(s) : to_layout(write_game(s, codes_), layout_); }
 
+std::optional<Bytes> GameSave::read_normalized_game() const {
+    if (!connected() || prologue_ || earlier_japan()) return std::nullopt;
+    const std::optional<Bytes> file = read(name_);
+    if (!file) return std::nullopt;
+    const std::optional<Bytes> file_payload = unscramble(*file, 0);
+    std::optional<Bytes> normalized = file_payload ? from_layout(*file_payload, layout_) : std::nullopt;
+    if (!normalized || !valid_game(*normalized)) return std::nullopt;
+    return normalized;
+}
+
+std::optional<s64> GameSave::read_garage_money(u32 garage_key) const {
+    if (!connected() || prologue_ || earlier_japan()) return std::nullopt;
+    std::optional<Bytes> garage = read("garage");
+    if (!garage || garage->size() < kHeader) return std::nullopt;
+    u8* h = garage->data();
+    decode_header(h, garage_key);
+    if (get32(h + 0x38) != garage_key) return std::nullopt;
+    return s64(u64(get32(h)) << 32 | get32(h + 4));
+}
+
+std::optional<menu::CarRecord> GameSave::read_garage_record(int slot, u32 garage_key) const {
+    if (!connected() || prologue_ || earlier_japan() || slot < 0 || size_t(slot) >= GameState::kGarageSize) return std::nullopt;
+    std::optional<Bytes> garage = read("garage");
+    if (!garage || garage->size() < kHeader + (size_t(slot) + 1) * kSlotSize) return std::nullopt;
+    u8* h = garage->data();
+    decode_header(h, garage_key);
+    if (get32(h + 0x38) != garage_key) return std::nullopt;
+    const std::optional<Bytes> rec = decode_slot(ByteSpan(garage->data() + kHeader + size_t(slot) * kSlotSize, kSlotSize), garage_key, u32(slot));
+    if (!rec || rec->size() < CarRecord::kSize) return std::nullopt;
+    menu::CarRecord out;
+    std::memcpy(out.bytes.data(), rec->data(), CarRecord::kSize);
+    return out;
+}
+
+std::optional<u32> GameSave::read_mod_race_unit(u32 garage_key, const std::string& race_code) const {
+    if (race_code.empty()) return std::nullopt;
+    const std::string path = mod_records_file();
+    if (path.empty()) return std::nullopt;
+    std::istringstream in(host::read_text(path).value_or(""));
+    std::string header, word, key;
+    if (!std::getline(in, header) || header != "GT4R mod event records" || !(in >> word >> key) || word != "key") return std::nullopt;
+    if (std::strtoul(key.c_str(), nullptr, 16) != garage_key) return std::nullopt;
+    std::string code, value;
+    while (in >> code >> value)
+        if (code == race_code) return u32(std::strtoul(value.c_str(), nullptr, 16));
+    return std::nullopt;
+}
+
 Result GameSave::remove() {
     if (!connected()) return Result::NoCard;
     if (!host::remove_all(folder_)) return Result::DeviceError;

@@ -156,10 +156,16 @@ void RaceFreePhoto::focus() {
     say(t);
 }
 
+float RaceFreePhoto::ui_alpha(App& app) const {
+    const TouchControls& tc = app.touch_controls();
+    if (tc.visible() && tc.layout() == TouchLayout::Photo) return std::clamp(tc.alpha(), 0.0f, 1.0f);
+    return legend_ && (!finished() || input_idle_ < kLegendIdleHide) ? 1.0f : 0.0f;
+}
+
 void RaceFreePhoto::update(App& app, const MenuInput& m, double dt) {
     TouchControls& touch = app.touch_controls();
     message_time_ = std::max(0.0, message_time_ - dt);
-    if (m.pressed(PadButton::Circle)) {
+    if (m.pressed(PadButton::Circle) || m.pressed(PadButton::Select)) { // (Select: out, as it came in from a replay)
         closed_ = true;
         return;
     }
@@ -168,24 +174,28 @@ void RaceFreePhoto::update(App& app, const MenuInput& m, double dt) {
     buttons_ = buttons;
     auto pressed = [&](PadButton b) { return (edge & (1u << unsigned(b))) != 0; };
     auto down = [&](PadButton b) { return (buttons & (1u << unsigned(b))) != 0; };
-    // Triangle: held with L1 / R1 it rolls; pressed and let go alone it goes back as Circle does.
+    // Triangle: held with L1 / R1 it rolls; held with the D-pad's Right it asks for the video export (video_asked: the screen's,
+    // nothing of the camera changed); pressed and let go alone it goes back as Circle does.
+    video_asked_ = false;
     if (pressed(PadButton::Triangle)) triangle_rolled_ = false;
     if (down(PadButton::Triangle) && (down(PadButton::L1) || down(PadButton::R1))) triangle_rolled_ = true;
+    if (down(PadButton::Triangle) && pressed(PadButton::Right)) triangle_rolled_ = video_asked_ = true;
+    if (down(PadButton::Triangle) && (down(PadButton::Up) || down(PadButton::Down) || down(PadButton::Left) || down(PadButton::Right)))
+        triangle_rolled_ = true; // (the D-pad with it: not a going back)
     if ((let_go & (1u << unsigned(PadButton::Triangle))) && !triangle_rolled_) {
         closed_ = true;
         return;
     }
-    if (pressed(PadButton::Start)) legend_ = !legend_, input_idle_ = 0;
     if (pressed(PadButton::L3)) {
         fast_ = !fast_;
         say(fast_ ? "Fast move on" : "Fast move off");
     }
-    // The camera menu: Select / MENU shows or hides it; Up / Down its row, Left / Right the row's value (touch: < and >).
-    if (pressed(PadButton::Select) || touch.action_pressed(TouchAction::PhotoMenu)) menu_ = !menu_;
+    // The camera menu: Start / MENU shows or hides it; Up / Down its row, Left / Right the row's value (touch: < and >).
+    if (pressed(PadButton::Start) || touch.action_pressed(TouchAction::PhotoMenu)) menu_ = !menu_;
     int step[kMenuRows] = {};
     for (int i = 0; i < kMenuRows; ++i)
         step[i] = touch.action_pressed(gt3r::kPhotoMenuActions[i][1]) ? 1 : touch.action_pressed(gt3r::kPhotoMenuActions[i][0]) ? -1 : 0;
-    if (menu_) {
+    if (menu_ && !down(PadButton::Triangle)) { // (Triangle held: the D-pad is the video export's, not the menu's)
         if (pressed(PadButton::Down)) menu_row_ = (menu_row_ + 1) % kMenuRows;
         if (pressed(PadButton::Up)) menu_row_ = (menu_row_ + kMenuRows - 1) % kMenuRows;
         step[menu_row_] += pressed(PadButton::Right) ? 1 : pressed(PadButton::Left) ? -1 : 0;
@@ -261,6 +271,7 @@ void RaceFreePhoto::render(App& app, Ui& ui, const SDL_FRect& screen) {
         eye = l.eye, view = l.view;
         lens.after = l.shear;
         lens.jitter_x = s.dx, lens.jitter_y = s.dy;
+        RaceWorld::soft_points(lens, race_.world->accumulated()); // (the wet road's gloss, the shadows' light, the smoke's depth)
     }
     race_.draw(ui, f, pose(eye, view, aspect), lens, t, opened);
     if (save_ && finished()) save(app); // (the mean just drawn)
@@ -351,7 +362,7 @@ void RaceFreePhoto::draw_finder(App& app, Ui& ui, const SDL_FRect& fr) {
         const std::vector<std::string> values = menu_values();
         const float mw = 240, x = W / 2 - mw / 2, y = 14;
         ui.fill(x, y, mw, 26 + 18.0f * kMenuRows, Color{0, 0, 0, 170});
-        ui.text(x + 8, y + 6, "CAMERA MENU   ({Select} hides)", colors::kAccent);
+        ui.text(x + 8, y + 6, "CAMERA MENU   ({Start} hides)", colors::kAccent);
         for (int i = 0; i < kMenuRows; ++i) {
             const float ry = y + 24 + float(i) * 18;
             if (i == menu_row_) ui.fill(x + 4, ry - 3, mw - 8, 15, colors::kHighlight);
@@ -374,9 +385,9 @@ void RaceFreePhoto::draw_finder(App& app, Ui& ui, const SDL_FRect& fr) {
         const char* l1 = touch ? "Stick move   Drag aim   Pinch zoom   Hold crosshair focus"
                                : "{LStick} move ({L3} fast)   {RStick} turn   {L2}/{R2} height   {L1}/{R1} zoom   {Triangle}+{L1}/{R1} roll";
         const char* l2 = touch ? "UP/DOWN height   ROLL   MENU camera, shutter   SAVE   BACK"
-                               : "Hold {Square} focus   {Select} camera menu   {Cross} save   {Circle} back   {Start} hide this";
+                               : "Hold {Square} focus   {Start} camera menu   {Cross} save   {Select}/{Circle} exit";
         const float w = std::ceil(std::max({Ui::text_width(l1), Ui::text_width(l2), Ui::text_width(head)})) + 16;
-        const float top = H - (touch ? 128.0f : 66.0f);
+        const float top = H - (touch ? 58.0f : 66.0f); // (on a touch screen between the stick and UP / DOWN, under the finder)
         ui.fill(W / 2 - w / 2, top, w, 54, Color{0, 0, 0, 170});
         ui.text(W / 2 - w / 2 + 8, top + 5, head, colors::kAccent);
         ui.text(W / 2 - w / 2 + 8, top + 23, l1, colors::kText);
@@ -395,7 +406,7 @@ void RaceFreePhoto::draw_finder(App& app, Ui& ui, const SDL_FRect& fr) {
         ui.text(x + 6, H - 18, what, colors::kText);
     }
     if (touch) return;
-    const std::string hint = !building && camera_.still() && !save_ ? "{Cross} save photo   {Start} controls" : "{Start} controls";
+    const std::string hint = !building && camera_.still() && !save_ ? "{Cross} save photo   {Start} camera menu" : "{Start} camera menu";
     const float w = std::ceil(Ui::text_width(hint)) + 16;
     ui.fill(W - w - 8, H - 26, w, 18, Color{0, 0, 0, 120});
     ui.text(W - w, H - 21, hint, colors::kText);

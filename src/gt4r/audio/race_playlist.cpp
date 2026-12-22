@@ -1,5 +1,6 @@
 #include "gt4r/audio/race_playlist.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 
@@ -39,6 +40,14 @@ void RacePlaylist::reset_played() {
         if (r.enabled) none = false;
     }
     none_ = none;
+}
+
+void RacePlaylist::resume(int p) {
+    reset_played();
+    const auto enabled = std::count_if(rows_.begin(), rows_.end(), [](const Row& r) { return r.enabled; });
+    position_ = enabled > 0 && p > 0 ? int(p % enabled) : 0;
+    for (Row& r : rows_)
+        if (r.enabled && r.order >= 0 && r.order < position_) r.played = true;
 }
 
 void RacePlaylist::build() {

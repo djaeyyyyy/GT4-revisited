@@ -25,6 +25,20 @@ namespace {
 // multiplied by 100 (the engine's item depth scale, DrawItem::depth_scale), so its sheen's viewer and its reflections' camera
 // stay at the camera.
 void backdrop_depth(render::DrawItem& it) { it.depth_scale = 0.01f; }
+// The cut-outs of the scenery drawn by alpha-to-coverage (DrawItem::alpha_coverage: the sky, the backdrop and the scenery):
+// the textures of its opaque alpha-tested primitives get coverage-preserving mip levels at their test's threshold
+// (scene::Texture::coverage_ref; the primitive's own, else View3D's 0.5), so a distant fence keeps its wires.
+void coverage_cut_outs(scene::Model& m, const std::string&) {
+    for (const scene::Mesh& mesh : m.meshes)
+        for (const scene::Primitive& p : mesh.primitives) {
+            if (!(p.flags & scene::kAlphaTest) || (p.flags & (scene::kAlphaBlend | scene::kAdditive | scene::kMultiplyDest)) ||
+                p.texture < 0 || size_t(p.texture) >= m.textures.size())
+                continue;
+            const float ref = p.alpha_ref >= 0 ? p.alpha_ref : 0.5f;
+            u8& mark = m.textures[size_t(p.texture)].coverage_ref;
+            mark = std::max(mark, u8(std::clamp(std::lround(ref * 255.0f), 1L, 255L)));
+        }
+}
 float rd_float(ByteSpan d, size_t o) {
     const u32 v = gt3r::rd32(d, o);
     float f;
@@ -205,6 +219,12 @@ std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx
             animated->textures = std::make_unique<render::GpuModel>(ctx, holder);
             animated->gpu = std::make_unique<render::GpuModel>(ctx, *animated->textures);
             animated->gpu->keep_geometry();
+            if (!moving.empty()) {
+                animated->is_animated.assign(size_t(moving.back()) + 1, 0);
+                for (u32 n : moving) animated->is_animated[n] = 1;
+                animated->made.assign(animated->is_animated.size(), 0);
+                animated->frame_used.assign(animated->is_animated.size(), 0);
+            }
         }
     }
     if (adjust) adjust(m, label);
@@ -225,7 +245,7 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     if (std::optional<course::Runway> road = course::course_road(file_, data_)) road_ = std::move(*road); // (RNW4, or Prologue's GTRW)
 
     scene::Model scenery;
-    scenery_ = build(ctx, course::kSlotWorld, name + "/scenery", true, true, &scenery, &animated_, true);
+    scenery_ = build(ctx, course::kSlotWorld, name + "/scenery", true, true, &scenery, &animated_, true, coverage_cut_outs);
     if (!scenery_) throw FormatError("The course has no scenery.");
     {
         std::vector<u8> have;
@@ -278,7 +298,7 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     scenery = {};
 
     scene::Model backdrop;
-    backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, &backdrop, nullptr, true);
+    backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, &backdrop, nullptr, true, coverage_cut_outs);
     occluder_.add(backdrop);
     try {
         occluder_job_ = std::async(std::launch::async, [this] { occluder_.build(); });
@@ -287,7 +307,7 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     }
 
     scene::Model sky;
-    sky_ = build(ctx, course::kSlotSky, name + "/sky", false, false, &sky, &animated_sky_, true);
+    sky_ = build(ctx, course::kSlotSky, name + "/sky", false, false, &sky, &animated_sky_, true, coverage_cut_outs);
     if (sky_ || animated_sky_.gpu) {
         auto mean_rows = [&](float out[3], bool lower) {
             double acc[3] = {}, n = 0;
@@ -412,7 +432,11 @@ void CourseScene::load_driving_line(render::GpuContext& ctx, ByteSpan set, const
 
 ByteSpan CourseScene::section(int slot) const { return file_.section(data_, slot); }
 
-void CourseScene::restart_animations() { animated_.models.restart(), animated_sky_.models.restart(); }
+void CourseScene::restart_animations() {
+    animated_.models.restart(), animated_sky_.models.restart();
+    animated_.pose_dirty = true, animated_.fast_cache.valid = false;
+    animated_sky_.pose_dirty = true, animated_sky_.fast_cache.valid = false;
+}
 void CourseScene::animate(float seconds, std::span<const CarState> cars) { animated_.models.tick(seconds, cars), animated_sky_.models.tick(seconds, cars); }
 void CourseScene::restart_colors(float countdown) { clut_animations_.restart(countdown); }
 void CourseScene::animate_colors(float seconds) { clut_animations_.animate(seconds); }
@@ -421,31 +445,67 @@ CourseScene::AnimationState CourseScene::animation_state() const {
 }
 void CourseScene::set_animation_state(const AnimationState& s) {
     animated_.models.restore(s.scenery), animated_sky_.models.restore(s.sky), clut_animations_.set_state(s.colors);
+    animated_.pose_dirty = true, animated_.fast_cache.valid = false;
+    animated_sky_.pose_dirty = true, animated_sky_.fast_cache.valid = false;
 }
 void CourseScene::upload_animations(std::span<const CarState> cars) {
     clut_animations_.upload();
     if (animated_.gpu) {
         // Posed now; shaped and uploaded as the frame's views ask for them (add_items).
         animated_.models.pose(cars);
-        animated_.made.assign(animated_.made.size(), 0), animated_.all = false;
+        animated_.pose_dirty = true;
+        if (++animated_.prune_counter >= 60) {
+            animated_.prune_counter = 0;
+            if (!animated_.all) animated_.made = animated_.frame_used;
+        }
+        std::fill(animated_.frame_used.begin(), animated_.frame_used.end(), 0);
     }
-    if (animated_sky_.gpu) animated_sky_.gpu->update_geometry(animated_sky_.models.meshes(cars));
+    if (animated_sky_.gpu) {
+        animated_sky_.models.pose(cars);
+        bool unchanged = false, verts_only = false;
+        animated_sky_.models.build_gpu_fast({}, animated_sky_.verts, animated_sky_.indices, animated_sky_.mesh_infos,
+                                            animated_sky_.gpu.get(), animated_sky_.fast_cache, unchanged, verts_only);
+        if (!unchanged) {
+            if (verts_only) {
+                if (!animated_sky_.gpu->update_vertices(animated_sky_.verts)) animated_sky_.fast_cache.valid = false;
+            } else {
+                animated_sky_.gpu->update_geometry_raw(animated_sky_.verts, animated_sky_.indices,
+                                                       std::move(animated_sky_.mesh_infos));
+            }
+        }
+    }
 }
 
 void CourseScene::make_animated(const std::vector<u16>* nodes) const {
     AnimatedSet& a = animated_;
-    if (!a.gpu || a.all) return;
+    if (!a.gpu || a.is_animated.empty()) return;
     bool more = false;
-    if (!nodes) more = a.all = true;
-    else
+    if (!nodes) {
+        if (!a.all) a.all = true, more = true;
+    } else {
         for (u16 n : *nodes) {
-            if (n >= a.made.size()) a.made.resize(size_t(n) + 1, 0);
-            if (!a.made[n]) a.made[n] = 1, more = true;
+            if (n >= a.is_animated.size() || !a.is_animated[n]) continue;
+            a.frame_used[n] = 1;
+            if (!a.all && !a.made[n]) a.made[n] = 1, more = true;
         }
-    if (!more) return;
-    a.meshes.clear();
-    a.models.build(a.meshes, a.all ? std::span<const u8>{} : std::span<const u8>(a.made));
-    a.gpu->update_geometry(a.meshes);
+    }
+    if (!more && !a.pose_dirty) return;
+    const std::span<const u8> wanted = a.all ? std::span<const u8>{} : std::span<const u8>(a.made);
+    bool unchanged = false, verts_only = false;
+    a.models.build_gpu_fast(wanted, a.verts, a.indices, a.mesh_infos, a.gpu.get(), a.fast_cache, unchanged, verts_only);
+    if (!unchanged) {
+        if (verts_only) {
+            if (!a.gpu->update_vertices(a.verts)) {
+                a.fast_cache.valid = false;
+                a.models.build_gpu_fast(wanted, a.verts, a.indices, a.mesh_infos, a.gpu.get(), a.fast_cache, unchanged,
+                                        verts_only);
+                a.gpu->update_geometry_raw(a.verts, a.indices, std::move(a.mesh_infos));
+            }
+        } else {
+            a.gpu->update_geometry_raw(a.verts, a.indices, std::move(a.mesh_infos));
+        }
+    }
+    a.pose_dirty = false;
 }
 
 CourseProxyFilter CourseProxyFilter::build(std::vector<ProxyNodeInfo>& info, const std::vector<u16>& all_nodes,

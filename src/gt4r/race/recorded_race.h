@@ -26,6 +26,10 @@ class Field;
 
 namespace gt4r::race {
 
+// Where a free run's times count from as its recording is taken up, two steps into the race (0x359D40; Europe's 0x359EB0 takes no
+// unit off), ms.
+s64 resumed_base_ms(const replay::RecorderState& st, sim::StepRate rate);
+
 class RecordedRace {
 public:
     // Throws std::runtime_error for a recording that cannot be set up (its course or a car not on the disc).

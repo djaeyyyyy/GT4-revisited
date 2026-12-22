@@ -89,6 +89,11 @@ ReplayEffectSettings ReplayEffectSettings::load(const gt3r::IniDocument& config)
     s.depth_of_field = dof == "off" ? DepthOfField::Off : dof == "standard" ? DepthOfField::Standard : DepthOfField::High;
     const std::string ls = word("lighting_shading", "original");
     s.lighting_shading = ls == "hdr" ? LightingShading::Hdr : ls == "full" ? LightingShading::Full : LightingShading::Original;
+    const std::string rt = word("ray_tracing", "off");
+    s.ray_tracing = rt == "shadows" ? RayTracing::Shadows
+                  : rt == "standard" ? RayTracing::Standard
+                  : rt == "full" ? RayTracing::Full
+                                 : RayTracing::Off;
     s.tire_spray = word("tire_spray", "original") == "volumetric" ? TireSpray::Volumetric : TireSpray::Original;
     return s;
 }
@@ -97,12 +102,15 @@ std::string describe(const ReplayEffectSettings& s) {
     using D = ReplayEffectSettings::DepthOfField;
     using M = ReplayEffectSettings::MotionBlur;
     using L = ReplayEffectSettings::LightingShading;
+    using R = ReplayEffectSettings::RayTracing;
     const auto on = [](bool b) { return std::string(b ? "on" : "off"); };
     const std::string trail_s = s.motion_blur == M::Off ? "off" : s.motion_blur == M::Trail ? "trail" : "on";
     std::string out = "heat_haze " + on(s.haze) + ", replay_vignette " + on(s.vignette) + ", replay_trail " + trail_s + ", depth_of_field " +
                       (s.depth_of_field == D::Off ? "off" : s.depth_of_field == D::Standard ? "standard" : "high");
     if (s.lighting_shading != L::Original)
         out += std::string(", lighting_shading ") + (s.lighting_shading == L::Hdr ? "hdr" : "full");
+    if (s.ray_tracing != R::Off)
+        out += std::string(", ray_tracing ") + (s.ray_tracing == R::Shadows ? "shadows" : s.ray_tracing == R::Standard ? "standard" : "full");
     if (s.use_volumetric_spray())
         out += ", tire_spray volumetric";
     return out;
@@ -131,7 +139,10 @@ void ReplayEffects::apply(gt3r::render::DrawOptions& o, const ViewPose& pose, co
     o.cinema.tier2 = s.use_full_lighting();
     o.cinema.tier3 = s.use_full_lighting();
     o.cinema.tier4 = s.use_volumetric_spray();
-    o.cinema.motion_blur = s.use_shutter_blur();
+    o.cinema.rt_mode = s.rt_mode();
+    // The shutter blur in the replays and race cameras alone: in the driver's own views the road ahead moves over 3 pixels a
+    // frame everywhere, and the blur took the place of its whole texture, a smooth patch low in the middle of the screen.
+    o.cinema.motion_blur = s.use_shutter_blur() && view.replay;
     o.cinema.bokeh_dof = false;
     if (view.replay) {
         if (s.depth_of_field != ReplayEffectSettings::DepthOfField::Off && pose.depth_of_field) {

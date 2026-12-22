@@ -79,10 +79,19 @@ struct Flow {
     // From power on to the title page, with a memory card that has no saved game: the game
     // offers to make one (no), says what cannot be saved (continue), plays its opening movie
     // (start skips it) and ends the boot project asking for arcade.
-    bool boot_to_title() {
+    // `answer_language`: the European disc's language page, first on it, answered with the language it focuses (else false there).
+    bool boot_to_title(bool answer_language = false) {
         rt->boot();
         rt->start_project(rt->first_project());
         rt->settle();
+        if (answer_language && page() == "LanguageRoot") {
+            press({menu::Key::Accept});
+            for (int i = 0; i < 600 && page() != "ConfirmDialog"; ++i) {
+                if (rt->finished()) rt->advance();
+                rt->update();
+            }
+            rt->settle();
+        }
         if (page() != "ConfirmDialog") return false;
         press({menu::Key::Left, menu::Key::Accept}); // "create game data?": no
         press({menu::Key::Right, menu::Key::Accept}); // "you cannot play GT mode": continue

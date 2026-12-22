@@ -7,6 +7,7 @@
 #include "base/ee_math.h"
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/sim/ground.h"
+#include "gt4r/sim/step_rate.h"
 
 namespace gt4r::sim::collide {
 
@@ -24,7 +25,6 @@ const F kSoundDecay = F::raw(0x3F7AE147);   // 0x45CC60
 const F kPairStrength = F::raw(0x466A6000); // 0x45F340: 15,000
 const F kWallStrength = F::raw(0x47C35000); // 0x45E288 / 0x45E768: 100,000
 const F kHigh = F::raw(0x461C4000);         // 0x395A38: 10,000 m, where a body without a road triangle looks down from
-constexpr s32 kRumbleSteps = 23;            // 0x45CC60
 
 // 0x45C0F8 (given 0): the coefficients the routines read (0x846630 .. 0x84663C).
 const F kZeroF = kZero;
@@ -810,7 +810,7 @@ void commit(Body& b) {
 void effects(Body& b, F* rumble) {
     const F s0 = b.strength;
     if (kZero < s0 && (b.sound_steps == 0 || b.sound_level < s0)) {
-        b.sound_steps = 60;
+        b.sound_steps = StepRate::current().steps(60, 50);
         b.sound_level = b.strength;
     } else {
         const s32 n = b.sound_steps - 1;
@@ -823,13 +823,13 @@ void effects(Body& b, F* rumble) {
         if (b.rumble_level < s) {
             if (rumble && *rumble < s) *rumble = s, s = b.strength;
             b.rumble_level = s;
-            b.rumble_steps = kRumbleSteps;
+            b.rumble_steps = StepRate::current().steps(23, 19);
         } else if ((b.rumble_steps = b.rumble_steps - 1) == 0 && rumble) {
             *rumble = kZero;
         }
     } else if (kZero < s) {
         if (rumble) *rumble = s;
-        b.rumble_steps = kRumbleSteps;
+        b.rumble_steps = StepRate::current().steps(23, 19);
         b.rumble_level = b.strength;
     }
 }

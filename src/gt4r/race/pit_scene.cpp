@@ -380,6 +380,7 @@ void PitScene::step(std::span<const Car> cars, int shown, float dt, const std::f
                 if (motion.events(seq_[k].sequence, ch[0], before, m.time, dt) > 0) sound(ch[1]);
         }
         step_camera(c, dt);
+        step_leaving(c);
     }
 }
 
@@ -482,10 +483,11 @@ void PitScene::step_camera(Stop& c, float dt) {
     bool cut = false;
     c.camera_number = camera_number(c, cut);
     if (c.camera_number < 0) {
-        c.camera_time = 0, c.camera_entry = -1, c.camera_clip = -1;
+        c.camera_time = 0, c.camera_entry = -1, c.camera_clip = -1, c.camera_clock = 0;
         c.stopping = false;
         return;
     }
+    c.camera_clock += dt;
     if (cut) c.camera_time = q.start_of(c.camera_number);
     else c.camera_time = q.advance(c.camera_time, dt, c.camera_number);
     const auto* e = q.at(c.camera_time);
@@ -509,18 +511,39 @@ void PitScene::step_camera(Stop& c, float dt) {
     if (!m.camera(pose, cam)) return;
     const int eye_in = int(m.named("CameraCoord", pose, 0) + 0.5f), target_in = int(m.named("TargetCoord", pose, 0) + 0.5f);
     if (!camera_point(c, eye_in, cam.eye, false, eye) || !camera_point(c, target_in, cam.target, false, target) || !camera_point(c, eye_in, cam.up, true, up)) return;
-    if (c.camera_number < 5) return; // (the race's own view until the box is near: 0x3D2840)
-    // Held by hand (0x37DC78): a little shake.
-    const float held = 0.1f;
+    if (c.camera_clock < 1) return; // (the race's own view for the first second: 0x3CBCB0)
+    if (!c.shot_before_on) // (the camera taken up: 0x37DBF8)
+        for (int a = 0; a < 2; ++a) c.shake[a] = c.shake_to[a] = 0;
+    // The shake (0x37DC78): held by hand from the box on (0x3D2928); on the lane by the car's speed, from 10 to 80 km/h (their
+    // squares, metres per second), and only while the camera itself moves.
+    const bool held = c.camera_number >= 8;
+    constexpr float kSlow = 7.71604919f, kFast = 493.827118f;
+    const float rate = held ? 0.1f : std::clamp(render::dot(c.now.velocity, c.now.velocity) - kSlow, 0.0f, kFast) / kFast;
+    const float often = held ? 0.15f : 0.3f;
     for (int a = 0; a < 2; ++a) {
-        if (random(0, 1) < 0.15f) c.shake_to[a] = random(-1, 1);
-        c.shake[a] += (c.shake_to[a] - c.shake[a]) * held * 0.4f;
+        if (random(0, 1) < often) c.shake_to[a] = random(-1, 1);
+        c.shake[a] += (c.shake_to[a] - c.shake[a]) * rate * 0.4f;
     }
-    const float by = 1.4f * cam.angle / 80;
+    const bool moves = render::length(eye - c.eye) > 0.5f * dt;
+    c.eye = eye;
+    const float by = (held ? 1.4f : moves ? 0.7f : 0.0f) * cam.angle / 80;
     c.shot.eye = eye;
     c.shot.view = render::rotate_x(std::clamp(c.shake[0], -1.0f, 1.0f) * by) * render::rotate_y(std::clamp(c.shake[1], -1.0f, 1.0f) * by) * render::look_at(eye, target, up);
     c.shot.angle = cam.angle;
     c.shot_on = true;
+}
+
+// The view down the rest of the lane (0x3D28A0): at stage 5, the pit's camera gone, of a car that came in along the lane (one
+// that starts in its box has none); picked as it begins (0x377A28, the places 0x6211A0).
+void PitScene::step_leaving(Stop& c) {
+    if (c.stage == 1) c.came_in = true;
+    if (c.stage == 0) c.came_in = false;
+    if (c.stage != 5 || !c.came_in || c.shot_on) {
+        c.leaving_view = -1;
+        return;
+    }
+    static constexpr int kPlaces[5] = {21, 22, 23, 24, 0};
+    if (c.leaving_view < 0) c.leaving_view = kPlaces[std::clamp(int(random(0, 1) * 5), 0, 4)];
 }
 
 bool PitScene::camera(size_t car, CameraShot& out, bool before) const {

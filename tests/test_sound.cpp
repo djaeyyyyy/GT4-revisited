@@ -1093,9 +1093,11 @@ TEST(sound_stream_voices_on_disc) {
     std::atomic<double> rendered{0};
     audio::StreamVoices streams(s.mixer(), vfs);
     streams.set_clock([&rendered] { return rendered.load(); });
-    int late = 0; // steps the loader did not reach in five seconds (after the first, no more waits)
+    // The loader's pace is not what is checked, only how far it reads: a wait gives it 30 seconds, as the whole suite
+    // running at once on a busy machine can hold its thread back for seconds.
+    int late = 0; // steps the loader did not reach in 30 seconds (after the first, no more waits)
     const auto wait_read = [&streams](double seconds) {
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (streams.read_seconds() > 0 && streams.read_seconds() < seconds)
             if (std::chrono::steady_clock::now() > until) return false;
             else std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1127,7 +1129,7 @@ TEST(sound_stream_voices_on_disc) {
     render(6.0, 0.0, length);
     CHECK(streams.playing() && late == 0);
     // Four seconds ahead, no further.
-    wait_read(rendered + audio::StreamVoices::kAhead - block);
+    CHECK(wait_read(rendered + audio::StreamVoices::kAhead - block));
     std::printf("  read %.2f s at %.2f s\n", streams.read_seconds(), rendered.load());
     CHECK(streams.read_seconds() >= rendered + audio::StreamVoices::kAhead - block);
     CHECK(streams.read_seconds() <= rendered + audio::StreamVoices::kAhead + block);

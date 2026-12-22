@@ -88,6 +88,7 @@ MenuCars::~MenuCars() {
     mirror_view_.reset();
     stage_view_.reset();
     shadow_view_.reset();
+    shadow_quad_.reset();
     release_target(mirror_target_);
     if (behind_) SDL_DestroyTexture(behind_);
     release_target(stage_target_);
@@ -1111,25 +1112,63 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
             }
         }
         // With [video] menu_car_stage smaller (automatic: on phones and tablets) the layers are drawn every frame into a
-        // 640 x 480 picture of their own, one sample (in stage_cmd), laid over the page at the car's alpha squared; otherwise
-        // they are drawn in the car's own view, at its size and MSAA.
+        // 640 x 480 picture of their own, one sample (in stage_cmd), then laid behind the car inside v3->draw so the car
+        // occludes its shadow cleanly while fading in and never switches shadow methods mid-fade.
         constexpr int kShadowW = 640, kShadowH = 480;
         bool shadow_drawn = false;
-        if (settings::smaller_menu_car_stage(app_.video().menu_car_stage, gt3r::platform::is_mobile()) && !shadow_items_.empty() && ensure_target(shadow_target_, kShadowW, kShadowH, true)) {
+        if (settings::smaller_menu_car_stage(app_.video().menu_car_stage, gt3r::platform::is_mobile()) &&
+            !shadow_items_.empty() && ensure_target(shadow_target_, kShadowW, kShadowH, false)) {
             if (!shadow_view_) shadow_view_ = std::make_unique<render::View3D>(*app_.gpu());
+            if (!shadow_quad_) {
+                gt3r::scene::Model m;
+                gt3r::scene::Mesh mesh;
+                mesh.name = "shadow_quad";
+                const float xy[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+                const float uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+                for (int i = 0; i < 4; ++i) {
+                    gt3r::scene::Vertex vt;
+                    vt.pos[0] = xy[i][0], vt.pos[1] = xy[i][1], vt.pos[2] = 0;
+                    vt.normal[2] = 1;
+                    vt.uv[0] = uv[i][0], vt.uv[1] = uv[i][1];
+                    vt.color = 0xFFFFFFFFu;
+                    mesh.vertices.push_back(vt);
+                }
+                mesh.indices = {0, 1, 2, 0, 2, 3};
+                gt3r::scene::Primitive p;
+                p.index_count = 6;
+                p.flags = gt3r::scene::kUnlit | gt3r::scene::kDoubleSided | gt3r::scene::kNoDepthWrite |
+                          gt3r::scene::kAlphaBlend;
+                mesh.primitives.push_back(p);
+                m.meshes.push_back(std::move(mesh));
+                m.compute_bounds();
+                shadow_quad_ = std::make_unique<render::GpuModel>(*app_.gpu(), m);
+            }
             render::DrawOptions so;
             for (float& k : so.clear) k = 0;
             so.sort_blended = false;
-            shadow_drawn = shadow_view_->draw_to(shadow_target_.gpu, kShadowW, kShadowH, view, proj, eye, shadow_items_, so, stage_cmd, true);
+            shadow_drawn = shadow_quad_ && shadow_quad_->valid() &&
+                           shadow_view_->draw_to(shadow_target_.gpu, kShadowW, kShadowH, view, proj, eye,
+                                                 shadow_items_, so, stage_cmd, true);
         }
-        if (!shadow_drawn) items_.insert(items_.end(), shadow_items_.begin(), shadow_items_.end());
+        if (shadow_drawn) {
+            const float sx = proj.at(0, 0), sy = proj.at(1, 1);
+            const float ox = proj.at(0, 2), oy = proj.at(1, 2);
+            const float near_z = proj.at(2, 3) / std::max(1.0f + proj.at(2, 2), 1e-4f);
+            const float d = std::max(1.0f, 2.0f * near_z);
+            Mat4 qm;
+            qm.at(0, 0) = d / sx, qm.at(0, 3) = d * ox / sx;
+            qm.at(1, 1) = d / sy, qm.at(1, 3) = d * oy / sy;
+            qm.at(2, 3) = -d;
+            render::DrawItem sq{shadow_quad_.get(), render::inverse(view) * qm, 0};
+            sq.background = true;
+            sq.no_fog = true;
+            sq.texture = shadow_target_.gpu;
+            items_.push_back(sq);
+        } else {
+            items_.insert(items_.end(), shadow_items_.begin(), shadow_items_.end());
+        }
         if (stage_cmd) SDL_SubmitGPUCommandBuffer(stage_cmd), stage_cmd = nullptr;
         if (backdrop_pending) composite_backdrops(page_rect, opacity);
-        if (shadow_drawn) {
-            SDL_SetTextureBlendMode(shadow_target_.texture, SDL_BLENDMODE_BLEND);
-            SDL_SetTextureAlphaModFloat(shadow_target_.texture, o.composite_alpha * o.composite_alpha);
-            SDL_RenderTexture(r2d, shadow_target_.texture, nullptr, &page_rect);
-        }
     }
     if (stage_cmd) {
         SDL_SubmitGPUCommandBuffer(stage_cmd);

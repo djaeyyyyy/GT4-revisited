@@ -322,6 +322,9 @@ public:
     script::Value project_value() const { return widget_value(root_widget_); }
     // The player asked for the saved games' page (the title's Save Game, Prologue's save and load items): taken once.
     bool take_saves_asked() { return std::exchange(saves_asked_, false); }
+    // A race exited via manual suspend: close the enclosing menus back to Home without autosaving dirty state over disk.
+    void request_suspend_exit() { suspend_exit_ = true; }
+    bool take_suspend_exit() { return std::exchange(suspend_exit_, false); }
     std::string translate(const script::Value& module, const std::string& page, const std::string& key);
     // A text of ours for a key of a page of the text (a mod maker's name under "TunerName"), over every project's.
     void add_text(const std::string& page, const std::string& key, const std::string& text) { added_text_[page][key] = text; }
@@ -388,7 +391,7 @@ private:
 
     FileReader read_;
     Config config_;
-    bool saves_asked_ = false, autosave_due_ = false;
+    bool saves_asked_ = false, autosave_due_ = false, suspend_exit_ = false;
     bool warmed_ = false; // warm_while_idle has nothing more to do
     std::unique_ptr<GameState> game_;
     std::unique_ptr<script::Vm> vm_;

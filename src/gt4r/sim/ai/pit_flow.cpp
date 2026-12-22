@@ -1,4 +1,5 @@
 #include "gt4r/sim/ai/pit_flow.h"
+#include "gt4r/sim/step_rate.h"
 
 namespace gt4r::sim::ai {
 
@@ -63,6 +64,7 @@ void PitFlow::step(PitCar& c, const PitInputs& in, const PitLine& line, std::vec
 }
 
 void PitFlow::pass(PitCar& c, const PitInputs& in, const PitLine& line, std::vector<PitAction>& out, const std::function<u16()>& service) const {
+    const sim::StepRate rate = sim::StepRate::current();
     auto act = [&](PitAction::Kind k, F v = F()) { out.push_back({k, v}); };
     c.speeding = 0;
     if (!in.lines) return;
@@ -129,13 +131,13 @@ void PitFlow::pass(PitCar& c, const PitInputs& in, const PitLine& line, std::vec
             const F bd = line.box_dist(c.box);
             if (s5 != 0 && between(dp, bd, d)) {
                 act(PitAction::PlaceInBox);
-                c.hold = 0x2D1;
+                c.hold = rate.steps<u16>(0x2D1, 0x259);
                 // (the wait for the player's choice: a B-spec car's; SCPS-17001 v1.05's every car's in a B-spec race, K +0xCBDC 1)
-                c.x64C = (in.japan ? in.mode == 1 : in.control == 1) && c.x64C != -1 ? 300 : 0;
+                c.x64C = (in.japan ? in.mode == 1 : in.control == 1) && c.x64C != -1 ? rate.steps(300, 250) : 0;
             } else if (bd + kHalf <= d) {
                 act(PitAction::Leave);
             }
-        } else if (c.hold == 0x2D0) {
+        } else if (c.hold == rate.steps(0x2D0, 0x258)) {
             c.x64C = 0;
             act(PitAction::Heading, line.box_heading(c.box));
             message(c, 0xB);
@@ -144,11 +146,11 @@ void PitFlow::pass(PitCar& c, const PitInputs& in, const PitLine& line, std::vec
             c.flags &= u8(~4);
         }
         if (!(c.service & 0x100)) return;
-        if (c.hold == 0x285) {
+        if (c.hold == rate.steps(0x285, 0x21A)) {
             c.service |= 0x20;
             return;
         }
-        if (u16(c.hold - 1) < 0x22A) act(PitAction::Refuel);
+        if (u16(c.hold - 1) < rate.steps(0x22A, 0x1CE)) act(PitAction::Refuel);
         return;
     }
     case 4: { // leaving down the pit lane
@@ -280,27 +282,28 @@ void pit_refuel(PitCar& c, F& fuel, F tank, F dt, u8 rate_byte) {
     if (tank <= fuel) {
         fuel = tank;
         c.service ^= 0x100;
-        if (!(c.service & 0xC0)) c.hold = 90;
+        if (!(c.service & 0xC0)) c.hold = sim::StepRate::current().steps<u16>(90, 75);
     }
 }
 
 HoldEvents pit_hold_step(PitCar& c, const std::vector<s8>& axle) {
+    const sim::StepRate rate = sim::StepRate::current();
     HoldEvents e;
-    if (c.hold == 0x2D1 && (c.service & 0x10)) {
+    if (c.hold == rate.steps(0x2D1, 0x259) && (c.service & 0x10)) {
         if (c.x64C > 0 && --c.x64C == 0) e.default_choice = true;
         return e;
     }
-    if (c.hold == 90 && (c.service & 0x100)) return e;
+    if (c.hold == rate.steps(90, 75) && (c.service & 0x100)) return e;
     --c.hold;
     const bool front = c.service & 0x40, rear = c.service & 0x80;
     if (front || rear) {
         const bool chosen = c.tire_front < 0xFE || c.tire_rear < 0xFE;
-        if (c.hold == 0x285 && chosen) e.chosen_tires = true;
-        if (c.hold == 0x284 && chosen) {
+        if (c.hold == rate.steps(0x285, 0x21A) && chosen) e.chosen_tires = true;
+        if (c.hold == rate.steps(0x284, 0x219) && chosen) {
             e.chosen_params = true;
             c.tire_front = c.tire_rear = 0xFF;
         }
-        if (c.hold == 60) {
+        if (c.hold == rate.steps(60, 50)) {
             for (size_t w = 0; w < axle.size(); ++w) {
                 const bool f = axle[w] > 0, r = axle[w] < 0;
                 if ((f && front) || (r && rear) || (!f && !r && (front || rear))) e.new_tires.push_back(int(w));
@@ -308,7 +311,7 @@ HoldEvents pit_hold_step(PitCar& c, const std::vector<s8>& axle) {
             c.service &= u16(~0xC0);
         }
     }
-    if (c.hold == 59) c.service |= 0x200;
+    if (c.hold == rate.steps(59, 49)) c.service |= 0x200;
     return e;
 }
 
@@ -328,7 +331,7 @@ void pit_choice(PitCar& c, u8 command, u8 front, u8 rear, u8 fuel) {
     } else if (command == 2) {
         if (c.service & 0x100) {
             c.service ^= 0x100;
-            if (!(c.service & 0xC0)) c.hold = 90;
+            if (!(c.service & 0xC0)) c.hold = sim::StepRate::current().steps<u16>(90, 75);
         }
     }
 }

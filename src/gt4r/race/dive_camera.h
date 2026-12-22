@@ -143,6 +143,7 @@ private:
     gt3r::render::Vec3 look_from_, look_to_, eye_from_, eye_to_;
     float noise_[2][3] = {}; // value, target, rate
     float wall_ = 0;
+    float wall_reach_ = 1; // ours: the share of the way out to the eye kept (clear_eye), eased back out
 
     // The fixed cameras (CameraAutoFix 0x381C90).
     gt3r::render::Vec3 fixed_eye_;

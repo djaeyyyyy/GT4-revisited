@@ -3,11 +3,13 @@
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/formats/model/mdls.h"
 
+#include "base/config.h"
 #include "base/file.h"
 #include "formats/model/wheel_model.h"
 #include "vfs/mod_wheels.h"
 
 #include <algorithm>
+#include <filesystem>
 
 namespace gt4r::db {
 
@@ -41,6 +43,17 @@ ModWheels ModWheels::build(const SpecDb::Reader& read, const Labels* disc_labels
         if (s.error.empty()) {
             ModWheel w;
             w.label = d.label, w.mod = d.mod_id, w.brand = d.brand, w.picture = d.picture, w.brand_logo = d.brand_logo, w.for_sale = d.for_sale;
+            // ([wheel] race_texture and race_blur, keys of this game's: read here, from the .ini itself; race_blur's path is
+            // the mod folder's, as model's is)
+            if (const auto ini = gt3r::IniDocument::load(d.file)) {
+                const std::string v = gt3r::to_lower(ini->get("wheel", "race_texture").value_or(""));
+                w.race_texture = v == "yes" || v == "true" || v == "on" || v == "1";
+                if (const std::string blur = ini->get("wheel", "race_blur").value_or(""); !blur.empty()) {
+                    const std::filesystem::path root = std::filesystem::u8path(d.file).parent_path().parent_path();
+                    const std::u8string p = (root / std::filesystem::u8path(blur)).u8string();
+                    w.race_blur.assign(reinterpret_cast<const char*>(p.data()), p.size());
+                }
+            }
             w.disc_rim = gt3r::disc_rim(d.menu_file());
             w.row = mod_row_id(d.label, "WHEEL", 0);
             if (std::any_of(out.wheels_.begin(), out.wheels_.end(), [&](const ModWheel& o) { return o.row == w.row; }))

@@ -101,6 +101,7 @@ body:
       label: Log
       description: |
         Drag in `gt4r.log` and `gt4r.prev.log` as files; don't paste them. Settings → Disc & saves → Data folder opens the folder they're in.
+        For a problem with the performance benchmark, add `gt4r-device-test.log` from the same folder.
         After a crash, start the game again first: `gt4r.prev.log` is then the session that crashed. Look them over before you attach them.
     validations:
       required: true

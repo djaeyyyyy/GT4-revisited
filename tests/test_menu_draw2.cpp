@@ -283,6 +283,42 @@ TEST(menu_transition_holds_queued_events) {
     }
 }
 
+// A function that starts the fade and queues one that starts it again and opens the next page (Arcade's car page, back to
+// the makers): the queued one runs at once, so the page fades out once (#681).
+TEST(menu_transition_started_twice_fades_once) {
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
+    script::Vm& vm = rt.vm();
+    const std::shared_ptr<menu::LiveWidget> project = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
+    name string {"TestProject"}
+    children [2] {
+        RootWindow { name string {"Car"} bgm string {"keep"} }
+        RootWindow { name string {"Maker"} bgm string {"keep"} }
+    }
+})")));
+    rt.open_page(project->child("Car"), true);
+    const script::Value t = call(vm, vm.lookup("menu"), "MColorTransition");
+    assign(vm, rt.context(), "transition", t);
+    const script::Value maker = menu::widget_value(project->child("Maker"));
+    project->define("start", script::Vm::native("start", [&](script::Vm& v, const script::Value&, script::Args) {
+                        call(v, t, "panOutIn", {rt.context()});
+                        v.then_call(v.attribute(rt.context(), "startPage"), {maker}, [](script::Vm&, const script::Value&) { return script::Value{}; });
+                        return script::Value{};
+                    }));
+    call(vm, t, "panOutIn", {rt.context()});
+    rt.push_event(call(vm, vm.lookup("menu"), "MScriptEvent", {rt.context(), vm.lookup("TestProject"), script::Value::string("start")}));
+    int outs = 0;
+    bool rising = false;
+    float last = 0;
+    for (int i = 0; i < 120; ++i) {
+        rt.update();
+        const float cover = rt.fade_cover();
+        if (cover > last && !rising) ++outs, rising = true;
+        if (cover < last) rising = false;
+        last = cover;
+    }
+    CHECK(outs == 1 && last == 0 && rt.current_page()->name == "Maker");
+}
+
 // The text: a pair's spacing, the space, the first glyph of a word, each line aligned by itself;
 // measured against the original's first dialog (US disc, its font hn_14).
 TEST(disc_menu_text_layout) {

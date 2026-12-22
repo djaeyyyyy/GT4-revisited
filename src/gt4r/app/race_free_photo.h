@@ -2,13 +2,13 @@
 
 // The free photo mode (ours; the shared engine's race/photo_camera.h): a camera that leaves the race's views and flies freely
 // round the frozen moment, steered by the pad or by touch, in every replay and in a paused offline race (never online, nor in a
-// VR headset). R3 opens it from a replay held still (Select), from Gran Turismo 4's own photo pause and from the race's pause;
-// Circle (or Triangle) goes back there.
+// VR headset). In the Replay Theater and the photo drive Select opens it (with [replays] gt4_photo_pause off; R3 from Gran
+// Turismo 4's own photo pause), R3 from a replay held still and from the race's pause. Select, Circle or Triangle closes it:
+// a replay then goes on (the screen's), the race's pause comes back.
 //
 // The pad: the left stick moves level, the right stick turns, L2 / R2 down / up, L1 / R1 zoom, Triangle held with L1 / R1 rolls,
-// L3 a faster move, Square held half a second focuses at the crosshair (on the course or a car's body), Select the camera menu
-// (Camera, Shutter, Aperture, Aspect, Orientation, Grid: Up / Down a row, Left / Right its value), Cross saves, Start the
-// controls' legend. Touch: the engine's Photo layout (input/touch_controls.h): a stick, UP / DOWN, ROLL L / R, BACK, MENU, SAVE,
+// L3 a faster move, Square held half a second focuses at the crosshair (on the course or a car's body), Start the camera menu
+// (Camera, Shutter, Aperture, Aspect, Orientation, Grid: Up / Down a row, Left / Right its value), Cross saves. Touch: the engine's Photo layout (input/touch_controls.h): a stick, UP / DOWN, ROLL L / R, BACK, MENU, SAVE,
 // the crosshair a focus button, a finger on the open screen aims, two pinch the zoom.
 //
 // Once the camera has been still for a second the photo builds: race::kPhotoSamples renders, one a frame, each at its own time
@@ -64,6 +64,12 @@ public:
     void render(App& app, Ui& ui, const SDL_FRect& screen);
     // Circle or Triangle: back to where it was opened from.
     bool closed() const { return closed_; }
+    // Triangle + the D-pad's Right this frame: the video export asked for (the screen opens it where a replay can be filmed).
+    bool video_asked() const { return video_asked_; }
+    bool menu_open() const { return menu_; } // its camera menu up
+    // How much of its own UI shows now (0 to 1), for what the screen lays over it: on a touch screen the on-screen controls'
+    // fade, on a pad (or keys) its legend's (shown, or gone once the photo is finished and nothing was pressed a while).
+    float ui_alpha(App& app) const;
 
 private:
     static constexpr int kMenuRows = 6;
@@ -92,7 +98,7 @@ private:
     gt3r::race::PhotoAspect aspect_ = gt3r::race::PhotoAspect::Wide;
     gt3r::race::PhotoOrientation orientation_ = gt3r::race::PhotoOrientation::Landscape;
     gt3r::race::PhotoGrid grid_ = gt3r::race::PhotoGrid::Off;
-    bool menu_ = false, legend_ = true, fast_ = false, save_ = false, closed_ = false, triangle_rolled_ = true;
+    bool menu_ = false, legend_ = true, fast_ = false, save_ = false, closed_ = false, triangle_rolled_ = true, video_asked_ = false;
     int menu_row_ = 0;
     u16 buttons_ = 0;
     double focus_hold_ = 0, focus_flash_ = 0, input_idle_ = 0, message_time_ = 0;

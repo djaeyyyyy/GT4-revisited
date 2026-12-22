@@ -110,6 +110,57 @@ LogOp LogReader::next(ByteReader& payload) {
     return LogOp(kind);
 }
 
+LogSweep sweep_log(ByteSpan log) {
+    LogSweep out;
+    LogReader reader(log);
+    while (!reader.done()) {
+        ByteReader p;
+        const LogOp op = reader.next(p);
+        if (op == LogOp::Step) {
+            const LoggedStep& st = reader.step(p);
+            if (!p.done()) throw FormatError("race log: a step's bytes overlong");
+            out.hold = st.hold, out.player_by_computer = st.player_by_computer, out.hold_left = st.hold_left;
+            out.cars = u8(st.inputs.size());
+            out.last.assign(st.inputs.size(), {});
+            for (size_t i = 0; i < st.inputs.size(); ++i) {
+                out.last[i].first = st.inputs[i];
+                if (st.inputs[i].pad) {
+                    out.last[i].second = *st.inputs[i].pad;
+                    out.last[i].first.pad = &out.last[i].second;
+                } else out.last[i].first.pad = nullptr;
+            }
+            ++out.steps;
+            continue;
+        }
+        if (op == LogOp::SetPlayer || op == LogOp::SetEquipment || op == LogOp::SetCondition || op == LogOp::SetBspecBook)
+            out.setup_mutations.emplace_back(op, Bytes(p.d.begin(), p.d.end()));
+    }
+    return out;
+}
+
+void LogWriter::resume_from(ByteSpan log, u32 steps) {
+    const LogSweep sweep = sweep_log(log);
+    if (sweep.steps != steps) throw FormatError("race log: the record's steps disagree with its log");
+    resume_from(log, sweep);
+}
+
+void LogWriter::resume_from(ByteSpan log, const LogSweep& sweep) {
+    if (sweep.last.size() > 32 || sweep.cars != sweep.last.size())
+        throw FormatError("race log: the sweep's car count is inconsistent");
+    log_.b.assign(log.begin(), log.end());
+    last_ = sweep.last;
+    for (auto& [input, pad] : last_) input.pad = input.pad ? &pad : nullptr; // (the copies moved)
+    steps_ = sweep.steps;
+}
+
+bool LogWriter::matches_sweep(ByteSpan log) const {
+    const LogSweep sweep = sweep_log(log);
+    if (sweep.steps != steps_ || sweep.last.size() != last_.size()) return false;
+    for (size_t i = 0; i < last_.size(); ++i)
+        if (!same(sweep.last[i].first, sweep.last[i].second, last_[i].first)) return false;
+    return true;
+}
+
 const LoggedStep& LogReader::step(ByteReader& p) {
     const u8 flags = p.u8v();
     step_.hold = flags & 1, step_.player_by_computer = (flags & 2) != 0;

@@ -12,4 +12,9 @@ public class GT4Activity extends GT3Activity {
     protected String joinLinkScheme() {
         return "gt4r";
     }
+
+    @Override
+    protected Class<?> deviceTestActivity() {
+        return GT4DeviceTestActivity.class;
+    }
 }

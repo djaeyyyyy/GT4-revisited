@@ -5,6 +5,7 @@
 #include "base/ee_math.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/record.h"
+#include "gt4r/sim/step_rate.h"
 
 namespace gt4r::sim::rules {
 
@@ -20,7 +21,7 @@ const F kTenthDeg = F::raw(0x3AE4C385);   // pi / 1800
 const F kDeg = F::raw(0x3C8EFA34);        // pi / 180
 const F kEight = F::raw(0x41000000), kHundred = F::raw(0x42C80000), k255th = F::raw(0x40233333); // 8, 100, 2.55
 const F kUnits = F::raw(0x46000000);      // 8192: the steering's units over a whole lock
-const F kTurn0 = F::raw(0x43480000), kTurn6 = F::raw(0x44610000), kSixty = F::raw(0x42700000); // 200, 900 degrees; 60
+const F kTurn0 = F::raw(0x43480000), kTurn6 = F::raw(0x44610000); // 200, 900 degrees
 const F kSlow = F::raw(0x3F0E38E3);       // 2 km/h in m/s
 const F kSpring = F::raw(0x473F67FF), kSpringRef = F::raw(0x483F67FF); // 49,000, 196,000
 const F kSlowMax = F::raw(0x3DB2B8C1), kSlowGain = F::raw(0x40B758B5); // 5 degrees, 1 / 10 degrees
@@ -89,7 +90,7 @@ ForceMode force_mode(const u8* K, F r61, F r62, int m) {
     k.wheel = {K[0x77], K[0x78], K[0x79]};
     k.limit_kind = S[0x17];
     for (u32 j = 0; j < 3; ++j) k.strength[j] = f_of(S[0x18 + j]) * kHundredth;
-    const F turn = (m != 0 ? kTurn6 : kTurn0) * kSixty;
+    const F turn = (m != 0 ? kTurn6 : kTurn0) * StepRate::current().a_second();
     const F x1 = f_of(s32(S[0x1D]) * 10) * kUnits, x2 = f_of(s32(S[0x1E]) * 10) * kUnits;
     k.rate_n = 3;
     k.rate_y = {kOne, f_of(S[0x1B]) * kHundredth, f_of(S[0x1C]) * kHundredth};
@@ -215,7 +216,7 @@ void steer_force(ex::Car& c, sim::Extra& x, const WheelLayout& l, const ForceTab
         clamp1(f);
     }
     // The frame's steering change and the steering command.
-    f = f + f_of((s32(x.input.steer_in) - s32(x.input.steer_in_last)) * 60) * k.turn_gain;
+    f = f + f_of((s32(x.input.steer_in) - s32(x.input.steer_in_last)) * StepRate::current().hz) * k.turn_gain;
     F st = c.steer_cmd;
     if (k.steer_max < st) st = k.steer_max;
     else if (st < -k.steer_max) st = -k.steer_max;

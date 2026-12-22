@@ -481,7 +481,9 @@ CONTINUE, SPECTATOR, SETTINGS, QUICK_TUNE, RETURN_MENU, NEXT_RACE, RETIRE_CHAMPI
 FREE_QUALIFY, LOGGER, OPTION 22), `raceLabel`, `courseLabel`, `goldTime` / `silverTime` /
 `bronzeTime` (text; no time 0x157529FF is the font's dashes), and per grid row
 `getGridCarName`, `getColorChipInfo` (the paint's chip words), `getPower`, `getWeight`,
-`getTireType`, `getGridTime`, and `getCatPs` / `getCatTq` of the player's car.
+`getTireType`, `getGridTime`, and `getCatPs` / `getCatTq` of the player's car. `driveTrainType` is the
+car's `DRIVETRAIN` +0x10 (0x445E20) whether or not the catalog lists it (+0x0F): the free run's and time trial's pages
+write "--" only for a number past their five names, and a negative one stops their script before an icon has the focus.
 
 A license test's **BestTime** (+0x498, the page's "Best") is the session's own: the test's sequence (0x11CB38; the
 short tests' 0x114E38) keeps a best of its own from no time (0x157529FF) and writes it to +0x498 after each run
@@ -546,7 +548,12 @@ log, and each car's place at the log's end. A replay restarts the race from the 
 ahead of the step shown (the states it shows, and the next one the frames between steps and the photo pause blend toward,
 kept; the Dive cameras' look ahead takes a car's speed past them), so the race runs to the same states bit for bit, its
 hits, wheels and torques heard from it; at the log's end the cars' places are checked against the record's (a log line
-says where they differ). `GT4R_RACE` `check=1` (with `replay=N`) keeps every step's car places as the race runs and plays the
+says where they differ). A replay loaded from
+its file (the Replay Theater's) is the replay shown after the race: its sequence, event and laps are the file's, its event's
+row and conductor the record's, and its start is read back from the log (`race/replay_start.*`): a hold's whole length from
+the first step's count (480 steps type 1, 600 type 2, any other the row's own seconds), else a start on the move (rolling;
+moving under a license test's or mission's conductor) or none, and the step a free run's car was handed over in. So the
+opening shots run over the whole hold, and the start's jingle, the count, the start's sound and the finish's jingle are heard. `GT4R_RACE` `check=1` (with `replay=N`) keeps every step's car places as the race runs and plays the
 replay through unseen first, every step against the run's: a log line gives the first step and car apart, or that every place
 is equal in every bit at every step. A replay run again from its record keeps keyframes as it plays and seeks (the engine's
 `KeyframeStore`, at GT3's spacing: every 300 steps, at most 120 of them and 256 MiB, past either every other one dropped):
@@ -820,4 +827,5 @@ engine's Gran Turismo 3 code). The player notices them roughly in this order.
 | 2 Player Battle: the sound | `audio/race_sound.*` `set_more_cameras` | GT4's rule (0x398B70, 0x3B5E80) in the engine's mixer | |
 | A-spec points | `race/aspec_points.*`, `RaceWorld::aspec_points`, `fill` | GT4 (0x3C0FF8, 0x3C1220, 0x39C570, 0x39C6D0) | |
 | A standing start's opening: the course's logo, the display held back | `screen_race.cpp` `opening_display`, `opening_logo`; `race_hud.cpp` | GT4 (RaceDisplay::vf29 0x39BE08 → 0x39C188, race_display.md "The race's opening") | the middle message's and the timed lines' parts of it; B-spec's display |
+| A mod course's weather: rain, lightning with thunder, darkness | `race_world.cpp` (`collect`, `draw_view`, `present`), `db::SpecDb::course_weather` | **engine** (`gt3r::race::Rain`, `LightningSchedule`, `add_weather_overlay`, `WeatherSound`); **ours, no counterpart in GT4** ([course.md](course.md) "Course recipes", `[weather]`). The rain's streaks are drawn after the cars and the smoke with the scene's depth in every view the race draws whole: the one-player view, both halves of a split screen, the replays, the photos and a headset's eyes; not in the mirrors nor in the wet road's reflection (their items are gathered apart). The darkness and the flash go first in the view's overlay, so the sun's glare and the lamps' glows shine through them; each half of a split screen gets its own. The clock is the race's steps since the run began (`RaceWorld::Animations::weather_steps`, stepped with the course's animations): a replay run again, a replay of states, its keyframes and a photo's moment all carry it, so the flashes fall on the same steps (the thunder log line, `Race: thunder of strike ...`, gives the same strikes at the same times in a run and its replay). The rain's hiss plays while the race's sound does (not while paused); thunder for the strikes the clock passed since the last picture, none across a seek. Settings > Display > Weather effects (`[video] weather_effects`, taken as a race loads): Automatic (Full on computers, Reduced on phones and tablets), Full (4,000 streaks at heavy rain), Reduced (2,400), Off (no rain, flashes, thunder or darkening) | |
 | Cone and board shadows | `course_scene.cpp` `CourseScene::add_items` | GT4 (0x3E4A28, 0x3E4968, 0x3E50E0; [course.md](course.md) "Cones and boards") | how the shadow factor becomes opacity |

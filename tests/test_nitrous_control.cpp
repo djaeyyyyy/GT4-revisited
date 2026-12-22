@@ -5,10 +5,12 @@
 
 #include "gt4r/input/player_controls.h"
 
+#include "base/config.h"
 #include "input/touch_controls.h"
 
 #include <SDL3/SDL.h>
 
+#include <string>
 #include <string_view>
 
 using namespace gt4r;
@@ -39,6 +41,50 @@ TEST(input_nitrous_control) {
     CHECK(read_player(in, 0, WheelSettings{}).frame.nitrous == 1);
     gt3r::clear_extra_controls();
     register_extra_controls();
+}
+
+// Its defaults, and that binding it somewhere else leaves the old input alone.
+TEST(input_nitrous_rebound) {
+    register_extra_controls();
+    const gt3r::PadTarget nitrous = gt3r::extra_control(kNitrousControl);
+    const auto inputs = [&nitrous](const gt3r::PlayerBindings& b, gt3r::BindingSet s) {
+        std::string out;
+        for (const gt3r::Binding& x : b.set(gt3r::DeviceKind::Pad, true, s).bindings)
+            if (x.target == nitrous) out += x.source_with_options() + ";";
+        return out;
+    };
+    gt3r::PlayerBindings b;
+    CHECK(inputs(b, gt3r::BindingSet::Controller) == "pad.rightshoulder;");
+    CHECK(inputs(b, gt3r::BindingSet::Keyboard) == "key.F;");
+    gt3r::InputSource north;
+    CHECK(gt3r::InputSource::parse("pad.north", north));
+    CHECK(b.bind(gt3r::DeviceKind::Pad, true, nitrous, north, true));
+    CHECK(inputs(b, gt3r::BindingSet::Controller) == "pad.north;");
+}
+
+// Custom sets kept from before Nitrous was a control of its own.
+TEST(input_nitrous_old_sets) {
+    const std::string key = gt3r::extra_control(kNitrousControl).to_string();
+    const auto moved = [](const char* text) {
+        gt3r::IniDocument ini = gt3r::IniDocument::parse(text);
+        translate_config(ini);
+        return ini;
+    };
+    // Never changed: R1 and F, which fired it all along; Down keeps the driving line.
+    gt3r::IniDocument ini = moved("[player1.race]\nCross = pad.righttrigger\nDown = pad.dpdown\n[player1.keyboard.race]\nCross = key.W ramp=0.12\n");
+    CHECK(ini.get("player1.race", key) == "pad.rightshoulder" && ini.get("player1.race", "Down") == "pad.dpdown");
+    CHECK(ini.get("player1.keyboard.race", key) == "key.F" && !ini.get("player1.keyboard.race", "Down"));
+    // Bound to a button of the player's: that button alone, the driving line back on the direction buttons.
+    ini = moved("[player1.race]\nCross = pad.righttrigger\nDown = pad.leftstick\n");
+    CHECK(ini.get("player1.race", key) == "pad.leftstick" && ini.get("player1.race", "Down") == "pad.dpdown");
+    // R1 does something else in the set: the direction buttons' Down, as the page showed.
+    ini = moved("[player1.race]\nR2 = pad.rightshoulder | pad.south\nDown = pad.dpdown\n");
+    CHECK(ini.get("player1.race", key) == "pad.dpdown");
+    // Sets already brought up to date, and players without one, stay as they are.
+    ini = moved("[input]\nnitrous_control = on\n[player1.race]\nDown = pad.dpdown\n");
+    CHECK(!ini.get("player1.race", key));
+    ini = moved("[player1]\nrace = modern\n");
+    CHECK(!ini.find("player1.race") && !ini.find("player1.keyboard.race"));
 }
 
 // The on-screen controls' NOS (the driving layout's extra button set to kNitrousControl): held, it fires the nitrous through

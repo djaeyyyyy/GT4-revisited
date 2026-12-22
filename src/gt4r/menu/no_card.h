@@ -6,7 +6,9 @@
 // (docs/formats/save.md "Without a card"). Not with RuntimeConfig::console_card, which has a console's card and its dialogs.
 
 #include "gt4r/menu/runtime.h"
+#include "gt4r/save/memory_card.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -37,5 +39,13 @@ void autosave(Runtime& rt);
 bool load_saved_game(Runtime& rt);
 // The game saved now; "" or why not.
 std::string save_game_now(Runtime& rt);
+
+// Read-only handle to the runtime's active save slot and code mapping (nullopt without a save folder / with console_card).
+struct ActiveSaveHandle {
+    std::shared_ptr<save::GameSave> save;
+    save::Codes codes;
+    std::string card_id;
+};
+std::optional<ActiveSaveHandle> active_save_handle(Runtime& rt);
 
 } // namespace gt4r::menu

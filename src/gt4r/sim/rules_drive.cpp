@@ -3,6 +3,7 @@
 #include "gt4r/sim/rules_drive.h"
 
 #include "gt4r/sim/program.h"
+#include "gt4r/sim/step_rate.h"
 #include "sim/exact/tick.h"
 
 namespace gt4r::sim::rules {
@@ -193,6 +194,7 @@ F awd5_gain(const ex::Car& c, const DrivelineBlock& d, F tg, F ff, F fr, const e
 
 // 0x36C098: the kick-down level (pedal styles 2): the throttle pedal in three steps, changed after a hold.
 void kickdown_level(ex::Car& c) {
+    const StepRate rate = StepRate::current();
     s32 level = -1;
     if (!(c.throttle_pedal <= k0)) level = gt3r::ee::to_int((kOne - c.throttle_pedal) * F::raw(0x40400000));
     if (c.brake_pedal == kOne) level = 0;
@@ -203,8 +205,8 @@ void kickdown_level(ex::Car& c) {
         return;
     }
     c.kickdown_count = u8(c.kickdown_count + 1);
-    if (c.kickdown_count < (level < cur ? 13 : 61)) return;
-    c.kickdown_timer = 60;
+    if (c.kickdown_count < (level < cur ? rate.steps(13, 11) : rate.steps(61, 51))) return;
+    c.kickdown_timer = rate.steps(60, 50);
     c.kickdown_count = 0;
     c.kickdown = u8(level < cur ? cur - 1 : cur + 1);
 }
@@ -242,11 +244,11 @@ int shift_auto(ex::Car& c, const DriveExtra& x, const WheelLayout& l, const Tire
         if (c.shift_req != 0) return -1;
     } else if (t.gears.mode == 2) {
         if (c.shift_req > 0 && g < d.gears) {
-            c.shift_lockout = 1, c.antihunt = 240;
+            c.shift_lockout = 1, c.antihunt = StepRate::current().steps(240, 200);
             return g + 1;
         }
         if (c.shift_req < 0 && !(g < 2)) {
-            c.antihunt = 240, c.shift_lockout = 1;
+            c.antihunt = StepRate::current().steps(240, 200), c.shift_lockout = 1;
             return g - 1;
         }
         if (c.antihunt != 0) return -1;
@@ -496,6 +498,37 @@ void engine_torques(ex::Car& c, const DriveExtra& x, const std::array<F, 9>& lim
     c.torque_friction = x.e.friction * c.omega; // (0x620E14 0: the friction's other rule unused)
 }
 
+bool pedal_clutch(const ex::Car& c, const DrivelineBlock& d) { return c.pedal.on != 0 && style_of(c) == 1 && clutch_pedal_works(d); }
+
+F pedal_clutch_torque(const ex::Car& c, const DriveExtra& x, F te) {
+    F tc = ex::pedal_clutch_capacity(c);
+    const DrivelineBlock& d = x.d;
+    if (!(k0 < d.inv_engine_inertia)) return tc;
+    // (The engine is eased toward the speed it is pulled to over 0.15 s: driving the wheels, down to the wheel side or to idle,
+    // whichever comes first, so it never stalls; pulled up by them, up to the wheel side.)
+    const F ease = d.inv_engine_inertia * F::raw(0x3E19999A);
+    F limit;
+    if (c.clutch_wheel < c.clutch_engine) {
+        F dw = c.clutch_engine - c.clutch_wheel;
+        if (const F over = c.clutch_engine - int_to_f(s32(x.e.idle)) * kRpm; over < dw) dw = over;
+        limit = te + dw / ease;
+    } else limit = (c.clutch_wheel - c.clutch_engine) / ease - te;
+    if (limit < tc) tc = limit < k0 ? k0 : limit;
+    return tc;
+}
+
+// Ours: the driver's clutch pedal before the step, as GT3 Revisited's pedal_engage. Pressed home it opens the clutch, from any
+// state; off home it slips (a shift's state 3 stays until the speeds meet); a locked clutch slips again when the engine's
+// torque is more than the pedal lets it carry, or below idle.
+static void pedal_engage(ex::Car& c, const DriveExtra& x) {
+    if (c.clutch_req == k0) c.clutch = 0;
+    else if (c.clutch == 0) c.clutch = 2;
+    else if (c.clutch == 1) {
+        const F t = c.throttle * (c.torque_wot + c.torque_friction) - c.torque_friction;
+        if (ex::pedal_clutch_capacity(c) < (t < k0 ? -t : t) || s32(c.rpm) < s32(x.e.idle)) c.clutch = 2;
+    }
+}
+
 void brakes_and_clutch(ex::Car& c, DriveExtra& x, const WheelLayout& l) {
     const DrivelineBlock& d = x.d;
     c.clutch_engine = k0;
@@ -503,9 +536,7 @@ void brakes_and_clutch(ex::Car& c, DriveExtra& x, const WheelLayout& l) {
     if (d.kind == 3) { // 0x351178: a one-speed box
         c.clutch = c.clutch_req == k0 ? 0 : 1;
     } else { // 0x350FB8
-        const bool pedal = c.pedal.on && style_of(c) == 1 && clutch_pedal_works(d);
-        if (pedal && c.pedal.engage == k0) c.clutch = 0;
-        else if (pedal && c.pedal.engage < kOne) c.clutch = 2;
+        if (pedal_clutch(c, d)) pedal_engage(c, x);
         else if (c.clutch == 0) {
             if (!(c.clutch_req == k0)) {
                 const F v = c.speed;
@@ -640,10 +671,10 @@ void axle_step(ex::Car& c, DriveExtra& x, const WheelLayout& l, const DriveTable
         if (c.clutch == 1) tc = te;
         else {
             if (c.clutch == 3) tc = d.shift_clutch_torque;
+            else if (pedal_clutch(c, d)) tc = pedal_clutch_torque(c, x, te); // (ours: the driver's clutch pedal)
             else {
                 tc = c.torque_wot * F::raw(0x3D4CCCCC);
                 if (k0 < te) tc = tc + clutch_slip_factor(c.clutch_engine - c.clutch_wheel) * te;
-                if (c.pedal.on && style_of(c) == 1 && clutch_pedal_works(d)) tc = tc * c.pedal.engage;
             }
             if (c.clutch_engine < c.clutch_wheel) tc = -tc;
             c.omega = c.omega + ((te - tc) * d.inv_engine_inertia) * dt;
@@ -914,9 +945,16 @@ void engine_speed(ex::Car& c, DriveExtra& x, const WheelLayout& l, const DriveTa
             w = c.omega;
         } else {
             const F e0 = c.clutch_engine, w0 = c.clutch_wheel;
-            if ((e0 <= w0 && ws <= w) || (w0 <= e0 && w <= ws)) { // the speeds crossed: locked
+            bool lock = (e0 <= w0 && ws <= w) || (w0 <= e0 && w <= ws); // the speeds crossed: locked
+            // Ours: under the driver's pedal also within 3 rad/s (the end of its ease), but only with the wheel side 5 rad/s above
+            // idle: below idle the clutch slips (pedal_engage), and locking there would chatter.
+            if (pedal_clutch(c, d)) {
+                const F off = w < ws ? ws - w : w - ws;
+                lock = (lock || off < F::raw(0x40400000)) && int_to_f(s32(e.idle)) * kRpm + F::raw(0x40A00000) < ws;
+            }
+            if (lock) {
                 c.clutch = 1;
-                c.shift_lockout = 12;
+                c.shift_lockout = StepRate::current().steps(12, 10);
                 c.omega = ws;
                 w = ws;
                 s = 1;

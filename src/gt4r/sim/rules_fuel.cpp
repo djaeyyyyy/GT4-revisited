@@ -1,6 +1,7 @@
 // Gran Turismo 4's fuel and nitrous (rules_fuel.h).
 
 #include "gt4r/sim/rules_fuel.h"
+#include "gt4r/sim/step_rate.h"
 
 namespace gt4r::sim::rules {
 
@@ -84,7 +85,7 @@ void fuel_economy(ex::Car& c, FuelState& f, u32 units) {
     f.economy_count = n;
     if (n != 0) return;
     f.economy = economy_value(c.dist_total - f.economy_distance, f.used - f.economy_used, units);
-    f.economy_count = 30;
+    f.economy_count = StepRate::current().steps(30, 25);
     f.economy_distance = c.dist_total, f.economy_used = f.used;
 }
 

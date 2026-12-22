@@ -7,6 +7,7 @@
 #include "gt4r/sim/record.h"
 #include "gt4r/sim/rules_step.h"
 #include "gt4r/sim/rules_wear.h"
+#include "gt4r/sim/step_rate.h"
 
 namespace gt4r::sim::rules {
 
@@ -17,7 +18,6 @@ const F kHundred = F::raw(0x42C80000), kFifty = F::raw(0x42480000), kFiftyThousa
 const F kKmh = F::raw(0x3E8E38E3);     // 1 km/h in m/s, a unit low
 const F kFuelMass = F::raw(0x3F3D70A3); // 0.74 kg a liter, a unit low
 
-constexpr u8 kSitSteps = 0x22;               // the pod's "sit": 34 steps
 constexpr s8 kLeanMax = 30;                  // the lean's limit
 constexpr u8 kNodPeriod = 0x30;              // the nod's period
 constexpr u8 kFade = 0x18, kFadeOther = 0x24; // the lamps' fade from class 0, from another class
@@ -165,7 +165,8 @@ bool standing(const ex::Car& c, const Extra& x) {
 void stop_count(const ex::Car& c, Extra& x) {
     if (!pod(x)) return;
     u8& n = special(x, 0);
-    if (standing(c, x)) n = u8(n + 1 < kSitSteps + 1 ? n + 1 : kSitSteps);
+    const int top = sit_steps();
+    if (standing(c, x)) n = u8(n + 1 < top + 1 ? n + 1 : top);
     else if (n != 0) n = u8(n - 1);
 }
 
@@ -176,8 +177,9 @@ void message_timer(PhaseExtra& x) {
 }
 
 void step_length(ex::Car& c) {
-    const F inv = F::raw(0x42700000) / c.time_scale;
-    c.dt = c.time_scale * F::raw(0x3C888888);
+    const StepRate rate = StepRate::current();
+    const F inv = rate.a_second() / c.time_scale;
+    c.dt = c.time_scale * rate.seconds();
     c.inv_dt = inv;
 }
 
@@ -306,7 +308,7 @@ void penalty(const ex::Car& c, Extra& x, const HitRules& r, s32 kind, s32 part, 
     }
     if (!past) return;
     if (secs == 0xFF) x.phases.penalty_marked = 1;
-    else x.aids.start_count = u16(secs * 60);
+    else x.aids.start_count = u16(secs * StepRate::current().hz);
 }
 
 void license_judge(const ex::Car& c, Extra& x, const HitRules& r, s16& pylons_hit, s32 kind, s32 part, F strength) {
@@ -328,7 +330,7 @@ void hit(const ex::Car& c, Extra& x, const MoodTables& t, const HitRules& r, Jud
     if (c.driver_kind == 0) {
         PhaseExtra& p = x.phases;
         if (!(p.incident_flags & 2) && p.incidents < 100) ++p.incidents;
-        p.hit_steps = 60;
+        p.hit_steps = StepRate::current().steps(60, 50);
         p.incident_flags = u8(p.incident_flags | 2);
     }
     if (judge == Judge::Penalty) penalty(c, x, r, kind, part, strength);

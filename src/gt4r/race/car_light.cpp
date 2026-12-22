@@ -59,6 +59,7 @@ CarLight car_light(const course::Runway& road, const gt3r::race::SunParams& env,
         Vec3 dir, pos;
         int type = 0;
         bool point = true;
+        float radius = kSunRadius; // (ours: a lamp's half-width seen from here, CarLight::Cast::radius)
     };
     std::vector<Pick> picks;
     picks.reserve(road.lamps_per_list);
@@ -78,6 +79,7 @@ CarLight car_light(const course::Runway& road, const gt3r::race::SunParams& env,
             const Vec3 d = pos - at;
             const float dist = std::max(gt3r::render::length(d), 1e-4f), den = type.c0 + type.c1 * dist + type.c2 * dist * dist;
             p.dir = d * (1 / dist);
+            p.radius = std::atan(kRoadLampSize * 0.5f / dist);
             p.w = den > 1e-6f ? 1 / den : 0.0f;
             if (type.cutoff != 180.0f) {
                 const float along = std::max(gt3r::render::dot(p.dir, axis), 0.0f);
@@ -99,7 +101,7 @@ CarLight car_light(const course::Runway& road, const gt3r::race::SunParams& env,
                 out.lights.diffuse[k][i] = type.diffuse[size_t(i)] * p.w;
                 out.lights.specular[k][i] = type.specular[size_t(i)] * p.w;
             }
-            out.casts.push_back({Vec3{-p.dir.x, 0, -p.dir.z} * env.shadow_len, type.shadow_alpha * p.w, p.type});
+            out.casts.push_back({Vec3{-p.dir.x, 0, -p.dir.z} * env.shadow_len, type.shadow_alpha * p.w, p.type, p.radius});
         }
         if (p.point && out.highlight_count < 6) {
             out.highlights[size_t(out.highlight_count++)] = {p.pos, p.w > 0 ? std::sqrt(p.w) : 0.0f, type.disc_size, p.type};

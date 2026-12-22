@@ -35,14 +35,17 @@ FieldRun run_field(Disc& disc, const std::string& course, const std::vector<std:
     return run_field(disc, course, cars, laps, pace, limit, on_step);
 }
 
-FieldRun run_field(Disc& disc, const std::string& course, const std::vector<FieldCar>& field_cars, int laps, const Pace& pace, double limit,
-                   const std::function<void(const Session&, const Field&)>& on_step, const std::function<void(Session&, Field&)>& control) {
-    db::SpecDb db = open_specdb(disc);
+namespace {
+
+FieldRun run_field_with(Disc& disc, db::SpecDb& db, const Field::Reader* read, const std::string& course, const std::vector<FieldCar>& field_cars,
+                        int laps, const Pace& pace, double limit, const std::function<void(const Session&, const Field&)>& on_step,
+                        const std::function<void(Session&, Field&)>& control) {
     const Program program = Program::load(disc);
-    gt3r::Volume* vol = &disc.volume();
-    const gt3r::Volume::Entry* file = vol->find("crs/" + course);
-    if (!file) throw std::runtime_error("run: no course " + course);
-    const Bytes data = vol->read(*file);
+    std::optional<Bytes> read_data;
+    if (read) read_data = (*read)("crs/" + course);
+    else if (const gt3r::Volume::Entry* file = disc.volume().find("crs/" + course)) read_data = disc.volume().read(*file);
+    if (!read_data) throw std::runtime_error("run: no course " + course);
+    const Bytes data = std::move(*read_data);
     if (!course::CourseFile::looks_like_course(data)) throw std::runtime_error("run: " + course + " is not a course");
     const course::CourseFile parsed = course::CourseFile::parse(data);
     std::optional<course::Runway> road = course::course_road(parsed, data); // (RNW4, or Prologue's GTRW)
@@ -63,7 +66,7 @@ FieldRun run_field(Disc& disc, const std::string& course, const std::vector<Fiel
     for (const Entry& e : entries) rolling = rolling || e.start_speed > 0;
     Pace p = pace;
     if (rolling) p.standing_start = false;
-    std::unique_ptr<Field> field = Field::open(disc, course, *session, computer, p);
+    std::unique_ptr<Field> field = read ? Field::open(disc, *read, course, *session, computer, p) : Field::open(disc, course, *session, computer, p);
     field->apply_start_delays(*session);
     for (size_t car : computer) session->set_driver_aids(car, field->params(car).aids, field->params(car).grip); // (their aids, 0x3F7828)
     FieldRun out;
@@ -124,6 +127,30 @@ FieldRun run_field(Disc& disc, const std::string& course, const std::vector<Fiel
     }
     for (size_t i = 0; i < cars.size(); ++i) out.cars[i].incidents = field->incidents(i);
     return out;
+}
+
+std::vector<FieldCar> stock_field(db::SpecDb& db, const Program& program, const std::vector<std::string>& labels) {
+    std::vector<FieldCar> cars(labels.size());
+    for (size_t i = 0; i < labels.size(); ++i) {
+        cars[i].name = labels[i];
+        if (!stock_car(db, program, labels[i], cars[i].entry.equipment)) throw std::runtime_error("run: no car " + labels[i]);
+    }
+    return cars;
+}
+
+} // namespace
+
+FieldRun run_field(Disc& disc, const std::string& course, const std::vector<FieldCar>& field_cars, int laps, const Pace& pace, double limit,
+                   const std::function<void(const Session&, const Field&)>& on_step, const std::function<void(Session&, Field&)>& control) {
+    db::SpecDb db = open_specdb(disc);
+    return run_field_with(disc, db, nullptr, course, field_cars, laps, pace, limit, on_step, control);
+}
+
+FieldRun run_field(Disc& disc, const Field::Reader& read, const std::string& course, const std::vector<std::string>& labels, int laps,
+                   const Pace& pace, double limit, const std::function<void(const Session&, const Field&)>& on_step) {
+    db::SpecDb db(read, [&disc](const std::string& dir) { return disc.volume().list_dir(dir); }, "american");
+    const Program program = Program::load(disc);
+    return run_field_with(disc, db, &read, course, stock_field(db, program, labels), laps, pace, limit, on_step, {});
 }
 
 } // namespace gt4r::sim::ai

@@ -12,6 +12,7 @@
 #include "formats/model/gtm1.h"
 #include "gt4r/formats/model/model_script.h"
 #include "gt4r/race/simulation.h"
+#include "render/gpu_model.h"
 #include "scene/model.h"
 
 #include <array>
@@ -29,6 +30,12 @@ public:
     };
     struct Key {
         gt3r::scene::Mesh first, second; // the ends of the blend (the same shape when it has one end)
+        gt3r::render::Vec3 center{};
+        float radius = 0;
+        std::vector<gt3r::render::GpuModel::MeshInfo::Sphere> primitive_spheres;
+        std::vector<u8> primitive_min_alpha;
+        std::vector<u32> clean_indices;
+        std::vector<gt3r::scene::Primitive> clean_primitives;
     };
     // A layer of a model: a key shape and a blend of its own (a sky's aeroplane and its trail: each case the pair of shapes the weight is between).
     struct Layer {
@@ -59,6 +66,21 @@ public:
     // The models as pose left them, a mesh each (Mesh::node its number in the set): each model's
     // key shape blended by its weight. `wanted`: by model number, the ones to make (empty: all).
     void build(std::vector<gt3r::scene::Mesh>& out, std::span<const u8> wanted) const;
+    // Fast-path cache for GPU animated sets: handles morphs, layers, moves, and key switches
+    // with precomputed bounding spheres and zero per-frame scene::Mesh deep copies.
+    struct FastCache {
+        std::vector<std::pair<u32, int>> keys;
+        std::vector<float> weights;
+        std::vector<std::array<float, 16>> moves;
+        std::vector<std::vector<std::pair<int, float>>> layers;
+        bool valid = false;
+    };
+    // Writes posed geometry into `verts` (and `indices`/`meshes` when topology changed).
+    // Sets `unchanged = true` when identical to `cache`; `verts_only = true` when topology matches
+    // (only `verts` and any moved mesh spheres in `gpu` need updating).
+    void build_gpu_fast(std::span<const u8> wanted, std::vector<gt3r::scene::Vertex>& verts,
+                        std::vector<u32>& indices, std::vector<gt3r::render::GpuModel::MeshInfo>& meshes,
+                        gt3r::render::GpuModel* gpu, FastCache& cache, bool& unchanged, bool& verts_only) const;
     // pose, then build all of them.
     std::vector<gt3r::scene::Mesh> meshes(std::span<const CarState> cars);
 
@@ -81,6 +103,8 @@ private:
         std::vector<Move> moves;                // its moves by register, in program order
         std::array<float, 16> pivot{}, pivot_inverse{}; // the program's matrix at its first move, and its inverse
         std::vector<Key> keys;                  // one per case of the switch (one without a switch)
+        std::vector<float> key_pad;             // max vertex displacement between key.first and key.second
+        bool alpha_anim = false;                // any key changes vertex alpha between first and second
     };
     // What pose read for a model: its key (-1: nothing drawn), weight, each layer's case and
     // weight, and the matrix of its moves.

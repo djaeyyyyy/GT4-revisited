@@ -70,6 +70,7 @@ struct SpeedPose {
     gt3r::scene::Model model;
 };
 std::vector<SpeedPose> speed_poses(ByteSpan glb, const gt3r::GlbOptions& options, const gt3r::scene::Model& rest);
+std::string wing_body_layer(ByteSpan glb);
 
 // Showroom wheels for a car file in Gran Turismo 3's layout (Prologue's): each wheel's nearest rim and tire from its showroom
 // file (`menu_file`, car/menu/<model>), and the race rim they stand in for, in meters about the hub's center (a right
@@ -114,6 +115,9 @@ public:
         // A fitted wheel's model set (wheel/lod/<label>, wheel/menu/<label>: a WHEEL row's label), drawn in place of the
         // car file's own wheel set (the same four models and texture sets). Empty: the car's own.
         ByteSpan wheel;
+        // A GLB `wheel`'s turning rim (a mod wheel's [wheel] race_blur: its face blurred), drawn while the wheel turns as a disc
+        // set's turning face is. Empty: the same rim turning.
+        ByteSpan wheel_blur;
         // Showroom wheels in races ([video] showroom_wheels, ours): the nearest level's wheels and tires are the showroom
         // model's (`showroom_car`, car/menu/<model>: its wheel set and tire sets), a fitted wheel's `showroom_wheel`
         // (wheel/menu/<label>) in place of its wheel set; the farther level keeps the race's. A fitted wheel without a
@@ -125,6 +129,8 @@ public:
         // The showroom rim keeps its own picture's colors (Developer tools' Car wheel texture choice, settings/wheel_choice.h); else it takes the race wheel's
         // (race/rim_texture_transfer.h).
         bool showroom_rim_own_colors = false;
+        // A mod wheel's .glb showroom rim takes the race rim's colors too (its .ini's race_texture = yes); else it keeps its own.
+        bool showroom_rim_race_texture = false;
         // The driver: a character file's set for a car without its own (driver_figure.h
         // character_driver_file). Empty: the car's own set alone / no figure.
         ByteSpan driver_set;
@@ -147,6 +153,9 @@ public:
         bool generate_mod_lods = false;
         // Work out the bonnet camera's seats from the body (hood_profile): a race's cars, which a custom camera may ride.
         bool hood_profile = false;
+        // A race's light: every rim's highlight layers clamped (car_visual.cpp clamp_rim_highlights), the race's wheels, a
+        // fitted or mod .glb rim and the showroom wheels alike, not the menus' (whose light the layers were made for).
+        bool clamp_rim_highlights = false;
     };
     // `car_file`: car/lod/<model>; `pat`: the paint file next to it when the car file has none
     // inside. Throws FormatError.
@@ -277,6 +286,10 @@ public:
     struct ShadowView {
         render::Vec3 eye;
         float near = 0;
+        // Ours, a video export's render: a point of the unit disc (0, 0: none), the place on the light's own disc the flattened
+        // shadow is thrown from (the sun's size, a lamp's), so the renders' mean has its soft edge, sharp where the car meets
+        // the road.
+        float spread_u = 0, spread_v = 0;
     };
     static constexpr float kShadowDepthBias = 0.008f;
     // `light`: the light it stands in (null: the course's, in full). `view`: a race's view (null: no depth bias).

@@ -1,4 +1,5 @@
 #include "gt4r/race/replay_script.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <algorithm>
 #include <cmath>
@@ -135,11 +136,12 @@ const ReplayRecord* ReplayScript::choose(float d) const {
 }
 
 float CameraSpring::step(float target) {
-    if (slew > 0) want += std::clamp(target - want, -slew / 60, slew / 60);
+    const float hz = float(sim::StepRate::current().hz);
+    if (slew > 0) want += std::clamp(target - want, -slew / hz, slew / hz);
     else want = target;
-    v += (k * (want - x) - c * v) / 60;
+    v += (k * (want - x) - c * v) / hz;
     v = std::clamp(v, vmin, vmax);
-    x += v / 60;
+    x += v / hz;
     return x;
 }
 
@@ -168,19 +170,20 @@ void AimDamper::reset(float target, u32 seed) {
 }
 
 float AimDamper::step(float target, float follow) {
+    const float hz = float(sim::StepRate::current().hz);
     // The noise (0x384C48): every third frame, now and then a new random target; a spring toward it.
     if (follow > 1) noise_target_ = 256;
     else if (++frame_ % 3 == 0 && rnd() > 0.8358f) noise_target_ = 256 * rnd();
-    noise_v_ += ((noise_target_ - noise_x_) * 60 - 10 * noise_v_) / 60;
-    noise_x_ += noise_v_ / 60;
+    noise_v_ += ((noise_target_ - noise_x_) * 60 - 10 * noise_v_) / hz;
+    noise_x_ += noise_v_ / hz;
     const float noise = noise_x_ / 256;
     const float delta = has_prev_ ? wrap180(target - prev_) : 0.0f;
     prev_ = target, has_prev_ = true;
     const float error = wrap180(target - out_) + 5 * delta;
     const float g = std::clamp(follow, 0.0f, 1.0f);
     const float n = follow > 1 ? 1.0f : 0.6f + 0.9f * noise;
-    v_ += (600 * n * error * g - 60 * v_) / 60;
-    out_ = wrap360(out_ + v_ / 60);
+    v_ += (600 * n * error * g - 60 * v_) / hz;
+    out_ = wrap360(out_ + v_ / hz);
     return out_;
 }
 

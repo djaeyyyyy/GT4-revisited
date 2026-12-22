@@ -16,6 +16,38 @@ This page has the platform details.
 | iOS arm64 (iPhone, iPad; and the Simulator) | Apple Clang (Xcode generator) | the app builds unsigned for devices and the Simulator (a signed build ❓ not made here); runs in the Simulator (2D only); see [iOS](#ios) |
 | Meta Quest (Android arm64-v8a, `-Pquest`) | NDK 27 Clang (Gradle), SDL's development branch | the APK builds, debug and signed release; not run on a headset; see [docs/VR.md](VR.md) |
 
+## Build information
+
+The log starts with what the app was built from, and `gt4r --version` prints the same: the source repository, commit,
+branch and tag of this checkout, then the engine's repository and commit (and the commit the submodule records, when
+another one is checked out), the build, the compiler and the time. What each line means:
+[the engine's page](../engine/gt3r/docs/dev/PLATFORMS.md#build-information).
+
+```text
+GT4 Revisited 0.2.2
+Copyright (c) 2026 Matthew Pulsipher and the GT4 Revisited contributors
+
+Source:          github.com/matt-pulsipher/GT4-revisited
+Revision:        ea223642964ffaf8df40ea18befab9ba37153730
+Branch:          master
+Tag:             v0.2.2
+Engine:          github.com/matt-pulsipher/GT3-revisited
+Engine revision: 8a882f3700000000000000000000000000000000-dirty
+Engine changes:  sha256 9bcbbfb20778b13c
+Build:           Release, Linux x86_64
+Compiler:        Clang 21.1.0
+Built:           2026-12-19 23:42:00 UTC
+Started:         2026-12-20 10:15:02 on Linux
+```
+
+A fork's log also shows its own copyright lines and, as *Upstream*, this repository. The build needs the project's copyright
+line in `LICENSE`, here and in the engine; a change to it, or to `GT4R_UPSTREAM`, means a new `GT4R_NOTICE_SHA256`
+(`CMakeLists.txt`).
+
+Without git (a source archive) the fields are Unknown unless the packager gives them, as CMake variables or in the
+environment: `GT4R_SOURCE_REPOSITORY`, `GT4R_SOURCE_REVISION`, `GT4R_SOURCE_BRANCH` and `GT4R_SOURCE_TAG` for this tree,
+`GT3R_SOURCE_REPOSITORY` and `GT3R_SOURCE_REVISION` for the engine.
+
 ## Tests
 
 `gt4r_tests` runs the unit tests; with `GT4R_DISC` (disc images separated by `;`) also the ones that read a disc:
@@ -394,11 +426,14 @@ The key's certificate fingerprint (SHA-256) is in the job's log; it is the same 
    run the checks (desktop, Android, iOS) again: job `checked` waits for the commit's push to master
    to pass them. If that run failed or was cancelled, `checked` fails and names it; re-run its failed
    jobs (`gh run rerun <id> --failed`), then re-run `checked`. The five `package` jobs build
-   and upload `gt4r-macos-arm64.zip`, `gt4r-linux-x86_64.tar.gz`, `gt4r-windows-x64.zip`, the PC VR
+   and upload `gt4r-macos-arm64.zip`, `gt4r-linux-x86_64.tar.gz`, `gt4r-linux-x86_64.AppImage`, `gt4r-windows-x64.zip`, the PC VR
    package `gt4r-windows-x64-vr.zip` and the Linux arm64 VR package `gt4r-linux-arm64-vr.AppImage` to it, job `package-android` builds, signs and uploads
    `gt4r-android.apk`, job `package-quest` the Meta Quest app `gt4r-quest.apk` (the same key); job
    `release` adds `SHA256SUMS` of those files once they and `checked` passed.
-3. On the Releases page, open the draft, check its eight files and the notes, then publish.
+3. On the Releases page, open the draft, check its eight files and the notes, then publish. The workflow
+   `.github/workflows/discord.yml` then posts the release on the project's Discord, with the notes' opening
+   paragraphs (secret `DISCORD_WEBHOOK_URL`). **Actions → discord → Run workflow** previews a published release's
+   message without posting it.
 
 The files keep the same names in every release, so
 `https://github.com/<owner>/<repository>/releases/latest/download/gt4r-macos-arm64.zip` (and the
@@ -435,31 +470,44 @@ platforms=windows` builds the Windows and PC VR packages.
 Launchers that install and update games from their GitHub releases (RecompLauncher) read
 `recomplauncher.json` at the top of each desktop package: job `package` copies
 `packaging/recomplauncher.json` there, beside the program (`gt4r.exe`, `gt4r.app`, `bin/gt4r`). It
-asks for the player's disc image (`.iso` or `.chd`; the serials of the tested discs), starts the game
-with it, and names the save folders and files in the data folder. Such a launcher starts the game
-with `RECOMPLAUNCHER=1`, and the game then offers no update (the launcher installs every release
-itself): its startup check only tells the player when online play needs a newer version
-([specs/net.md](specs/net.md) "Versions and updates"), and with `RECOMPLAUNCHER_DATA`, the folder it keeps for the game, which the
-game uses as its data folder ([PLAYING.md](PLAYING.md)). The file follows the launcher's schema
-(`$schema` in it); check it there after changing it. Its `saves` and the data folder's layout move
-together: a new save folder is added at the end of the list, and a moved one keeps its place in it.
+asks for the player's disc image (`.iso` or `.chd`; the serials of the tested discs), starts the
+game with it, and names the save folders and files in the data folder. Its `config` and `settings`
+put the common display settings on the launcher's page of the game: a choice writes its key in
+`config.ini`'s `[video]`, as the game's own Settings does. The launcher can write a key but not take
+it out, so a setting the performance benchmark chooses has `auto` there as its default and first
+choice. A display setting renamed, or given another default or other values, changes there too (test
+`launcher_settings_page`). Such a launcher starts the game with `RECOMPLAUNCHER=1`, and the game
+then offers no update (the launcher installs every release itself): its startup check only tells the
+player when online play needs a newer version ([specs/net.md](specs/net.md) "Versions and updates"),
+and with `RECOMPLAUNCHER_DATA`, the folder it keeps for the game, which the game uses as its data
+folder ([PLAYING.md](PLAYING.md)). The file follows the launcher's schema (`$schema` in it); check
+it there after changing it. Its `saves` and the data folder's layout move together: a new save
+folder is added at the end of the list, and a moved one keeps its place in it.
 
 ### Nightly builds
 
-Every day at 08:47 UTC the workflow (jobs `nightly` and `nightly-release`) packages `master` for
-testers as the prerelease **nightly** (`https://github.com/<owner>/<repository>/releases/tag/nightly`).
+Every day the workflow (jobs `nightly` and `nightly-release`) packages `master` for testers as the
+prerelease **nightly** (`https://github.com/<owner>/<repository>/releases/tag/nightly`).
 Nothing to do by hand; `gh workflow run build.yml -f nightly=true` makes one at once.
 
-- **Which commit.** `master`'s newest commit, whether or not its push run has passed (the nightly
-  run builds packages only; its tests run in the push run). A nightly is made whenever something
-  merged since the last one; a night when the nightly already holds that commit builds nothing.
+- **When.** Scheduled starts at 08:17, 09:47 and 11:17 UTC, because GitHub starts scheduled runs
+  late, or skips them, when it is busy. The first that runs makes the day's nightly; the later ones
+  do nothing, unless it failed, when they try again. A run still going after 75 minutes is stuck:
+  the next start cancels it and builds instead. The package jobs stop after 60 minutes.
+- **Which commit.** `master`'s newest commit when the run starts, whether or not its push run has
+  passed (the nightly run builds packages only; its tests run in the push run). A nightly is made
+  whenever something merged since the last one; a day when the nightly already holds that commit
+  builds nothing.
+- **Failures.** A failed nightly opens the issue "Nightly build failed" (or comments on it); the next
+  nightly made closes it.
 - **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged, plus
   `-nightly.YYYYMMDD`: after 0.1.2 is released, 0.1.3-nightly.20261201
-  (`tools/release/nightly-version.sh` sets it in the CI checkout; never committed). The app, its
+  (`tools/release/nightly-version.sh` gives it to CMake and Gradle; the checkout stays as it is). The app, its
   log and the APK's versionName show it. The APK's version code is that x.y.z's, so a nightly APK
   installs over the release before it, and the release of its x.y.z installs over it.
 - **Files.** The packages under the releases' stable names, `SHA256SUMS` and attestations,
-  replaced only when every package job passed (a failure keeps the previous nightly whole). The tag
+  replaced only when every package job passed (a failure keeps the previous nightly whole). The
+  release is made again each time (same tag, same links), so its date is the build's. The tag
   `nightly` moves to the nightly's commit. Direct links: `.../releases/download/nightly/<name>`. The
   package jobs pass their files on as artifacts kept two days. The notes list the commits since the
   newest release.

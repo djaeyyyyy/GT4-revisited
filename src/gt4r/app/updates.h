@@ -91,4 +91,7 @@ private:
 
 Updates& updates(); // the process-wide one
 
+// Opens `url` in the system's browser (a scripted run only logs it). False when it can't.
+bool open_web_page(const std::string& url);
+
 } // namespace gt4r

@@ -7,6 +7,7 @@
 #include "gt4r/sim/rules_drive.h"
 #include "gt4r/sim/rules_hybrid.h"
 #include "gt4r/sim/rules_tires.h"
+#include "gt4r/sim/step_rate.h"
 
 namespace gt4r::sim::rules {
 
@@ -61,7 +62,7 @@ MotorTables motor_tables(const u8* b) {
     t.front_share = int_to_f(b[20]) / hundred;
     t.drive_accel = int_to_f(b[21]) / g, t.drive_lat = int_to_f(b[22]) / g, t.drive_dead = int_to_f(b[23]) / hundred;
     t.regen_accel = int_to_f(b[24]) / g, t.regen_lat = int_to_f(b[25]) / g, t.regen_dead = int_to_f(b[26]) / hundred;
-    t.flow_scale = F::raw(0x45BB8000) / f11;
+    t.flow_scale = F::raw(StepRate::current().fifty() ? 0x459C4000 : 0x45BB8000) / f11;
     return t;
 }
 

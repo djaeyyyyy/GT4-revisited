@@ -53,6 +53,12 @@ public:
     Result remove();
     // The game data a save of the state would hold, unscrambled (in the release's layout).
     Bytes payload(const menu::GameState& s) const;
+    Layout layout() const { return layout_; }
+    // Read-only helpers (no mutation of GameSave or live GameState), used by suspend/resume career verification.
+    std::optional<Bytes> read_normalized_game() const; // canonical Layout::Us (0x3A080); nullopt if missing/invalid/Prologue
+    std::optional<s64> read_garage_money(u32 garage_key) const;
+    std::optional<menu::CarRecord> read_garage_record(int slot, u32 garage_key) const;
+    std::optional<u32> read_mod_race_unit(u32 garage_key, const std::string& race_code) const;
 
 private:
     std::string card_, folder_, name_;

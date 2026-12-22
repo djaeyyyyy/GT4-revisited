@@ -15,6 +15,154 @@
     "program": ["gt4r.exe", "gt4r.app", "bin/gt4r"],
     "args": ["{input:game}"]
   },
+  "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/config.ini" }] }],
+  "settings": [
+    {
+      "id": "screen",
+      "label": "Screen",
+      "choices": [
+        { "label": "Window", "set": { "video/fullscreen": "off" } },
+        { "label": "Full screen", "set": { "video/fullscreen": "on" } }
+      ],
+      "defaults": { "video/fullscreen": "off" }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "choices": [
+        { "label": "Fill the screen", "set": { "video/aspect": "fill" } },
+        { "label": "16:9", "set": { "video/aspect": "16:9" } },
+        { "label": "4:3", "set": { "video/aspect": "4:3" } }
+      ],
+      "defaults": { "video/aspect": "fill" }
+    },
+    {
+      "id": "resolution",
+      "label": "3D resolution",
+      "help": "The size the 3D picture is drawn at, beside the screen's. Lower is faster; above 100% is smoother and much slower.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/render_scale": "auto" } },
+        { "label": "50%", "set": { "video/render_scale": "0.50" } },
+        { "label": "75%", "set": { "video/render_scale": "0.75" } },
+        { "label": "100%", "set": { "video/render_scale": "1.00" } },
+        { "label": "125%", "set": { "video/render_scale": "1.25" } },
+        { "label": "150%", "set": { "video/render_scale": "1.50" } },
+        { "label": "200%", "set": { "video/render_scale": "2.00" } }
+      ],
+      "defaults": { "video/render_scale": "auto" }
+    },
+    {
+      "id": "dynamic-resolution",
+      "label": "Dynamic resolution",
+      "choices": [
+        { "label": "Never lowered", "set": { "video/dynamic_resolution": "off" } },
+        { "label": "Lowered when the GPU is too slow", "set": { "video/dynamic_resolution": "on" } }
+      ],
+      "defaults": { "video/dynamic_resolution": "off" }
+    },
+    {
+      "id": "anti-aliasing",
+      "label": "Anti-aliasing",
+      "help": "Automatic: what the game's performance benchmark chose for your computer.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/msaa": "auto" } },
+        { "label": "None", "set": { "video/msaa": "1" } },
+        { "label": "2x MSAA", "set": { "video/msaa": "2" } },
+        { "label": "4x MSAA", "set": { "video/msaa": "4" } },
+        { "label": "8x MSAA", "set": { "video/msaa": "8" } }
+      ],
+      "defaults": { "video/msaa": "auto" }
+    },
+    {
+      "id": "car-detail",
+      "label": "Car detail in races",
+      "help": "How far away cars keep their detailed models.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/car_detail": "auto" } },
+        { "label": "Original", "set": { "video/car_detail": "original" } },
+        { "label": "High", "set": { "video/car_detail": "high" } },
+        { "label": "Full", "set": { "video/car_detail": "full" } }
+      ],
+      "defaults": { "video/car_detail": "auto" }
+    },
+    {
+      "id": "lighting",
+      "label": "Lighting & shading",
+      "help": "For fast graphics hardware. Needs Vulkan or Metal.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/lighting_shading": "auto" } },
+        { "label": "Original", "set": { "video/lighting_shading": "original" } },
+        { "label": "HDR & bloom", "set": { "video/lighting_shading": "hdr" } },
+        { "label": "Full", "set": { "video/lighting_shading": "full" } }
+      ],
+      "defaults": { "video/lighting_shading": "auto" }
+    },
+    {
+      "id": "ray-tracing",
+      "label": "Ray tracing",
+      "help": "Needs Lighting & shading set to Full.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/ray_tracing": "auto" } },
+        { "label": "Off", "set": { "video/ray_tracing": "off" } },
+        { "label": "Shadows only", "set": { "video/ray_tracing": "shadows" } },
+        { "label": "Standard", "set": { "video/ray_tracing": "standard" } },
+        { "label": "Full", "set": { "video/ray_tracing": "full" } }
+      ],
+      "when": { "video/lighting_shading": "full" },
+      "defaults": { "video/ray_tracing": "auto" }
+    },
+    {
+      "id": "tire-smoke",
+      "label": "Tire smoke quality",
+      "choices": [
+        { "label": "Automatic", "set": { "video/smoke_picture": "auto" } },
+        { "label": "Full", "set": { "video/smoke_picture": "full" } },
+        { "label": "Reduced", "set": { "video/smoke_picture": "smaller" } }
+      ],
+      "defaults": { "video/smoke_picture": "auto" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "choices": [
+        { "label": "Lowest input delay", "set": { "video/vsync": "off" } },
+        { "label": "No tearing", "set": { "video/vsync": "on" } }
+      ],
+      "defaults": { "video/vsync": "on" }
+    },
+    {
+      "id": "frame-rate",
+      "label": "Frame rate",
+      "help": "60 fps: for displays faster than 60 Hz.",
+      "choices": [
+        { "label": "The display's", "set": { "video/limit_60fps": "off" } },
+        { "label": "60 fps", "set": { "video/limit_60fps": "on" } }
+      ],
+      "defaults": { "video/limit_60fps": "off" }
+    },
+    {
+      "id": "anisotropic",
+      "label": "Anisotropic filtering",
+      "help": "Keeps the road ahead sharp.",
+      "choices": [
+        { "label": "None", "set": { "video/anisotropy": "1" } },
+        { "label": "2x", "set": { "video/anisotropy": "2" } },
+        { "label": "4x", "set": { "video/anisotropy": "4" } },
+        { "label": "8x", "set": { "video/anisotropy": "8" } },
+        { "label": "16x", "set": { "video/anisotropy": "16" } }
+      ],
+      "defaults": { "video/anisotropy": "4" }
+    },
+    {
+      "id": "fps-counter",
+      "label": "Frame rate counter",
+      "choices": [
+        { "label": "Hidden", "set": { "video/show_fps": "off" } },
+        { "label": "Shown", "set": { "video/show_fps": "on" } }
+      ],
+      "defaults": { "video/show_fps": "off" }
+    }
+  ],
   "saves": [
     "{data}/games",
     "{data}/memorycard",

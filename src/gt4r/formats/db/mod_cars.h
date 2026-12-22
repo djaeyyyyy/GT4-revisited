@@ -35,6 +35,7 @@ std::string mod_folder_of(const std::string& file, std::string_view sub);
 // One car file. Unset values keep the donor's.
 struct ModCarDef {
     std::string label, name, maker, donor, body; // body: another disc car whose body and paints the car takes ([car] model)
+    std::string engine_fits_donor;               // another disc car whose NA/turbo/supercharger/intercooler upgrades the shop sells ([car] engine_fits_donor)
     // An exported disc car's (car_export.h): its rows' file (from the car file's folder) and its models' name; `imported` once
     // they are what the car is made of (this disc lacks the donor).
     std::string records, model_name;
@@ -47,6 +48,7 @@ struct ModCarDef {
     bool list_new = true;       // [dealer] list: on the dealer's New cars page (`new`, `both`)
     bool list_legendary = false; // ... and/or its Legendary (classic) cars page (`legendary`, `both`)
     bool fit_body = true;       // [car] fit_body: the borrowed body stretched to the car's dimensions
+    std::optional<bool> allow_wing; // [car] allow_wing: absent keeps the donor's restriction
 
     // [body]
     std::optional<u16> weight_kg, length_mm, width_mm, height_mm, wheelbase_mm, front_track_mm, rear_track_mm, ride_height_mm;
@@ -80,6 +82,16 @@ struct ModCarDef {
     std::array<std::string, 3> model_time; // day, eve, night
     std::string wheel;
     float model_lower_mm = 0;
+    struct ExhaustSpec {
+        std::array<float, 3> pos{0, 0, 0};  // glTF frame (m, origin on ground, front +z)
+        std::array<float, 3> dir{0, 0, -1}; // glTF frame (default: straight back)
+    };
+    struct WingSpec {
+        std::array<float, 3> pos{0, 0, 0}; // glTF frame (m, origin on ground, front +z)
+        float width = 1.4f;                // m
+    };
+    std::vector<ExhaustSpec> exhausts; // [model] exhaust: exhaust ends in glTF frame
+    std::optional<WingSpec> wing;      // [model] wing: fitted wing mount and width in glTF frame
     gt3r::race::ModLamps lamps; // [lamps]: a body of its own's lamp glows (the engine's race/car_lamp_list.h)
     // [material.<name>]: a body of its own's lighting and reflections per material by name (the engine's formats/model/gltf.h)
     std::vector<gt3r::GlbMaterialSettings> materials;
@@ -97,11 +109,13 @@ struct ModCarDef {
     std::vector<std::string> opponent_races;
 
     // [raw.<TABLE>] bytes of the car's own rows of a table (its clones of the donor's).
+    // [raw.<TABLE>.all] writes every cloned row of that table; [raw.<TABLE>.<n>] writes the n-th cloned row (0 = stock).
     struct Poke {
         std::string table; // "CHASSIS"
         size_t offset = 0;
         char type = 'b';   // 'b' u8, 'h' u16, 'i' u32, 'f' f32
         double value = 0;
+        int row = -1;      // -1: stock only, -2: all cloned rows, >= 0: n-th cloned row
     };
     std::vector<Poke> pokes;
 };

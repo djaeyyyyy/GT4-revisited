@@ -5,6 +5,7 @@
 #include "base/ee_math.h"
 #include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/program.h"
+#include "gt4r/sim/step_rate.h"
 #include "sim/exact/build_math.h"
 
 namespace gt4r::sim::rules {
@@ -22,7 +23,6 @@ const F kTenthDeg = F::raw(0x3AE4C385);    // pi / 1800
 const F kPi = F::raw(0x40490FDA), kTwoPi = F::raw(0x40C90FDA), kMinusPi = F::raw(0xC0490FDA);
 const F kGravity = F::raw(0x411CCCCC);     // 9.8, a unit low
 const F kFollowGain = F::raw(0x41340000), kFollowSpring = F::raw(0x43480000), kFollowDamp = F::raw(0x41A00000); // 11.25, 200, 20
-const F kTick = F::raw(0x3C888888);        // 1 / 60
 
 constexpr gt3r::sim::Program kWrap = gt3r::sim::Program::ConceptGenevaAsia; // 0x36CB90: the 2002 Tokyo-Geneva turn constants
 
@@ -142,8 +142,9 @@ void follow_steer(const ex::Car& c, SteerExtra& x) {
     const F aim = c.steer_cmd * kFollowGain;
     const F a = (aim - x.follow) * kFollowSpring - x.follow_rate * kFollowDamp;
     x.follow_accel = a;
-    x.follow_rate = x.follow_rate + a * kTick;
-    x.follow = x.follow + x.follow_rate * kTick;
+    const F tick = StepRate::current().seconds();
+    x.follow_rate = x.follow_rate + a * tick;
+    x.follow = x.follow + x.follow_rate * tick;
 }
 
 F angle_diff(F a, F b) { return ex::angle_diff(a, b, kWrap); }

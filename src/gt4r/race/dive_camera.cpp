@@ -361,7 +361,7 @@ void DiveDirector::begin_round(const World& w, float length, int way) {
     eye_to_ = {0, r_.next() * 2 - 1, narrow * r_.next() * 4 + reach + diagonal + 0.2f};
     eye_from_ = {0, r_.next() * 3 - 1.5f, r_.next() * 4 + reach + diagonal + 0.2f};
     for (auto& n : noise_) n[0] = n[1] = n[2] = 0;
-    wall_ = 0;
+    wall_ = 0, wall_reach_ = 1;
 }
 
 bool DiveDirector::round_pose(const World& w, ViewPose& out) {
@@ -393,8 +393,10 @@ bool DiveDirector::round_pose(const World& w, ViewPose& out) {
     auto world = [&](const RVec& p) { return origin + right * p.x + RVec{0, p.y, 0} - ahead * p.z; };
     const RVec target = world(look);
     RVec eye = world(look + RVec{std::sin(a) * off.z, off.y, std::cos(a) * off.z});
-    eye = clear_eye(w, target, eye);
+    // (ours: the eye raised over the ground before the wall's test, so the ground under a low eye is no wall)
     float ground = 0;
+    if (w.ground && w.ground(eye, origin.y + 3, ground)) eye.y = std::max(eye.y, ground + 0.2f);
+    eye = clear_eye(w, target, eye);
     if (w.ground && w.ground(eye, origin.y + 3, ground)) eye.y = std::max(eye.y, ground + 0.2f);
     const RVec to = target - eye;
     const float distance = std::max(render::length(to), 0.1f);
@@ -415,18 +417,25 @@ bool DiveDirector::round_pose(const World& w, ViewPose& out) {
     return true;
 }
 
-// A wall between the place looked at and the eye (0x3FE7B0): as near as it lets, and the picture trails.
+// A wall between the place looked at and the eye (0x3FE7B0): as near as it lets, and the picture trails. Ours: in at once, back
+// out over about half a second (wall_reach_), so a wall the line only grazes from one step to the next does not pump the shot in and
+// out (the program's eye comes in and goes out with the test, step by step).
 RVec DiveDirector::clear_eye(const World& w, const RVec& target, const RVec& eye) {
-    wall_ = 0;
-    if (!w.blocked || !w.blocked(target, eye)) return eye;
-    float clear = 0, hidden = 1;
-    for (int i = 0; i < 6; ++i) {
-        const float mid = (clear + hidden) / 2;
-        (w.blocked(target, target + (eye - target) * mid) ? hidden : clear) = mid;
+    float want = 1;
+    if (w.blocked && w.blocked(target, eye)) {
+        float clear = 0, hidden = 1;
+        for (int i = 0; i < 6; ++i) {
+            const float mid = (clear + hidden) / 2;
+            (w.blocked(target, target + (eye - target) * mid) ? hidden : clear) = mid;
+        }
+        const float whole = std::max(render::length(eye - target), 0.1f);
+        want = std::clamp(clear * 0.95f, std::min(1.0f, 2.0f / whole), 1.0f);
     }
-    wall_ = 1.4f;
-    const float whole = std::max(render::length(eye - target), 0.1f);
-    return target + (eye - target) * std::clamp(clear * 0.95f, std::min(1.0f, 2.0f / whole), 1.0f);
+    constexpr float kOut = 0.0645f; // a step's share of the way back out (1 - e^(-1/(60 x 0.25)): about 0.6 s to most of it)
+    wall_reach_ = want < wall_reach_ ? want : wall_reach_ + (want - wall_reach_) * kOut;
+    if (wall_reach_ > 0.999f) wall_reach_ = 1;
+    wall_ = wall_reach_ < 1 ? 1.4f : 0;
+    return target + (eye - target) * wall_reach_;
 }
 
 // --- fixed cameras (CameraAutoFix 0x381D88, 0x3821F0, 0x382708) ---------------------------------
@@ -511,7 +520,7 @@ void DiveDirector::begin_above() {
     round_lens_ = r_.next() * 30 + 40;
     round_ease_ = EaseCurve(0.1f, 0.3f, 1, 0.01f);
     for (auto& n : noise_) n[0] = n[1] = n[2] = 0;
-    wall_ = 0;
+    wall_ = 0, wall_reach_ = 1;
 }
 
 bool DiveDirector::above_pose(const World& w, ViewPose& out) {

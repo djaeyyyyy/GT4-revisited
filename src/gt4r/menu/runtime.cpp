@@ -961,9 +961,11 @@ void Runtime::pump() {
             }
         }
         if (finished_) break;
-        // While the page is hidden behind a transition (its phases 0 and 1), queued events and watchers wait, as keys
+        // While a page that has opened is hidden behind its transition, queued events and watchers wait, as keys
         // (keys_taken) and the page's music (step_page_music) do: the event thread is in startPage until it comes in.
-        if (!pages_.empty() && page_hidden()) break;
+        // Before startPage they run: Arcade's car page starts the fade, then queues the function that starts it again and
+        // opens the next page, so held until the fade had covered the page it would fade out twice.
+        if (!pages_.empty() && transition_hides_new_page(vm_->attribute(render_context_, "transition"))) break;
         if (events_.empty()) {
             // The loop's turn (0x251CE8): every queued event, then the watchers, once a
             // picture; a watcher's counter steps only on a turn, so not while a call waits
@@ -1032,7 +1034,7 @@ void Runtime::update() {
     step_frame_objects();
     if (!transition_defers_focus(vm_->attribute(render_context_, "transition"))) queue_focus_events();
     pump();
-    if (autosave_due_ && running_.empty() && events_.empty()) {
+    if (autosave_due_ && !suspend_exit_ && running_.empty() && events_.empty()) {
         autosave_due_ = false;
         if (!config_.console_card) autosave(*this);
     } else if (!warmed_ && running_.empty() && events_.empty()) {

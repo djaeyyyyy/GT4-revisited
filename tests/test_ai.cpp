@@ -9,9 +9,13 @@
 #include "gt4r/sim/ai/grid.h"
 #include "gt4r/sim/ai/run.h"
 
+#include "base/file.h"
+#include "vfs/vfs.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <set>
 
 using namespace gt4r;
@@ -138,6 +142,54 @@ TEST(ai_file_fixed) {
         CHECK(p.x == 10.0f && p.y == -3.0f && p.radius == 50.0f);
         CHECK(std::fabs(p.heading - 1.5707964f) < 1e-5f);
     }
+}
+
+TEST(ai_mod_course_vfs) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "gt4r_test_ai_mod_course";
+    fs::remove_all(root);
+    const fs::path crs = root / "mod_course" / "files" / "crs";
+    fs::create_directories(crs);
+    const std::string ini = "[mod]\nname = Test Course\n";
+    gt3r::write_host_file((root / "mod_course" / "mod.ini").string(),
+                          ByteSpan(reinterpret_cast<const u8*>(ini.data()), ini.size()));
+    // 1. A mod course with a native GT4 drivers' file (crs/<name>.ad).
+    const Bytes ad = made_up_file(true);
+    gt3r::write_host_file((crs / "mod_ad_track.ad").string(), ad);
+    // 2. A mod course with GT3/Prologue lines in slot 31 and a driver set in slot 37.
+    const Bytes fixed = made_up_file(false);
+    const u32 l_off = 0x80, l_end = u32(fixed[8] | (u32(fixed[9]) << 8) | (u32(fixed[10]) << 16) | (u32(fixed[11]) << 24));
+    Bytes course(0x100, 0);
+    put32(course, 4 * 1, 0x100);
+    course.resize(0x140, 0);
+    std::memcpy(course.data() + 0x100, "MDLS", 4);
+    put32(course, 4 * 31, u32(course.size()));
+    course.insert(course.end(), fixed.begin() + l_off, fixed.begin() + l_end);
+    put32(course, 4 * 37, u32(course.size()));
+    Bytes set(0x40, 0);
+    set[0] = 105;
+    course.insert(course.end(), set.begin(), set.end());
+    gt3r::write_host_file((crs / "mod_slot_track").string(), course);
+
+    gt3r::Vfs vfs(nullptr);
+    vfs.scan_mods(root.string(), nullptr);
+    const sim::ai::Field::Reader read = [&vfs](const std::string& path) { return vfs.read(path); };
+
+    const std::optional<course::AiData> from_ad = sim::ai::Field::read(read, "mod_ad_track");
+    CHECK(from_ad.has_value());
+    if (from_ad) {
+        CHECK(from_ad->format == course::AiData::Format::Floats);
+        CHECK(from_ad->lines[6].size() == 2);
+    }
+    const std::optional<course::AiData> from_slot = sim::ai::Field::read(read, "mod_slot_track");
+    CHECK(from_slot.has_value());
+    if (from_slot) {
+        CHECK(from_slot->format == course::AiData::Format::Fixed);
+        CHECK(from_slot->lines[6].size() == 1);
+        CHECK(from_slot->sets[0] && (*from_slot->sets[0])[0] == 105);
+    }
+    CHECK(!sim::ai::Field::read(read, "no_such_course").has_value());
+    fs::remove_all(root);
 }
 
 TEST(ai_ramp_and_neutral_tables) {

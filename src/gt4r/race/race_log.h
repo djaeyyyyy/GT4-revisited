@@ -77,6 +77,23 @@ struct ByteReader {
     std::string str(size_t limit = 1 << 20);
 };
 
+// A log walked whole (a suspend checkpoint's resume, race/suspend_checkpoint.h): the steps it holds, the inputs its
+// last step left each car with — as the writer delta-encodes the next step against them — the last step's flags, and
+// the operations that change the race's setup rather than its live state (SetPlayer, SetEquipment, SetCondition,
+// SetBspecBook: their live effects the snapshot restores, but the next restart seeds from what they wrote), in the
+// order they were made.
+struct LogSweep {
+    std::vector<std::pair<CarInput, PadRecord>> last; // each car's final logged input, its pad frame beside it
+    u32 steps = 0;
+    u8 cars = 0;
+    bool hold = false, player_by_computer = false;
+    u32 hold_left = 0;
+    std::vector<std::pair<LogOp, Bytes>> setup_mutations; // the operation and its bytes as logged
+};
+
+// Walks a whole log, validating it. Throws FormatError on a log that is not one.
+LogSweep sweep_log(ByteSpan log);
+
 // Writes a log. Each car's last logged input is kept, so a step logs only the inputs that changed.
 class LogWriter {
 public:
@@ -86,6 +103,15 @@ public:
     const Bytes& bytes() const { return log_.b; }
     u32 steps() const { return steps_; }
     void clear() { log_.b.clear(), last_.clear(), steps_ = 0; }
+    // Takes a log's bytes and its steps over (a resumed race's record prefix), so the next step delta-encodes exactly
+    // as the writer that wrote them would have — the continued stream is the uninterrupted one bit for bit.
+    // Throws FormatError where the log is malformed or holds another count of steps.
+    void resume_from(ByteSpan log, u32 steps);
+    // Same as resume_from(log, steps), reusing an already-validated sweep of `log` (avoids re-scanning long logs).
+    void resume_from(ByteSpan log, const LogSweep& sweep);
+    // True where a sweep of `log` lands on exactly this writer's continuation state: a capture pins a log into a
+    // checkpoint only when its own stream sweeps back to the state its writer is in (the sweep proven on the very log).
+    bool matches_sweep(ByteSpan log) const;
 
 private:
     ByteWriter log_;

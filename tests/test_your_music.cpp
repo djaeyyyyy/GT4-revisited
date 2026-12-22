@@ -209,6 +209,23 @@ TEST(your_music_race) {
         CHECK(sound.now_playing() == last);
         music.set_same_song(false);
     }
+    // Races of the game's list one after another: each starts with the next piece, and the list's place is kept for a race
+    // without a list of its own; a demonstration's races leave it.
+    if (Disc* disc = test::reference_discs().empty() ? nullptr : test::reference_discs().front(); disc && disc->info().game == Game::GT4) {
+        gt3r::Vfs disc_vfs(&disc->volume());
+        music.set_source(audio::SongSource::Game);
+        auto list = std::make_shared<audio::RacePlaylist>(audio::RacePlaylist::in_order(8, {5, 2, 6}));
+        auto race = [&](bool remember) {
+            audio::RaceSound sound(disc_vfs, s.mixer(), s.driver(), std::make_shared<audio::SoundLibrary>(disc_vfs), audio::RaceSoundTables{}, player);
+            sound.set_playlist(list);
+            sound.set_your_music(&music, remember);
+            sound.rolling();
+            return sound.now_playing().piece;
+        };
+        CHECK(race(true) == 5 && music.list_position() == 1);
+        CHECK(race(true) == 2 && music.list_position() == 2);
+        CHECK(race(false) == 6 && music.list_position() == 2);
+    }
     // The list read back by a new start (its file): the same places and check marks.
     {
         audio::YourMusic again;

@@ -37,6 +37,22 @@ TEST(glb_speed_parts) {
     right.meshes[0].vertices[1].pos[1] = 0.25f;
     const gt3r::GlbOptions opt;
     const auto single = gt3r::export_glb(body);
+    CHECK(race::wing_body_layer(single).empty());
+    {
+        std::vector<gt3r::GlbLayer> variants(4);
+        variants[0].model = &body, variants[0].name = "scenery";
+        variants[1].model = &right, variants[1].name = "wing_body";
+        variants[2].model = &left, variants[2].name = "speed_part_1";
+        variants[3].model = &left, variants[3].name = "wing_speed_part_2";
+        const auto file = gt3r::export_glb_layers(variants);
+        auto fitted = opt;
+        fitted.layer = race::wing_body_layer(file);
+        const auto stock = gt3r::load_glb(file, opt), wing = gt3r::load_glb(file, fitted);
+        CHECK(stock.meshes[0].vertices[1].pos[1] == 0);
+        CHECK(wing.meshes[0].vertices[1].pos[1] == 0.25f);
+        const auto moving = race::speed_poses(file, fitted, wing);
+        CHECK(moving.size() == 1 && moving[0].slot == 2);
+    }
     CHECK(race::speed_poses(single, opt, gt3r::load_glb(single, opt)).empty());
     // The slot comes from the name, not the order of the roots or the number of layers.
     const auto layers = [&] {

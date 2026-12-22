@@ -65,6 +65,7 @@ void App::load_settings() {
     music_.set_source(audio::parse_song_source(config_.get("music", "source").value_or("")));
     music_.set_same_song(gt3r::to_lower(config_.get("music", "next_race").value_or("")) == "same");
     music_.set_last_song(audio::RaceSong::parse(config_.get("music", "race_song").value_or("")));
+    music_.set_list_position(std::atoi(config_.get("music", "list_position").value_or("").c_str()));
     follow_music_folder(false);
 }
 
@@ -78,7 +79,7 @@ std::string App::music_folder() const {
 bool App::music_folder_chosen() const { return !config_.get("music", "folder").value_or("").empty(); }
 
 void App::prepare_rendering_passes() {
-    if (gpu_ && race::ReplayEffectSettings::load(config_).use_engine_passes()) gpu_->prepare_cinema();
+    if (gpu_ && effect_settings().use_engine_passes()) gpu_->prepare_cinema();
 }
 
 void App::set_music_folder(const std::string& path) {
@@ -153,13 +154,10 @@ void App::set_video(const settings::Video& v) {
     if (v.fullscreen != was.fullscreen && !scripted_ && !gt3r::platform::is_mobile() && fullscreen() != v.fullscreen) SDL_SetWindowFullscreen(window_, v.fullscreen);
     if (v.vsync != was.vsync && !run_.windowless) SDL_SetRenderVSync(renderer_, v.vsync ? 1 : 0);
     if (v.limit_60fps != was.limit_60fps) apply_frame_limit();
-    if (gpu_ && v.msaa != was.msaa) {
-        gt4_pipelines_.stop(); // (the sample count is part of every pipeline)
-        gpu_->set_msaa(v.msaa);
-        gt4_pipelines_.start(*gpu_);
-    }
+    if (v.msaa != was.msaa) apply_msaa(msaa());
     if (gpu_ && v.anisotropy != was.anisotropy) gpu_->set_anisotropy(v.anisotropy);
     if (gpu_ && v.texture_compression != was.texture_compression) gpu_->set_texture_compression(v.texture_compression);
+    if (gpu_ && v.scenery_sort != was.scenery_sort) gpu_->set_scenery_sort(gt3r::render::scenery_sort_on(v.scenery_sort, gt3r::platform::is_mobile()));
     if (v.render_scale != was.render_scale || v.dynamic_resolution != was.dynamic_resolution) reset_dynamic_scale();
     if (v.texture_packs != was.texture_packs) use_texture_packs();
     log_display();
@@ -171,7 +169,10 @@ void App::log_display() {
     char head[160];
     std::snprintf(head, sizeof head, "window %dx%d pixels%s, %.0f Hz, 3D at %s of it%s", pw, ph, fullscreen() ? " (full screen)" : "", refresh_rate(),
                   gpu_ ? settings::percent(gpu_->render_scale()).c_str() : "none", dynamic_on_ ? " (dynamic)" : "");
-    std::string line = std::string(head) + "; " + settings::describe(video_) + ", " + race::describe(race::ReplayEffectSettings::load(config_));
+    // (the settings in effect: the performance benchmark's where the player set none)
+    settings::Video shown = video_;
+    shown.msaa = gpu_ ? gpu_->msaa() : msaa(), shown.car_detail = car_detail();
+    std::string line = std::string(head) + "; " + settings::describe(shown) + ", " + race::describe(effect_settings());
     if (line == display_logged_) return;
     LOG_INFO("Display: %s", line.c_str());
     display_logged_ = std::move(line);
@@ -189,12 +190,41 @@ void App::apply_frame_limit() {
 #if GT3R_XR
     if (xr_) return; // (a headset paces the frames: a rate under its refresh would make it miss frames)
 #endif
+    if (unpaced_) return; // (a video export's frames: set_unpaced puts the limit back after)
     detail_.reset(float(refresh_rate()));
     const double rate = settings::limited_rate(refresh_rate(), video_.limit_60fps);
     if (rate == frame_limit_) return;
     frame_limit_ = rate;
     if (rate > 0) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rate).c_str());
     else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE);
+}
+
+void App::set_unpaced(bool on) {
+#if GT3R_XR
+    if (xr_) return;
+#endif
+    if (run_.windowless || !renderer_ || on == unpaced_) return;
+    unpaced_ = on;
+    if (on) {
+        SDL_SetRenderVSync(renderer_, 0);
+        SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE);
+        frame_limit_ = 0;
+        // No multisampling: the export's own jittered renders smooth every edge, and each render's targets are a quarter
+        // the size (the sample count is part of every pipeline: they are built again, as the setting's change does).
+        if (gpu_ && gpu_->msaa() > 1) {
+            gt4_pipelines_.stop();
+            gpu_->set_msaa(1);
+            gt4_pipelines_.start(*gpu_);
+        }
+        LOG_INFO("Video export: vsync, the frame limit and multisampling off");
+    } else {
+        SDL_SetRenderVSync(renderer_, video_.vsync ? 1 : 0);
+        frame_limit_ = -1; // (apply_frame_limit sets the rate again)
+        unjudged_frames_ = 2; // (the export's last frame and the one after it: not the car detail's or the resolution's to judge)
+        apply_frame_limit();
+        apply_msaa(msaa());
+        LOG_INFO("Video export done: vsync, the frame limit and multisampling put back");
+    }
 }
 
 // The 3D views' size: the setting's, or the dynamic one under it. Pictures (--shot) keep the setting's.
@@ -206,6 +236,10 @@ void App::reset_dynamic_scale() {
 #endif
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+    // With 3D resolution on Automatic, how low dynamic resolution may go: lower on a device whose test missed 60 frames a second
+    // with every setting lowered (app/device_test.cpp).
+    const float lowest = !video_.render_scale && gt3r::render::device_test::result_low_floor(device_result_, device_text_) ? gt3r::platform::kMinRenderScale
+                                                                                                                           : gt3r::render::DynamicScale::kMin;
     const float scale = video_.render_scale ? *video_.render_scale : gt3r::platform::auto_render_scale(pw, ph, gt3r::platform::is_mobile());
     gpu_->set_render_scale(scale);
     gpu_->set_render_ceiling(0);
@@ -213,7 +247,7 @@ void App::reset_dynamic_scale() {
     if (!video_.dynamic_resolution || (scripted_ && !SDL_getenv("GT4R_DYNAMIC"))) return;
     dynamic_on_ = true;
     const float top = video_.render_scale ? scale : std::max(scale, gt3r::platform::dynamic_ceiling(pw, ph));
-    dynamic_.reset(top, float(refresh_rate()), scale);
+    dynamic_.reset(top, float(refresh_rate()), scale, lowest);
     gpu_->set_render_scale(dynamic_.scale());
     gpu_->set_render_ceiling(top); // (the targets sized once)
 }

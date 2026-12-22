@@ -51,9 +51,11 @@ frustum.
 `RaceWorld::render_eyes` (`race_world.cpp`) collects the scene once from the head (`collect`: the course's lists and fades,
 the cars and their levels of detail, the smoke, the cars' reflection picture) and draws each eye into its canvas with
 `draw_view`, the flat view's own second half: the road's reflection buffer, the sun's glare and the lamps' glows per eye
-(their frustum), the picture's grade. The sky and the sun's disc are drawn round each eye, not round the head (a dome tens of
-metres across centred between the eyes would stand that near in stereo). The cars' reflections are looked up from the race
-camera's view (`DrawOptions::reflection_view`), so turning the head does not turn them. The canvas, cleared transparent,
+(their frustum), the picture's grade. The optional rendering passes run for each eye with its own off-center lens; the
+frame's time and the volumetric spray's input are taken once and given to both eyes (`Scene::new_frame`), as each eye's view
+steps a spray of its own. The sky and the sun's disc are drawn round each eye, not round the head (a dome tens of metres
+across centred between the eyes would stand that near in stereo). The cars' reflections are looked up from the race camera's
+view (`DrawOptions::reflection_view`), so turning the head does not turn them. The canvas, cleared transparent,
 then takes the race's display and the in-car view's mirror as on a screen: the engine shows it as the panel in front.
 
 `[vr] car_body = on` draws the own car's body round the in-car view; `seat_side = car` sits the player where the car's

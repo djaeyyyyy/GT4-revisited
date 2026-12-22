@@ -13,7 +13,7 @@
 //   limit_60fps = off        ; on: displays faster than 60 Hz get about 60 frames a second
 //   show_fps = off           ; on: the frames drawn a second in the top left corner
 //   fps_resolution = off     ; on: with show_fps, the 3D resolution now beside them (Developer tools)
-//   msaa = 4                 ; 1 | 2 | 4 | 8 (phones and tablets: 2)
+//   msaa = auto              ; auto (the performance benchmark's, else 4; phones and tablets: 2) | 1 | 2 | 4 | 8
 //   anisotropy = 4           ; 1 | 2 | 4 | 8 | 16
 //   texture_compression = off ; on: GPU block-compress large (>= 512x512) static model textures (BC7 / ASTC 4x4 / BC3)
 //   render_scale = auto      ; auto | 0.5 .. 4.0, the 3D views' size beside the screen's
@@ -25,12 +25,17 @@
 //                            ; reflection, stage shadow and Arcade backdrop at the page's size with MSAA, or at most 640x480, one sample
 //   car_reflection_method = auto ; auto (phones and tablets: triangle) | pixel | triangle: the cars' reflections weighted by
 //                            ; the frame alpha per pixel (a stencil) or per triangle (render/car_reflections.h)
+//   scenery_sort = auto      ; auto (phones and tablets: on) | on | off (Scenery draw order): the color pass draws runs of solid
+//                            ; scenery grouped (surfaces without cutouts first, then by model, pipeline and texture) or in the
+//                            ; model's order (render/video_settings.h)
+//   weather_effects = auto   ; auto (phones and tablets: reduced) | full | reduced | off (Weather effects): a mod course's
+//                            ; rain, lightning and storm light (the shared engine's race/weather.h); from the next race
 //   gamma = 1.00             ; 0.50 .. 2.00, above 1 lighter
 //   menu_models = screen     ; screen (the 3D resolution, render_scale) | console (640x448): the cars and prizes in the menus
 //   gpu = auto               ; auto | gles | gles_driver | off (the 2D pages only); taken at the start
 //   loading_page = quick     ; quick | original: the pages between menu projects and before a race
 //   texture_packs = on       ; off: the game's own textures
-//   car_detail = original    ; original: the game's | high: more than that while the frame rate holds | full: every car's nearest model
+//   car_detail = auto        ; auto (the performance benchmark's, else original) | original: the game's | high: more than that while the frame rate holds | full: every car's nearest model
 //   generate_mod_lods = off  ; on: auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars when car_detail is original or high
 //   draw_distance = original ; original: the game's visibility lists and far plane | unlimited: full course scenery (proxies filtered)
 //   showroom_wheels = on     ; on: cars up close in races get the car menus' rims and tires (phones and tablets: off)
@@ -38,6 +43,7 @@
 #include "platform/aspect.h"
 #include "render/car_reflections.h"
 #include "render/detail_budget.h"
+#include "render/video_settings.h"
 #include "platform/render_scale.h"
 
 #include <optional>
@@ -74,6 +80,12 @@ bool smaller_menu_car_stage(MenuCarStage s, bool mobile);
 // render/car_reflections.h). Automatic: per pixel on computers, per triangle on phones and tablets; without a stencil
 // (OpenGL ES) per triangle.
 using CarReflections = gt3r::render::CarReflections;
+// The solid scenery drawn grouped or in the model's order (the shared engine's render::ScenerySort, GpuContext::scenery_sort).
+// Automatic: grouped on phones and tablets.
+using ScenerySort = gt3r::render::ScenerySort;
+// A mod course's weather drawn and played: all of it, fewer raindrops, or none (no rain, flashes, thunder or darkening).
+// Automatic: Full on computers, Reduced on phones and tablets (the shared engine's render::WeatherEffects, weather_effects_level).
+using WeatherEffects = gt3r::render::WeatherEffects;
 // Course draw distance in races: Original follows the disc's Vls0 visibility lists and far plane;
 // Unlimited draws all active-course static scenery nodes (with mutually exclusive LOD proxies
 // suppressed) and raises the far plane and gadget cull distance.
@@ -90,15 +102,18 @@ struct Video {
     // Race cars' nearest wheels and tires are their showroom models' (race::CarVisual::Options::showroom_car), read as a race
     // loads; off: the race models' (a picture on a disc for the rim).
     bool showroom_wheels = !gt3r::platform::is_mobile();
-    CarDetail car_detail = CarDetail::Original; // (taken at each picture)
+    std::optional<CarDetail> car_detail; // none: automatic (App::car_detail; taken at each picture)
     bool generate_mod_lods = false; // (auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars; taken as a race loads)
     DrawDistance draw_distance = DrawDistance::Original; // (taken at each picture)
-    int msaa = gt3r::platform::default_msaa(gt3r::platform::is_mobile()), anisotropy = 4;
+    std::optional<int> msaa; // none: automatic (App::msaa)
+    int anisotropy = 4;
     std::optional<float> render_scale; // none: automatic
     SmokePicture smoke_picture = SmokePicture::Automatic; // (taken at each picture)
     // (taken as cars load; the GPU context's stencil at the start: App::per_pixel_reflections)
     CarReflections car_reflections = CarReflections::Automatic;
+    ScenerySort scenery_sort = ScenerySort::Automatic; // (taken at the next frame)
     MenuCarStage menu_car_stage = MenuCarStage::Automatic; // (taken at each picture)
+    WeatherEffects weather_effects = WeatherEffects::Automatic; // (taken as a race loads)
     float gamma = 1.0f;
     gt3r::platform::Aspect aspect = gt3r::platform::Aspect::Fill; // (16:9 and 4:3 are the player's choices)
     // A two-player race's halves: one above the other, or side by side (a picture narrower than 16:9: above each other all the same).

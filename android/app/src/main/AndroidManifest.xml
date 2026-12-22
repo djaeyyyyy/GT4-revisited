@@ -54,6 +54,18 @@
                 <data android:scheme="gt4r" android:host="join" />
             </intent-filter>
         </activity>
+        <!-- The device test (the engine's src/render/device_test.h): the game again, in a process of its own, so a
+             driver crash or hang there takes only the test down. -->
+        <activity
+            android:name="org.gt4revisited.gt4r.GT4DeviceTestActivity"
+            android:process=":devicetest"
+            android:taskAffinity="${applicationId}.devicetest"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:preferMinimalPostProcessing="true"
+            android:exported="false" />
         <!-- The user data folder (mods, screenshots, settings) in the Files app and file pickers:
              app storage is private otherwise. Its name and icon are the app's. -->
         <provider

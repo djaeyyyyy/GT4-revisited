@@ -1,4 +1,5 @@
 #include "gt4r/race/replay_view.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <algorithm>
 
@@ -51,8 +52,9 @@ ReplayView::Events ReplayView::step(const ReplayPad& pad) {
     // The zoom (0x3852A0): toward 20 while held, by a spring; let go, 0.8 of it a step.
     const float want = !ride_on() && style_ != ReplayStyle::Dive && pad.triangle_held ? 20.0f : 0.0f;
     if (zoom_ < want) {
-        zoom_rate_ = std::clamp(zoom_rate_ + ((want - zoom_) * 40 - 10 * zoom_rate_) / 60, -900.0f, 900.0f);
-        zoom_ += zoom_rate_ / 60;
+        const float hz = float(sim::StepRate::current().hz);
+        zoom_rate_ = std::clamp(zoom_rate_ + ((want - zoom_) * 40 - 10 * zoom_rate_) / hz, -900.0f, 900.0f);
+        zoom_ += zoom_rate_ / hz;
     } else {
         zoom_ = std::max(zoom_ * 0.8f, want);
     }

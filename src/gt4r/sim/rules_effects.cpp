@@ -5,6 +5,7 @@
 #include "base/ee_math.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/rules_wear.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <array>
 #include <utility>
@@ -118,7 +119,7 @@ void slide_effects(ex::Car& c, const WheelLayout& l, const SlideTables& t, u8 co
         if (w.load == kZero) {
             if (w.smoke_count != 0) --w.smoke_count;
         } else
-            w.smoke_count = 6;
+            w.smoke_count = StepRate::current().steps(6, 5);
         if (w.smoke_count == 0) {
             w.smoke_emit = kZero, w.skid_pitch = kOne, w.slip_intensity = kZero;
             continue;

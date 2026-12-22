@@ -34,12 +34,17 @@ struct RecordedRace::Parts {
     int pace = 3;
 };
 
+s64 resumed_base_ms(const replay::RecorderState& st, sim::StepRate rate) {
+    return (2 * rate.clock_units() - s64(st.units) + s64(st.remainder) - (rate.fifty() ? 0 : 1)) / 3;
+}
+
 RecordedRace::~RecordedRace() = default;
 sim::Session& RecordedRace::session() { return *p_->session; }
 sim::ai::Field* RecordedRace::field() { return p_->field.get(); }
 s64 RecordedRace::total_ms() const { return flow_.car_count() && flow_.car(0).finished ? flow_.run_ms(0) : -1; }
 
 RecordedRace::RecordedRace(Disc& disc, db::SpecDb& sdb, sim::ai::DemoRun run) : run_(std::move(run)), p_(std::make_unique<Parts>()) {
+    const sim::StepRate::Scope at_rate(run_.rate);
     Parts& p = *p_;
     const replay::Demonstration& d = run_.demo;
     if (d.entries.empty() || d.streams.empty()) throw std::runtime_error("the recording has no entries or no controls");
@@ -179,7 +184,7 @@ RecordedRace::RecordedRace(Disc& disc, db::SpecDb& sdb, sim::ai::DemoRun run) : 
         if (p.field) p.field->release_rolling(0);
         session.load_moment(0, r.car, r.x);
         if (p.field) p.field->load_plan(0, st->car);
-        flow_.resume(0, 2, (100 - s64(st->units) + s64(st->remainder) - 1) / 3, 100, session.cars()[0].course_v);
+        flow_.resume(0, 2, resumed_base_ms(*st, run_.rate), 2 * run_.rate.clock_units(), session.cars()[0].course_v);
         session.set_crossings(0, flow_.car(0).counter), session.set_back_crossings(0, flow_.car(0).back);
     }
 }

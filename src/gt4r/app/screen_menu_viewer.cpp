@@ -13,13 +13,17 @@
 #include "gt4r/app/menu_models.h"
 #include "gt4r/app/menu_movies.h"
 #include "gt4r/app/screen_saves.h"
+#include "gt4r/app/suspend_resume.h"
+#include "gt4r/race/suspend_career.h"
+#include "gt4r/race/suspend_checkpoint.h"
+#include "gt4r/race/suspend_ux.h"
 #include "gt4r/menu/app_button.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/keyboard_typing.h"
-#include "app/text_keyboard.h"
 #include "gt4r/menu/game_network.h"
 #include "gt4r/menu/no_card.h"
 #include "gt4r/app/menu_page_drawer.h"
+#include "gt4r/app/text_field.h"
 #include "gt4r/app/logger_face.h"
 #include "gt4r/app/menu_painter.h"
 #include "gt4r/app/menu_pointer.h"
@@ -85,7 +89,9 @@ public:
     bool autodemo_ = false; // the title's time-out is playing its demonstrations (menu::autodemo_step)
     bool attract_replay_ = false; // the race asked for is one of them (RaceStart::attract)
 
-    explicit MenuViewer(App& app, bool player = false, std::string new_card = {}, bool online = false) : player_(player), new_card_(std::move(new_card)) {
+    explicit MenuViewer(App& app, bool player = false, std::string new_card = {}, bool online = false,
+                        std::optional<race::suspend::Checkpoint> resume = std::nullopt)
+        : new_card_(std::move(new_card)), player_(player), pending_resume_(std::move(resume)) {
         start_boot_ = player;
         online_start_ = online;
         // The copyright notice and "Presents" before the menus are not shown: the game starts at the Polyphony Digital logo
@@ -174,6 +180,10 @@ public:
         if (start_boot_) {
             start_boot_ = false, start_project_.clear();
             run(app, true);
+            if (resume_launched_) {
+                resume_launched_ = false;
+                return;
+            }
             if (runtime_ && !start_photo_.empty() && app.gpu()) {
                 menu::RaceRequest q;
                 q.sequence = "photo_shoot", q.course = start_photo_, q.car = start_car_;
@@ -395,6 +405,41 @@ private:
             menu::text_measure().measure = [drawer](const LiveWidget& face, float& w, float& h) { drawer->measure(face, w, h); };
             cursor_ = {};
             runtime_->boot();
+            if (pending_resume_) {
+                race::suspend::Checkpoint cp = std::move(*pending_resume_);
+                pending_resume_.reset();
+                std::string err;
+                const std::optional<menu::ActiveSaveHandle> handle = menu::active_save_handle(*runtime_);
+                if (!handle || !disc) {
+                    stop();
+                    error_ = race::suspend::failure_message(race::suspend::FailureKind::SaveMissing);
+                    return;
+                }
+                const std::string card_id = !cp.launch.save_card_id.empty() ? cp.launch.save_card_id
+                                                                             : (handle->save ? handle->save->card() : std::string());
+                save::GameSave save(card_id, handle->codes, runtime_->reader(), disc->info().product);
+                if (!race::suspend::restore_career(cp.launch, save, handle->codes, runtime_->game(), &err)) {
+                    LOG_WARN("Resume: career restore refused: %s", err.c_str());
+                    stop();
+                    error_ = race::suspend::failure_message(save.exists() == 0 ? race::suspend::FailureKind::CareerMovedOn
+                                                                               : race::suspend::FailureKind::SaveMissing);
+                    return;
+                }
+                menu::GameState& g = runtime_->game();
+                g.major_menu_project = "gtmode";
+                g.next_menu_project = "gtmode";
+                g.major_menu_page = "TopRoot";
+                runtime_->finish();
+                std::unique_ptr<Screen> race = make_suspended_race_screen(app, std::move(cp), runtime_.get());
+                if (!race) {
+                    stop();
+                    error_ = race::suspend::failure_message(race::suspend::FailureKind::RestoreFailed);
+                    return;
+                }
+                resume_launched_ = true;
+                cover(app, std::move(race));
+                return;
+            }
             if (const script::Value root = runtime_->vm().lookup("MpegRoot"); root.kind == script::Kind::String) movies_->set_root(root.as_string());
             if (const script::Value n = runtime_->vm().lookup("DemonstrationSlideNum"); n.is_number()) slides_->set_count(int(n.as_float()));
             race_.reset();
@@ -457,6 +502,95 @@ private:
     }
 
     void update_running(App& app, const MenuInput& m) {
+        if (runtime_->take_suspend_exit()) {
+            stop();
+            if (player_) app.pop();
+            return;
+        }
+        if (player_ && app.disc()) {
+            const std::string stamp = suspend_saves_of(app).stamp();
+            if (stamp != suspend_stamp_) {
+                suspend_stamp_ = stamp;
+                suspend_runs_ = suspend_saves_of(app).runs();
+            }
+        }
+        if (suspend_prompt_.active) {
+            const SuspendPrompt::Choice c = suspend_prompt_.update(app, m);
+            if (c == SuspendPrompt::Choice::Resume) {
+                const u64 id = suspend_prompt_.run_id;
+                const auto it = std::find_if(suspend_runs_.begin(), suspend_runs_.end(),
+                                             [id](const race::suspend::SuspendedRun& r) { return r.probe.resume && r.probe.resume->run_id == id; });
+                if (it != suspend_runs_.end()) {
+                    const race::suspend::SuspendSaves saves = suspend_saves_of(app);
+                    std::string io_err;
+                    if (const auto rec = saves.store(it->kind).read(&io_err)) {
+                        try {
+                            race::suspend::Checkpoint cp = race::suspend::parse_checkpoint(rec->bytes);
+                            std::string err;
+                            if (check_suspend_identity(app, cp.identity, &err) &&
+                                race::suspend::valid_launch_context(cp.context, cp.launch, &err)) {
+                                if (cp.launch.career_linked) {
+                                    const auto handle = menu::active_save_handle(*runtime_);
+                                    if (handle && app.disc()) {
+                                        const std::string card_id = !cp.launch.save_card_id.empty()
+                                                                        ? cp.launch.save_card_id
+                                                                        : (handle->save ? handle->save->card() : std::string());
+                                        save::GameSave save(card_id, handle->codes, runtime_->reader(), app.disc()->info().product);
+                                        if (race::suspend::restore_career(cp.launch, save, handle->codes, runtime_->game(), &err)) {
+                                            pending_start_.reset();
+                                            runtime_->game().major_menu_project = "gtmode";
+                                            runtime_->game().next_menu_project = "gtmode";
+                                            runtime_->game().major_menu_page = "TopRoot";
+                                            if (!runtime_->finished()) runtime_->finish();
+                                            if (audio::AppSound* sound = app.sound()) sound->menu().stop_music(), sound->menu().stop_stream();
+                                            if (std::unique_ptr<Screen> race = make_suspended_race_screen(app, std::move(cp), runtime_.get())) {
+                                                cover(app, std::move(race));
+                                                return;
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    pending_start_.reset();
+                                    if (audio::AppSound* sound = app.sound()) sound->menu().stop_music(), sound->menu().stop_stream();
+                                    if (std::unique_ptr<Screen> race = make_suspended_race_screen(app, std::move(cp))) {
+                                        cover(app, std::move(race));
+                                        return;
+                                    }
+                                }
+                            }
+                            if (!err.empty()) error_ = err;
+                        } catch (const std::exception& e) {
+                            LOG_WARN("Suspend prompt resume failed: %s", e.what());
+                        }
+                    }
+                }
+                pending_start_.reset();
+                cover(app, make_suspended_screen(app));
+            } else if (c == SuspendPrompt::Choice::StartAnyway) {
+                end_suspended_run(app, suspend_prompt_.run_id);
+                suspend_stamp_.clear();
+                if (pending_start_) {
+                    RaceStart start = std::move(*pending_start_);
+                    pending_start_.reset();
+                    if (audio::AppSound* sound = app.sound()) sound->menu().stop_music(), sound->menu().stop_stream();
+                    cover(app, make_race_screen(app, start));
+                }
+            } else if (c == SuspendPrompt::Choice::Cancel) {
+                pending_start_.reset();
+                menu::GameState& g = runtime_->game();
+                if (g.next_menu_project.empty()) g.next_menu_project = g.major_menu_project.empty() ? std::string("arcade") : g.major_menu_project;
+                runtime_->advance();
+            }
+            return;
+        }
+        // Title screen discovery button click/tap.
+        if (resume_button_.w > 0 && where() == std::pair<std::string, std::string>{"arcade", "TopRoot"}) {
+            for (const gt3r::PointerInput::Action& a : app.pointer())
+                if (a.kind == gt3r::PointerInput::Action::Kind::Click && resume_button_.contains(a.x, a.y)) {
+                    cover(app, make_suspended_screen(app));
+                    return;
+                }
+        }
         // Mods installed or switched since: their new cars into the menus' database and makers' lists (an online download).
         if (app.mods_generation() != mods_seen_) {
             mods_seen_ = app.mods_generation();
@@ -642,6 +776,31 @@ private:
                     start.menus = runtime_.get();
                     start.sequence = race_->sequence;
                     start.attract = std::exchange(attract_replay_, false);
+                    const menu::RaceRequest req_copy = *race_;
+                    if (player_ && !start.attract && start.sequence != "replay" && start.sequence != "race_view" &&
+                        start.sequence != "photo_develop" && !suspend_runs_.empty() && app.disc() &&
+                        app.disc()->info().game != Game::Prologue) {
+                        const race::suspend::SuspendSaves saves = suspend_saves_of(app);
+                        if (const auto handle = menu::active_save_handle(*runtime_)) {
+                            for (const race::suspend::SuspendedRun& sr : suspend_runs_) {
+                                std::string io_err;
+                                const auto rec = saves.store(sr.kind).read(&io_err);
+                                if (!rec) continue;
+                                const auto launch = race::suspend::read_launch_shell(rec->bytes);
+                                if (!launch || !race::suspend::moves_career_on(*launch, req_copy)) continue;
+                                const std::string card_id = !launch->save_card_id.empty()
+                                                                ? launch->save_card_id
+                                                                : (handle->save ? handle->save->card() : std::string());
+                                save::GameSave save(card_id, handle->codes, runtime_->reader(), app.disc()->info().product);
+                                if (race::suspend::career_unchanged(*launch, save, handle->codes)) {
+                                    pending_start_ = std::move(start);
+                                    race_.reset();
+                                    suspend_prompt_.open(sr);
+                                    return;
+                                }
+                            }
+                        }
+                    }
                     race_.reset();
                     if (audio::AppSound* sound = app.sound()) sound->menu().stop_music(), sound->menu().stop_stream();
                     cover(app, make_race_screen(app, start));
@@ -774,7 +933,11 @@ private:
                 if (log[i].find("stopped:") != std::string::npos || log[i].find("script error") != std::string::npos)
                     for (const std::string& line : Ui::wrap(log[i], x - 4)) ui.text(2, y, line, colors::kBad), y += 12;
         }
-        if (player_) draw_menu_button(ui, x, scale);
+        if (player_) {
+            draw_menu_button(ui, x, scale);
+            draw_resume_button(ui, x);
+        }
+        suspend_prompt_.render(*app_, ui);
         const size_t lines = player_ ? 0 : std::min<size_t>(log.size(), 26);
         for (size_t i = 0; i < lines; ++i) ui.text(2, 14 + float(i) * 12, Ui::clip(log[log.size() - lines + i], x - 4), colors::kDim);
         if (!player_) {
@@ -1195,8 +1358,8 @@ private:
     bool button_shown_ = false;
     Uint64 button_time_ = 0, button_fade_time_ = 0;
     float button_lit_ = 0;
-    // Typing on the page's own keyboard: SDL's text input on while the page has one (the engine's start_text_input with the
-    // game's keyboard: the system's screen keyboard stays closed), the letters and the typing keys held.
+    // Typing on the page's own keyboard: SDL's text input on while the page has one (start_typing: the system's screen
+    // keyboard stays closed), the letters and the typing keys held.
     menu::KeyboardTyping typing_;
     bool typing_on_ = false;
     SDL_Window* typing_window_ = nullptr;
@@ -1206,12 +1369,7 @@ private:
         if (want == typing_on_) return;
         if (!want) return typing_stop();
         typing_window_ = SDL_GetRenderWindow(app.renderer());
-#if defined(SDL_PLATFORM_IOS)
-        // (iOS opens its screen keyboard with any text input, whatever the hint: only with a keyboard connected, whose keys
-        // then type; without one the game's keyboard is tapped and the system's stays closed, as on Android)
-        if (SDL_HasKeyboard())
-#endif
-            gt3r::start_text_input(typing_window_, true);
+        start_typing(typing_window_);
         typing_on_ = true;
     }
     void typing_stop() {
@@ -1268,7 +1426,30 @@ private:
     long long credits_ = -1; // a scripted run's credits; -1: the game's own
     std::optional<menu::RaceRequest> race_; // what the running menus asked for at their end
     App* app_ = nullptr;                    // set when the menus start running
+    void draw_resume_button(Ui& ui, float x) {
+        resume_button_ = {};
+        if (!player_ || suspend_runs_.empty() || (loading_ && loading_->active()) || suspend_prompt_.active) return;
+        if (where() != std::pair<std::string, std::string>{"arcade", "TopRoot"}) return;
+        if (!app_ || !app_->disc() || app_->disc()->info().game == Game::Prologue) return;
+        const float bw = 96.0f, bh = 22.0f;
+        float bx = menu_button_.w > 0 ? menu_button_.x : std::max(8.0f, x > bw + 12.0f ? 6.0f : 12.0f);
+        bx = std::clamp(bx, 4.0f, std::max(4.0f, ui.width() - bw - 4.0f));
+        float by = menu_button_.w > 0 ? std::max(8.0f, menu_button_.y - bh - 6.0f) : Ui::kHeight - 74.0f;
+        by = app_->touch_overlay().clear_above({bx, by, bw, bh}).y;
+        resume_button_ = {bx, by, bw, bh};
+        float mx = 0, my = 0;
+        const bool hover = app_->mouse_at(mx, my) && resume_button_.contains(mx, my);
+        ui.button(resume_button_, "Resume race", hover, hover, false);
+    }
+
     gt3r::UiRect menu_button_{};            // the button beside the page as last drawn (UI units), empty when not shown (way())
+    gt3r::UiRect resume_button_{};          // title-screen "Resume race" button when a suspended race exists
+    std::optional<race::suspend::Checkpoint> pending_resume_;
+    bool resume_launched_ = false;
+    std::string suspend_stamp_;
+    std::vector<race::suspend::SuspendedRun> suspend_runs_;
+    SuspendPrompt suspend_prompt_;
+    std::optional<RaceStart> pending_start_;
 };
 
 } // namespace
@@ -1276,6 +1457,9 @@ private:
 std::unique_ptr<Screen> make_menu_viewer(App& app) { return std::make_unique<MenuViewer>(app); }
 std::unique_ptr<Screen> make_game_screen(App& app, const std::string& new_card) { return std::make_unique<MenuViewer>(app, true, new_card); }
 std::unique_ptr<Screen> make_online_game_screen(App& app) { return std::make_unique<MenuViewer>(app, true, std::string(), true); }
+std::unique_ptr<Screen> make_resumed_game_screen(App& app, race::suspend::Checkpoint&& cp) {
+    return std::make_unique<MenuViewer>(app, true, std::string(), false, std::move(cp));
+}
 
 } // namespace gt4r
 
