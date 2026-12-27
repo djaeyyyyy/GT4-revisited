@@ -1,101 +1,82 @@
-name: Build iOS Unsigned IPA
+name: Build iOS (Unsigned) - GT4 Revisited
 
 on:
   workflow_dispatch:
     inputs:
-      build_type:
-        description: "CMake build type"
+      macos_runner:
+        description: 'Pilih runner virtual macOS'
+        required: true
         type: choice
-        default: Release
-        options: [Release, RelWithDebInfo]
-  push:
-    branches:
-      - feat-32exp
-    paths:
-      - "src/**"
-      - "CMakeLists.txt"
-      - "packaging/**"
-      - "patches/**"
-      - ".github/workflows/ios-ipa.yml"
-
-concurrency:
-  group: ios-ipa-${{ github.ref }}
-  cancel-in-progress: true
+        default: 'macos-15'
+        options:
+          - macos-15       # Apple Silicon (M1/M2/M3) - direkomendasikan
+          - macos-14       # Apple Silicon (M1)
+          - macos-13       # Intel x86_64 (lebih lambat)
+          - macos-latest   # Otomatis ke versi macOS stabil terbaru
+      build_type:
+        description: 'CMake Build Type'
+        required: true
+        type: choice
+        default: 'Release'
+        options:
+          - Release
+          - RelWithDebInfo
+      run_host_tests:
+        description: 'Jalankan gt4r_tests tanpa disc (verifikasi paritas)'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
-  build-ios-ipa:
-    runs-on: macos-15
-    env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_BASEDIR: ${{ github.workspace }}
-      CCACHE_NOHASHDIR: "true"
-      CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 1G
+  build-ios:
+    name: Build iOS ARM64 (${{ inputs.macos_runner || 'macos-15' }})
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
 
     steps:
-      - name: Checkout repository and submodules
+      - name: Checkout repository & submodules
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 1
 
-      - name: Apply optional iOS file picker patch (asCopy=NO)
+      - name: Tampilkan info macOS & Xcode
         run: |
-          if [ -f patches/ios_files.cpp ]; then
-            echo "Applying patches/ios_files.cpp to engine/gt3r/src/platform/ios_files.cpp"
-            cp patches/ios_files.cpp engine/gt3r/src/platform/ios_files.cpp
-          else
-            echo "No patches/ios_files.cpp found; using upstream engine/gt3r ios_files.cpp"
-          fi
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
 
-      - name: Install Ninja and ccache
-        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ninja ccache
-
-      - name: Restore ccache
-        uses: actions/cache@v4
-        with:
-          path: .ccache
-          key: ccache-ios-ipa-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            ccache-ios-ipa-${{ runner.os }}-
-
-      - name: Configure CMake for iOS (arm64, Ninja)
+      - name: Install dependencies (CMake & Ninja)
         run: |
-          BUILD_TYPE="${{ inputs.build_type || 'Release' }}"
-          cmake -S . -B build-ios -G Ninja \
+          brew update
+          brew install cmake ninja pkg-config
+
+      - name: Configure CMake (iOS ARM64 - Ninja)
+        run: |
+          IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          cmake -B build-ios -G Ninja \
             -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-            -DGT4R_BUILD_TOOLS=OFF \
-            -DGT4R_BUILD_TESTS=OFF \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_SYSROOT="${IOS_SDK}" \
+            -DCMAKE_BUILD_TYPE=${{ inputs.build_type || 'Release' }} \
+            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+            -DSDL_GPU=ON \
+            -DSDL_METAL=ON
 
-      - name: Build gt4r.app (unsigned)
+      - name: Build target iOS
         run: |
-          ccache -z
-          cmake --build build-ios --target gt4r -j $(sysctl -n hw.ncpu)
-          ccache -s
+          cmake --build build-ios --config ${{ inputs.build_type \vert{}\vert{} 'Release' }} -j$(sysctl -n hw.ncpu)
 
-      - name: Package gt4r-unsigned.ipa
+      - name: Kemas menjadi Unsigned .ipa
         run: |
-          APP_PATH=$(find build-ios -maxdepth 3 -name "gt4r.app" -type d | head -n 1)
+          # Cari file .app hasil build di dalam build-ios
+          APP_PATH=$(find build-ios -maxdepth 3 -name "*.app" | head -n 1)
           if [ -z "$APP_PATH" ]; then
-            echo "ERROR: gt4r.app not found in build-ios"
-            find build-ios -maxdepth 3
+            echo "::error::Tidak ditemukan bundle .app di direktori build-ios."
             exit 1
           fi
-          echo "Packaging: $APP_PATH"
-          rm -rf ipa_stage gt4r-unsigned.ipa
-          mkdir -p ipa_stage/Payload
-          cp -R "$APP_PATH" ipa_stage/Payload/gt4r.app
-          rm -rf ipa_stage/Payload/gt4r.app/_CodeSignature
-          (cd ipa_stage && zip -qry ../gt4r-unsigned.ipa Payload)
-          ls -lh gt4r-unsigned.ipa
+          echo "Ditemukan bundle: $APP_PATH"
 
-      - name: Upload gt4r-unsigned.ipa artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: gt4r-unsigned-ipa
-          path: gt4r-unsigned.ipa
-          retention-days: 14
+          mkdir -p Payload
+          cp
