@@ -23,18 +23,32 @@ int start_code_digit(const std::string& code, size_t i) {
 }
 
 void apply_drivers_file(CourseStart& s, ByteSpan ad) {
-    u8 d = 0, v = 0, g = 0, fd = 0, fv = 0;
+    u8 d = 0, v = 0, g = 0, fd = 0, fv = 0, pd = 0;
     try {
         if (course::AiData::looks_like(ad)) {
             const course::AiData a = course::AiData::parse(ad);
-            if (a.sets[0]) d = (*a.sets[0])[0x23], v = (*a.sets[0])[0x24], g = (*a.sets[0])[0x25], fd = (*a.sets[0])[0x19], fv = (*a.sets[0])[0x1A];
+            if (a.sets[0]) d = (*a.sets[0])[0x23], v = (*a.sets[0])[0x24], g = (*a.sets[0])[0x25], fd = (*a.sets[0])[0x19], fv = (*a.sets[0])[0x1A], pd = (*a.sets[0])[0x1F];
         }
     } catch (const std::exception&) {
     }
     s.distance_m = d ? float(d) * 10 : 400;
     s.speed_kmh = v ? float(v) : 80;
     s.spacing_m = g ? float(g) : 20;
-    s.free_distance_m = float(fd) * 10, s.free_speed_kmh = float(fv) * 5;
+    s.free_distance_m = float(fd) * 10, s.free_speed_kmh = float(fv) * 5, s.practice_distance_m = float(pd) * 10;
+}
+
+std::vector<PracticeStart> practice_starts(const CourseStart& s, size_t cars) {
+    std::vector<PracticeStart> out(cars);
+    const bool run_up = s.free_distance_m > 0 && s.free_speed_kmh > 0;
+    const float from = -(s.practice_distance_m > 0 ? s.practice_distance_m : s.free_distance_m);
+    for (size_t i = 0; i < cars; ++i) {
+        PracticeStart& p = out[i];
+        p.kind = i == 0 ? 3 : 5;
+        p.speed_kmh = run_up ? s.free_speed_kmh : 120;
+        if (!run_up) p.distance_m = -float(200 + 100 * ((i + cars - 1) % cars));
+        else p.distance_m = from + 100 * float(i) - (cars >= 3 && i == cars - 1 ? 100 * float(cars) : 0);
+    }
+    return out;
 }
 
 CourseStart course_start(db::SpecDb& db, const std::string& course) {
@@ -53,6 +67,7 @@ CourseStart course_start(db::SpecDb& db, const std::string& course) {
     if (row.size() > 0x10) s.kind = row[0x10] == 0xFF ? 0 : row[0x10];
     if (row.size() > 0x12) s.way = row[0x12];
     if (row.size() > 0x13) s.strip = row[0x13] >= 2;
+    if (row.size() > 0x14) s.pits = row[0x14] != 0;
     if (row.size() > 0x14) s.fuel = row[0x14] != 0 && s.kind != 2 && s.kind != 3;
     return s;
 }

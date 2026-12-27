@@ -22,9 +22,9 @@ bool is_best_lap_folder(const std::string& folder);
 const char* best_lap_icon(bool license);
 
 // Writes the folder into `card` (the card's folder); `data`: the GhostData file as the race writes it (not scrambled yet);
-// `picture`: the run's, 64 x 64 RGBA8, put in the icon (none: the disc's own stays); `title`: icon.sys's second line. `folder` gets the folder's name. Over `over` (a folder's
-// name, "": a new one): that one goes first.
-Result write_best_lap(const std::string& card, const std::string& product, const GameSave::Reader& disc, ByteSpan data, const ReplayParticulars& p,
+// `course_row` is the course's index in COURSE, `picture` the run's 64 x 64 RGBA8 image for the icon (empty keeps the disc's),
+// `title` the second line in icon.sys. Replace `over` only after the new folder is complete. `folder` gets its name.
+Result write_best_lap(const std::string& card, const std::string& product, const GameSave::Reader& disc, ByteSpan data, const ReplayParticulars& p, size_t course_row,
                       const std::vector<u32>& picture, const std::string& title, const std::string& over, std::string* folder = nullptr);
 
 } // namespace gt4r::save

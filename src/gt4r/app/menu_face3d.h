@@ -16,6 +16,15 @@ namespace gt4r::menu_face3d {
 namespace render = gt3r::render;
 constexpr float kDeg = 3.14159265f / 180.0f;
 
+// The console draws the 640 x 480 page in 640 x 448 pixels. Size a car or model from the part of
+// the page it covers. Its destination is in UI units normally, in texture pixels during a fade,
+// and can grow with the page during a transition.
+constexpr SDL_FPoint kConsolePixels{1.0f, 448.0f / 480.0f};
+inline void set_console_size(render::DrawOptions& o, const menu::Rect& part) {
+    o.fixed_width = std::max(1, int(std::lround(part.w * kConsolePixels.x)));
+    o.fixed_height = std::max(1, int(std::lround(part.h * kConsolePixels.y)));
+}
+
 // The view matrix of a face's camera (0x21AA30, mode 0): Ry(-ry) Rx(-rx) Rz(-rz) T(-t).
 inline render::Mat4 view_of(const menu::FaceView& v) {
     return render::rotate_y(-v.camera_rotate[1] * kDeg) * render::rotate_x(-v.camera_rotate[0] * kDeg) * render::rotate_z(-v.camera_rotate[2] * kDeg) *

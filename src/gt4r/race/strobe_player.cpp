@@ -9,6 +9,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +41,11 @@ double Value::to_number() const {
     }
     default: return kind == Null ? 0 : std::nan("");
     }
+}
+
+int Value::to_int(int fallback) const {
+    const double v = std::trunc(to_number());
+    return v >= std::numeric_limits<int>::min() && v <= std::numeric_limits<int>::max() ? int(v) : fallback;
 }
 
 bool Value::truthy() const {
@@ -315,10 +321,8 @@ struct StrobePlayer::Impl {
         if (v.kind == Value::String) {
             const int at = movie->sprites[size_t(c.index)].label(v.s);
             if (at >= 0) return at;
-            const double n = v.to_number();
-            return std::isnan(n) ? c.frame : int(n) - 1;
         }
-        return int(v.to_number()) - 1; // the scripts count frames from 1
+        return std::max(1, v.to_int(c.frame + 1)) - 1; // the scripts count frames from 1
     }
 
     Value call(const Value& fn, Clip* self_clip, const std::vector<Value>& args) {
@@ -343,8 +347,8 @@ struct StrobePlayer::Impl {
         }
         if (obj.kind == Value::String && n == "substr") {
             const double at = args.empty() ? 0 : args[0].to_number(), len = args.size() > 1 ? args[1].to_number() : double(obj.s.size());
-            const size_t from = size_t(std::clamp(at < 0 ? at + double(obj.s.size()) : at, 0.0, double(obj.s.size())));
-            return Value::string(obj.s.substr(from, size_t(std::max(0.0, len))));
+            const auto bound = [&](double x) { return size_t(std::min(std::max(0.0, x), double(obj.s.size()))); };
+            return Value::string(obj.s.substr(bound(at < 0 ? at + double(obj.s.size()) : at), bound(len)));
         }
         if (obj.kind == Value::ClipRef && obj.clip) {
             Clip& c = *obj.clip;
@@ -391,7 +395,7 @@ struct StrobePlayer::Impl {
             return v;
         };
         auto pop_args = [&]() {
-            const int n = std::clamp(int(pop().to_number()), 0, 64);
+            const int n = std::clamp(pop().to_int(), 0, 64);
             std::vector<Value> args;
             for (int i = 0; i < n; ++i) args.push_back(pop());
             return args;
@@ -421,7 +425,7 @@ struct StrobePlayer::Impl {
             case 0x1C: { const Value n = pop(); st.push_back(get_variable(f, n.to_string())); break; }
             case 0x1D: { const Value v = pop(), n = pop(); set_variable(f, n.to_string(), v); break; }
             case 0x22: { // GetProperty(target, index): 13 the name
-                const int index = int(pop().to_number());
+                const int index = pop().to_int(-1);
                 const Value t = pop();
                 Clip* c = t.kind == Value::ClipRef ? t.clip : t.to_string().empty() ? target : get_variable(f, t.to_string()).clip;
                 st.push_back(c && *property(index) ? get_member(clip_value(c), property(index)) : Value{});
@@ -429,7 +433,7 @@ struct StrobePlayer::Impl {
             }
             case 0x23: { // SetProperty(target, index, value)
                 const Value v = pop();
-                const int index = int(pop().to_number());
+                const int index = pop().to_int(-1);
                 const Value t = pop();
                 Clip* c = t.kind == Value::ClipRef ? t.clip : t.to_string().empty() ? target : get_variable(f, t.to_string()).clip;
                 if (c && *property(index)) set_member(clip_value(c), property(index), v);
@@ -807,7 +811,8 @@ struct StrobePlayer::Impl {
             } else if (t.kind == Movie::kExternal) {
                 Draw d;
                 // The picture's own name, else its clip's, else its name in the movie's table.
-                const std::string listed = size_t(t.index) < movie->externals.size() ? movie->externals[t.index].name : std::string();
+                d.box = size_t(t.index) < movie->externals.size() ? &movie->externals[t.index] : nullptr;
+                const std::string listed = d.box ? d.box->name : std::string();
                 d.external = !t.name.empty() ? t.name : !c.name.empty() ? c.name : !listed.empty() ? listed : std::string("_EXT");
                 std::memcpy(d.m, w, sizeof w), std::memcpy(d.mul, wm, sizeof wm), std::memcpy(d.add, wa, sizeof wa);
                 set_clip(d, clip);

@@ -85,7 +85,8 @@ std::optional<Opponent> RaceEvents::opponent(u32 enemy_id) const {
     o.car = label_of(*db_, "GENERIC_CAR", o.car_id);
     o.parts_id = rd32(r, 0x08);
     o.parts = label_of(*db_, "DEFAULT_PARTS", o.parts_id);
-    o.param_id = rd32(r, 0x10);
+    // (a part without a table is none, whatever row it names: the car keeps its parts' own settings)
+    o.param_id = rd32(r, 0x14) == 0xFFFFFFFFu ? 0xFFFFFFFFu : rd32(r, 0x10);
     o.param = label_of(*db_, "DEFAULT_PARAM", o.param_id);
     return o;
 }
@@ -109,6 +110,14 @@ std::vector<Opponent> RaceEvents::pool(const RaceEvent& e) const {
         out.push_back(*o);
     }
     return out;
+}
+
+int RaceEvents::course_cars(const std::string& course) const {
+    const Labels* l = db_->labels("COURSE");
+    const Table* t = db_->table("COURSE");
+    const std::optional<u32> id = l && !course.empty() ? l->id(course) : std::nullopt;
+    const ByteSpan r = t && id ? t->row(*id) : ByteSpan{};
+    return r.size() > 0x11 ? r[0x11] : 0;
 }
 
 } // namespace gt4r::db

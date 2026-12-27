@@ -39,43 +39,27 @@ void heading(const RVec& d, RVec& x, RVec& z) {
 
 } // namespace
 
-float flame_random(u32& seed) {
-    seed = seed * 17u + 17u;
-    const u32 v = seed ^ std::rotl(seed, 16);
-    if (v == 0) return 0.0f;
-    const int h = 31 - std::countl_zero(v); // the top set bit
-    // The bit just under the top one is dropped; the rest makes the fraction, kept to 23 bits.
-    float frac = 0;
-    if (h >= 2) {
-        u32 m = v & ((1u << (h - 1)) - 1u);
-        int bits = h - 1;
-        if (bits > 23) m >>= (bits - 23), bits = 23;
-        frac = float(m) / float(1u << bits);
-    }
-    return std::ldexp(1.0f + frac, h - 32);
-}
-
 void ExhaustFlames::reset() {
     flames_ = {};
     strong_ = started_ = false;
-    seed_ = kSeed;
+    random_.s = kSeed;
 }
 
 void ExhaustFlames::step(float strength, float seconds) {
     const bool strong = strength > 0.1f;
     bool start = strong && !strong_;
     strong_ = strong;
-    if (start && strength < flame_random(seed_)) start = false;
+    if (start && strength < random_.next01()) start = false;
     for (Flame& f : flames_) {
         if (f.on) {
             f.t += seconds * f.rate;
             if (f.t > 1.0f) f.t = 0, f.on = false;
         } else if (start) {
             f.on = true;
-            f.rate = 1.0f / (flame_random(seed_) * 0.1f + 0.1f);
-            f.t = -f.rate * (flame_random(seed_) * 0.02f + 0.01f);
-            f.roll = flame_random(seed_) * 360.0f;
-            f.size = flame_random(seed_) * 0.4f + 0.8f;
+            f.rate = 1.0f / (random_.next01() * 0.1f + 0.1f);
+            f.t = -f.rate * (random_.next01() * 0.02f + 0.01f);
+            f.roll = random_.next01() * 360.0f;
+            f.size = random_.next01() * 0.4f + 0.8f;
             started_ = true;
         }
     }

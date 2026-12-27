@@ -6,11 +6,20 @@
 #include <cstdlib>
 #include <algorithm>
 #include <cctype>
+#include <string_view>
 
 namespace gt4r::audio {
 
 bool sound_log() {
     static const bool on = std::getenv("GT4R_SOUND_LOG") != nullptr;
+    return on;
+}
+
+bool sound_log_players() {
+    static const bool on = [] {
+        const char* e = std::getenv("GT4R_SOUND_LOG");
+        return e && std::string_view(e) == "players";
+    }();
     return on;
 }
 

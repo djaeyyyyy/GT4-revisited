@@ -3,6 +3,7 @@
 
 #include "gt4r/sim/rules_wear.h"
 
+#include "gt4r/base/program_random.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/step_rate.h"
 
@@ -107,7 +108,7 @@ bool wear_grip(ex::Car& c, WearExtra& x, const TireExtra& t, const WheelLayout& 
     return true;
 }
 
-void tire_wear(ex::Car& c, WearExtra& x, const TireExtra& t, const WheelLayout& l, const WearRules& k) {
+void tire_wear(ex::Car& c, WearExtra& x, const TireExtra& t, const WheelLayout& l, const WearRules& k, bool online_test) {
     using gt3r::ee::sqrt;
     using gt3r::ee::to_int;
     if (x.category == 4) return;
@@ -148,6 +149,10 @@ void tire_wear(ex::Car& c, WearExtra& x, const TireExtra& t, const WheelLayout& 
             if (s <= k.tread_skid_slip) m = m * (k.tread_skid + one);
             else if (s < zero) m = m * ((k.tread_skid + one) * s / k.tread_skid_slip);
         }
+        if (online_test) {
+            const F lean = (t.camber_force[size_t(i)] * F::raw(0x3F000000)) / w.peak_force;
+            m = m + (lean < zero ? -lean : lean);
+        }
         if (k.tread_cap < m) m = k.tread_cap;
         m = m * r.wear_rate;
         w.wear = w.wear + m * load * dt;
@@ -176,29 +181,8 @@ void brake_heat(ex::Car& c, const WheelLayout& l, const ex::BrakeHeatConsts& k, 
     }
 }
 
-u32 random_next(u32& state) {
-    const u32 v = state * 17 + 0x11;
-    state = v;
-    return v ^ ((v << 16) | (v >> 16));
-}
-
-F random_float(u32& state, F scale) {
-    u32 a = random_next(state);
-    if (a != 0) {
-        // (the EE's PLZCW: the bits after the top one that equal it)
-        const u32 top = a >> 31;
-        u32 n = 0;
-        for (int b = 30; b >= 0 && ((a >> b) & 1) == top; --b) ++n;
-        s32 k = s32(n & 0x1F);
-        if (top) k = -1;
-        const u32 e = u32(0x7D - k);
-        const u32 shift = (0u - e) & 31;
-        a = (e << 23) | ((a << shift) >> 9);
-    }
-    return F::raw(a) * scale;
-}
-
-void flaps(ex::Car& c, const WheelLayout& l, u32& random_state) {
+void flaps(ex::Car& c, const WheelLayout& l, u32& random_state, bool online_test) {
+    ProgramRandom random{random_state, online_test};
     const F minus = F::raw(0xBF800000), step = StepRate::current().seconds();
     for (u32 i = 0; i < l.count && i < 4; ++i) {
         ex::Wheel& w = c.w[i];
@@ -206,7 +190,7 @@ void flaps(ex::Car& c, const WheelLayout& l, u32& random_state) {
         F reach = w.hub_vx * F::raw(0x3DCCCCCC);
         if (reach < F()) reach = -reach;
         reach = F::raw(0x40000000) < reach ? F::raw(0x40000000) + minus : reach + minus;
-        const F r = random_float(random_state, kOne);
+        const F r = F::raw(random.next01_bits());
         F a = (reach - minus) * r;
         a = a + a;
         a = a + minus;
@@ -220,6 +204,7 @@ void flaps(ex::Car& c, const WheelLayout& l, u32& random_state) {
         else if (x < minus) x = minus, v = F();
         w.flap = x, w.flap_v = v;
     }
+    random_state = random.s;
 }
 
 void event_wear_bytes(const u8* row, u8* r) {

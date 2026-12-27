@@ -57,6 +57,7 @@ private:
         int width = 0, height = 0;
         PictureKey key;
         bool valid = false;
+        bool sharp = false; // drawn at the 3D resolution
         float kx = 0, ky = 0; // its pixels a page unit
     };
     struct Face {

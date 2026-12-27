@@ -27,7 +27,8 @@ struct SplitRules {
 // copied into, 0x35E108; virtual 12: 0x354EB8; CFG +0x22 and +0x28 .. +0x2A from the row's +0x64 and +0x68 .. +0x6A): the car
 // behind hurried by up to 7 % (mild, from 20 m) or 20 % (strong, from 10 m), in full at 200 m. (The tire damage:
 // start_rule.h's put_tire_damage.)
-void put_boost(std::vector<u8>& row, int level);
+// `online_test`: the online public test's own (0x217A30).
+void put_boost(std::vector<u8>& row, int level, bool online_test = false);
 
 // How a car starts with a handicap (virtual 30, 0x347108): none on the grid; else both stand on the driving line: the first
 // player 10 m before the line and the second the handicap (at least 20 m) before it, or with a negative one the other way round.

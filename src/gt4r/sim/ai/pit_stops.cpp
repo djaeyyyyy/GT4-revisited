@@ -46,6 +46,7 @@ PitStops::PitStops(const Field& field, const Program& program, size_t cars, PitH
     : flow_(program), hooks_(std::move(hooks)), race_(race), cars_(cars), last_d_(cars), last_lap_(cars, 0), stops_(cars, 0), lap_state_(cars, 0), records_(cars), default_choice_(cars, false), pending_(cars), took_default_(cars, false), recorded_(cars, false) {
     if (program.known()) race_.refuel_rate = program.b(0x620E25);
     japan_ = program.known() && program.release() == Release::Japan;
+    online_test_ = program.known() && program.release() == Release::OnlineTest;
     for (const LinePoint& p : field.lines().line(CourseLines::kPitStop)) line_.dist.push_back(F(p.dist)), line_.heading.push_back(F(p.heading));
     // A car's box (0x363B10 by 0x46BDA0): the stop line's point 8 less its place on the grid (none without the line).
     for (size_t i = 0; i < cars; ++i) cars_[i].box = line_.dist.empty() ? 0 : gt3r::s8(8 - (i < race_.box_places.size() ? race_.box_places[i] : int(i)));
@@ -161,7 +162,7 @@ void PitStops::after(const Session& session, Field& field) {
         const collide::Body& body = session.body(i);
         in.contact = body.wall_hit != 0 || body.car_hit != 0;
         in.contact_43C = body.wall_hit != 0;
-        in.lines = !line_.dist.empty();
+        in.lines = !line_.dist.empty() && (!online_test_ || race_.pits);
         in.crossed = crossings > last_lap_[i];
         // On the pit lane (phase 18, 0x369888): a wheel on the ground on a triangle flagged bit 0, in a race with pit stops.
         // A car held in its box stands lifted, its wheels flagged off the ground: it keeps the flag it had (on the lane after a
@@ -204,8 +205,8 @@ void PitStops::after(const Session& session, Field& field) {
                 rec[0] = {lap, -1, -1};
                 break;
             }
-            case PitAction::Recount:
-                if (hooks_.display_event) hooks_.display_event(i, 6);
+            case PitAction::Recount: // 0x35ADF0 checks the control source at the exit, after any driver change in the pits.
+                if (control != 1 && control != 2 && hooks_.display_event) hooks_.display_event(i, 6);
                 break;
             case PitAction::Refuel:
                 if (hooks_.fuel && hooks_.set_fuel && hooks_.tank) {

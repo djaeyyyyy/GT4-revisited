@@ -6,19 +6,23 @@
 //   - Controller Settings, in place of the Options' controller pages' tables (option KeyconfigRoot, ControllerRoot,
 //     SteeringRoot): the app's own controls over the game;
 //   - Display Settings, in place of the Options' Screen page's table (option ScreenRoot: 16:9, the picture's vertical and
-//     horizontal place, 480p / 1080i): the app's own Settings > Display, which decides the picture's shape and size.
+//     horizontal place, 480p / 1080i): the app's own
+//     Settings > Display, which decides the picture's shape and size;
+//   - Online Battle, in place of the Options' Network page's table (option NetRoot, which the online public test offers: the
+//     console's connection, its proxy and its ports): the app's own online page, with the player's name and the relay server.
 
 #include <string_view>
 
 namespace gt4r::menu {
 
-enum class AppButton { None, Menu, Keys, Display };
+enum class AppButton { None, Menu, Keys, Display, Online };
 
 inline AppButton app_button(std::string_view project, std::string_view page) {
     if ((project == "arcade" && page == "TopRoot") || (project == "prologue" && page == "SchoolRoot") || (project == "gtmode" && page == "TopRoot"))
         return AppButton::Menu;
     if (project == "option" && (page == "KeyconfigRoot" || page == "ControllerRoot" || page == "SteeringRoot")) return AppButton::Keys;
     if (project == "option" && page == "ScreenRoot") return AppButton::Display;
+    if (project == "option" && page == "NetRoot") return AppButton::Online;
     return AppButton::None;
 }
 
@@ -28,12 +32,14 @@ inline AppButton app_button(std::string_view project, std::string_view page) {
 // key of its button code (16 keys; 10,000,000 credits once more than 365 days have passed): Select is the button's there, so that
 // code cannot be entered. The Driving Missions page (MissionRoot) has a code that does the same, and the license and event pages
 // have theirs: Select is the page's on all of them. The controller pages: Select opens Controller Settings; the Screen page,
-// Display Settings.
-inline bool select_is_app_button(std::string_view project, std::string_view page, bool in_ring) {
+// Display Settings; the Network page, Online Battle. Spec II's map opens its Quick Menu with Select (`quick_menu`: the project
+// has one): Select is the page's there, and the button is clicked or tapped.
+inline bool select_is_app_button(std::string_view project, std::string_view page, bool in_ring, bool quick_menu = false) {
     switch (app_button(project, page)) {
     case AppButton::Keys:
-    case AppButton::Display: return true;
-    case AppButton::Menu: return project != "prologue" || !in_ring;
+    case AppButton::Display:
+    case AppButton::Online: return true;
+    case AppButton::Menu: return project == "prologue" ? !in_ring : project != "gtmode" || !quick_menu;
     default: return false;
     }
 }

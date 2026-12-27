@@ -4,9 +4,12 @@
 //   gt4r_diff <disc> ai [course] [cars] [laps]   the program's own computer drivers run a field (ai.cpp)
 //   gt4r_diff <disc> showroom [cars]             every car's showroom figures and evaluation (showroom.cpp)
 //   gt4r_diff <disc> states <state 0> <state 1> [keys]   the step from the original's saved states (states.cpp)
+//   gt4r_diff <disc> race-dump <course> <car> <steps> <out dir>   the program's conductor after each step, a file a step
+//   gt4r_diff <disc> floats ...                  demonstrations and recordings (floats.h)
 
 #include "base/log.h"
 #include "diff.h"
+#include "orig.h"
 #include "floats.h"
 #include "prologue_race.h"
 #include "save_check.h"
@@ -44,9 +47,21 @@ int main(int argc, char** argv) {
         if (test.empty() || test == "spec") {
             const gt4r::diff::SpecResult r = gt4r::diff::run_spec(*disc, true);
             if (!r.ran) std::printf("spec: the disc's program is not a mapped build\n");
-            ok = ok && r.ran && r.equipment_equal == r.cars && r.spec_equal == r.cars;
+            ok = ok && r.ran && r.cars && r.equipment_equal == r.cars && r.spec_equal == r.cars;
         }
-        if (test.empty() || test == "params") ok = gt4r::diff::run_params(*disc, true).ran && ok;
+        if (test.empty() || test == "params") {
+            const auto stock = gt4r::diff::run_params(*disc, true);
+            ok = stock.stock_equal() && ok;
+            if (stock.ran) {
+                auto number = [](const char* name, int fallback) {
+                    const char* e = std::getenv(name);
+                    return size_t(std::max(0, e ? std::atoi(e) : fallback));
+                };
+                const auto tuned = gt4r::diff::run_garage(*disc, true, std::max<size_t>(1, number("GT4R_GARAGE_EVERY", 24)),
+                        number("GT4R_GARAGE_BUILDS", 20), std::max<size_t>(1, number("GT4R_GARAGE_SWEEP", 1)), number("GT4R_GARAGE_FROM", 0));
+                ok = tuned.garage_equal() && ok;
+            }
+        }
         if (test.empty() || test == "leaves") ok = gt4r::diff::run_leaves(*disc, true).ran && ok;
         if (test.empty() || test == "step") ok = gt4r::diff::run_step(*disc, true).ran && ok;
         if (test == "prologue-near") // gt4r_diff <prologue disc> prologue-near [course] [car,car,...] [steps]
@@ -67,11 +82,11 @@ int main(int argc, char** argv) {
         if (test == "prologue-demo") return gt4r::diff::prologue::run_demo(*disc, argc > 3 ? argv[3] : "l0p0005", argc > 4 ? std::atoi(argv[4]) : 100000); // <label> [steps] (prologue_demo.cpp)
         if (test == "prologue") // gt4r_diff <prologue disc> prologue [course] [car] [steps] (prologue_step.cpp)
             return gt4r::diff::prologue::run(*disc, argc > 3 ? argv[3] : "tsukuba", argc > 4 ? argv[4] : "civic_typer_97", argc > 5 ? std::atoi(argv[5]) : 1200);
-        if (test == "showroom") ok = gt4r::diff::run_showroom(*disc, true, argc > 3 ? size_t(std::atoi(argv[3])) : 0).ran && ok;
-        if (test == "showroom" || test == "picker") ok = gt4r::diff::run_picker(*disc, true).ran && ok;
+        if (test == "showroom") ok = gt4r::diff::run_showroom(*disc, true, argc > 3 ? size_t(std::atoi(argv[3])) : 0).equal() && ok;
+        if (test == "showroom" || test == "picker") ok = gt4r::diff::run_picker(*disc, true).equal() && ok;
         if (test == "natives") ok = gt4r::diff::run_natives(*disc, true).ran && ok; // the calendar's natives (natives.cpp)
-        if (test == "showroom" || test == "charts") ok = gt4r::diff::run_charts(*disc, true).ran && ok;
-        if (test == "showroom" || test == "book") ok = gt4r::diff::run_bspec_book(*disc, true).ran && ok;
+        if (test == "showroom" || test == "charts") ok = gt4r::diff::run_charts(*disc, true).equal() && ok;
+        if (test == "showroom" || test == "book") ok = gt4r::diff::run_bspec_book(*disc, true).equal() && ok;
         if (test == "ai") { // gt4r_diff <disc> ai [course] [car,car,...] [laps]
             std::vector<std::string> cars;
             const std::string list = argc > 4 ? argv[4] : "_1100_standard_type11_49,z_act_70,n360_67,midget2_d_type_98,s500_63,ka_01";
@@ -80,10 +95,15 @@ int main(int argc, char** argv) {
                 if (b > a) cars.push_back(list.substr(a, b - a));
                 a = b + 1;
             }
-            ok = gt4r::diff::run_ai(*disc, true, argc > 3 ? argv[3] : "tsukuba", cars, argc > 5 ? std::atoi(argv[5]) : 3).ran && ok;
+            const auto r = gt4r::diff::run_ai(*disc, true, argc > 3 ? argv[3] : "tsukuba", cars, argc > 5 ? std::atoi(argv[5]) : 3);
+            if (!r.ran) std::fprintf(stderr, "ai: %s\n", r.error.c_str());
+            ok = r.ran && ok;
         }
-        if (test == "bspec") // gt4r_diff <disc> bspec: the B-spec skill on made-up records
-            ok = gt4r::diff::run_bspec_skill(*disc, true, {"s500_63", "nsx_r_02", "ka_01", "_787b_91", "impreza_wrx_sti_02"}).ran && ok;
+        if (test == "bspec") { // gt4r_diff <disc> bspec: the B-spec skill on made-up records
+            const auto r = gt4r::diff::run_bspec_skill(*disc, true, {"s500_63", "nsx_r_02", "ka_01", "_787b_91", "impreza_wrx_sti_02"});
+            if (!r.ran) std::fprintf(stderr, "bspec: %s\n", r.error.c_str());
+            ok = r.ran && r.calls && r.equal == r.calls && ok;
+        }
         if (test == "states") { // gt4r_diff <disc> states <state 0 eeMemory.bin> <state 1 eeMemory.bin> [keys] (states.cpp)
             gt4r::diff::StatesOptions so;
             if (argc > 5) so.keys = argv[5];
@@ -98,6 +118,7 @@ int main(int argc, char** argv) {
         if (test == "course_script" && argc > 4) return gt4r::diff::run_course_script(*disc, argv[3], std::vector<std::string>(argv + 4, argv + argc)); // gt4r_diff <disc> course_script <course> <eeMemory.bin>...
         if (test == "posture") return gt4r::diff::run_posture(*disc, std::vector<std::string>(argv + 3, argv + argc)); // gt4r_diff <disc> posture <eeMemory.bin>...
         if (test == "gear") return gt4r::diff::run_gear(*disc, std::vector<std::string>(argv + 3, argv + argc)); // gt4r_diff <disc> gear <eeMemory.bin>...
+        if (test == "race-dump" && argc > 6) return gt4r::diff::run_race_dump(*disc, argv[3], argv[4], std::atoi(argv[5]), argv[6]); // <course> <car> <steps> <out dir>
         if (test == "floats") return gt4r::diff::run_floats(*disc, std::vector<std::string>(argv + 3, argv + argc)); // (floats.h)
         if (test == "demo") ok = gt4r::diff::run_demo(*disc, true, argc > 3 ? argv[3] : "usl0b0001").ran && ok; // gt4r_diff <disc> demo [label]
         return ok ? 0 : 1;

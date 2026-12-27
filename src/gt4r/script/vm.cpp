@@ -1,10 +1,14 @@
 #include "gt4r/script/vm.h"
 
+#include "gt4r/base/program_sort.h"
 #include "gt4r/script/float_text.h"
 
 #include "base/ee_float.h"
 
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <thread>
 #include <cmath>
 #include <cctype>
 #include <cstdio>
@@ -55,11 +59,15 @@ struct Element : Reference {
     std::shared_ptr<Array> array;
     s32 index = 0;
     Value get(Vm&) override {
+        if (lenient_trace && (index < 0 || size_t(index) >= array->items.size()))
+            note_lenient("element " + std::to_string(index) + " of an array of " + std::to_string(array->items.size()));
         if (index < 0 || size_t(index) >= array->items.size())
             throw ScriptError("index " + std::to_string(index) + " outside an array of " + std::to_string(array->items.size()));
         return array->items[size_t(index)];
     }
     void set(Vm&, const Value& v) override {
+        if (lenient_trace && (index < 0 || size_t(index) > array->items.size()))
+            note_lenient("element " + std::to_string(index) + " set in an array of " + std::to_string(array->items.size()));
         if (index < 0) throw ScriptError("index " + std::to_string(index) + " outside an array");
         if (size_t(index) >= array->items.size()) array->items.resize(size_t(index) + 1); // assigning past the end grows it
         array->items[size_t(index)] = v;
@@ -67,6 +75,9 @@ struct Element : Reference {
 };
 
 bool is_stub(const Value& v) { return v.kind == Kind::Object && dynamic_cast<Stub*>(v.p.get()); }
+
+std::string text_as_number(const std::string& t);
+void note_tested(const Value& v);
 
 } // namespace
 
@@ -113,8 +124,10 @@ float decimal_float(const std::string& s) {
         while (j < s.size() && std::isdigit(u8(s[j]))) ++j;
         i = j;
     }
-    // The double made a float by the program's own conversion (0x57FA48): chopped, the exponent 255 an ordinary one.
-    return ee::fast::host(ee::from_double(std::strtod(s.substr(from, i - from).c_str(), nullptr), ee::Round::Chop));
+    // A zero is +0 whatever its sign ("-0" too); the double made a float by the program's own conversion (0x57FA48):
+    // chopped, the exponent 255 an ordinary one.
+    const double d = std::strtod(s.substr(from, i - from).c_str(), nullptr);
+    return ee::fast::host(ee::from_double(d == 0 ? 0.0 : d, ee::Round::Chop));
 }
 
 // fmodf (0x57D788) on the EE's floats: x when |x| < |y| (as the FPU compares), a zero of x's sign when y is 0, else the
@@ -155,6 +168,159 @@ std::map<std::string, size_t>* mixed_notes = [] {
     return &notes;
 }();
 
+std::map<std::string, size_t>* lenient_trace = [] {
+    static std::map<std::string, size_t> notes;
+    static std::string file;
+    const char* to = std::getenv("GT4R_VM_LENIENT");
+    if (!to || !*to) return static_cast<std::map<std::string, size_t>*>(nullptr);
+    file = to;
+    std::atexit([] {
+        if (FILE* out = std::fopen(file.c_str(), "a")) {
+            for (const auto& [where, n] : notes) std::fprintf(out, "%zu\t%s\n", n, where.c_str());
+            std::fclose(out);
+        }
+    });
+    return &notes;
+}();
+
+namespace {
+thread_local const Vm* t_running = nullptr; // the interpreter whose script runs on this thread (note_lenient's position)
+
+// While it lives, `vm` is the one running on this thread.
+struct Active {
+    const Vm* was;
+    explicit Active(const Vm& vm) : was(t_running) { t_running = &vm; }
+    ~Active() { t_running = was; }
+};
+} // namespace
+
+void note_lenient(const std::string& what) {
+    if (!lenient_trace) return;
+    std::string key = t_running ? t_running->where() : std::string("(no script)");
+    key += " " + what;
+    if (t_running && !t_running->native_running().empty()) key += " [" + t_running->native_running() + "]";
+    ++(*lenient_trace)[key];
+}
+
+bool is_stand_in(const Value& v) { return is_stub(v); }
+
+const char* kind_name(const Value& v) {
+    switch (v.kind) {
+    case Kind::Nil: return "nil";
+    case Kind::Int: return "an int";
+    case Kind::Float: return "a float";
+    case Kind::String: return "a text";
+    case Kind::Array: return "an array";
+    case Kind::Module: return "a module";
+    case Kind::Function: return "a function";
+    case Kind::Reference: return "a reference";
+    default: return v.p && dynamic_cast<const Stub*>(v.p.get()) ? "a stand-in" : "an object";
+    }
+}
+
+void Coverage::merge(const std::string& file, const std::string& function, const std::vector<u8>& ran) {
+    std::vector<u8>& to = files[file][function];
+    if (to.size() < ran.size()) to.resize(ran.size());
+    for (size_t i = 0; i < ran.size(); ++i) to[i] |= ran[i];
+}
+
+bool Coverage::read(const std::string& path) {
+    FILE* in = std::fopen(path.c_str(), "r");
+    if (!in) return false;
+    std::string line;
+    for (int c; (c = std::fgetc(in)) != EOF || !line.empty();) {
+        if (c != '\n' && c != EOF) {
+            line += char(c);
+            continue;
+        }
+        const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+        if (b != std::string::npos) {
+            std::vector<u8> ran;
+            for (size_t i = b + 1; i < line.size(); ++i) ran.push_back(line[i] == '1');
+            merge(line.substr(0, a), line.substr(a + 1, b - a - 1), ran);
+        }
+        line.clear();
+        if (c == EOF) break;
+    }
+    std::fclose(in);
+    return true;
+}
+
+bool Coverage::write(const std::string& path) const {
+    // Processes that end together (the tests' batches) take turns: a folder beside the file is the lock.
+    const std::filesystem::path lock = path + ".lock";
+    std::error_code ec;
+    for (int i = 0; i < 400 && !std::filesystem::create_directory(lock, ec); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    struct Unlock {
+        const std::filesystem::path& p;
+        ~Unlock() {
+            std::error_code e;
+            std::filesystem::remove(p, e);
+        }
+    } unlock{lock};
+    Coverage all;
+    all.read(path);
+    for (const auto& [file, functions] : files)
+        for (const auto& [function, ran] : functions) all.merge(file, function, ran);
+    FILE* out = std::fopen(path.c_str(), "w");
+    if (!out) return false;
+    for (const auto& [file, functions] : all.files)
+        for (const auto& [function, ran] : functions) {
+            std::string marks(ran.size(), '0');
+            for (size_t i = 0; i < ran.size(); ++i) marks[i] = ran[i] ? '1' : '0';
+            std::fprintf(out, "%s\t%s\t%s\n", file.c_str(), function.c_str(), marks.c_str());
+        }
+    std::fclose(out);
+    return true;
+}
+
+void Coverage::walk(const Code& top, const std::function<void(const std::string&, const Code&)>& each) {
+    std::map<std::string, int> seen;
+    std::function<void(const Code&, const std::string&)> block = [&](const Code& code, const std::string& name) {
+        std::string key = name;
+        if (const int n = ++seen[name]; n > 1) key += "#" + std::to_string(n);
+        each(key, code);
+        // The module or class each block of the code is in, by its whole path: MODULE_DEFINE and CLASS_DEFINE open one,
+        // SET_STATE 0 closes it. A module's symbols name its path from the top (the compiler adds the joined path as the last
+        // one), a class is inside the block around it.
+        std::vector<std::string> modules{&code == &top ? std::string() : name};
+        const auto inside = [&](const std::string& n) { return modules.back().empty() ? n : modules.back() + "::" + n; };
+        for (const Instruction& in : code.instructions) {
+            if (in.op == Op::ModuleDefine) {
+                std::string path;
+                for (const std::string& s : in.symbols) path += (path.empty() ? "" : "::") + s;
+                if (!in.symbols.empty() && in.symbols.back().find("::") != std::string::npos) path = in.symbols.back();
+                modules.push_back(path);
+            } else if (in.op == Op::ClassDefine) {
+                modules.push_back(inside(in.text));
+            } else if (in.op == Op::SetState && in.value == 0 && modules.size() > 1) {
+                modules.pop_back();
+            } else if (in.body) {
+                block(*in.body, inside(in.text));
+            }
+        }
+    };
+    block(top, "(top)");
+}
+
+std::string Coverage::file_key(const std::string& path, ByteSpan contents) {
+    u32 h = 2166136261u;
+    for (u8 b : contents) h = (h ^ b) * 16777619u;
+    char hex[16];
+    std::snprintf(hex, sizeof hex, "@%08x", h);
+    return path + hex;
+}
+
+Coverage* coverage = [] {
+    static Coverage marks;
+    static std::string file;
+    const char* to = std::getenv("GT4R_VM_COVERAGE");
+    if (!to || !*to) return static_cast<Coverage*>(nullptr);
+    file = to;
+    std::atexit([] { marks.write(file); });
+    return &marks;
+}();
+
 StubMode stub_mode = [] {
     const char* m = std::getenv("GT4R_STUBS");
     if (m && !std::strcmp(m, "false")) return StubMode::False;
@@ -162,11 +328,22 @@ StubMode stub_mode = [] {
     return StubMode::Record;
 }();
 
+// A text's integer: strtol (64 bits, the low 32 kept), decimal; with Vm::hex_texts "0x" and a hexadecimal digit read the
+// hexadecimal digits that follow.
+static s32 text_int(const std::string& s) {
+    if (t_running && t_running->hex_texts && s.size() >= 3 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && std::isxdigit(u8(s[2]))) {
+        size_t end = 2;
+        while (end < s.size() && std::isxdigit(u8(s[end]))) ++end;
+        return s32(std::strtoll(s.substr(2, end - 2).c_str(), nullptr, 16));
+    }
+    return s32(std::strtoll(s.c_str(), nullptr, 10));
+}
+
 s32 value_int(const Value& v) {
     switch (v.kind) {
     case Kind::Int: return v.i; // hInt 0x2FE260
     case Kind::Float: return ee::fast::to_int(ee::fast::bits(v.f)); // hFloat 0x2F9340: cvt.w.s
-    case Kind::String: return s32(std::strtol(v.as_string().c_str(), nullptr, 10)); // hString 0x314A40
+    case Kind::String: return text_int(v.as_string()); // hString 0x314A40
     default: return 0; // hObject 0x30B3F8
     }
 }
@@ -205,10 +382,17 @@ bool equal(const Value& a, const Value& b) {
     return a.p == b.p;
 }
 
+// As the program writes it (hArray's toString, 0x4DF1C0 in SCUS-97436), cut short past 128 characters: sort() compares these.
 std::string Array::describe() const {
-    std::string s = "[";
-    for (size_t i = 0; i < items.size(); ++i) s += (i ? ", " : "") + items[i].to_string();
-    return s + "]";
+    std::string s = "(Array: [" + std::to_string(items.size()) + "]{";
+    for (size_t i = 0; i < items.size(); ++i) {
+        s += (i ? "," : "") + items[i].to_string();
+        if (s.size() > 128) {
+            s += ", ...";
+            break;
+        }
+    }
+    return s + "})";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -234,11 +418,17 @@ std::string Module::path() const {
 }
 
 std::shared_ptr<Reference> Module::member(Vm& vm, const Value&, const std::string& n) {
-    if (std::shared_ptr<Variable> cell = find(n)) return cell;
+    if (std::shared_ptr<Variable> cell = find(n)) return is_class ? cell : bound_method(cell, Value::of(Kind::Module, shared_from_this()));
     if (std::shared_ptr<Reference> r = vm.builtin_member(Value::of(Kind::Module, shared_from_this()), n)) return r;
     // (Named from its module: "menu::MGame::setLoadingMode"; a name of the root's, alone.)
     if ((stubbed || vm.stub_natives) && !vm.probing()) return define(n, vm.make_stub((this == vm.root().get() ? std::string() : path() + "::") + n));
     return nullptr;
+}
+
+// (the online public test's hModule, 0x4EE608: the key's text looked up, nil when the module has no such name)
+std::shared_ptr<Reference> Module::element(Vm& vm, const Value& self, const std::string& n) {
+    if (stubbed || (vm.stub_natives && !vm.whole_modules) || find(n) || vm.builtin_member(Value::of(Kind::Module, shared_from_this()), n)) return member(vm, self, n);
+    return std::make_shared<Variable>(Value{});
 }
 
 Value Module::call(Vm& vm, Args args) {
@@ -277,17 +467,20 @@ void Module::clear() {
         if (cell) cell->clear();
 }
 
+std::shared_ptr<Variable> bound_method(const std::shared_ptr<Variable>& cell, const Value& self) {
+    if (!cell || cell->value.kind != Kind::Function) return cell;
+    const auto fn = cell->value.as<Function>();
+    if (!fn || !fn->method || fn->self.p) return cell;
+    auto bound = std::make_shared<Function>(*fn);
+    bound->self = self;
+    return std::make_shared<Variable>(Value::of(Kind::Function, std::move(bound)));
+}
+
 std::shared_ptr<Reference> Instance::member(Vm&, const Value& self, const std::string& n) {
     if (auto it = attributes.find(n); it != attributes.end()) return it->second;
     if (!cls) return nullptr;
     std::shared_ptr<Variable> cell = cls->find(n);
-    if (!cell) return nullptr;
-    if (auto fn = cell->value.as<Function>(); fn && fn->method) { // a method, bound to this object
-        auto bound = std::make_shared<Function>(*fn);
-        bound->self = self;
-        return std::make_shared<Variable>(Value::of(Kind::Function, std::move(bound)));
-    }
-    return cell;
+    return cell ? bound_method(cell, self) : nullptr;
 }
 
 Value Function::call(Vm& vm, Args args) { return native ? native(vm, self, args) : vm.invoke(*this, self, args); }
@@ -320,6 +513,12 @@ std::shared_ptr<Reference> method(const char* name, const Value& self, NativeFun
 }
 
 s32 int_arg(Args a, size_t i, s32 fallback = 0) {
+    if (lenient_trace) {
+        if (i >= a.size()) note_lenient("argument " + std::to_string(i + 1) + " missing");
+        else if (a[i].kind == Kind::String) note_lenient(text_as_number(a[i].as_string()) + " (argument " + std::to_string(i + 1) + ")");
+        else if (a[i].kind == Kind::Float && a[i].f != std::trunc(a[i].f)) note_lenient("a float made an int (argument " + std::to_string(i + 1) + ")");
+        else if (!a[i].is_number()) note_lenient(std::string("argument ") + std::to_string(i + 1) + " is " + kind_name(a[i]));
+    }
     if (i >= a.size()) return fallback;
     return a[i].kind == Kind::Int ? a[i].i : a[i].kind == Kind::Float ? s32(a[i].f) : fallback;
 }
@@ -342,8 +541,17 @@ std::string format(const std::string& f, Args args) {
         spec.erase(std::remove(spec.begin(), spec.end(), 'l'), spec.end());
         char b[128];
         const Value v = next < args.size() ? args[next] : Value{};
+        if (lenient_trace && c != '%') {
+            if (next >= args.size()) note_lenient("format: no argument for %" + std::string(1, c));
+            else if (std::strchr("diuxXct", c) && v.kind != Kind::Int) note_lenient("format: %" + std::string(1, c) + " of " + kind_name(v));
+            else if (std::strchr("feEgG", c) && !v.is_number()) note_lenient("format: %" + std::string(1, c) + " of " + kind_name(v));
+            else if (c == 's' && v.kind != Kind::String) note_lenient("format: %s of " + std::string(kind_name(v)));
+            else if (!std::strchr("diuxXctfeEgGs", c)) note_lenient("format: %" + std::string(1, c));
+        }
         if (c == '%') out += '%';
         else if (std::strchr("diuxXc", c)) {
+            // The program's text is its buffer up to the first NUL (0x315918: strlen): a %c of 0 ends it.
+            if (c == 'c' && u8(v.kind == Kind::Float ? s32(v.f) : v.i) == 0) return out;
             std::snprintf(b, sizeof b, (spec + c).c_str(), v.kind == Kind::Float ? s32(v.f) : v.i);
             out += b, ++next;
         } else if (std::strchr("feEgG", c)) {
@@ -364,6 +572,7 @@ std::string format(const std::string& f, Args args) {
         } else out += f.substr(i, j - i + 1);
         i = j;
     }
+    if (lenient_trace && next < args.size()) note_lenient("format: " + std::to_string(args.size() - next) + " arguments left over");
     return out;
 }
 
@@ -372,9 +581,16 @@ std::shared_ptr<Reference> value_method(const Value& self, const std::string& na
     if (name == "toString") return method("toString", self, [](Vm&, const Value& v, Args) { return Value::string(v.to_string()); });
     if (name == "toInt")
         // A string's: decimal, as atoi (hString's 0x314A40 -> 0x5A2F88: strtol base 10), so "0008" is 8.
-        return method("toInt", self, [](Vm&, const Value& v, Args) { return Value::integer(value_int(v)); });
+        return method("toInt", self, [](Vm&, const Value& v, Args) {
+            if (lenient_trace && v.kind == Kind::String) note_lenient("toInt of " + text_as_number(v.as_string()));
+            if (lenient_trace && v.kind == Kind::Float && (v.f != std::trunc(v.f) || std::fabs(v.f) >= 2147483648.0f)) note_lenient("toInt of a float");
+            return Value::integer(value_int(v));
+        });
     if (name == "toFloat")
-        return method("toFloat", self, [](Vm&, const Value& v, Args) { return Value::number(value_float(v)); });
+        return method("toFloat", self, [](Vm&, const Value& v, Args) {
+            if (lenient_trace && v.kind == Kind::String) note_lenient("toFloat of " + text_as_number(v.as_string()));
+            return Value::number(value_float(v));
+        });
     return nullptr;
 }
 
@@ -382,21 +598,47 @@ std::shared_ptr<Reference> string_method(const Value& self, const std::string& n
     using V = const Value&;
     if (name == "size") return std::make_shared<Variable>(Value::integer(s32(self.as_string().size())));
     if (name == "value") return std::make_shared<Variable>(self);
-    if (name == "at") // a character's code
+    if (name == "at") // a character's code (0x313E20, US v1.01): nil outside the text or given other than one argument
         return method("at", self, [](Vm&, V s, Args a) {
             const s32 i = int_arg(a, 0);
             const std::string& t = s.as_string();
-            return i >= 0 && size_t(i) < t.size() ? Value::integer(u8(t[size_t(i)])) : Value::integer(0);
+            if (lenient_trace && (i < 0 || size_t(i) >= t.size())) note_lenient("at(" + std::to_string(i) + ") of a text of " + std::to_string(t.size()));
+            return a.size() == 1 && u32(i) < t.size() ? Value::integer(u8(t[size_t(i)])) : Value{};
         });
-    if (name == "substr") // from, length
+    if (name == "beginWith") // (the online public test's version 7 scripts): 1 when the text starts with the given one
+        return method("beginWith", self, [](Vm&, V s, Args a) {
+            const std::string& t = s.as_string();
+            if (lenient_trace && (a.size() != 1 || a[0].kind != Kind::String)) note_lenient("beginWith given " + std::to_string(a.size()) + (a.empty() ? "" : std::string(", ") + kind_name(a[0])));
+            const std::string prefix = a.empty() ? std::string() : a[0].to_string();
+            return Value::integer(t.compare(0, prefix.size(), prefix) == 0 ? 1 : 0);
+        });
+    if (name == "endWith") // (the same program's, 0x4FA888): 1 when the text ends with the given one
+        return method("endWith", self, [](Vm&, V s, Args a) {
+            if (lenient_trace && (a.size() != 1 || a[0].kind != Kind::String)) note_lenient("endWith given " + std::to_string(a.size()) + (a.empty() ? "" : std::string(", ") + kind_name(a[0])));
+            if (a.empty()) return Value{};
+            const std::string& t = s.as_string();
+            const std::string suffix = a[0].to_string();
+            return Value::integer(t.size() >= suffix.size() && t.compare(t.size() - suffix.size(), suffix.size(), suffix) == 0 ? 1 : 0);
+        });
+    // substr(from, length) (0x313338, US v1.01): the length taken unsigned and held to the rest, so a negative one is the
+    // rest of the text; with no arguments the text itself. ❓ A start outside the text reads outside it on the console
+    // (here: the empty text, or from the start when negative).
+    if (name == "substr")
         return method("substr", self, [](Vm&, V s, Args a) {
             const std::string& t = s.as_string();
+            if (lenient_trace) {
+                const s32 from = int_arg(a, 0), n = a.size() > 1 ? int_arg(a, 1) : 0;
+                if (from < 0 || size_t(from) > t.size() || n < 0 || (a.size() > 1 && size_t(from) + size_t(u32(n)) > t.size()))
+                    note_lenient("substr(" + std::to_string(from) + (a.size() > 1 ? ", " + std::to_string(n) : std::string()) + ") of a text of " + std::to_string(t.size()));
+            }
             const size_t from = std::min<size_t>(size_t(std::max(int_arg(a, 0), 0)), t.size());
-            return Value::string(a.size() > 1 ? t.substr(from, size_t(std::max(int_arg(a, 1), 0))) : t.substr(from));
+            return Value::string(a.size() > 1 ? t.substr(from, size_t(u32(int_arg(a, 1)))) : t.substr(from));
         });
+    // split(separator) (0x3131B8, US v1.01): strstr over the text as a C string, so it ends at a NUL.
     if (name == "split")
         return method("split", self, [](Vm&, V s, Args a) {
-            const std::string& t = s.as_string();
+            const std::string t = s.as_string().substr(0, s.as_string().find('\0'));
+            if (lenient_trace && (a.size() != 1 || a[0].kind != Kind::String || a[0].as_string().empty())) note_lenient("split given " + std::to_string(a.size()) + (a.empty() ? "" : std::string(", ") + kind_name(a[0])));
             const std::string sep = a.empty() ? std::string(" ") : a[0].to_string();
             std::vector<Value> parts;
             size_t at = 0;
@@ -424,6 +666,9 @@ std::shared_ptr<Reference> string_method(const Value& self, const std::string& n
                 out += t.substr(at, open - at);
                 if (digits && std::stoul(n) < a.size()) out += a[std::stoul(n)].to_string();
                 else out += t.substr(open, close + 1 - open);
+                if (lenient_trace && !(digits && std::stoul(n) < a.size())) note_lenient("build: {" + n + "} with " + std::to_string(a.size()) + " arguments");
+                if (lenient_trace && digits && std::stoul(n) < a.size() && a[std::stoul(n)].kind != Kind::String && a[std::stoul(n)].kind != Kind::Int)
+                    note_lenient(std::string("build: text of ") + kind_name(a[std::stoul(n)]));
                 at = close + 1;
             }
             return Value::string(out + t.substr(at));
@@ -450,6 +695,7 @@ std::shared_ptr<Reference> array_method(const Value& self, const std::string& na
         });
     if (name == "pop")
         return method("pop", self, [items](Vm&, V s, Args) {
+            if (lenient_trace && items(s).empty()) note_lenient("pop of an empty array");
             if (items(s).empty()) return Value{};
             Value v = items(s).back();
             items(s).pop_back();
@@ -457,6 +703,7 @@ std::shared_ptr<Reference> array_method(const Value& self, const std::string& na
         });
     if (name == "shift")
         return method("shift", self, [items](Vm&, V s, Args) {
+            if (lenient_trace && items(s).empty()) note_lenient("shift of an empty array");
             if (items(s).empty()) return Value{};
             Value v = items(s).front();
             items(s).erase(items(s).begin());
@@ -470,6 +717,7 @@ std::shared_ptr<Reference> array_method(const Value& self, const std::string& na
     if (name == "erase") // the element at an index
         return method("erase", self, [items](Vm&, V s, Args a) {
             const s32 i = int_arg(a, 0, -1);
+            if (lenient_trace && (i < 0 || size_t(i) >= items(s).size())) note_lenient("erase(" + std::to_string(i) + ") of an array of " + std::to_string(items(s).size()));
             if (i >= 0 && size_t(i) < items(s).size()) items(s).erase(items(s).begin() + i);
             return Value{};
         });
@@ -477,32 +725,62 @@ std::shared_ptr<Reference> array_method(const Value& self, const std::string& na
         return method("join", self, [items](Vm&, V s, Args a) {
             const std::string sep = a.empty() ? std::string() : a[0].to_string();
             std::string out;
+            if (lenient_trace)
+                for (const Value& x : items(s))
+                    if (x.kind != Kind::String && x.kind != Kind::Int) note_lenient(std::string("join: text of ") + kind_name(x));
             for (size_t i = 0; i < items(s).size(); ++i) out += (i ? sep : std::string()) + items(s)[i].to_string();
             return Value::string(std::move(out));
         });
-    if (name == "bsearch") // a value's index in the sorted array, -1 when it is not there (Prologue's scripts)
-        return method("bsearch", self, [items](Vm& vm, V s, Args a) {
+    if (name == "bsearch") // the index of the item whose text is the value's in an array sorted by its texts, -1 when it is not there
+        return method("bsearch", self, [items](Vm&, V s, Args a) {
             if (a.empty()) return Value::integer(-1);
             const std::vector<Value>& v = items(s);
-            size_t lo = 0, hi = v.size();
-            while (lo < hi) {
-                const size_t mid = (lo + hi) / 2;
-                if (vm.binary("<", v[mid], a[0]).truthy()) lo = mid + 1;
-                else hi = mid;
+            const std::string wanted = a[0].to_string();
+            if (lenient_trace) {
+                note_lenient(std::string("bsearch of ") + kind_name(a[0]) + (a.size() > 1 ? " with more arguments" : ""));
+                for (size_t i = 1; i < v.size(); ++i)
+                    if (v[i - 1].to_string() > v[i].to_string()) {
+                        note_lenient("bsearch in an array not in order");
+                        break;
+                    }
             }
-            return Value::integer(lo < v.size() && vm.binary("==", v[lo], a[0]).truthy() ? s32(lo) : -1);
+            for (size_t lo = 0, hi = v.size(); lo != hi;) { // (0x4E0600 in SCUS-97436: the first item met, not the first of equals)
+                const size_t mid = lo + (hi - lo) / 2;
+                const int c = wanted.compare(v[mid].to_string());
+                if (c == 0) return Value::integer(s32(mid));
+                if (c < 0) hi = mid;
+                else lo = mid + 1;
+            }
+            return Value::integer(-1);
         });
-    if (name == "sort") // by a compare function's "a before b", or by value
+    if (name == "sort") // by a compare function's "a before b", or by the items' texts (StringCompare: 10 stands before 9)
         return method("sort", self, [items](Vm& vm, V s, Args a) {
             std::vector<Value> v = items(s);
-            const Value by = a.empty() ? Value{} : a[0];
-            std::stable_sort(v.begin(), v.end(), [&](V x, V y) {
-                if (by.p) {
-                    const Value args[2] = {x, y};
-                    return vm.call(by, args).truthy();
+            if (a.empty() || !a[0].p) {
+                std::vector<std::pair<std::string, Value>> keyed;
+                keyed.reserve(v.size());
+                for (Value& x : v) {
+                    std::string text = x.to_string();
+                    keyed.emplace_back(std::move(text), std::move(x));
                 }
-                return vm.binary("<", x, y).truthy();
-            });
+                program_sort(keyed, [](const auto& x, const auto& y) { return x.first < y.first; });
+                if (lenient_trace)
+                    for (size_t i = 1; i < keyed.size(); ++i)
+                        if (keyed[i - 1].first == keyed[i].first) note_lenient("sort: equal texts");
+                for (size_t i = 0; i < v.size(); ++i) v[i] = std::move(keyed[i].second);
+            } else {
+                program_sort(v, [&](V x, V y) {
+                    const Value args[2] = {x, y};
+                    return vm.call(a[0], args).truthy();
+                });
+                if (lenient_trace)
+                    for (size_t i = 1; i < v.size(); ++i) {
+                        const Value xy[2] = {v[i - 1], v[i]}, yx[2] = {v[i], v[i - 1]};
+                        const bool before = vm.call(a[0], xy).truthy(), after = vm.call(a[0], yx).truthy();
+                        if (!before && !after) note_lenient("sort: equal keys");
+                        if (after) note_lenient(before ? "sort: a compare function that contradicts itself" : "sort: out of order after it");
+                    }
+            }
             items(s) = std::move(v);
             return Value{};
         });
@@ -515,6 +793,12 @@ std::shared_ptr<Reference> module_method(const Value& self, const std::string& n
     if (name == "name") return std::make_shared<Variable>(Value::string(mod(self)->name));
     if (name == "defined")
         return method("defined", self, [mod](Vm&, V m, Args a) { return Value::integer(!a.empty() && mod(m)->find(a[0].to_string()) != nullptr); });
+    // A class's new(...) (the online public test's version 7 scripts: `http.new()`): an object of it, as calling the class.
+    if (name == "new" && mod(self)->is_class)
+        return method("new", self, [](Vm& vm, V m, Args a) {
+            vm.then_call(m, std::vector<Value>(a.begin(), a.end()));
+            return Value{};
+        });
     if (name == "defineStatic") // a name and its value
         return method("defineStatic", self, [mod](Vm&, V m, Args a) {
             if (!a.empty()) mod(m)->define(a[0].to_string(), a.size() > 1 ? a[1] : Value{});
@@ -559,7 +843,9 @@ void Vm::load_into(const std::shared_ptr<Module>& module, const std::string& nam
         std::optional<Bytes> file = loader_ ? loader_(*dir + name) : std::nullopt;
         if (!file) continue;
         Script s = Script::parse(*file);
-        run(std::make_shared<const Code>(std::move(s.code)), module);
+        auto code = std::make_shared<const Code>(std::move(s.code));
+        if (coverage) cover_file(*dir + name, *file, code);
+        run(std::move(code), module);
         if (after_load) after_load(*this, name, module);
         return;
     }
@@ -586,7 +872,19 @@ struct Frame {
     std::map<std::string, std::shared_ptr<Reference>> imported;
     Value self;
     std::vector<Value> stack;
+    std::vector<u8>* ran = nullptr; // (coverage) one mark per instruction
 };
+
+namespace {
+
+// While it lives a name that is not there is not made a stand-in (Vm::probing).
+struct Probe {
+    bool& on, was;
+    explicit Probe(bool& b) : on(b), was(b) { on = true; }
+    ~Probe() { on = was; }
+};
+
+} // namespace
 
 Vm::Vm(Loader loader) : loader_(std::move(loader)) {
     root_ = std::make_shared<Module>();
@@ -597,7 +895,31 @@ Vm::Vm(Loader loader) : loader_(std::move(loader)) {
     root_->define("Object", Value::of(Kind::Module, object));
 }
 
-Vm::~Vm() { root_->clear(); }
+Vm::~Vm() {
+    fold_coverage();
+    root_->clear();
+}
+
+std::vector<u8>* Vm::marks_of(const std::shared_ptr<const Code>& code) {
+    auto& [held, ran] = marks_[code.get()];
+    if (!held) held = code, ran.assign(code->instructions.size(), 0);
+    return &ran;
+}
+
+void Vm::cover_file(const std::string& path, ByteSpan contents, const std::shared_ptr<const Code>& code) {
+    covered_files_.emplace_back(Coverage::file_key(path, contents), code);
+}
+
+// The marks of this interpreter's files go to `coverage` by file and function.
+void Vm::fold_coverage() {
+    if (!coverage) return;
+    for (const auto& [file, top] : covered_files_)
+        Coverage::walk(*top, [&](const std::string& function, const Code& code) {
+            const auto m = marks_.find(&code);
+            coverage->merge(file, function, m != marks_.end() ? m->second.second : std::vector<u8>(code.instructions.size(), 0));
+        });
+    covered_files_.clear(), marks_.clear();
+}
 
 Task::Task() = default;
 Task::~Task() = default;
@@ -617,7 +939,15 @@ Value Vm::make_stub(const std::string& path) {
 
 void Vm::note_stub(const std::string& what) {
     ++stub_uses[what];
+    if (lenient_trace) note_lenient("stand-in " + what);
     if (stub_mode == StubMode::Fail && !(stub_allowed && stub_allowed(what))) throw ScriptError("a stand-in reached: " + what);
+}
+
+std::string Vm::where() const {
+    if (!current_ || current_->frames.empty()) return "(program)";
+    const Frame& f = *current_->frames.back();
+    const u32 line = f.pc < f.code->instructions.size() ? f.code->instructions[f.pc].line : 0;
+    return f.code->source + ":" + std::to_string(line);
 }
 
 void Vm::fail(const Frame& f, size_t pc, const std::string& what) const {
@@ -643,11 +973,7 @@ Value Vm::attribute(const Value& of, const std::string& name) {
 }
 
 Value Vm::lookup(const std::string& path) {
-    struct Probe {
-        bool& on, was;
-        explicit Probe(bool& b) : on(b), was(b) { on = true; }
-        ~Probe() { on = was; }
-    } probe(probing_);
+    Probe probe(probing_);
     Value v = Value::of(Kind::Module, root_);
     size_t at = 0;
     while (at <= path.size()) {
@@ -677,8 +1003,10 @@ void Vm::push_frame(Task& t, const Function& fn, const Value& self, Args args) {
     const size_t params = f->code->parameters.size();
     f->slots.resize(std::max<size_t>(f->code->variables, params));
     for (size_t i = 0; i < params; ++i) f->slots[i] = std::make_shared<Variable>(i < args.size() ? args[i] : Value{});
+    if (self.p && params < f->slots.size()) f->slots[params] = std::make_shared<Variable>(self); // (the spare slot: `self`)
     f->scopes.push_back(fn.scope ? fn.scope : root_);
     f->self = self;
+    if (coverage) f->ran = marks_of(f->code);
     t.reg = {};
     t.frames.push_back(std::move(f));
 }
@@ -715,6 +1043,7 @@ void Vm::run_task(Task& t) {
         Running(Vm& v, Task& t) : vm(v), outer(v.current_) { v.current_ = &t, ++v.nesting_; }
         ~Running() { vm.current_ = outer, --vm.nesting_; }
     } running(*this, t);
+    const Active active(*this);
     if (nesting_ > 64) throw ScriptError("calls from the program nested too deep");
     t.state = Task::State::Ready;
     t.until = nullptr;
@@ -778,6 +1107,7 @@ void Vm::run(std::shared_ptr<const Code> code, std::shared_ptr<Module> scope) {
     f->code = std::move(code);
     f->slots.resize(f->code->variables);
     f->scopes.push_back(scope ? std::move(scope) : root_);
+    if (coverage) f->ran = marks_of(f->code);
     t.frames.push_back(std::move(f));
     run_to_end(t);
 }
@@ -797,6 +1127,7 @@ bool Vm::begin(Task& t, const Value& callee_, Args args) {
         Running(Vm& v, Task& t) : vm(v), outer(v.current_) { v.current_ = &t; }
         ~Running() { vm.current_ = outer; }
     } running(*this, t);
+    const Active active(*this);
     t.result = deref(*this, callee.p->call(*this, args));
     return t.chained && push_chained(t, t.result);
 }
@@ -808,6 +1139,7 @@ std::shared_ptr<Task> Vm::start(const Value& callee, Args args) {
         else t->state = t->until ? Task::State::Waiting : Task::State::Done;
     } catch (const ScriptError& e) {
         t->state = Task::State::Failed, t->error = e.what();
+        if (lenient_trace) ++(*lenient_trace)[std::string("script error: ") + e.what()];
     }
     return t;
 }
@@ -828,6 +1160,7 @@ void Vm::resume(Task& t) {
                     Running(Vm& v, Task& t) : vm(v), outer(v.current_) { v.current_ = &t; }
                     ~Running() { vm.current_ = outer; }
                 } running(*this, t);
+                const Active active(*this);
                 then(*this);
                 if (t.chained) {
                     Value v;
@@ -846,6 +1179,7 @@ void Vm::resume(Task& t) {
     } catch (const ScriptError& e) {
         t.frames.clear();
         t.state = Task::State::Failed, t.error = e.what();
+        if (lenient_trace) ++(*lenient_trace)[std::string("script error: ") + e.what()];
     }
 }
 
@@ -889,7 +1223,9 @@ void Vm::require(const std::string& name, std::shared_ptr<Module> scope) {
         folders_.erase(std::remove(folders_.begin(), folders_.end(), folder), folders_.end());
         folders_.push_back(folder);
         Script s = Script::parse(*file);
-        run(std::make_shared<const Code>(std::move(s.code)), scope);
+        auto code = std::make_shared<const Code>(std::move(s.code));
+        if (coverage) cover_file(found, *file, code);
+        run(std::move(code), scope);
         if (after_load) after_load(*this, name, scope ? scope : root_);
         return;
     }
@@ -912,12 +1248,16 @@ std::shared_ptr<Reference> Vm::resolve(Frame& f, const std::vector<std::string>&
     const size_t parts = symbols.size() - 1;
     const std::string& first = symbols[0];
     std::shared_ptr<Reference> at;
-    if (f.self.p) at = f.self.p->member(*this, f.self, first);
+    if (f.self.p) {
+        Probe probe(probing_); // (only what is there: no stand-in is made in the object for a name further out)
+        at = f.self.p->member(*this, f.self, first);
+    }
     if (!at)
         if (auto it = f.imported.find(first); it != f.imported.end()) at = it->second;
     for (auto s = f.scopes.rbegin(); !at && s != f.scopes.rend(); ++s)
         for (std::shared_ptr<Module> m = *s; !at && m; m = m->parent.lock()) {
-            at = m->find(first);
+            const std::shared_ptr<Variable> cell = m->find(first);
+            at = m->is_class ? cell : bound_method(cell, Value::of(Kind::Module, m));
             if (const auto it = m->imported.find(first); !at && it != m->imported.end()) at = it->second;
         }
     if (!at && first == root_->name) at = std::make_shared<Variable>(Value::of(Kind::Module, root_));
@@ -991,10 +1331,42 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
         for (Value& x : v) x = deref(*this, std::move(x));
         return v;
     };
+    // EVAL: the reference on top becomes its value.
+    auto eval_top = [&]() {
+        if (st.empty()) fail(f, pc, "the value stack is empty");
+        if (st.back().kind == Kind::Reference) {
+            f.evaluated = std::static_pointer_cast<Reference>(st.back().p), f.evaluated_at = pc;
+            // A variable that holds a pointer gives the pointer (`*result = 1` assigns
+            // through it); everything else its value.
+            const auto cell = std::dynamic_pointer_cast<Variable>(st.back().p);
+            if (cell && cell->value.kind == Kind::Reference && dynamic_cast<Pointer*>(cell->value.p.get())) st.back() = cell->value;
+            else st.back() = deref(*this, std::move(st.back()));
+        }
+    };
+    // ATTRIBUTE_PUSH: the value on top becomes a reference to its attribute `name`.
+    auto attribute = [&](const std::string& name) {
+        // `x.value` of a number or a string is the variable it was just read from
+        // (`count.value = 3` assigns `count`: in the program a number is an object and
+        // `value` what it holds).
+        if (name == "value" && f.evaluated && f.evaluated_at + 1 == pc && !st.empty()) {
+            const Kind k = st.back().kind;
+            if (k == Kind::Nil || k == Kind::Int || k == Kind::Float || k == Kind::String) {
+                st.back() = reference(f.evaluated);
+                return;
+            }
+        }
+        const Value of = deref(*this, pop());
+        if (lenient_trace && of.is_nil()) note_lenient("." + name + " of nil");
+        std::shared_ptr<Reference> r = of.p ? of.p->dotted(*this, of, name) : nullptr;
+        if (!r) r = member(of, name);
+        if (!r) fail(f, pc, "no \"" + name + "\" in " + of.to_string());
+        st.push_back(reference(std::move(r)));
+    };
     try {
         for (; pc < code.size(); ++pc) {
             const Instruction& in = code[pc];
             if (++instructions > budget) fail(f, pc, "the script does not end");
+            if (f.ran) (*f.ran)[pc] = 1;
             switch (in.op) {
             case Op::Nop:
                 break;
@@ -1010,43 +1382,24 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
             case Op::NilConst:
                 st.emplace_back();
                 break;
-            case Op::VariablePush: {
+            case Op::VariablePush: case Op::VariableEval: {
                 if (in.value >= f.slots.size()) f.slots.resize(in.value + 1);
                 std::shared_ptr<Reference>& slot = f.slots[in.value];
                 // One name: a variable of this block. A path: a name in reach, found once.
                 if (!slot) slot = in.symbols.size() < 2 ? std::make_shared<Variable>() : resolve(f, in.symbols);
                 st.push_back(reference(slot));
+                if (in.op == Op::VariableEval) eval_top();
                 break;
             }
             case Op::Eval:
-                if (st.empty()) fail(f, pc, "the value stack is empty");
-                if (st.back().kind == Kind::Reference) {
-                    f.evaluated = std::static_pointer_cast<Reference>(st.back().p), f.evaluated_at = pc;
-                    // A variable that holds a pointer gives the pointer (`*result = 1` assigns
-                    // through it); everything else its value.
-                    const auto cell = std::dynamic_pointer_cast<Variable>(st.back().p);
-                    if (cell && cell->value.kind == Kind::Reference && dynamic_cast<Pointer*>(cell->value.p.get())) st.back() = cell->value;
-                    else st.back() = deref(*this, std::move(st.back()));
-                }
+                eval_top();
                 break;
-            case Op::AttributePush: {
-                // `x.value` of a number or a string is the variable it was just read from
-                // (`count.value = 3` assigns `count`: in the program a number is an object and
-                // `value` what it holds).
-                if (in.text == "value" && f.evaluated && f.evaluated_at + 1 == pc && !st.empty()) {
-                    const Kind k = st.back().kind;
-                    if (k == Kind::Nil || k == Kind::Int || k == Kind::Float || k == Kind::String) {
-                        st.back() = reference(f.evaluated);
-                        break;
-                    }
-                }
-                const Value of = deref(*this, pop());
-                std::shared_ptr<Reference> r = of.p ? of.p->dotted(*this, of, in.text) : nullptr;
-                if (!r) r = member(of, in.text);
-                if (!r) fail(f, pc, "no \"" + in.text + "\" in " + of.to_string());
-                st.push_back(reference(std::move(r)));
+            case Op::AttributePush: case Op::AttributeEval:
+                attribute(in.text);
+                if (in.op == Op::AttributeEval) eval_top();
                 break;
-            }
+            case Op::SourceFile:
+                break;
             case Op::Assign: {
                 Value v = keep_variable(*this, pop());
                 const Value to = pop();
@@ -1061,11 +1414,18 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
             case Op::ListAssign: { // [a, b] = value
                 Value v = deref(*this, pop());
                 if (st.size() < in.value) fail(f, pc, "the value stack is short");
+                // A value that is no list is a list of itself; names past the list's end become nil; a longer list's rest goes to
+                // the last name, as a list (the program's mListAssign, 0x500810 on the online public test).
                 const std::vector<Value>* items = v.items();
+                if (lenient_trace && (!items || items->size() != in.value))
+                    note_lenient("[" + std::to_string(in.value) + " names] = " + (items ? "an array of " + std::to_string(items->size()) : std::string(kind_name(v))));
                 for (u32 i = 0; i < in.value; ++i) {
                     const Value& to = st[st.size() - in.value + i];
                     if (to.kind != Kind::Reference) fail(f, pc, "assignment to a value");
-                    Value item = items ? (i < items->size() ? (*items)[i] : Value{}) : is_stub(v) ? v : Value{};
+                    Value item;
+                    if (!items) item = i == 0 || is_stub(v) ? v : Value{};
+                    else if (i + 1 == in.value && items->size() > in.value) item = Value::array({items->begin() + i, items->end()});
+                    else if (i < items->size()) item = (*items)[i];
                     static_cast<Reference*>(to.p.get())->set(*this, item);
                 }
                 st.resize(st.size() - in.value);
@@ -1080,6 +1440,7 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
                 std::vector<Value> raw(st.end() - in.value, st.end());
                 st.resize(st.size() - in.value);
                 const Value callee = deref(*this, pop());
+                if (lenient_trace && (!callee.p || !callee.p->callable())) note_lenient(std::string("call of ") + kind_name(callee));
                 if (!callee.p || !callee.p->callable()) fail(f, pc, "not a function: " + callee.to_string());
                 // A script function takes a variable pushed as it is as a pointer to it; the
                 // program's own functions take values.
@@ -1090,6 +1451,9 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
                 for (Value& x : raw) args.push_back(to_script ? keep_variable(*this, std::move(x)) : deref(*this, std::move(x)));
                 // A script function: a frame of its own, so the call can wait.
                 if (auto fn = callee.as<Function>(); fn && !fn->native) {
+                    if (lenient_trace && args.size() != fn->code->parameters.size())
+                        note_lenient("script function " + fn->name + " given " + std::to_string(args.size()) + " of " +
+                                     std::to_string(fn->code->parameters.size()) + " arguments");
                     ++pc;
                     push_frame(t, *fn, fn->self, args);
                     return Step::Called;
@@ -1108,7 +1472,22 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
                     st.push_back(self);
                     break;
                 }
-                Value r = callee.p->call(*this, args);
+                Value r;
+                {
+                    // (The trace's: which of the program's functions runs, and what it was given.)
+                    struct Native {
+                        std::string& name;
+                        std::string was;
+                        Native(std::string& n, std::string now) : name(n), was(std::move(n)) { name = std::move(now); }
+                        ~Native() { name = std::move(was); }
+                    } native(native_, lenient_trace ? callee.p->describe() : std::string());
+                    if (lenient_trace) {
+                        std::string kinds;
+                        for (const Value& x : args) kinds += std::string(kinds.empty() ? "" : ", ") + kind_name(x);
+                        note_lenient("called with (" + kinds + ")");
+                    }
+                    r = callee.p->call(*this, args);
+                }
                 if (t.chained) {
                     ++pc;
                     if (push_chained(t, r)) return Step::Called;
@@ -1146,6 +1525,7 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
                 if (to.kind != Kind::Reference) fail(f, pc, "assignment to a value");
                 Reference* r = static_cast<Reference*>(to.p.get());
                 const Value before = deref(*this, r->get(*this));
+                if (lenient_trace && !before.is_number() && !is_stub(before)) note_lenient(in.text + " of " + kind_name(before));
                 const bool up = in.text.find("++") != std::string::npos;
                 const Value after = binary(up ? "+" : "-", before, Value::integer(1));
                 r->set(*this, after);
@@ -1156,10 +1536,14 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
                 st.push_back(Value::array(pop_many(in.value)));
                 break;
             case Op::StringPush: {
+                // Each value's text (its class's toString), from the empty text; a nil (an empty slot of the program's stack)
+                // adds nothing (mStringPush 0x503748 in SCUS-97436). Zero values give the empty text.
                 std::string s;
                 for (const Value& v : pop_many(in.value)) {
                     if (mixed_notes && v.kind == Kind::Float) note_test(f, pc, v, "text of a float");
-                    s += v.to_string();
+                    if (lenient_trace && v.kind != Kind::String && v.kind != Kind::Int)
+                        note_lenient(std::string("joined text of ") + kind_name(v) + " (STRING_PUSH)");
+                    if (!v.is_nil()) s += v.to_string();
                 }
                 st.push_back(Value::string(std::move(s)));
                 break;
@@ -1177,12 +1561,14 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
             case Op::JumpZero: {
                 const Value v = deref(*this, pop());
                 if (mixed_notes) note_test(f, pc, v);
+                if (lenient_trace) note_tested(v);
                 if (!v.truthy()) pc = size_t(in.value) - 1;
                 break;
             }
             case Op::JumpNotZero: {
                 const Value v = deref(*this, pop());
                 if (mixed_notes) note_test(f, pc, v);
+                if (lenient_trace) note_tested(v);
                 if (v.truthy()) pc = size_t(in.value) - 1;
                 break;
             }
@@ -1190,6 +1576,7 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
                 if (st.empty()) fail(f, pc, "the value stack is empty");
                 const Value v = deref(*this, st.back());
                 if (mixed_notes) note_test(f, pc, v);
+                if (lenient_trace) note_tested(v);
                 if (!v.truthy()) pc = size_t(in.value) - 1;
                 break;
             }
@@ -1197,6 +1584,7 @@ Vm::Step Vm::execute(Task& t, Frame& f) {
                 if (st.empty()) fail(f, pc, "the value stack is empty");
                 const Value v = deref(*this, st.back());
                 if (mixed_notes) note_test(f, pc, v);
+                if (lenient_trace) note_tested(v);
                 if (v.truthy()) pc = size_t(in.value) - 1;
                 break;
             }
@@ -1298,6 +1686,20 @@ void Vm::note_mixed(const Frame& f, size_t pc, const std::string& op, const Valu
         note(f, pc, std::string(kind_word(a)) + " " + op + " " + kind_word(b));
 }
 
+namespace {
+// The trace's notes of a value tested (JUMP_ZERO, JUMP_NOT_ZERO, LOGICAL_AND, LOGICAL_OR).
+void note_tested(const Value& v) {
+    if (v.kind == Kind::Int || is_stub(v)) return;
+    if (v.kind == Kind::Nil) return note_lenient("test of nil");
+    if (v.kind == Kind::Float) {
+        if (v.f != std::trunc(v.f) || std::fabs(v.f) >= 2147483648.0f) note_lenient("test of a float made an int");
+        return;
+    }
+    if (v.kind == Kind::String) return note_lenient("test of " + text_as_number(v.as_string()));
+    note_lenient(std::string("test of ") + kind_name(v));
+}
+} // namespace
+
 void Vm::note_test(const Frame& f, size_t pc, const Value& v, const char* what) {
     if (what) return note(f, pc, what);
     if (v.kind == Kind::Int || v.kind == Kind::Nil || is_stub(v)) return;
@@ -1305,11 +1707,70 @@ void Vm::note_test(const Frame& f, size_t pc, const Value& v, const char* what) 
     note(f, pc, std::string("test of a ") + kind_word(v));
 }
 
+namespace {
+
+// A text taken as a number, for the trace: "a number" when all of it is one, else what it is.
+std::string text_as_number(const std::string& t) {
+    char* end = nullptr;
+    std::strtol(t.c_str(), &end, 10);
+    if (t.empty()) return "an empty text as a number";
+    if (end == t.c_str()) return "a text that is no number as a number";
+    if (*end) return "a text with more after its number as a number";
+    return "a text as a number";
+}
+
+// The trace's notes of an operator on two values (binary): what the program's code does not plainly define, or answers
+// by converting one kind to another.
+void note_binary(const std::string& op, const Value& a, const Value& b) {
+    const bool compare = op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=";
+    const std::string both = std::string(kind_name(a)) + " " + op + " " + kind_name(b);
+    if (a.kind == Kind::Nil || b.kind == Kind::Nil) { // (nil's == and != are defined for any other value)
+        if (op != "==" && op != "!=") note_lenient(both);
+        return;
+    }
+    if (a.kind != b.kind) note_lenient((compare ? "compared: " : "mixed: ") + both);
+    if (a.kind != Kind::String && b.kind == Kind::String) note_lenient(text_as_number(b.as_string()) + " (" + op + ")");
+    if (a.kind == Kind::Int) {
+        if (b.kind == Kind::Float && (b.f != std::trunc(b.f) || std::fabs(b.f) >= 2147483648.0f)) note_lenient("a float made an int (" + op + ")");
+        const s32 y = value_int(b);
+        const s64 x = a.i;
+        if ((op == "/" || op == "%") && y == 0) note_lenient("int division by 0 (" + op + ")");
+        if ((op == "/" || op == "%") && x == INT32_MIN && y == -1) note_lenient("int division overflows (" + op + ")");
+        if ((op == "<<" || op == ">>") && (y < 0 || y > 31)) note_lenient("shift by " + std::to_string(y));
+        const s64 r = op == "+" ? x + y : op == "-" ? x - y : op == "*" ? x * s64(y) : 0;
+        if (r != s64(s32(r))) note_lenient("int wraps (" + op + ")");
+        if (op == "**") note_lenient("int ** (the host's powf)");
+    } else if (a.kind == Kind::Float) {
+        const float y = value_float(b);
+        if ((op == "/" || op == "%") && y == 0) note_lenient("float division by 0 (" + op + ")");
+        if (op == "**") note_lenient("float ** (the host's powf)");
+        if (op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") note_lenient("no float " + op);
+    } else if (a.kind == Kind::String) {
+        if (b.kind != Kind::String && b.kind != Kind::Int && b.kind != Kind::Float) note_lenient("text of " + std::string(kind_name(b)) + " (" + op + ")");
+        if (op != "+" && op != "-" && !compare) note_lenient("no text " + op);
+    } else if (op != "==" && op != "!=") note_lenient("no " + op + " of " + kind_name(a));
+}
+
+} // namespace
+
 Value Vm::binary(const std::string& op, const Value& a, const Value& b) {
+    const Active active(*this);
+    if (lenient_trace && op != "[]" && !is_stub(a) && !is_stub(b)) note_binary(op, a, b);
     if (op == "[]") {
-        if (a.kind == Kind::Array && b.kind == Kind::Int) {
+        if (lenient_trace) {
+            if (a.kind == Kind::Array && b.kind == Kind::String) note_lenient(text_as_number(b.as_string()) + " ([])");
+            if (a.kind == Kind::Array && b.kind == Kind::Float && b.f != std::trunc(b.f)) note_lenient("a float made an int ([])");
+            if (a.kind == Kind::Array && b.kind != Kind::Int && b.kind != Kind::Float && b.kind != Kind::String)
+                note_lenient(std::string("an array's [] of ") + kind_name(b));
+            if (a.kind == Kind::Module && b.kind != Kind::String) note_lenient(std::string("a module's [] of ") + kind_name(b));
+            if (a.kind == Kind::Module && b.kind == Kind::String && !static_cast<Module*>(a.p.get())->find(b.as_string()))
+                note_lenient("a module's [] of a name it does not have");
+            if (a.kind == Kind::String || a.kind == Kind::Nil || a.kind == Kind::Int || a.kind == Kind::Float || a.kind == Kind::Function)
+                note_lenient(std::string("[] of ") + kind_name(a) + " by " + kind_name(b));
+        }
+        if (a.kind == Kind::Array && (b.kind == Kind::Int || b.kind == Kind::Float || b.kind == Kind::String)) { // (any key by its whole number: 0x4DF128 on the online public test)
             auto e = std::make_shared<Element>();
-            e->array = std::static_pointer_cast<Array>(a.p), e->index = b.i;
+            e->array = std::static_pointer_cast<Array>(a.p), e->index = value_int(b);
             return reference(std::move(e));
         }
         if (a.kind == Kind::String && b.kind == Kind::Int) {
@@ -1319,6 +1780,7 @@ Value Vm::binary(const std::string& op, const Value& a, const Value& b) {
         }
         if (a.p && b.kind == Kind::String) // a member by name: page["open"], Root["Grid1"]
             if (std::shared_ptr<Reference> r = a.kind == Kind::Module ? a.p->element(*this, a, b.as_string()) : member(a, b.as_string())) return reference(std::move(r));
+        if (a.kind == Kind::Module && !is_stub(b)) return reference(a.p->element(*this, a, b.to_string())); // (any key by its text)
         if (is_stub(a)) return reference(a.p->member(*this, a, "[]"));
         throw ScriptError("no [" + b.to_string() + "] in " + a.to_string());
     }
@@ -1334,7 +1796,11 @@ Value Vm::binary(const std::string& op, const Value& a, const Value& b) {
     if (a.kind == Kind::Nil || b.kind == Kind::Nil) { // hNil 0x3008B8, 0x300938
         if (op == "==") return Value::integer(a.kind == b.kind);
         if (op == "!=") return Value::integer(a.kind != b.kind);
-        throw ScriptError("no " + a.to_string() + " " + op + " " + b.to_string()); // (the program calls through nothing)
+        // nil's other operators are hObject's (0x30ADA0, US v1.01; 0x4F3DE0 on the online public test): the left value's
+        // class is asked for a member named after the operator, and with none the result stays empty, a nil. No class has
+        // such a member. A nil on the left is asked through nothing on the console (here: the script stops).
+        if (a.kind != Kind::Nil) return Value{};
+        throw ScriptError("no " + a.to_string() + " " + op + " " + b.to_string());
     }
     if (a.kind == Kind::Int) {
         // hInt (0x2FCA50...): the operator on the other value's integer, an integer (a float's truncated, a text's strtol, an
@@ -1406,16 +1872,35 @@ Value Vm::binary(const std::string& op, const Value& a, const Value& b) {
             return Value::array(std::move(v));
         }
     }
-    throw ScriptError("no operator " + op + " for " + a.to_string() + " and " + b.to_string());
+    // An operator the left value's class does not have (a text's * / % ** and bit operators, a float's bit operators, an
+    // object's arithmetic and order) is hObject's (0x30ADA0): a member named after it, and with none a nil.
+    return Value{};
+}
+
+s32 Vm::integer(const Value& v) const {
+    const Active active(*this);
+    return value_int(v);
 }
 
 Value Vm::unary(const std::string& op, const Value& a) {
-    if (op == "!") return Value::integer(!a.truthy());
-    if (is_stub(a)) return a;
+    const Active active(*this);
+    if (lenient_trace && !is_stub(a)) {
+        if (op == "!" && !a.is_number()) note_lenient("! of " + std::string(kind_name(a)));
+        if (op != "!" && !a.is_number()) note_lenient(op + " of " + kind_name(a));
+        if (op == "!" && a.kind == Kind::Float && a.f != std::trunc(a.f)) note_lenient("! of a float with a fraction");
+        if (op == "-@" && a.kind == Kind::Int && a.i == INT32_MIN) note_lenient("int wraps (-@)");
+        if (op == "~" && a.kind == Kind::Float) note_lenient("~ of a float");
+    }
+    // The value's own slot (mUnaryOperator 0x3207C8): an int's and a float's ! -@ +@, an int's ~. Others are hObject's
+    // (0x30ADA0): a member named after the operator, and with none a nil. On nil the console calls through nothing (here:
+    // ! is 1, the others stop the script).
+    if (is_stub(a)) return op == "!" ? Value::integer(!a.truthy()) : a;
+    if (op == "!" && (a.is_number() || a.is_nil())) return Value::integer(!a.truthy());
     if (op == "-@" && a.kind == Kind::Int) return Value::integer(s32(0u - u32(a.i)));
     if (op == "-@" && a.kind == Kind::Float) return Value::number(-a.f);
     if (op == "+@" && a.is_number()) return a;
     if (op == "~" && a.kind == Kind::Int) return Value::integer(~a.i);
+    if (!a.is_nil()) return Value{};
     throw ScriptError("no operator " + op + " for " + a.to_string());
 }
 

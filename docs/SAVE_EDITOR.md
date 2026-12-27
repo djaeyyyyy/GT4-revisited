@@ -10,11 +10,18 @@ save <folder or card image>` (`tools/gt4diff/save_check.*`). The saved game's la
 
 The first page lists the saved games of the save folder (`save/save_library.h`: each with its player, credits, cars and date)
 and *Another save*: a PlayStation 2 memory card image (`.ps2`, `.mcd`) the game data file of a save, or its folder; a
-card image or game data file dropped on the window is opened too. A save opens on its pages; up and down choose a row, left and right change it, Cross (Enter) opens it or
-types its value, L1 and R1 (Q and E) turn the page, Triangle (Escape) goes back, Start (P) saves. Adding a car asks its maker,
-the car, then its paint; Triangle there goes back one list, on the one chosen in it. The mouse clicks rows, their
-arrows, the tabs and Save; the wheel scrolls; letters typed in a list go to the first name that has them. A car's
-picture is its icon from the dealers' and Arcade's car lists (`piece/car_mini/<label>.img`; a mod car's thumbnail).
+card image or game data file dropped on the window is opened too. Open a save, choose a section on
+the left and a value on the right. Tap a row to edit it, use the step buttons for small changes and
+scroll each list with a swipe or the mouse wheel. Use **Save** in the header to write your changes.
+
+On a controller, up and down choose a row, left and right change it, and Cross (Enter) opens it or
+types a value. L1 and R1 (Q and E) change sections. Triangle goes back. Start (P) saves.
+On a keyboard, Tab and Shift-Tab cycle through sections. Escape closes a dialog or detail page first,
+then moves from a row to the section list. Return or Right goes back to the row. Escape from the
+section list leaves the editor after you handle any unsaved changes.
+
+Adding a car opens the maker, car and paint lists in turn. Triangle returns to your previous choice.
+A car's picture is its icon from the dealers' and Arcade's car lists (`piece/car_mini/<label>.img`; a mod car's thumbnail).
 
 | Page | What it changes |
 |---|---|
@@ -64,7 +71,9 @@ weight follow (0x434FD0). The names are the menus' texts. The lists are the scri
   first; else every race first on the map or in its last result, and one of them new. The editor sets just that (the results' last
   or shown halves) and the game gives the car at its next start of Gran Turismo mode; *Receive* does what its page does: the car in
   the list's paint (or any), the diary's day, Arcade, the prize cars' count. The Gran Turismo World Championship's car comes with the
-  ending: it is left for the game to give.
+  ending: it is left for the game to give. The mods' events are not on these pages: their records are kept beside the save
+  (`GameState::mod_race_units`), not in its races' units, so the editor neither shows them nor counts, sets or gives their prize
+  cars. Only the present page gives those.
 - **The B-spec driver's book**: a class of cars' column of the three tables set to the share of what the figures count (1,024,
   1,024, 256). The courses: each course whose attribute text's second character is not 0 (58 of them, whose 8 marks of 255 are the
   program's own most 0xE718 in each of the two sums) gets a record and its marks, and the two sums are the marks'.

@@ -3,6 +3,7 @@
 
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/runtime_internal.h"
+#include "gt4r/save/game_data.h"
 
 #include <algorithm>
 #include <functional>
@@ -105,6 +106,15 @@ Property& property(Widget& w, const std::string& name, const char* type) {
 
 int rect_index(const std::string& n) { return n == "x" ? 0 : n == "y" ? 1 : n == "w" || n == "width" ? 2 : n == "h" || n == "height" ? 3 : -1; }
 
+// A color given by name (`color_name {"basic_color_selected"}`) as the RGBA it stands for, in a property or its list.
+void name_colors(Property& p, const Runtime& runtime) {
+    for (Property& item : p.items) name_colors(item, runtime);
+    if (p.type != "color_name" || p.values.empty()) return;
+    const std::optional<Rgba> c = runtime.basic_color(runtime.basic_color_index(p.values[0]));
+    if (!c) return;
+    p.type = "RGBA", p.values = {std::to_string(c->r), std::to_string(c->g), std::to_string(c->b), std::to_string(c->a)};
+}
+
 bool one_of(const std::string& type, std::initializer_list<const char*> names) {
     for (const char* n : names)
         if (type == n) return true;
@@ -121,12 +131,14 @@ bool is_select_box(const LiveWidget& w) { return w.is("SelectBox") || w.is("Sele
 
 std::shared_ptr<LiveWidget> LiveWidget::build(const Widget& layout, const std::shared_ptr<script::Module>& parent, Runtime* runtime) {
     auto w = std::make_shared<LiveWidget>();
-    w->data.type = layout.type;
+    w->data.type = layout.type, w->data.prototype = layout.prototype;
     // (Prologue's layout reader, mWidget::vf57, has no `visible`: only its scripts set it. The board's film and the options'
     // OK buttons, which the layouts mark hidden, show; the second board waits beside the screen.)
     const bool reads_visible = !runtime || !runtime->is_prologue();
     for (const Property& p : layout.properties)
-        if (p.name != "children" && (reads_visible || p.name != "visible")) w->data.properties.push_back(p);
+        if (p.name != "children" && p.name != "project_component" && (reads_visible || p.name != "visible")) w->data.properties.push_back(p);
+    if (runtime)
+        for (Property& p : w->data.properties) name_colors(p, *runtime);
     w->name = layout.name();
     w->parent = parent;
     w->runtime = runtime;
@@ -134,18 +146,29 @@ std::shared_ptr<LiveWidget> LiveWidget::build(const Widget& layout, const std::s
     if (layout.number("insensitive") != 0) w->state |= kInsensitive;
     if (parent && !w->name.empty()) parent->define(w->name, Value::of(Kind::Module, w));
     for (const Widget& c : layout.children()) w->children.push_back(build(c, w, runtime));
+    // The online public test's projects keep the panels their pages share in one more widget, `project_component` (an
+    // MComponent named "MComponent"): the scripts reach them as <Project>::MComponent::<panel>.
+    if (const Property* component = layout.find("project_component"))
+        for (const Widget& c : component->widgets) w->children.push_back(build(c, w, runtime));
+    if (const std::string page = layout.text("localized_text_page"); !page.empty() && !w->data.has("key_page")) {
+        const size_t at = page.rfind("::"); // "OnlineProject::ProfileRoot"
+        w->data.properties.push_back(Property{"key_page", "string", {at == std::string::npos ? page : page.substr(at + 2)}, {}, {}, false});
+    }
     // A text face's key is looked up in the page the layout has it in, wherever the scripts
     // move or copy the widget to afterwards (a header kept in a template page): the page's
-    // name goes with it. ❓ When the program looks the text up is not read.
-    if (layout.type == "RootWindow") {
+    // name goes with it. The online public test's program looks the key up again in the page the
+    // face has come to (mTextFace::vf62, 0x3BA140 in SCUS-97436): there only a face's own
+    // `localized_text_page` goes with it, and a label copied from a template page shows its key.
+    const bool online_test = runtime && runtime->config().online_test();
+    if (layout.type == "RootWindow" && !online_test) {
         const std::string page = w->name;
         std::function<void(LiveWidget&)> mark = [&](LiveWidget& x) {
             if (x.data.has("key") && !x.data.has("key_page")) x.data.properties.push_back(Property{"key_page", "string", {page}, {}, {}, false});
             for (auto& c : x.children) mark(*c);
         };
         mark(*w);
-        note_face_sizes(*w);
     }
+    if (layout.type == "RootWindow") note_face_sizes(*w);
     if (is_select_box(*w)) {
         for (const auto& c : w->children)
             if (c->is_composite()) {
@@ -184,11 +207,37 @@ std::shared_ptr<LiveWidget> LiveWidget::copy() const {
     w->data = data, w->name = name, w->parent = parent, w->runtime = runtime, w->state = state & (kActive | kInsensitive);
     w->item_w = item_w, w->item_h = item_h;
     w->is_class = is_class, w->base = base, w->attributes = attributes;
+    w->prototype = prototype;
     // The script's functions and values; the children are copied below.
     for (const auto& [n, cell] : members)
         if (!cell->value.as<LiveWidget>()) w->members[n] = std::make_shared<script::Variable>(cell->value);
     for (const auto& c : children) w->append(c->copy());
     return w;
+}
+
+void LiveWidget::adopt_prototypes() {
+    std::shared_ptr<LiveWidget> shared;
+    for (const auto& c : children)
+        if (c->is("MComponent")) shared = c;
+    if (!shared) return;
+    auto part = [&](const std::string& path) {
+        std::shared_ptr<LiveWidget> at = shared;
+        for (size_t from = 0; at && from < path.size();) {
+            const size_t end = std::min(path.find("::", from), path.size());
+            at = at->child(path.substr(from, end - from)), from = end + 2;
+        }
+        return at;
+    };
+    std::function<void(LiveWidget&)> adopt = [&](LiveWidget& w) {
+        for (const auto& c : w.children) adopt(*c);
+        if (w.data.prototype.empty()) return;
+        const std::shared_ptr<LiveWidget> of = part(w.data.prototype);
+        if (!of) return;
+        w.prototype = of;
+        for (const auto& [n, cell] : of->members)
+            if (!cell->value.as<LiveWidget>() && !w.members.count(n)) w.members[n] = std::make_shared<script::Variable>(cell->value);
+    };
+    adopt(*this);
 }
 
 void LiveWidget::append(const std::shared_ptr<LiveWidget>& child, const LiveWidget* before) {
@@ -244,6 +293,12 @@ void LiveWidget::rename(const std::string& to) {
     }
     name = to;
     set_property("name", Value::string(to));
+}
+
+Value LiveWidget::handler(const std::string& n) {
+    const auto it = members.find(n);
+    if (it == members.end() || it->second->value.kind != Kind::Function) return {};
+    return script::bound_method(it->second, Value::of(Kind::Module, shared_from_this()))->value;
 }
 
 std::shared_ptr<LiveWidget> LiveWidget::child(const std::string& n) const {
@@ -346,7 +401,16 @@ void LiveWidget::set(const std::string& n, const Value& v) {
     // A text's scale set after adjustScale() is the one drawn (the Replay Theater's titles).
     if (const int bit = n == "scale_x" ? 1 : n == "scale_y" ? 2 : 0; bit && data.has("adjust_scale"))
         set_property("adjust_scale", Value::integer(int(data.number("adjust_scale")) & ~bit));
+    // By sides a widget's minimum is its own size, the one it asks its box for (0x3CC5F0, 0x3CC708; packing.cpp).
+    if (const bool across = n == "minimum_width"; (across || n == "minimum_height") && runtime && runtime->by_sides()) {
+        if (!v.is_number() || v.as_float() < 0) return;
+        keep_asked_size(*this);
+        set_property(across ? "pack_bw" : "pack_bh", v);
+        return;
+    }
     set_property(n, v);
+    if (n == "packing" && runtime && runtime->by_sides()) set_property("packable", v), set_property("pack_children", v); // (the one name for both: 0x3D5740)
+    if (const int i = rect_index(n); i >= 2 && data.has("pack_bw")) set_property(i == 2 ? "pack_bw" : "pack_bh", v); // (packing.cpp: its own size, 0x3CE078)
     if (rect_index(n) >= 2) faces_follow(*this); // (a face's rectangle is a share of its parent's)
     if (n == "index" && is_select_box(*this)) select_box_layout(*this, true);
     // A text given directly replaces the one looked up by key.
@@ -464,6 +528,11 @@ std::shared_ptr<script::Reference> common_member(const W& w, const std::string& 
     if (n == "prev") return constant(widget_value(sibling(w, -1, false)));
     if (n == "next_window") return constant(widget_value(sibling(w, 1, true)));
     if (n == "prev_window") return constant(widget_value(sibling(w, -1, true)));
+    // (a widget of no shared part answers its class, as no part is)
+    if (n == "__prototype__") {
+        if (const W of = w->prototype.lock()) return constant(widget_value(of));
+        return constant(w->runtime ? w->runtime->vm().lookup("main::menu::M" + w->data.type) : Value{});
+    }
     if (n == "is_composite") return constant(Value::integer(w->is_composite()));
     if (n == "is_face") return constant(Value::integer(menu::is_face(*w)));
     if (n == "context" || n == "window_context") return constant(w->runtime ? w->runtime->context() : Value{});
@@ -600,7 +669,7 @@ std::shared_ptr<script::Reference> common_member(const W& w, const std::string& 
 } // namespace
 
 std::shared_ptr<script::Reference> LiveWidget::member(Vm& vm, const Value& self_value, const std::string& n) {
-    if (std::shared_ptr<script::Variable> cell = find(n)) return cell; // script functions, children, statics
+    if (std::shared_ptr<script::Variable> cell = find(n)) return script::bound_method(cell, self_value); // script functions, children, statics
     if (const auto it = extras.find(n); it != extras.end()) return it->second;
     const W me = self();
     if (n == "name") {

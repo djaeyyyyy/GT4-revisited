@@ -4,7 +4,9 @@
 
 #include "test_framework.h"
 
+#include "formats/course/course_file.h"
 #include "gt4r/formats/course/course_file.h"
+#include "gt4r/formats/model/mdls.h"
 #include "gt4r/race/reflection_streaks.h"
 #include "gt4r/race/road_reflection.h"
 
@@ -55,7 +57,7 @@ TEST(road_reflection_courses_disc) {
         if (disc->info().game != Game::GT4) continue; // (Prologue's pass is the engine's: its Env0 holds other values there)
         std::map<std::array<u8, 3>, int> colors;
         std::map<int, int> blurs;
-        int streaks = 0;
+        int streaks = 0, passes = 0, sky_only = 0;
         for (const std::string& name : disc->volume().list_dir("crs/")) {
             if (name.find('.') != std::string::npos || name.back() == '/') continue;
             const gt3r::Volume::Entry* e = disc->volume().find("crs/" + name);
@@ -85,9 +87,23 @@ TEST(road_reflection_courses_disc) {
                     CHECK(p->start == 0.0f && std::fabs(p->end - 0.06f) < 1e-5f);
                 }
             }
+            // The pass runs with a mirrored scenery (slot 9) or a reflection sky alone (slot 50: New York, the Circuit de la
+            // Sarthe ...): the course file handed to the engine's pass then holds a set in slot 9's place and the road's mask.
+            if (race::has_road_reflection(file, data)) {
+                ++passes;
+                if (!mdls::is_mdls(file.section(data, course::kSlotReflection))) {
+                    ++sky_only;
+                    const Bytes pass = race::road_reflection_course(file, data, {});
+                    const gt3r::course::CourseFile pf = gt3r::course::CourseFile::parse(pass); // (the engine's, of 48 offsets)
+                    CHECK(!pf.section(pass, course::kSlotReflection).empty() && !pf.section(pass, course::kSlotReflectionMask).empty());
+                    CHECK(pf.section(pass, course::kSlotReflection + 1).empty()); // (no lists: the sky is not drawn from there)
+                    if (name == "newyork") CHECK((c == std::array<u8, 3>{31, 30, 29}));
+                }
+            }
             ++courses;
         }
-        std::printf("lamp streak courses: %d\n", streaks);
+        std::printf("lamp streak courses: %d; with the pass %d, its sky alone %d\n", streaks, passes, sky_only);
+        CHECK(sky_only == (test::spec_ii(*disc) ? 15 : 14)); // (Spec II's Circuit Valencia)
         CHECK(streaks == 13);
         std::printf("road reflection colors:");
         for (const auto& [c, n] : colors) std::printf(" %d %d %d x%d;", c[0], c[1], c[2], n);

@@ -97,16 +97,18 @@ const KanjiFace* KanjiFont::face_for_height(int height) const {
     return best;
 }
 
-std::vector<std::string> kanji_font_paths(std::string_view language) {
+std::vector<std::string> kanji_font_paths(std::string_view language, bool online_test) {
     if (language == "JP") return {"font/jp_menu.kf", "font/unicode.kf"};
     if (language == "TW") return {"font/tw_menu.kf", "font/big5.kf"};
     if (language == "KR") return {"font/kr_menu.kf"};
     if (language == "CN") return {"font/cn_menu.kf"};
+    if (online_test) return {"font/jp_menu.kf"};
     return {};
 }
 
-std::string race_kanji_font_path(std::string_view region) {
+std::string race_kanji_font_path(std::string_view region, bool online_test) {
     if (region == "jp" || region == "kr" || region == "tw" || region == "cn") return "font/" + std::string(region) + "_race.kf";
+    if (online_test) return "font/jp_race.kf";
     return {};
 }
 

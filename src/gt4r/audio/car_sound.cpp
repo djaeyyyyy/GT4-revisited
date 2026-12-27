@@ -64,6 +64,12 @@ CarSoundFiles car_sound_files(db::SpecDb& db, const sim::Equipment& eq) {
     return files_of(row(E::Engine), row(E::Muffler), row(E::TurbineKit), row(E::Gear));
 }
 
+std::string CarSoundFiles::shared_exhaust(int id, int index) {
+    char name[32];
+    std::snprintf(name, sizeof name, "sound/exh%d/%05d", index & 3, id);
+    return name;
+}
+
 std::string CarSoundFiles::variant_name(int index) {
     index = std::clamp(index, 0, 7);
     return (index < 4 ? "normal" : "turbo") + std::to_string(index & 3);
@@ -248,7 +254,9 @@ CarSound::CarSound(gt3r::Vfs& vfs, gt3r::VoiceMixer& mixer, SoundDriver* effects
 CarSound::~CarSound() { stop(); }
 
 void CarSound::set_mix(std::shared_ptr<const RaceMix> mix) {
-    if (mix) mix_ = std::move(mix);
+    if (!mix) return;
+    if (mix->tables.online_test != mix_->tables.online_test) flames_ = race::ExhaustFlames(mix->tables.online_test);
+    mix_ = std::move(mix);
 }
 
 bool CarSound::load(const std::string& car_label) {
@@ -289,6 +297,8 @@ bool CarSound::load(int sound_id, int variant) {
         if (banks_) (*banks_)[path] = b;
         return b;
     };
+    // (Spec II's program looks for both kinds in the folders exh0 .. exh3, which only its disc has.)
+    if (const std::string own = CarSoundFiles::shared_exhaust(sound_id, variant); vfs_.exists(own)) files_.exhaust = own;
     engine_.set_bank(bank(files_.engine));
     exhaust_.set_bank(bank(files_.exhaust));
     engine_level_ = exhaust_level_ = 0;
@@ -319,6 +329,7 @@ void CarSound::resolve() {
     if (!effects_ || !library_) return;
     turbine_fx_ = effect("turbine"), whine_fx_ = effect("turbine2");
     cabin_fx_ = effect("in_car"), nitrous_fx_ = effect("nos");
+    if (!cabin_fx_) cabin_fx_ = effect("in_car_l"); // (the online public test's two: in_car_l is in_car, in_car_r has volume 0)
     blow_off_fx_ = effect("b_off"), landing_fx_ = effect("on_bound");
     backfire_fx_[0] = effect("backfire"), backfire_fx_[1] = effect("backfire2");
     heartbeat_fx_ = effect("heartbeat");
@@ -439,7 +450,7 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
 
     // The three layer players.
     const float speed = car.live ? car.speed : 0.0f;
-    const float wind = car.live ? std::min(k.wind_gain * car.drag * speed * speed * (1.0f - car.slipstream), k.wind_max) : 0.0f;
+    const float wind = car.live ? std::min(k.wind_gain * car.drag * speed * speed * (1.0f - k.wind_share * car.slipstream), k.wind_max) : 0.0f;
     const float wind_rpm = lerp_clamped(std::fabs(speed), k.wind_speed_lo, k.wind_speed_hi, k.wind_rpm_lo, k.wind_rpm_hi);
     report_.engine_gain = g_engine * gain(SoundChannel::Engine) * float(engine_level_) / 64.0f;
     report_.exhaust_gain = g_exhaust * gain(SoundChannel::Exhaust) * float(exhaust_level_) / 64.0f;
@@ -450,6 +461,12 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
     feed(wind_, wind_rpm, report_.wind_gain, at_engine, doppler);
     const bool mono = mode == OutputMode::Mono;
     engine_.step(&mixer_, mono, effects_), exhaust_.step(&mixer_, mono, effects_), wind_.step(&mixer_, mono, effects_);
+    if (target && sound_log()) {
+        const auto& e = engine_.input();
+        const auto& x = exhaust_.input();
+        LOG_INFO("Sound: the camera's car at %d rpm, %.2f m/s: engine %d / %d (level %d), exhaust %d / %d (level %d), wind %d / %d at %d", e.rpm, double(speed), e.left, e.right,
+                 engine_level_, x.left, x.right, exhaust_level_, wind_.input().left, wind_.input().right, wind_.input().rpm);
+    }
     if (!effects_) return;
 
     // The turbo's spool and the gearbox's whine, at the engine.

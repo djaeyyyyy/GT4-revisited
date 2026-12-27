@@ -5,6 +5,7 @@
 // game_race.cpp: MRaceData and a race's result): the disc's car database and the helpers that
 // turn the scripts' values into the program's.
 
+#include "gt4r/base/program_random.h"
 #include "gt4r/formats/db/car_parts.h"
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/menu/program_tables.h"
@@ -18,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -35,7 +37,8 @@ constexpr u32 kCarTable = 0, kWheelTable = 29, kWingTable = 30, kCourseTable = 0
 struct Database {
     Runtime* rt = nullptr;
     std::unique_ptr<db::SpecDb> db;
-    std::string language = "american"; // its name tables' (the menus' language)
+    std::string language = "american"; // its name tables' (the menus' language, or the set's own for it: db::SpecDb::names_of)
+    std::string wanted = "american";   // the menus' language it was read for
     bool tried = false;
     std::vector<db::CarEntry> cars;
     std::map<std::string, size_t> by_label;
@@ -80,6 +83,9 @@ struct Database {
     const Spec& spec(const std::string& label);
     // The script modules the makers' lists were read into (mod_car_lists.cpp: refresh_mod_cars adds to them).
     std::vector<std::weak_ptr<script::Module>> car_lists;
+    // The mods' makers whose ExtraDealerInfo `<key>_bgnum` (Spec II's dealer page: how many brochure pictures) is ours, counted
+    // again when the mods change (mod_car_lists.cpp); a maker whose number the disc's script gives is not among them.
+    std::set<std::string> mod_dealer_pictures;
 
     // The showroom car (sim/showroom.h: ShowRoomCar's figures and evaluation); none without the
     // database or for a program whose tables are not mapped.
@@ -120,15 +126,7 @@ std::string time_text(u32 ms);
 u32 date_to_day(int y, int m, int d);
 void day_to_date(u32 day, int& y, int& m, int& d);
 
-// The program's random numbers (MRandom; 0x579330, 0x578598).
-struct ProgramRandom {
-    u32 s;
-    u32 step() {
-        s = s * 17 + 17;
-        return s ^ ((s << 16) | (s >> 16));
-    }
-    float next01();
-};
+using gt4r::ProgramRandom; // (the program's random numbers)
 
 // ---- game_car.cpp
 // A car as an MCarGarage object holds it: its own record, or the garage's (the car driven).
@@ -292,6 +290,8 @@ struct GameNatives {
     void collect();
     // The game there read into the state.
     save::Result load_game();
+    // Establish options, language and the autosave baseline for a loaded or resumed career.
+    void game_loaded();
     bool save_failure_told = false, load_failure_told = false, unreadable = false;
     bool checked = false; // Prologue: the boot looked for a game (a state that no boot set up is never saved over one)
     u32 saved_print = 0; // of the game as it was last saved or loaded (no_card.cpp)
@@ -303,6 +303,7 @@ struct GameNatives {
     std::vector<std::shared_ptr<GameState>> other_games;
     // The program's generator (0x874D50: MRandom.GetValue, the opponent picker), its state from 0x12345678.
     ProgramRandom random{0x12345678u};
+    bool arcade_large_field = false; // port: Quick Race's fill lets PickUpEnemyCars draw more than five
     script::Value photo_print_list = {}; // the photos chosen for the printer (game_photos.cpp)
     std::shared_ptr<TransferState> transfer; // the Status page's transfer from an earlier game (earlier_saves.cpp)
 
@@ -314,6 +315,7 @@ struct GameNatives {
 
 // The screen's figures for the option's monitor_size and wide_mode (0x436D60).
 void apply_monitor(GameNatives& n);
+void apply_monitor(GameNatives& n, GameState& s); // (a copy of the options)
 
 // The runtime's game natives (none before install_game_natives).
 std::shared_ptr<GameNatives> natives_of(Runtime& rt);

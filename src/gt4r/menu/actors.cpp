@@ -579,7 +579,9 @@ void attach_actor(LiveWidget& w, const Value& value) {
 void step_actor(script::Heap& actor) {
     if (auto* a = dynamic_cast<Actor*>(&actor)) {
         const auto w = a->widget.lock();
-        if (w && w->actor.get() == a) a->step(); // only while it is the widget's actor
+        // Only while it is the widget's actor, and only while the widget is updated: a hidden widget's
+        // actors (or those of a widget in a hidden box) stand still (widget_updated).
+        if (w && w->actor.get() == a && widget_updated(*w)) a->step();
     }
 }
 

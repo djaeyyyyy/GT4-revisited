@@ -23,6 +23,7 @@ struct RecordingSetup {
     std::array<u8, 0x40> driver{};       // the B-spec driver's record for the race
     Bytes playlist;                      // the races' music as the options keep it (0x810 bytes), or none
     s64 time_ms = 0, best_ms = -1;       // the player's race time, else his last lap's; his best lap's
+    u16 layout = 4;                      // ReplayData's version (replay::replay_version: the disc's program's)
 };
 
 replay::Demonstration make_recording(const RecordingSetup& setup, const std::vector<sim::Entry>& entries, const std::vector<replay::PadRecord>& records);

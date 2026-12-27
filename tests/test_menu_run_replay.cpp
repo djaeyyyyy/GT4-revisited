@@ -10,7 +10,10 @@
 #include "gt4r/save/card_icon.h"
 #include "gt4r/save/codec.h"
 #include "gt4r/save/replay_list.h"
+#include "gt4r/save/photo_file.h"
 #include "gt4r/menu/game_internal.h"
+
+#include "base/file.h"
 
 #include <chrono>
 #include <cstdio>
@@ -57,8 +60,7 @@ TEST(disc_menu_replay_theater) {
         for (const std::string& path : listed) CHECK(path.find("prologue-") == std::string::npos);
         std::filesystem::remove(dir / "replays" / "titled.gt4rrep");
     }
-    f.press({menu::Key::Down, menu::Key::Down});
-    CHECK(f.focus() == "ReplayTheater");
+    CHECK(test::title_item(*f.rt, "ReplayTheater"));
     f.press({menu::Key::Accept});
     CHECK(f.rt->finished() && !f.rt->race_request());
     CHECK(f.rt->advance());
@@ -95,6 +97,56 @@ TEST(disc_menu_replay_theater) {
     std::printf("  back at %s\n", pages(f).c_str());
     CHECK(f.clean());
 }
+
+// The online public test's two USB commands: a replay of the list copied to the data folder's usb/, and the one there copied back
+// to the replays; with nothing there, its page says that no file was found.
+static void on_disc_menu_replay_theater_usb(Disc* beta) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-menu-test-usb";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "replays");
+    const std::string name = "tsukuba-20261124-101500.gt4rrep";
+    write_replay(dir / "replays" / name, "tsukuba", "panda_super_ie_90");
+    const Bytes whole = gt3r::read_host_file((dir / "replays" / name).string()).value_or(Bytes{});
+    Flow f(*beta, "US", dir.string());
+    CHECK(f.boot_to_title());
+    CHECK(test::title_item(*f.rt, "ReplayTheater"));
+    f.press({menu::Key::Accept});
+    CHECK(f.rt->finished() && f.rt->advance());
+    f.rt->settle();
+    CHECK(f.page() == "ReplayTheaterRoot");
+    // A command's questions and messages answered with the button that goes on, until the theater's page is back.
+    auto command = [&](const char* button) {
+        std::string seen;
+        if (!f.focus_on(button)) return std::string("no button");
+        f.press({menu::Key::Accept});
+        for (int i = 0; i < 12 && f.page() != "ReplayTheaterRoot"; ++i) {
+            seen += f.page() + "[" + f.focus() + "] ";
+            for (const char* on : {"Yes", "OK"})
+                if (f.focus_on(on)) break;
+            f.press({menu::Key::Accept});
+            f.frames(90);
+            f.rt->settle();
+        }
+        return seen;
+    };
+    CHECK(!command("USBLoad").empty() && f.page() == "ReplayTheaterRoot"); // (no file there)
+    CHECK(std::filesystem::exists(dir / "replays" / name) && !std::filesystem::exists(dir / "usb" / name));
+    // The replay is chosen in the list, then the command.
+    CHECK(f.focus_on("List"));
+    f.press({menu::Key::Accept});
+    std::printf("  to USB: %s\n", command("USBSave").c_str());
+    CHECK(gt3r::read_host_file((dir / "usb" / name).string()).value_or(Bytes{}) == whole && !whole.empty());
+    std::filesystem::remove(dir / "replays" / name);
+    std::printf("  from USB: %s\n", command("USBLoad").c_str());
+    CHECK(gt3r::read_host_file((dir / "replays" / name).string()).value_or(Bytes{}) == whole);
+    // One there that cannot be read leaves the replay of its name as it is.
+    std::ofstream(dir / "usb" / name, std::ios::binary | std::ios::trunc).close();
+    std::printf("  from USB, nothing in it: %s\n", command("USBLoad").c_str());
+    CHECK(gt3r::read_host_file((dir / "replays" / name).string()).value_or(Bytes{}) == whole);
+    CHECK(f.clean());
+    std::filesystem::remove_all(dir);
+}
+TEST(disc_menu_replay_theater_usb) { test::each_online_test_disc(on_disc_menu_replay_theater_usb); }
 
 // Prologue's: the title's item runs the project memcard on its list of replays (MODE_LOAD_REPLAY), with the game's own saves
 // (no card) too. The list holds Prologue's replays alone; a replay chosen and loaded is shown, then the list again; Cancel
@@ -172,12 +224,18 @@ TEST(disc_menu_replay_theater_demo) {
     std::filesystem::create_directories(dir);
     Flow f(*disc, "US", dir.string());
     CHECK(f.boot_to_title());
-    f.press({menu::Key::Down, menu::Key::Down, menu::Key::Accept});
+    CHECK(test::title_item(*f.rt, "ReplayTheater"));
+    f.press({menu::Key::Accept});
     CHECK(f.rt->advance());
     f.rt->settle();
     CHECK(f.page() == "ReplayTheaterRoot");
     f.press({menu::Key::Up, menu::Key::Accept});
     std::printf("  the theater: %s\n", pages(f).c_str());
+    if (test::online_test(*disc)) { // (its disc has no recorded races: the tab's list is empty, and nothing plays)
+        f.press({menu::Key::Right, menu::Key::Accept, menu::Key::Accept});
+        CHECK(!f.rt->race_request() && f.clean());
+        return;
+    }
     f.press({menu::Key::Right});
     CHECK(f.focus() == "List");
     f.press({menu::Key::Down, menu::Key::Accept, menu::Key::Right});
@@ -226,6 +284,35 @@ TEST(disc_menu_save_replay) {
     CHECK(f.clean());
 }
 
+TEST(best_lap_folder_fields_and_overwrite) {
+    namespace fs = std::filesystem;
+    const fs::path card = fs::temp_directory_path() / "gt4r-best-lap-names";
+    fs::remove_all(card);
+    const std::string product = "BASCUS-97436";
+    save::ReplayParticulars p;
+    p.mode = 4, p.submode = 1, p.license = true;
+    const Bytes data(1024, 42);
+    auto write = [&](const std::string& over, std::string& folder) {
+        return save::write_best_lap(card.string(), product, {}, data, p, 104, {}, "Best lap replay", over, &folder);
+    };
+    std::string first, second, replacement;
+    CHECK(write("", first) == save::Result::Ok);
+    CHECK(first == product + "BemU5YYY");
+    CHECK(write("", second) == save::Result::Ok);
+    CHECK(second == product + "B" + save::folder_letters(0x100808868ull));
+    CHECK(fs::is_regular_file(card / first / first) && fs::is_regular_file(card / second / "thumbnail"));
+    // The chosen file survives both invalid data and an invalid target.
+    CHECK(save::write_best_lap(card.string(), product, {}, {}, p, 104, {}, "", first) == save::Result::InvalidFile);
+    CHECK(write("BASCUS-97328BemU5YYY", replacement) == save::Result::InvalidFile);
+    CHECK(fs::is_regular_file(card / first / first));
+    p.submode = -1, p.mode = 2, p.license = false, p.spectator = true;
+    CHECK(write(first, replacement) == save::Result::Ok);
+    CHECK(replacement == product + "B" + save::folder_letters(0x2017F8468ull));
+    CHECK(!fs::exists(card / first) && fs::is_regular_file(card / replacement / replacement));
+    CHECK(fs::is_regular_file(card / second / second));
+    fs::remove_all(card);
+}
+
 // Load Best Lap Replay (the race's menus' LOAD_GHOST: labomode in MODE_LOAD_BESTLAP_REPLAY): the list holds the best lap replays (a
 // card's folders <product>B..., save/best_lap_card.h) of the race's course and car alone, not full replays nor another course's.
 TEST(disc_menu_load_best_lap_list) {
@@ -243,7 +330,7 @@ TEST(disc_menu_load_best_lap_list) {
         p.license = license;
         p.title = title, p.course_label = course, p.car = db.code(menu::kCarTable, car), p.course = db.code(menu::kCourseTable, course), p.time_ms = 83'457, p.mode = 2;
         const Bytes data(0x2000, 0x5A); // (the list reads the particulars; the data file is not opened)
-        CHECK(save::write_best_lap((dir / "memorycard").string(), "BASCUS-97328", {}, data, p, {}, "Best lap replay", "") == save::Result::Ok);
+        CHECK(save::write_best_lap((dir / "memorycard").string(), disc->info().product, {}, data, p, 0, {}, "Best lap replay", "") == save::Result::Ok);
     };
     best("mine", "tsukuba", "ka_01");
     best("other course", "fuji_90s", "ka_01");
@@ -303,7 +390,7 @@ TEST(disc_best_lap_icon) {
             save::ReplayParticulars p;
             p.license = license;
             std::string folder;
-            CHECK(save::write_best_lap(card.string(), "BASCUS-97328", reader, data, p, with ? picture : std::vector<u32>{}, "Best lap replay", "", &folder) == save::Result::Ok);
+            CHECK(save::write_best_lap(card.string(), disc->info().product, reader, data, p, 0, with ? picture : std::vector<u32>{}, "Best lap replay", "", &folder) == save::Result::Ok);
             std::ifstream in(card / folder / "icon0.ico", std::ios::binary);
             const Bytes icon((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             if (!with) {
@@ -353,7 +440,8 @@ TEST(disc_menu_replay_play_list) {
     std::filesystem::last_write_time(a, std::filesystem::last_write_time(b) - std::chrono::seconds(60)); // (b the newest: first)
     Flow f(*disc, "US", dir.string());
     CHECK(f.boot_to_title());
-    f.press({menu::Key::Down, menu::Key::Down, menu::Key::Accept});
+    CHECK(test::title_item(*f.rt, "ReplayTheater"));
+    f.press({menu::Key::Accept});
     CHECK(f.rt->advance());
     f.rt->settle();
     CHECK(f.page() == "ReplayTheaterRoot");
@@ -362,13 +450,13 @@ TEST(disc_menu_replay_play_list) {
     CHECK(f.focus_on("ToListMov"));
     std::printf("  %s\n", pages(f).c_str());
     f.press({menu::Key::Accept});
-    for (int i = 0; i < 4 && !save::ReplayList((dir / "memorycard").string(), {}).exists(); ++i) {
+    for (int i = 0; i < 4 && !save::ReplayList((dir / "memorycard").string(), {}, disc->info().product).exists(); ++i) {
         std::printf("  asked: %s\n", pages(f).c_str());
         f.press({menu::Key::Accept});
         f.rt->settle();
     }
     std::vector<u64> on_card;
-    CHECK(save::ReplayList((dir / "memorycard").string(), {}).load(on_card) == save::Result::Ok && on_card.size() == 1);
+    CHECK(save::ReplayList((dir / "memorycard").string(), {}, disc->info().product).load(on_card) == save::Result::Ok && on_card.size() == 1);
     // The second too: the list is there, it is written at once.
     f.press({menu::Key::Accept}); // (save_done)
     f.press({menu::Key::Left});
@@ -378,7 +466,7 @@ TEST(disc_menu_replay_play_list) {
     CHECK(f.focus_on("ToListMov"));
     f.press({menu::Key::Accept});
     f.rt->settle();
-    CHECK(save::ReplayList((dir / "memorycard").string(), {}).load(on_card) == save::Result::Ok && on_card.size() == 2);
+    CHECK(save::ReplayList((dir / "memorycard").string(), {}, disc->info().product).load(on_card) == save::Result::Ok && on_card.size() == 2);
     std::printf("  on the card: %zu, %s\n", on_card.size(), pages(f).c_str());
     // The PlayList folder: its two rows, the newest added on top (addPlayList's rotate).
     CHECK(f.focus_on("PlayList"));
@@ -448,15 +536,21 @@ TEST(disc_menu_title_card_replays) {
         }
         return played;
     };
-    const save::ReplayList list((dir / "memorycard").string(), {});
-    // No list: the disc's recordings, three per time-out.
+    const save::ReplayList list((dir / "memorycard").string(), {}, disc->info().product);
+    // No list: the disc's recordings, three per time-out (the online public test has none, and four tries).
+    const bool test = test::online_test(*disc);
     std::vector<std::string> seen = timeout();
-    CHECK(seen.size() == 3 && seen[0].rfind("replay/Rdemo", 0) == 0);
+    CHECK(test ? seen.empty() && d.repeat == 4 : seen.size() == 3 && seen[0].rfind("replay/Rdemo", 0) == 0);
     // Three on the list (as many as the tries): the card's replays in order from the count, for every try.
     CHECK(list.save(entries, "Replay list") == save::Result::Ok);
     d.card_at = 0;
     seen = timeout();
     for (const std::string& p : seen) std::printf("  played: %s\n", p.c_str());
+    if (test) { // (its configuration has no setNextDemo, so no try is ever a replay's: the card's are not played either)
+        CHECK(seen.empty() && f.clean());
+        std::filesystem::remove_all(dir);
+        return;
+    }
     CHECK(seen.size() == 3 && seen[0] == files[0].string() && seen[1] == files[1].string() && seen[2] == files[2].string());
     seen = timeout(); // (the count goes on: the first again)
     CHECK(seen.size() == 3 && seen[0] == files[0].string());
@@ -502,7 +596,8 @@ TEST(disc_menu_replay_theater_old_replay_no_script_error) {
 
     Flow f(*disc, "US", dir.string());
     CHECK(f.boot_to_title());
-    f.press({menu::Key::Down, menu::Key::Down, menu::Key::Accept});
+    CHECK(test::title_item(*f.rt, "ReplayTheater"));
+    f.press({menu::Key::Accept});
     CHECK(f.rt->finished() && f.rt->advance());
     f.rt->settle();
     CHECK(f.page() == "ReplayTheaterRoot");

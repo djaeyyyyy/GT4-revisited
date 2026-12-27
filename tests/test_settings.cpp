@@ -2,6 +2,7 @@
 // replaces, with the disc's own files.
 
 #include "test_framework.h"
+#include "vfs/vfs.h"
 
 #include "base/config.h"
 #include "base/file.h"
@@ -9,6 +10,7 @@
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
 #include "gt4r/app/game_area.h"
+#include "gt4r/app/menu_face3d.h"
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/picture_shape.h"
 #include "gt4r/menu/picture_place.h"
@@ -75,6 +77,20 @@ TEST(settings_car_reflections) {
     CHECK(Video::load(ini).car_reflections == CarReflections::PerPixel);
     Video{}.save(ini);
     CHECK(ini.get("video", "car_reflection_method") == std::optional<std::string>("auto"));
+}
+
+// At the console resolution a car covers the whole page. A smaller model and its cached
+// picture use the same pixels per page unit, even when the page is drawn into a fade texture.
+TEST(settings_menu_models_console_resolution) {
+    gt3r::render::DrawOptions o;
+    menu_face3d::set_console_size(o, {0, 0, 640, 480});
+    CHECK(o.fixed_width == 640 && o.fixed_height == 448);
+    menu_face3d::set_console_size(o, {80, 100, 320, 120});
+    CHECK(o.fixed_width == 320 && o.fixed_height == 112);
+    menu_face3d::set_console_size(o, {0, 0, 37.6f, 20});
+    CHECK(o.fixed_width == 38 && o.fixed_height == 19);
+    menu_face3d::set_console_size(o, {0, 0, 0.2f, 0.2f});
+    CHECK(o.fixed_width == 1 && o.fixed_height == 1);
 }
 
 // The car pages' stage pictures: Automatic unless the config says full or smaller; Automatic takes the smaller pictures (at most
@@ -155,6 +171,18 @@ TEST(settings_mod_squeezed_for_16_9) {
     for (int k = 0; k < 40; ++k) big_mixed.insert(big_mixed.end(), larger.begin(), larger.end());
     big_mixed.insert(big_mixed.end(), squeezed.begin(), squeezed.end());
     CHECK(!settings::squeezed_for_16_9(big_mixed)); // (20 of 1220)
+    // A registered pack's answer is kept in its mod's folder with its list: the pictures are read again only for another list.
+    gt3r::ModInfo mod;
+    mod.root = (dir / "mod").string();
+    std::filesystem::create_directories(dir / "mod");
+    mod.pcsx2_folder = (dir / "pack").string();
+    mod.pcsx2_pictures = squeezed;
+    CHECK(settings::mod_squeezed_for_16_9(mod));
+    CHECK(gt3r::host_path_exists(mod.root + "/" + settings::kSqueezedFile));
+    for (const auto& [name, path] : squeezed) std::filesystem::remove(path);
+    CHECK(settings::mod_squeezed_for_16_9(mod)); // (kept)
+    mod.pcsx2_pictures = larger;
+    CHECK(!settings::mod_squeezed_for_16_9(mod));
     std::filesystem::remove_all(dir);
 
     // Widening, a squeezed picture is drawn 4/3 wider about its middle (a text line's glyphs about the line's anchor); one a
@@ -243,13 +271,14 @@ TEST(settings_video_round_trip) {
     v.save(ini);
     CHECK(ini.serialize().find("video") == std::string::npos);
     // Every field changed comes back, and only the changed ones are written.
-    v.fullscreen = true, v.vsync = false, v.limit_60fps = true, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.texture_compression = true, v.quick_loading = false;
+    v.fullscreen = true, v.vsync = false, v.frame_rate_target = gt3r::render::FrameRateTarget::Fps60, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.texture_compression = true, v.quick_loading = false;
     v.showroom_wheels = !v.showroom_wheels, v.stretch_16_9 = Stretch::Off;
     v.car_detail = CarDetail::High;
     v.generate_mod_lods = true;
     v.draw_distance = DrawDistance::Unlimited;
     v.msaa = 8, v.anisotropy = 16, v.render_scale = 1.25f, v.gamma = 1.15f, v.aspect = gt3r::platform::Aspect::Classic, v.gpu = Gpu::Gles;
     v.split_side_by_side = true;
+    v.thermal = false;
     v.smoke_picture = SmokePicture::Smaller;
     v.car_reflections = CarReflections::PerTriangle;
     v.scenery_sort = ScenerySort::Off;
@@ -258,7 +287,7 @@ TEST(settings_video_round_trip) {
     CHECK(Video::load(ini) == v);
     CHECK(Video::load(gt3r::IniDocument::parse(ini.serialize())) == v);
     // The log's words for it: config.ini's.
-    CHECK_EQ(describe(v), std::string("fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, texture_compression on, render_scale 1.25, smoke_picture smaller, car_reflection_method triangle, scenery_sort off, menu_car_stage full, weather_effects auto, dynamic_resolution on, "
+    CHECK_EQ(describe(v), std::string("fullscreen on, vsync off, frame_rate_target 60, thermal off, msaa 8, anisotropy 16, texture_compression on, render_scale 1.25, smoke_picture smaller, car_reflection_method triangle, scenery_sort off, menu_car_stage full, weather_effects auto, dynamic_resolution on, "
                                       "menu_models console, texture_packs off, car_detail high, generate_mod_lods on, draw_distance unlimited, showroom_wheels " + std::string(v.showroom_wheels ? "on" : "off") +
                                       ", aspect 4:3, stretch_images_to_16_9 off, split_screen side_by_side, gamma 1.15, gpu gles"));
     // Back to the defaults: the same again (gamma's line goes).
@@ -306,19 +335,39 @@ TEST(settings_video_round_trip) {
     CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsplit_screen = side_by_side\n")).split_side_by_side);
     CHECK(!Video::load(gt3r::IniDocument::parse("[video]\nsplit_screen = wide\n")).split_side_by_side);
     CHECK(odd.gpu == Gpu::Off);
+    // The thermal governor: on (auto) unless off is written.
+    CHECK(Video{}.thermal && odd.thermal);
+    CHECK(!Video::load(gt3r::IniDocument::parse("[video]\nthermal = off\n")).thermal);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nthermal = auto\n")).thermal);
+    {
+        gt3r::IniDocument c;
+        Video v;
+        v.frame_rate_target = gt3r::render::FrameRateTarget::Fps60;
+        v.save(c);
+        CHECK(!c.get("video", "thermal"));
+        v.thermal = false;
+        v.save(c);
+        CHECK(!Video::load(c).thermal && Video::load(c).frame_rate_target == gt3r::render::FrameRateTarget::Fps60);
+        v.thermal = true;
+        v.save(c);
+        CHECK(Video::load(c).thermal && Video::load(c).frame_rate_target == gt3r::render::FrameRateTarget::Fps60);
+    }
     CHECK(std::fabs(odd.gamma - 2.0f) < 1e-6f);
 }
 
-TEST(settings_frame_limit) {
-    CHECK_EQ(limited_rate(120, false), 0.0);
-    CHECK_EQ(limited_rate(60, true), 0.0);
-    CHECK_EQ(limited_rate(59.94, true), 0.0);
-    CHECK_EQ(limited_rate(90, true), 0.0);
-    CHECK_EQ(limited_rate(120, true), 60.0);
-    CHECK_EQ(limited_rate(144, true), 72.0);
-    CHECK_EQ(limited_rate(240, true), 60.0);
-    CHECK(std::fabs(limited_rate(119.88, true) - 59.94) < 1e-9);
-    CHECK_EQ(limited_rate(0, true), 0.0);
+TEST(settings_frame_rate_target) {
+    using enum gt3r::render::FrameRateTarget;
+    gt3r::IniDocument c;
+    CHECK(Video::load(c).frame_rate_target == Unlimited);
+    c.set("video", "limit_60fps", "yes");
+    CHECK(Video::load(c).frame_rate_target == Fps60);
+    for (const auto target : {Fps30, Fps60, Fps90, Fps120, Unlimited}) {
+        Video v = Video::load(c);
+        v.frame_rate_target = target;
+        v.save(c);
+        CHECK(!c.get("video", "limit_60fps"));
+        CHECK(Video::load(gt3r::IniDocument::parse(c.serialize())).frame_rate_target == target);
+    }
 }
 
 TEST(settings_resolutions) {
@@ -333,6 +382,21 @@ TEST(settings_resolutions) {
     r = resolutions(0.62f, 1.0f, 1.0f);
     CHECK_EQ(r.back().name, std::string("100%"));
     CHECK_EQ(r[resolution_index(r, std::nullopt)].name, std::string("Automatic (up to 100%)"));
+    // Its pixels beside a size: 300% of a 3840x2160 window is 11520x6480; Automatic and an unknown window: the name alone.
+    CHECK_EQ(resolution_name({3.0f, "300%"}, 3840, 2160), std::string("300% (11520x6480)"));
+    CHECK_EQ(resolution_name({0.75f, "75%"}, 2400, 1080), std::string("75% (1800x810)"));
+    CHECK_EQ(resolution_name({std::nullopt, "Automatic (100%)"}, 3840, 2160), std::string("Automatic (100%)"));
+    CHECK_EQ(resolution_name({1.0f, "100%"}, 0, 0), std::string("100%"));
+    // The race picture the percent applies to: the window's with fill, letterboxed with 16:9 or 4:3.
+    using gt3r::platform::Aspect;
+    CHECK(race_picture_pixels(Aspect::Fill, 2400, 1080) == std::make_pair(2400, 1080));
+    CHECK(race_picture_pixels(Aspect::Wide, 2400, 1080) == std::make_pair(1920, 1080));
+    CHECK(race_picture_pixels(Aspect::Classic, 3840, 2160) == std::make_pair(2880, 2160));
+    CHECK(race_picture_pixels(Aspect::Fill, 0, 0) == std::make_pair(0, 0));
+    const auto [wide_w, wide_h] = race_picture_pixels(Aspect::Wide, 2400, 1080);
+    CHECK_EQ(resolution_name({0.75f, "75%"}, wide_w, wide_h), std::string("75% (1440x810)"));
+    const auto [classic_w, classic_h] = race_picture_pixels(Aspect::Classic, 3840, 2160);
+    CHECK_EQ(resolution_name({3.0f, "300%"}, classic_w, classic_h), std::string("300% (8640x6480)"));
 }
 
 TEST(settings_game_area) {
@@ -347,9 +411,24 @@ TEST(settings_game_area) {
     DisplayPlace right;
     right.x = 600, right.anchor_x = 1 | 4 | 8;
     CHECK_EQ(place_x(right, true), 696.0f);
+    // The opening card's logo keeps its bottom right on the picture, even when touch pedals move the meters.
+    const DisplayRect logo = place_rect(kCourseLogo, 128, 64, false);
+    CHECK_EQ(logo.x + logo.w, 604.0f);
+    CHECK_EQ(logo.y + logo.h, 441.0f);
+    CHECK_EQ(place_rect(kCourseLogo, 128, 64, true).x, logo.x + 96);
     set_wide_push(anchor_push(wide));
     CHECK(std::fabs(place_x(right, true) - (600 + anchor_push(wide))) < 1e-3f);
     CHECK_EQ(place_x(right, false), 600.0f);
+    take_lower_box(true);
+    set_touch_shift(180, 0);
+    const DisplayRect phone = place_rect(kCourseLogo, 128, 64, true);
+    CHECK(std::fabs(phone.x - logo.x - anchor_push(wide)) < 1e-3f);
+    CHECK_EQ(phone.y, logo.y);
+    CHECK_EQ(take_lower_box(true).w, 0.0f);
+    right.y = 420;
+    CHECK(std::fabs(place_x(right, true) - (600 + anchor_push(wide) - 180)) < 1e-3f);
+    take_lower_box(true);
+    set_touch_shift(0, 0);
     set_wide_push(96.0f);
     // A picture narrower than 4:3 (fill on a screen squarer than 4:3): the canvas fits its width, in the middle, with room above
     // and below; at 4:3 and wider it is 360 tall with none.

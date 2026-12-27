@@ -69,7 +69,7 @@ struct PitAction {
         PlaceInBox, // 0x363560: the car stood in its box (the standing start's pose), its hold 721
         Heading,    // the car turned to its box's heading (F +0x570, the body's axes 0x36C9F8): `value`
         CountStop,  // 0x35AD10: the race counts the car's stop (its stop count, the stops' record) and tells the display (0x35E000 event 1)
-        Recount,    // 0x35ADF0: the display told the car is out of the pits (0x35E000 event 6; not for a car of layout kind 1 / 2 ❓)
+        Recount,    // 0x35ADF0: START out of the pits (0x35E000 event 6) unless B-spec or a computer opponent drives
         Refuel,     // 0x354D60 (rate 0): a step of refuelling
         Driver,     // 0x463E80: the driver's object told (a computer car met by another on the pit lane)
     } kind;
@@ -95,11 +95,14 @@ public:
     void step(PitCar& c, const PitInputs& in, const PitLine& line, std::vector<PitAction>& out, const std::function<u16()>& service) const;
     // 0x35ACD8: the pit message `code` (held for its time when the table gives one; else only once the last has run out).
     void message(PitCar& c, int code) const;
+    // A car's message as v1.01 numbers it (the online public test's from 1 on are one more), for the race display.
+    int shown(const PitCar& c) const { return online_test_ && c.status ? c.status - 1 : c.status; }
     // 0x35ACB0 (phase 4, every step before the pass): the message's time down by one, unless 0 or 0xFF (held). Run out,
     // the pass's next message without a time (0: none) replaces it.
     static void count_down(PitCar& c);
 
-    std::array<u8, 16> message_time{}; // 0x6207E4 + 8 k
+    std::array<u8, 16> message_time{}; // 0x6207E4 + 8 k (the online public test's 0x662184)
+    bool online_test_ = false;         // SCUS-97436 v1.00: its message codes and the leave on the speed message
 
     // 0x35B060 alone.
     void pass(PitCar& c, const PitInputs& in, const PitLine& line, std::vector<PitAction>& out, const std::function<u16()>& service) const;

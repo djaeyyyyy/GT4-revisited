@@ -17,6 +17,7 @@ namespace {
 
 class WheelChoiceScreen : public Screen {
 public:
+    bool landscape_ui() const override { return true; }
     void update(App& app, double) override {
         if (!loaded_) list_ = settings::load_wheel_choice(app.save_dir()), loaded_ = true;
         if (built_ != changes_) build(app); // (first, and after the list changed here or in the car picker)
@@ -26,20 +27,14 @@ public:
     }
 
     void render(App& app, Ui& ui) override {
-        page_header(app, ui, "CAR WHEEL TEXTURE CHOICE", "");
-        float y = 30;
-        for (const std::string& line : Ui::wrap(kTitle, 600)) ui.text(20, y, line, colors::kText), y += 12;
-        ui.text(20, y + 2, Ui::elide(error_.empty() ? "Kept in the save folder: " + std::string(settings::kWheelChoiceFile) : error_, 600),
-                error_.empty() ? colors::kDim : colors::kBad);
-        y += 14;
-        rows_.render(ui, {20, y + 8, 600, gt3r::Ui::kHeight - (y + 8) - 30});
-        ui.footer(rows_.hint() + "  {Triangle}: back");
+        page_header(app, ui, "Showroom wheel textures", settings::kWheelChoiceFile);
+        const auto area = gt3r::menu_message(ui, gt3r::menu_body(ui),
+            error_.empty() ? "These cars keep their showroom wheel textures in races. Select a car to remove it." : error_, !error_.empty());
+        rows_.render(ui, area);
+        ui.footer(rows_.hint() + "   {Triangle} Back");
     }
 
 private:
-    static constexpr const char* kTitle =
-        "The cars on this list keep their showroom wheels' own texture in races. Choose a car on the list to take it off.";
-
     void build(App& app) {
         App* a = &app;
         const auto change = [this, a](const std::function<void(std::vector<std::string>&)>& f) {
@@ -56,7 +51,7 @@ private:
         PageRow& add = rows_.action("Add a car", list_.empty() ? "" : std::to_string(list_.size()) + " on the list",
                                     "choose a car from the car list", [a, change] {
                                         CarPickerOptions o;
-                                        o.title = "A car that keeps its showroom wheel texture";
+                                        o.title = "Wheel donor";
                                         o.colors = false;
                                         a->push(make_car_picker(*a, CarCatalog::of(*a), o, [change](const PickedCar& c) {
                                             change([&](std::vector<std::string>& list) {

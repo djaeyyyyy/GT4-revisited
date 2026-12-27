@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(GT4Revisited VERSION 0.2.2 LANGUAGES C CXX)
+project(GT4Revisited VERSION 0.4.1 LANGUAGES C CXX)
 
 # GT4 Revisited: a reimplementation of the Gran Turismo 4 engine on GT3 Revisited's engine.
 # No game data is part of this project; everything is read at runtime from the user's own
@@ -35,8 +35,33 @@ if(IOS)
   endif()
 endif()
 
+# Enable the shared Metal memory probe's language before SDL configures its Apple backends.
+if(APPLE)
+  enable_language(OBJCXX)
+endif()
 # SDL3, zlib and libchdr, found or fetched the way GT3 Revisited does (iOS: always SDL built from source).
 include(${GT3R_DIR}/cmake/Dependencies.cmake)
+
+# ccache cannot safely reuse these precompiled headers with its default checks.
+# Keep upstream defaults for uncached builds, including release packages.
+if(CMAKE_C_COMPILER_LAUNCHER MATCHES [[(^|[/\\])ccache(\.exe)?(;|$)]])
+  foreach(_sdl_target SDL3-static SDL3-shared)
+    if(TARGET ${_sdl_target} AND NOT SDL3_FOUND)
+      set_property(TARGET ${_sdl_target} PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
+    endif()
+  endforeach()
+endif()
+if(TARGET glslang AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES [[(^|[/\\])ccache(\.exe)?(;|$)]])
+  set_property(TARGET glslang PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
+  # The generated parser uses relative #line names. ccache resolves them from
+  # Ninja's working directory. Track the real inputs there without editing them.
+  if(CMAKE_GENERATOR MATCHES "^Ninja")
+    foreach(_parser_file glslang.y glslang_tab.cpp glslang_tab.cpp.h)
+      configure_file("${glslang_SOURCE_DIR}/glslang/MachineIndependent/${_parser_file}"
+                     "${CMAKE_BINARY_DIR}/MachineIndependent/${_parser_file}" COPYONLY)
+    endforeach()
+  endif()
+endif()
 # Speex's decoder (before the warning flags below: its own sources build without them).
 include(cmake/Speex.cmake)
 
@@ -59,7 +84,12 @@ list(FILTER GT3R_ENGINE_SOURCES EXCLUDE REGEX "/src/app/")
 add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES})
 target_include_directories(gt3r_engine PUBLIC ${GT3R_DIR}/src)
 target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB libzstd_static chdr-static)
+if(TARGET gt3r_shader_mods)
+  target_link_libraries(gt3r_engine PUBLIC gt3r_shader_mods) # shader mods (the engine's cmake/Dependencies.cmake)
+endif()
 if(APPLE)
+  target_sources(gt3r_engine PRIVATE ${GT3R_DIR}/src/platform/memory_metal.mm)
+  target_link_libraries(gt3r_engine PRIVATE "-framework Metal" "-framework Foundation")
   target_link_libraries(gt3r_engine PUBLIC objc)
 endif()
 # The engine's formats/mp4_writer.cpp, a replay's video export: AVAssetWriter on macOS, MediaCodec and MediaMuxer on Android,
@@ -75,7 +105,7 @@ if(IOS)
   set_target_properties(gt3r_engine PROPERTIES STATIC_LIBRARY_OPTIONS "${GT3R_LIBTOOL_QUIET}")
 endif()
 if(WIN32)
-  target_link_libraries(gt3r_engine PUBLIC ws2_32 mfplat mfreadwrite mfuuid ole32 advapi32)
+  target_link_libraries(gt3r_engine PUBLIC ws2_32 mfplat mfreadwrite mfuuid ole32 advapi32 dxgi psapi)
 endif()
 if(WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID))
   set(_gt3r_gles_default ON)
@@ -145,11 +175,18 @@ add_custom_command(OUTPUT ${GT4R_APP_ICON_SRC}
 add_library(gt4r_app_icon STATIC ${GT4R_APP_ICON_SRC})
 # Its UI toolkit (src/app there is the GT3 game's executable; these files are the
 # game-independent part), and the online lobby without a game (its side is app/screen_online.cpp).
-set(GT3R_UI_SOURCES ${GT3R_DIR}/src/app/ui.cpp ${GT3R_DIR}/src/app/ui_font.cpp ${GT3R_DIR}/src/app/button_prompts.cpp ${GT3R_DIR}/src/app/text_keyboard.cpp
+set(GT3R_MENU_SOURCES
+    ${GT3R_DIR}/src/app/ui.cpp ${GT3R_DIR}/src/app/ui_font.cpp ${GT3R_DIR}/src/app/button_prompts.cpp
+    ${GT3R_DIR}/src/app/landscape.cpp ${GT3R_DIR}/src/app/text_keyboard.cpp)
+set(GT3R_UI_SOURCES ${GT3R_MENU_SOURCES}
+    ${GT3R_DIR}/src/app/launcher.cpp ${GT3R_DIR}/src/app/vehicle_catalog.cpp
     ${GT3R_DIR}/src/app/screen_touch_overlay.cpp # (and the on-screen controls of phones and tablets)
-    ${GT3R_DIR}/src/app/menu_widgets.cpp ${GT3R_DIR}/src/app/online_lobby.cpp
+    ${GT3R_DIR}/src/app/menu_widgets.cpp ${GT3R_DIR}/src/app/online_lobby.cpp ${GT3R_DIR}/src/app/online_lobby_pages.cpp
+    ${GT3R_DIR}/src/app/course_pages.cpp ${GT3R_DIR}/src/app/lobby_pickers.cpp ${GT3R_DIR}/src/app/opponent_grid.cpp # (its car, course and CPU car pages)
+    ${GT3R_DIR}/src/app/online_race_ui.cpp # (and the players' names and list over an online race)
     ${GT3R_DIR}/src/app/camera_editor.cpp # (and the camera editor, Settings -> Cameras)
     ${GT3R_DIR}/src/app/replay_timeline.cpp ${GT3R_DIR}/src/app/replay_scrubber.cpp # (and the replays' timeline and scrubbing)
+    ${GT3R_DIR}/src/app/shader_wait.cpp # (and the page that holds the game as it opens until its 3D pipelines are built)
     ${GT3R_DIR}/src/app/video_export.cpp) # (and a replay's video export: its setup panel, renders and output)
 
 # ---------------------------------------------------------------------------
@@ -182,6 +219,16 @@ if(IOS)
 endif()
 
 file(GLOB GT4R_APP_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/gt4r/app/*.cpp)
+if(GT4R_BUILD_TESTS AND NOT IOS)
+  # The app's value rows and on-screen keyboard also run on an in-memory renderer in tests.
+  set(GT4R_TEST_UI_SOURCES ${GT3R_MENU_SOURCES} ${CMAKE_SOURCE_DIR}/src/gt4r/app/page.cpp)
+  list(REMOVE_ITEM GT4R_APP_SOURCES ${GT4R_TEST_UI_SOURCES})
+  list(REMOVE_ITEM GT3R_UI_SOURCES ${GT3R_MENU_SOURCES})
+  add_library(gt4r_test_ui OBJECT ${GT4R_TEST_UI_SOURCES})
+  target_link_libraries(gt4r_test_ui PRIVATE gt4r_engine)
+  target_include_directories(gt4r_test_ui SYSTEM PRIVATE ${GT3R_DIR}/third_party/stb)
+  list(APPEND GT4R_APP_SOURCES $<TARGET_OBJECTS:gt4r_test_ui>)
+endif()
 if(ANDROID)
   # Android (android/README.md): the game is libmain.so, which SDL's Java glue loads.
   add_library(gt4r SHARED ${GT4R_APP_SOURCES} ${GT3R_UI_SOURCES})
@@ -202,14 +249,22 @@ elseif(GT3R_OPENXR_LOADER)
   set_target_properties(gt4r PROPERTIES BUILD_RPATH "${GT3R_OPENXR_LOADER_DIR}" INSTALL_RPATH "$ORIGIN/../lib")
 endif()
 
+if((GT4R_BUILD_TOOLS OR GT4R_BUILD_TESTS) AND NOT IOS)
+  # The developer tool and the unit tests use the same checks and interpreter.
+  set(GT3R_EE ${GT3R_DIR}/tools/diffharness)
+  file(GLOB GT4DIFF_CHECKS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/gt4diff/*.cpp)
+  list(FILTER GT4DIFF_CHECKS EXCLUDE REGEX "/main\\.cpp$")
+  add_library(gt4r_checks OBJECT ${GT4DIFF_CHECKS} ${GT3R_EE}/ee.cpp ${GT3R_EE}/ee_fpu.cpp
+              ${GT3R_EE}/ee_mmi.cpp ${GT3R_EE}/ee_vu0.cpp)
+  target_include_directories(gt4r_checks PRIVATE ${GT3R_EE})
+  target_link_libraries(gt4r_checks PRIVATE gt4r_engine)
+endif()
+
 if(GT4R_BUILD_TOOLS AND NOT IOS) # (no command-line tools or tests on a phone)
   file(GLOB GT4TOOL_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/gt4tool/*.cpp)
   add_executable(gt4tool ${GT4TOOL_SOURCES})
   target_link_libraries(gt4tool PRIVATE gt4r_engine)
-  # A developer's check: routines of the user's own program run in the shared engine's interpreter, against ours.
-  file(GLOB GT4DIFF_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/gt4diff/*.cpp)
-  set(GT3R_EE ${GT3R_DIR}/tools/diffharness)
-  add_executable(gt4r_diff ${GT4DIFF_SOURCES} ${GT3R_EE}/ee.cpp ${GT3R_EE}/ee_fpu.cpp ${GT3R_EE}/ee_mmi.cpp ${GT3R_EE}/ee_vu0.cpp)
+  add_executable(gt4r_diff tools/gt4diff/main.cpp $<TARGET_OBJECTS:gt4r_checks>)
   target_include_directories(gt4r_diff PRIVATE ${GT3R_EE})
   target_link_libraries(gt4r_diff PRIVATE gt4r_engine ${CMAKE_DL_LIBS})
 endif()
@@ -217,19 +272,10 @@ endif()
 if(GT4R_BUILD_TESTS AND NOT IOS)
   enable_testing()
   file(GLOB GT4R_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/*.cpp)
-  # (with the checks against the user's own program: tools/gt4diff/diff.cpp on the shared engine's interpreter)
-  set(GT3R_EE_SOURCES ${GT3R_DIR}/tools/diffharness/ee.cpp ${GT3R_DIR}/tools/diffharness/ee_fpu.cpp ${GT3R_DIR}/tools/diffharness/ee_mmi.cpp
-      ${GT3R_DIR}/tools/diffharness/ee_vu0.cpp)
-  file(GLOB GT4DIFF_CHECKS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/gt4diff/*.cpp)
-  list(FILTER GT4DIFF_CHECKS EXCLUDE REGEX "/main\\.cpp$")
-  # (with the engine's on-screen keyboard and what draws it: tests/test_text_field.cpp)
-  set(GT4R_TEST_UI_SOURCES ${GT3R_DIR}/src/app/text_keyboard.cpp ${GT3R_DIR}/src/app/ui.cpp ${GT3R_DIR}/src/app/ui_font.cpp
-      ${GT3R_DIR}/src/app/button_prompts.cpp)
-  set_source_files_properties(${GT3R_DIR}/src/app/ui_font.cpp PROPERTIES INCLUDE_DIRECTORIES ${GT3R_DIR}/third_party/stb)
-  add_executable(gt4r_tests ${GT4R_TEST_SOURCES} ${GT4DIFF_CHECKS} ${GT3R_EE_SOURCES} ${GT4R_TEST_UI_SOURCES})
+  add_executable(gt4r_tests ${GT4R_TEST_SOURCES} $<TARGET_OBJECTS:gt4r_checks> $<TARGET_OBJECTS:gt4r_test_ui>)
   target_include_directories(gt4r_tests PRIVATE ${GT3R_DIR}/tools/diffharness ${CMAKE_SOURCE_DIR}/tools/gt4diff)
   target_link_libraries(gt4r_tests PRIVATE gt4r_engine gt3r_ui_fonts ${CMAKE_DL_LIBS})
-  target_compile_definitions(gt4r_tests PRIVATE GT4R_SOURCE_DIR="${CMAKE_SOURCE_DIR}") # (packaging/recomplauncher.json)
+  set_property(SOURCE tests/test_app_identity.cpp APPEND PROPERTY COMPILE_DEFINITIONS GT4R_SOURCE_DIR="${CMAKE_SOURCE_DIR}") # (packaging/recomplauncher.json)
   add_test(NAME unit COMMAND gt4r_tests -j auto) # (in a process per processor: tests/test_main.cpp)
 endif()
 

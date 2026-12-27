@@ -16,6 +16,11 @@ struct RegionGroup {
     const char* name;
     const char* words;
 };
+// The online public test builds every car it shares with the US release differently: a group of its own in the same region.
+constexpr const char* kTestSerial = "SCUS_974.36";
+constexpr RegionGroup kTestGroup = {"us", "gt4-test", "another game (online test)", "the US online public test"};
+// Gran Turismo 4 Spec II 1.10, on the online public test's serial: its cars and courses are its own.
+constexpr RegionGroup kSpecIIGroup = {"us", "gt4-spec-ii-1.10", "another game (Spec II)", "Gran Turismo 4 Spec II"};
 constexpr RegionGroup kGroups[] = {
     {"us", "gt4", "another game", "the US or Korean release"},
     {"kr", "gt4", "another game", "the US or Korean release"},
@@ -26,9 +31,20 @@ constexpr RegionGroup kGroups[] = {
 };
 constexpr const char* kCopyName = "a copy of another game";
 
+// A release's group; null for a region without one.
+const RegionGroup* group_of(const DiscInfo& info) {
+    if (info.mod == DiscMod::SpecII) return &kSpecIIGroup;
+    if (info.serial == kTestSerial) return &kTestGroup;
+    for (const RegionGroup& g : kGroups)
+        if (info.region == g.region) return &g;
+    return nullptr;
+}
+
 // The player's words for a disc a refusal names; empty for a name that is not ours.
 std::string words_of(const std::string& name) {
     if (name == kCopyName) return "a modified or untested copy";
+    if (name == kTestGroup.name) return kTestGroup.words;
+    if (name == kSpecIIGroup.name) return kSpecIIGroup.words;
     for (const RegionGroup& g : kGroups)
         if (name == g.name) return g.words;
     return {};
@@ -40,11 +56,10 @@ std::optional<gt3r::net::OnlineDisc> online_disc(const DiscInfo& info) {
     if (info.game != Game::GT4) return std::nullopt;
     gt3r::net::OnlineDisc d;
     if (info.verified && !info.modified)
-        for (const RegionGroup& g : kGroups)
-            if (info.region == g.region) {
-                d.id = g.id, d.name = g.name;
-                return d;
-            }
+        if (const RegionGroup* g = group_of(info)) {
+            d.id = g->id, d.name = g->name;
+            return d;
+        }
     d.id = "gt4:" + info.digest, d.name = kCopyName;
     return d;
 }
@@ -60,7 +75,10 @@ std::string refusal_text(const std::string& text, bool update_required) {
             const std::string host = words_of(text.substr(kPlays.size(), you - kPlays.size()));
             const std::string ours = words_of(text.substr(you + kYou.size(), text.size() - kMatch.size() - you - kYou.size()));
             if (!host.empty() && !ours.empty())
-                return "The host's disc is " + host + ", this one " + ours + ": only discs of one region race each other.";
+                return "The host's disc is " + host + ", this one " + ours +
+                       (host == kSpecIIGroup.words || ours == kSpecIIGroup.words ? ": Spec II races only Spec II."
+                        : host == kTestGroup.words || ours == kTestGroup.words ? ": the online public test races only its own discs."
+                                                                                 : ": only discs of one region race each other.");
         }
     // The engine's texts as the pages write theirs.
     std::string t = text;

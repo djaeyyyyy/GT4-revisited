@@ -74,8 +74,9 @@ int whole_step(Disc& disc, const std::string& course, const std::string& car, in
     PTapStat st;
     st.name = "whole step";
     if (std::getenv("GT4R_START")) { // (the car's set-up, 0x3C93A0: our session's record before any step against the program's)
-        sim::Session::skip_hold = true;
-        session = sim::Session::open(disc, course, cars);
+        sim::Session::Options options;
+        options.hold_steps = 0;
+        session = sim::Session::open(disc, course, cars, &options);
         gt3r::sim::exact::Car theirs;
         const std::vector<u8> im = gt3_image(ee, r.car(0));
         theirs.behaviour = sim::rules::behaviour();

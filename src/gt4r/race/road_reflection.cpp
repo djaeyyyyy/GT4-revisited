@@ -67,12 +67,38 @@ std::array<u8, 3> road_reflection_color(ByteSpan env0) {
     return c;
 }
 
+bool has_road_reflection(const course::CourseFile& file, ByteSpan data) {
+    return mdls::is_mdls(file.section(data, course::kSlotReflection)) || mdls::is_mdls(file.section(data, course::kSlotSkyReflection));
+}
+
+Bytes road_reflection_course(const course::CourseFile& file, ByteSpan data, const mdls::Scene& scene) {
+    Bytes out(48 * 4, 0);
+    auto put = [&](int slot, ByteSpan bytes) {
+        if (bytes.empty()) return;
+        while (out.size() & 15) out.push_back(0);
+        const u32 at = u32(out.size());
+        std::memcpy(out.data() + size_t(slot) * 4, &at, 4);
+        out.insert(out.end(), bytes.begin(), bytes.end());
+    };
+    if (mdls::is_mdls(file.section(data, course::kSlotReflection))) {
+        put(course::kSlotReflection, mdls::to_gtm1(file.section(data, course::kSlotReflection), nullptr, scene));
+        put(course::kSlotReflection + 1, file.section(data, course::kSlotReflection + 1));
+    } else {
+        put(course::kSlotReflection, mdls::to_gtm1(file.section(data, course::kSlotSkyReflection), nullptr, scene));
+    }
+    if (mdls::is_mdls(file.section(data, course::kSlotReflectionMask))) {
+        put(course::kSlotReflectionMask, mdls::to_gtm1(file.section(data, course::kSlotReflectionMask), nullptr, scene));
+        put(course::kSlotReflectionMask + 1, file.section(data, course::kSlotReflectionMask + 1));
+    }
+    return out;
+}
+
 RoadReflection::RoadReflection() = default;
 RoadReflection::~RoadReflection() = default;
 
-bool RoadReflection::load(render::GpuContext& ctx, const gt3r::Vfs& vfs, ByteSpan course, ByteSpan env0, bool gt4) {
+bool RoadReflection::load(render::GpuContext& ctx, const gt3r::Vfs& vfs, ByteSpan course, ByteSpan env0, bool gt4, bool scenery) {
     ctx_ = &ctx;
-    gt4_ = gt4;
+    gt4_ = gt4, scenery_ = scenery;
     blur_ = 0;
     blur_quad_.reset();
     for (Composite& c : composites_) c = Composite{};

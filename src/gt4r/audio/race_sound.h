@@ -262,6 +262,7 @@ private:
     std::vector<SoundListener> more_cameras_;
     bool helicopter_ = false, refueling_on_ = false, paused_ = false, music_held_ = false, music_muted_ = false, racing_ = false, started_ = false;
     float fade_ = 0, fade_target_ = 1, fade_step_ = 1.0f / 18.0f;
+    unsigned long long log_step_ = 0; // (GT4R_SOUND_LOG=players: the steps counted)
     RaceSong song_;       // the racing song last started
     RaceSong first_song_; // the race's first racing song (a replay plays it again)
     RaceSong replay_first_;                // the song a replay starts with (replay(): the first, or set_replay_song's)

@@ -169,6 +169,7 @@ public:
     // ---- Arcade, courses
     struct Course {
         std::string label, name;
+        bool photo = false; // in photo travel's list alone: a place for photos, no road to race on
     };
     // The courses that can be opened (the event data's lists, then photo travel's places).
     const std::vector<Course>& courses() const { return courses_; }
@@ -257,6 +258,9 @@ public:
     std::vector<Setting> settings(int slot);
     void set_setting(int slot, const Setting& s, s32 value);
     std::string setting_text(const Setting& s) const;
+    // The whole sheet in use (sim::Equipment's bytes: the parts and settings), and another put in its place.
+    std::vector<u8> sheet_bytes(int slot);
+    void set_sheet_bytes(int slot, ByteSpan sheet);
     // Wheels by tire category (0 road, 1 racing, 2 dirt, 3 snow) and the wing; "" the car's own.
     struct Extra {
         std::string label, name;
@@ -292,6 +296,7 @@ private:
     script::Value method(const script::Value& object, const std::string& name, std::vector<script::Value> args = {});
     script::Value game();
     std::string text(const std::string& page, const std::string& group, const std::string& key);
+    std::string hall_title(const std::string& key);
     std::string setting_label(const std::string& page, const std::string& key) const;
     std::string course_name(const std::string& label);
     u32& unit(int i) { return state().race_units[size_t(i)]; }
@@ -306,5 +311,9 @@ private:
     CarRecord* record(int slot, bool make);
     void refresh(int slot); // the list's columns after a change of the record
 };
+
+// The B-spec driver's courses (0 .. 100 %) in the game the runtime holds: every marked course's record and its eight marks,
+// the book's two sums of them (SaveEditor::set_bspec_course_level).
+void set_bspec_course_level(Runtime& rt, int percent);
 
 } // namespace gt4r::menu

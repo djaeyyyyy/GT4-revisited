@@ -82,7 +82,21 @@ void wheel(ex::Car& c, BodyExtra& x, const BodyGlobals& g, const SuspensionCar& 
     const AxleBody& b = x.axle[a];
     const F droop = c.hold != 0 ? b.hold_droop : s.droop;
     const F dt = c.dt;
-    F free = wh.susp + (wh.damper_v + (((wh.spring_f + wh.damper_f) / b.wheel_mass) * kHalf) * dt) * dt;
+    F free, acc = k0;
+    if (g.online_test) {
+        // (the online public test's 0x22E158: the wheel's own weight along the body's up axis in its acceleration, and a
+        // wheel leaving its ground moved on by the mean of its accelerations at the step's start and at its free travel)
+        const F weight = c.up.z * kGravity;
+        acc = ((wh.spring_f + wh.damper_f) / b.wheel_mass) + weight;
+        free = wh.susp + (wh.damper_v + ((acc * kHalf) * dt)) * dt;
+        if (free < x_ground) {
+            const F a1 = (((-free * k) + damper(s, b, g, wh.damper_v, u32(a))) / b.wheel_mass) + weight;
+            const F v1 = wh.damper_v + acc * dt;
+            acc = (acc + a1) * kHalf;
+            free = wh.susp + (v1 + ((acc * kHalf) * dt)) * dt;
+        }
+    } else
+        free = wh.susp + (wh.damper_v + (((wh.spring_f + wh.damper_f) / b.wheel_mass) * kHalf) * dt) * dt;
     if (droop < free) free = droop;
     else if (free < s.bump_limit) free = s.bump_limit;
     if (free < x_ground) { // off the ground
@@ -90,7 +104,8 @@ void wheel(ex::Car& c, BodyExtra& x, const BodyGlobals& g, const SuspensionCar& 
         wh.spring_f = -at * k;
         if (at == droop) wh.damper_v = k0;
         else {
-            F v = c.inv_dt * (at - wh.susp);
+            // (the online public test's: its speed plus the acceleration and the step's length, as its program adds them)
+            F v = g.online_test ? wh.damper_v + (acc + dt) : c.inv_dt * (at - wh.susp);
             if (kOne < v) v = kOne;
             else if (v < kMinusOne) v = kMinusOne;
             wh.damper_v = v;
@@ -193,6 +208,7 @@ void query_points(ex::Car& c, const BodyExtra& x, const WheelLayout& l) {
 BodyGlobals body_globals(const Program& program) {
     BodyGlobals g = body_globals([&](u32 a) { return program.w(a); }, [&](u32 a) { return program.b(a); });
     g.japan = program.known() && program.release() == Release::Japan;
+    g.online_test = program.known() && program.release() == Release::OnlineTest;
     // The dampers' square-law table as the converter sets it from the static block (0x360A78; the image holds 0): on with
     // the byte +0x102; each axle's knees +0x105 / +0x109 x 0.01, shares +0x107 / +0x10B / 100.
     const u32 S = Program::kStatic;
@@ -252,13 +268,20 @@ void road_bumps(ex::Car& c, const WheelLayout& l, const BumpTables& t, const std
     }
 }
 
-void susp_coords(ex::Car& c, const BodyExtra& x, const WheelLayout& l) {
+void susp_coords(ex::Car& c, const BodyExtra& x, const WheelLayout& l, const BodyGlobals& g) {
     for (int w = 0; w < count(l); ++w) {
         const ex::Wheel& wh = c.w[size_t(w)];
         const F drop = rest_drop(c, x, l, w);
         const F hub = (c.pos.z + wh.hub.z) + c.up.z * drop; // 0x369760
         const size_t a = axle_of(l, w);
-        F h = hub - (wh.ground + wh.bump);
+        F under = wh.ground + wh.bump;
+        // (the online public test's 0x22E510: the ground under the tire's lowest point as the body rolls, the tire's radius
+        // times the roll's cosine less the up axis's height)
+        if (g.online_test) {
+            const F r = c.p.tire_radius[a];
+            under = ((under + c.ground_up.z * k0) + r * gt3r::ee::cos(c.roll)) - r * c.up.z;
+        }
+        F h = hub - under;
         h = (h * c.ground_up.z) / x.contact_up[size_t(w)];
         c.susp_x[size_t(w)] = ((h - c.p.tire_radius[a]) + c.p.susp[a].offset) - drop;
     }
@@ -270,17 +293,20 @@ u32 bump_mask(const ex::Car& c, const WheelLayout& l, u32 mask) {
     return mask;
 }
 
-void terrain(ex::Car& c, BodyExtra& x, const WheelLayout& l) {
+void terrain(ex::Car& c, BodyExtra& x, const WheelLayout& l, const BodyGlobals& g) {
     F d = k0;
     d = d + c.ground_up.x * c.up.x;
     d = d + c.ground_up.y * c.up.y;
     d = d + c.ground_up.z * c.up.z;
+    if (g.online_test && d < kHalf) d = kHalf;
     c.terrain = d;
     for (int w = 0; w < count(l); ++w) {
         const ex::Vec3& n = c.g[size_t(w)].normal;
-        x.contact_up[size_t(w)] = ((n.x * c.up.x) - (n.z * c.up.y)) + (n.y * c.up.z);
+        F u = ((n.x * c.up.x) - (n.z * c.up.y)) + (n.y * c.up.z);
+        if (g.online_test && u < kHalf) u = kHalf;
+        x.contact_up[size_t(w)] = u;
     }
-    susp_coords(c, x, l);
+    susp_coords(c, x, l, g);
     c.bump_mask = u8(bump_mask(c, l, 0));
 }
 
@@ -368,7 +394,7 @@ void suspension(ex::Car& c, BodyExtra& x, const ChassisExtra& ch, const WheelLay
         x.contact[size_t(w)] = state;
         const F travel = wh.susp - c.p.susp[a].x_static;
         wh.half_track = half_track(c, l, w, travel);
-        if (l.kind == 1) wh.camber = c.steer_cmd * (c.p.steer_camber * gt3r::ee::cos(c.roll - c.ground_roll));
+        if (l.kind == 1 && !g.online_test) wh.camber = c.steer_cmd * (c.p.steer_camber * gt3r::ee::cos(c.roll - c.ground_roll));
         else wh.camber = camber(c, l, w, c.steer_cmd, travel);
     }
     // The anti-roll bars, per wheel group (0x36A048).
@@ -385,8 +411,11 @@ void suspension(ex::Car& c, BodyExtra& x, const ChassisExtra& ch, const WheelLay
     }
     F lateral = k0;
     if (!g.lateral_geometry) lateral = c.p.lat_transfer * -c.a_y;
-    x.in_line_lean = k0;
-    if (l.kind == 1) x.in_line_lean = (c.a_y * ch.mass) * c.up.z;
+    // (the online public test's 0x22EC70 has no in-line lean: it leaves the term as it is)
+    if (!g.online_test) {
+        x.in_line_lean = k0;
+        if (l.kind == 1) x.in_line_lean = (c.a_y * ch.mass) * c.up.z;
+    }
     const F along = c.p.long_transfer * c.drive_sum;
     for (int w = 0; w < n; ++w) {
         const ex::Wheel& wh = c.w[size_t(w)];
@@ -548,10 +577,10 @@ void attitude(ex::Car& c, BodyExtra& x, const ChassisExtra& ch, const TireExtra&
     c.heave_acc = heave;
 }
 
-void bump_nudge(ex::Car& c, const BodyExtra& x, const WheelLayout& l) {
+void bump_nudge(ex::Car& c, const BodyExtra& x, const WheelLayout& l, const BodyGlobals& g) {
     if (c.bump_mask == 0) return;
     hub_heights(c, l);
-    susp_coords(c, x, l);
+    susp_coords(c, x, l, g);
     const u32 mask = bump_mask(c, l, u32(c.bump_mask) << 4);
     c.bump_mask = u8(mask);
     if (mask & 0xF) {

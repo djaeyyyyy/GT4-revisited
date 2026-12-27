@@ -8,9 +8,11 @@
 #include "program_map.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/db/specdb.h"
+#include "gt4r/sim/program.h"
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,8 @@ constexpr u32 kCondCars = 0x10000 - 0x760, kCondCourse = 0x10000 - 0x3428;
 constexpr u32 kCondTimeScale = 0x10000 - 0x3408;
 
 db::SpecDb open_db(Disc& disc);
+// A car's equipment with parts that fit it (diff.cpp): `build` 0 the last of each kind, else a mix.
+std::optional<std::array<u8, 0x178>> tuned_equipment(Disc& disc, db::SpecDb& sdb, const sim::Program& program, const std::string& label, u32 build);
 // The program's pass code (0x44B258) against ours on made-up fields (passcode.cpp).
 bool run_passcode(Disc& disc, int count);
 // The script interpreter's operators and value tests against the program's value classes (script_ops.cpp).
@@ -67,9 +71,11 @@ struct OrigRace {
     u32 cond = 0, info = 0, course = 0, container = 0, runway = 0;
     std::vector<u32> entries;
     int cars = 0;
-    u32 car(int i) const { return cond + kCar0 + kCarSize * u32(i); }
-    u32 params(int i) const { return cond + kParams0 + kParamsSize * u32(i); }
+    // (the running program's places: cond_car / cond_params)
+    u32 car(int i) const { return cond_car(cond, i); }
+    u32 params(int i) const { return cond_params(cond, i); }
     Pad pad[6]; // read by the pad stub at each step
+    void set_mode(Ee& ee, u32 value);
     u32 mode = 0;            // the race's mode the conductor is set up with (0 driven, 1 B-spec, 2 / 3 their replays; before_init may set it)
     Disc* disc = nullptr;    // the disc and course the race was set up from
     std::string course_label;
@@ -98,5 +104,7 @@ bool setup_race(Ee& ee, Disc& disc, db::SpecDb& sdb, const std::string& course, 
 // SCPS-17001 v1.05's courses places the cars off the road (the computer drivers' check, ai.cpp); with it the rule block's layout is
 // none (+0x21 = -1), as GT4R_RACE_GRID has it.
 void set_extend_grid(bool on);
+// The program's race of one car, its conductor dumped after each step (race_dump.cpp).
+int run_race_dump(Disc& disc, const std::string& course, const std::string& car, int steps, const std::string& out);
 
 } // namespace gt4r::diff

@@ -27,6 +27,8 @@ struct AidExtra {
     F understeer, understeer_v;      // F + 0x470 / + 0x474 the understeer indicator and its follower's rate
     F oversteer, oversteer_v;        // F + 0x478 / + 0x47C the oversteer indicator and its follower's rate
     F road_load;                     // F + 0x5BC the resistances' torque term (phase 4: -(rolling + drag - weight x slope))
+    std::array<F, 4> wheel_slope{};  // (the online public test's wheel +0xDC: the wheel's slope term along the body, before its
+                                     // load; phase 10's standstill hold shares it out)
     F fuel_capacity, fuel;           // F + 0x4CC / + 0x4D0 (liters; 0x354AC0 adds the fuel x 0.74 to the mass)
     F tcs_throttle, tcs_throttle_v;  // F + 0x644 / + 0x648 the TCS's throttle follower above 100 km/h and its rate
     u16 start_count = 0;             // F + 0x60E steps of the start's speed cap left (0x35FC48: 60 x seconds)
@@ -37,6 +39,9 @@ struct AidExtra {
     s8 scale_on = 0;                 // car + 0x55 not 0: the indicators' scales (0x6202A4 / A8) may apply ❓
     u8 tcs_class = 0;                // car + 0x81 the computer driver's TCS class (0x6220E0's row)
     std::array<u8, 4> ascc_mark{};   // wheel + 0x88 1: ASCC changed the wheel's brake this step (with mark_mode 2)
+    // The online public test's start pace, kept per car (its conductor + 0x20A6A / + 0x20A64 + the car's index; v1.01 +0xCC22 /
+    // +0xCC1C): 1 paced, 2 at the line, 0 done (0xFF: not set yet, from the race's start speed), and its speed (km/h).
+    u8 pace_state = 0xFF, pace_speed = 0;
 };
 // Every member of AidExtra with its place in Gran Turismo 4's record: v(name, index (-1: single), block, offset, member).
 template <class X, class V> void aids_fields(X& x, V&& v) {
@@ -95,6 +100,7 @@ struct AidTables {
     std::array<F, 5> tcs_class;     // 0x6220E0 the TCS target's factor by a computer driver's class: (s8 at 0x6220A0 + k,
                                     // + 100) / 100, made by 0x3F1790 at the race's configuration
     bool japan = false;             // SCPS-17001 v1.05's rules (its TCS 0x3F2970: below 100 km/h the follower is left as it is)
+    bool online_test = false;       // SCUS-97436's aids phase (0x20DD30): the speed caps and the cornering hold before the aids
 };
 constexpr u32 kAidStatic = 0x620CD8, kAscc = 0x6202A0, kAsccSwitches = 0x6224A6, kTcsClass = 0x6220E0, kTcsClassBytes = 0x6220A0;
 AidTables aid_tables(const Program& program);
@@ -130,6 +136,7 @@ struct AidRace {
                                       // 0, as the single-player conductor's) the car's own byte at cond + 0x10000 - 0x79A + index,
                                       // else the rule block's +0x4E
     F lap_length;                     // 0x34C230: the course's lap (its road +0x14)
+    u8 driver_speed = 0;              // the online public test's: the car's driver's limit (car + 0x56, D + 0x42; x 10 km/h, 0 none: no code found in its program sets one)
 };
 
 // 0x3F9CD0: 1 when the block's TCS gain is not 0.

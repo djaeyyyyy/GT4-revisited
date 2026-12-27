@@ -64,16 +64,24 @@ std::vector<float> road_list(ByteSpan road, size_t list);
 // mission runs on, f32 +0x00 its start and +0x04 its goal, distances along the lap (DynamicsConductor::vf38 /
 // vf39 → 0x395528 / 0x395588 take them when the course object's section +0xB0 is set, else the road's +0x18 /
 // +0x1C). A race with a goal (1 m .. the lap less 1 m, 0x34C470) ends a car's run of kind 2 where it passes it
-// (0x358608 → vf23). ❓ The rest of the record (+0x08 .. +0x1C: counts and three pointers, a place among them).
+// (0x358608 → vf23). ❓ The record's +0x0C and +0x1C.
 // +0x18 -> a section's own start places, u16 count at +0x0A (the program's grid place of the section, 0x3952C0:
 // road +0x5C's records otherwise; 16 bytes each: the place and its heading).
 // +0x10 -> the places of a license test's staff, u16 count at +0x0E (0x395338 / 0x395380; 16 bytes each: x, y, z, heading):
 // place 0 the stopping box, place 1 where the men wait during the run (docs/formats/pit_scene.md "The license scene").
+// +0x08 u16 the section's own split point lists, +0x14 -> {u32 count, u32 -> f32[count]} each (as the road's +0x38 / +0x58):
+// a race on the section takes its split points from these, not the road's (the course object's section set: the base
+// conductor's vf43 / vf44, 0x20EC88 / 0x20ECC0 in the online public test's program, ask the section's record when its +0xB8
+// is 0 or more); no section on the US, Japanese, online public test's or Spec II disc has any (166 to 169 sections each), so
+// a license test or mission run on a section shows no section times.
 struct RoadSection {
     float start = 0, goal = 0;
+    std::vector<std::vector<float>> splits;
     std::vector<course::Runway::Place> grid;
     std::vector<course::Runway::Place> staff;
 };
 std::vector<RoadSection> road_sections(ByteSpan rnw4);
+// A race's split points: on a section, the section's first list (none without one); else the road's first list (`road`).
+std::vector<float> split_points(ByteSpan road, const RoadSection* section);
 
 } // namespace gt4r::race

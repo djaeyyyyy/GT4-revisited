@@ -8,6 +8,7 @@
 
 #include "diff.h"
 #include "orig.h"
+#include "gt4r/sim/equipment.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/rules_body.h"
 #include "gt4r/sim/rules_effects.h"
@@ -45,6 +46,28 @@ size_t check_taps(const diff::StepResult& r, const char* car, std::initializer_l
 }
 
 } // namespace
+
+TEST(sim_parts_tuned_grid_equipment) {
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        const sim::Program program = sim::Program::load(*disc);
+        if (!program.release_known()) continue;
+        ++ran;
+        auto db = diff::open_db(*disc);
+        const std::string label = "rx7_r_br_01";
+        const auto stock = db::car_parts(db, label);
+        const auto tuned = diff::tuned_equipment(*disc, db, program, label, 2);
+        CHECK(stock && tuned);
+        if (!stock || !tuned) continue;
+        sim::Equipment eq;
+        eq.bytes = *tuned;
+        CHECK(db::part_row_id(eq.part(sim::Equipment::Car)) == stock->car_id);
+        CHECK(diff::tuned_equipment(*disc, db, program, label, 2) == tuned);
+        CHECK(!diff::tuned_equipment(*disc, db, program, "no_such_car", 2));
+    }
+    if (!ran) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+}
 
 TEST(sim_parts_suspension_ramp_spin_emits_equal_in_the_step) {
     Disc* disc = full_disc();

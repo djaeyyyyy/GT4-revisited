@@ -9,6 +9,7 @@
 #include "gt4r/race/replay_effects.h"
 #include "gt4r/race/replay_script.h"
 #include "gt4r/race/replay_view.h"
+#include "gt4r/sim/step_rate.h"
 #include "race/sun_glare.h"
 #include "test_framework.h"
 
@@ -311,11 +312,70 @@ TEST(dive_clock_and_markers) {
     cuts = 0;
     for (int i = 0; i < 1000; ++i) cuts += alone.step(std::nullopt, false);
     CHECK_EQ(cuts, 2);
+    {
+        const sim::StepRate::Scope pal({50});
+        CHECK_NEAR(*m.next(0), 1 - 1.0 / 25, 1e-5);
+        CHECK(m.passed(0.95f, 0.965f) && !m.passed(0.965f, 1));
+        alone.reset();
+        cuts = 0;
+        for (int i = 0; i < 810; ++i) cuts += alone.step(std::nullopt, false);
+        CHECK_EQ(cuts, 2);
+    }
     const race::EaseCurve line, slow(0.1f, 0, 1, 0);
     CHECK_NEAR(line.at(0.3f), 0.3, 1e-6);
     CHECK_NEAR(slow.at(0), 0, 1e-6);
     CHECK_NEAR(slow.at(1), 1, 1e-6);
     CHECK_NEAR(slow.at(0.5f), 0.5, 1e-6);
+}
+
+// Dive follows the pit stop between music markers. A marker can change cars, but it cannot replace the pit
+// camera of the car it picks. The exit view stays on until the first cut beyond the lane.
+TEST(dive_pit_views) {
+    using Director = race::DiveDirector;
+    using Pit = Director::PitView;
+    Director d;
+    Director::World w;
+    race::CarState car;
+    w.cars = 2;
+    w.car = [&](size_t) {
+        return Director::Car{&car, gt3r::render::Mat4::identity(), {-0.9f, 0, -2}, {0.9f, 1.3f, 2}, {}};
+    };
+    Pit views[] = {Pit::None, Pit::Stop};
+    w.pit_view = [&](size_t i) { return views[i]; };
+    race::ViewPose p;
+    d.reset(1234, 0);
+    CHECK(d.step(w, true, 8, p) && d.is_cut() && d.pit_view() == Pit::None);
+    views[0] = Pit::Stop;
+    CHECK(!d.step(w, false, 7, p) && d.is_cut() && d.pit_view() == Pit::Stop);
+    CHECK(!d.step(w, true, 2, p) && !d.is_cut() && d.car() == 0);
+    views[0] = Pit::Exit;
+    CHECK(!d.step(w, false, 1, p) && d.is_cut() && d.pit_view() == Pit::Exit);
+    CHECK(!d.step(w, true, 8, p) && !d.is_cut());
+    const auto leaving = d;
+    views[0] = Pit::None;
+    CHECK(!d.step(w, false, 7, p) && !d.is_cut() && d.pit_view() == Pit::Exit);
+    CHECK(d.step(w, true, 3, p) && d.is_cut() && d.pit_view() == Pit::None);
+    // Seeking back to the exit restores the held shot.
+    d = leaving;
+    CHECK(!d.step(w, false, 7, p) && d.pit_view() == Pit::Exit);
+
+    // Enter Dive during the stop, then follow cuts between a car in the box and one on the track.
+    for (int hz : {60, 50}) {
+        const sim::StepRate::Scope rate({hz});
+        d.reset(1234, 1);
+        CHECK(!d.step(w, true, 8, p) && d.is_cut() && d.pit_view() == Pit::Stop);
+        for (int i = 1; i < 4 * hz; ++i) CHECK(!d.step(w, true, 4, p) && !d.is_cut());
+        int changes = 0;
+        for (int i = 0; i < 24; ++i) {
+            const size_t before = d.car();
+            const bool own_shot = d.step(w, true, 3, p);
+            CHECK(own_shot == (d.car() == 0));
+            CHECK(d.pit_view() == views[d.car()]);
+            CHECK(d.is_cut() == (own_shot || d.car() != before));
+            changes += d.car() != before;
+        }
+        CHECK(changes >= 2);
+    }
 }
 
 // The director over the courses: every step a view of a car, cut by its clock.

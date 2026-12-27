@@ -26,6 +26,9 @@
 //                                                   the car driven by the simulation by a script of
 //                                                   phases ("hold:1,idle:4,full:8"), its race sound
 //                                                   (cmd_sound_session.cpp)
+//   gt4tool sound <disc> layers-wav <inputs.txt> <out.wav> <player>=<bank path>...   layer players fed with given
+//                                                   inputs, lines "frame player revs left right Doppler" (inputs read
+//                                                   from the original's players while it runs, to set its recording beside)
 //   gt4tool sound <disc> stream-wav <path.ads> <out.wav> [seconds] [level] [spu]   a streamed piece decoded
 //                                                   (from the start, at its own rate, x level; "spu":
 //                                                   through two SPU2 voices at 48 kHz, as the original)
@@ -37,6 +40,7 @@
 #include "formats/sound/crss.h"
 #include "formats/sound/engn.h"
 #include "gt4r/audio/car_sound.h"
+#include "gt4r/audio/layer_player.h"
 #include "gt4r/audio/menu_sound.h"
 #include "gt4r/audio/race_tables.h"
 #include "gt4r/audio/render.h"
@@ -315,12 +319,15 @@ int se_wav(Disc& disc, const Args& a) {
 
 int car(Disc& disc, const Args& a) {
     gt3r::Vfs vfs(&disc.volume());
-    const audio::CarSoundFiles files = audio::car_sound_files(vfs, a[1]);
+    audio::CarSoundFiles files = audio::car_sound_files(vfs, a[1]);
     if (files.engine.empty()) {
         std::fprintf(stderr, "error: no sound found for car %s\n", a[1].c_str());
         return 1;
     }
-    std::printf("%s: engine sound %d, %s\n  %s\n  %s\n", a[1].c_str(), files.id, files.variant.c_str(), files.engine.c_str(), files.exhaust.c_str());
+    // (Spec II's program reads the exhaust from its folders exh0 .. exh3, as the player here does.)
+    if (const std::string own = audio::CarSoundFiles::shared_exhaust(files.id, files.variant_index()); vfs.exists(own)) files.exhaust = own;
+    std::printf("%s: engine sound %d, %s%s\n  %s\n  %s\n", a[1].c_str(), files.id, files.variant.c_str(), files.whine ? ", a gearbox that whines" : "", files.engine.c_str(),
+                files.exhaust.c_str());
     for (const std::string* path : {&files.engine, &files.exhaust}) {
         const auto data = vfs.read(*path);
         if (!data) {
@@ -496,6 +503,58 @@ int drive_wav(Disc& disc, const Args& a) {
     return write_wav(a[2], s.pcm) ? 0 : 1;
 }
 
+// Layer players fed with given inputs, a line each: "<frame> <player> <revs> <left> <right> <Doppler>" (frames at 60 a
+// second, each line's values held until the player's next line); "<player>=<bank path>" names each player's bank. For
+// inputs read from the original's players as it runs, rendered here to set beside its recording.
+int layers_wav(Disc& disc, const Args& a) {
+    gt3r::Vfs vfs(&disc.volume());
+    audio::OfflineSound s;
+    std::map<int, audio::LayerPlayer> players;
+    for (size_t i = 3; i < a.size(); ++i) {
+        const size_t eq = a[i].find('=');
+        if (eq == std::string::npos) continue;
+        const auto data = vfs.read(a[i].substr(eq + 1));
+        if (!data) {
+            std::fprintf(stderr, "error: %s is not on the disc\n", a[i].c_str() + eq + 1);
+            return 1;
+        }
+        players[std::atoi(a[i].c_str())].set_bank(std::make_shared<const gt3r::sound::EngineBank>(audio::parse_engine_bank(*data)));
+    }
+    const auto text = gt3r::read_host_file(a[1]);
+    if (!text || players.empty()) {
+        std::fprintf(stderr, "error: no inputs in %s, or no banks\n", a[1].c_str());
+        return 1;
+    }
+    struct Line {
+        long frame;
+        int player, rpm, left, right, doppler;
+    };
+    std::vector<Line> lines;
+    std::istringstream in(std::string(text->begin(), text->end()));
+    for (std::string line; std::getline(in, line);) {
+        Line l{};
+        if (std::sscanf(line.c_str(), "%ld %d %d %d %d %d", &l.frame, &l.player, &l.rpm, &l.left, &l.right, &l.doppler) == 6) lines.push_back(l);
+    }
+    std::stable_sort(lines.begin(), lines.end(), [](const Line& x, const Line& y) { return x.frame < y.frame; });
+    if (lines.empty()) return 1;
+    const long first = lines.front().frame, steps = lines.back().frame - first + 1;
+    size_t next = 0;
+    s.advance(int(steps), [&](int i) {
+        for (; next < lines.size() && lines[next].frame <= first + i; ++next) {
+            const Line& l = lines[next];
+            const auto p = players.find(l.player);
+            if (p == players.end()) continue;
+            audio::LayerPlayer::Input& in = p->second.input();
+            in.rpm = l.rpm, in.left = s16(l.left), in.right = s16(l.right), in.doppler = l.doppler;
+            in.priority = u32(std::min(std::max(std::abs(l.left), std::abs(l.right)), 0x3FFF)) << 17;
+        }
+        for (auto& [n, p] : players) p.step(&s.mixer(), false, &s.driver());
+    });
+    for (auto& [n, p] : players) p.stop(s.mixer());
+    s.advance_seconds(0.2);
+    return write_wav(a[2], s.pcm) ? 0 : 1;
+}
+
 // Every course's ambience emitters by list (CRSS).
 int crss_lists(Disc& disc) {
     for (const std::string& name : disc.volume().list_dir("crs/")) {
@@ -598,6 +657,7 @@ int cmd_sound(Disc& disc, const std::vector<std::string>& a) {
     if (what == "race-tables") return race_tables(disc);
     if (what == "pass-wav" && a.size() > 2) return pass_wav(disc, a);
     if (what == "drive-wav" && a.size() > 3) return drive_wav(disc, a);
+    if (what == "layers-wav" && a.size() > 3) return layers_wav(disc, a);
     if (what == "stream-wav" && a.size() > 2) return stream_wav(disc, a);
     if (what == "session-wav" && a.size() > 3) return sound_session_wav(disc, a);
     if (what == "crss") return crss_lists(disc);
@@ -606,6 +666,7 @@ int cmd_sound(Disc& disc, const std::vector<std::string>& a) {
                          "       race-tables | pass-wav <label> <out.wav> [km/h] |\n"
                          "       drive-wav <label> <out.wav> <rpm>[:<rpm>] <seconds> [incar|chase|other] [rpm per m/s] |\n"
                          "       session-wav <label> <out.wav> <script> [incar|chase|other] [course] |\n"
+                         "       layers-wav <inputs.txt> <out.wav> <player>=<bank path>... |\n"
                          "       stream-wav <path.ads> <out.wav> [seconds] [level]\n");
     return 2;
 }

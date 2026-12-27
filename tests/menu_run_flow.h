@@ -4,6 +4,7 @@
 // running): power on, the title, a new game, Gran Turismo mode with a car.
 
 #include "test_framework.h"
+#include "title_page.h"
 
 #include "gt4r/menu/race_natives.h"
 #include "gt4r/menu/runtime.h"
@@ -15,6 +16,29 @@
 using namespace gt4r;
 
 namespace {
+
+// The menus' configuration for reading the disc's projects without running them (menu::SaveEditor), as the app's menus_config.
+inline menu::RuntimeConfig editor_config(Disc& d) {
+    menu::RuntimeConfig c;
+    c.list = [&d](const std::string& folder) {
+        std::vector<std::string> out;
+        const std::string f = !folder.empty() && folder.back() == '/' ? folder : folder + "/";
+        for (const gt3r::Volume::Entry& e : d.volume().entries()) {
+            if (e.path.compare(0, f.size(), f) != 0) continue;
+            const size_t slash = e.path.find('/', f.size());
+            std::string name = e.path.substr(f.size(), slash == std::string::npos ? slash : slash + 1 - f.size());
+            if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(std::move(name));
+        }
+        return out;
+    };
+    c.program = [&d] { return d.read_program(); };
+    c.region = d.info().region, c.product = d.info().product; // (as the app's menus: the program's region names the tests)
+    if (const std::vector<std::string> languages = menu::project_languages(c.list, "boot"); !languages.empty()) {
+        c.language = languages[0];
+        if (std::find(languages.begin(), languages.end(), d.info().language) != languages.end()) c.language = d.info().language;
+    }
+    return c;
+}
 
 struct Flow {
     Disc& disc;
@@ -76,22 +100,27 @@ struct Flow {
             }
         return true;
     }
+    // The language page answered with the language it focuses: true once the next question is there.
+    bool answer_language() {
+        press({menu::Key::Accept});
+        for (int i = 0; i < 600 && page() != "ConfirmDialog"; ++i) {
+            if (rt->finished()) rt->advance();
+            rt->update();
+        }
+        rt->settle();
+        return page() == "ConfirmDialog";
+    }
     // From power on to the title page, with a memory card that has no saved game: the game
     // offers to make one (no), says what cannot be saved (continue), plays its opening movie
     // (start skips it) and ends the boot project asking for arcade.
-    // `answer_language`: the European disc's language page, first on it, answered with the language it focuses (else false there).
+    // `answer_language`: the European disc's language page, first on it, answered with the language it focuses (else false there);
+    // Spec II's is always answered.
     bool boot_to_title(bool answer_language = false) {
         rt->boot();
         rt->start_project(rt->first_project());
         rt->settle();
-        if (answer_language && page() == "LanguageRoot") {
-            press({menu::Key::Accept});
-            for (int i = 0; i < 600 && page() != "ConfirmDialog"; ++i) {
-                if (rt->finished()) rt->advance();
-                rt->update();
-            }
-            rt->settle();
-        }
+        if ((answer_language || test::spec_ii(disc)) && page() == "LanguageRoot") this->answer_language();
+        if (test::online_test(disc)) return online_test_to_title();
         if (page() != "ConfirmDialog") return false;
         press({menu::Key::Left, menu::Key::Accept}); // "create game data?": no
         press({menu::Key::Right, menu::Key::Accept}); // "you cannot play GT mode": continue
@@ -102,9 +131,38 @@ struct Flow {
         rt->settle();
         return page() == "TopRoot";
     }
+    // The online public test's way to the title: a game has to be made first (its boot asks at once, and No only asks again): the
+    // name typed, its explanations, the opening skipped, the title (its focus taken from Online to Arcade, where retail's starts). `typed_at_boot`: the name.
+    std::string typed_at_boot;
+    bool online_test_to_title() {
+        if (page() == "ConfirmDialog") press({menu::Key::Accept});
+        if (page() == "ConfirmDialog") press({menu::Key::Accept}); // (Spec II says first what the name is for)
+        if (page() != "EntryRoot") return false;
+        if (test::spec_ii(disc)) { // (its keys are in another order)
+            for (const char* key : {"key_1_8", "key_1_7"}) {
+                if (!focus_on(key)) return false;
+                press({menu::Key::Accept});
+            }
+        } else press({menu::Key::Left, menu::Key::Accept, menu::Key::Left, menu::Key::Accept});
+        typed_at_boot = rt->current_page()->child("Keyboard")->child("input")->data.text("value");
+        if (!focus_on("key_enter")) return false;
+        for (int i = 0; i < 40 && page() != "MovieRoot" && !rt->finished(); ++i) press({menu::Key::Accept});
+        if (page() == "MovieRoot") press({menu::Key::Start});
+        if (!rt->finished() || rt->wanted_project() != "arcade" || !rt->advance()) return false;
+        rt->settle();
+        return page() == "TopRoot" && focus_on("Arcade");
+    }
     // From the title: GT mode, "make the game's data", a name of two letters, yes to every
     // question until the title is back; then GT mode's map. The name typed, "" when it failed.
     std::string new_game() {
+        if (test::online_test(disc)) { // (its game was made on the way to the title)
+            if (!test::title_item(*rt, "GTmode")) return {};
+            press({menu::Key::Accept});
+            if (!rt->finished() || rt->wanted_project() != "gtmode" || !rt->advance()) return {};
+            rt->settle();
+            past_messages();
+            return page() == "TopRoot" ? typed_at_boot : std::string();
+        }
         press({menu::Key::Down});
         if (focus() != "GTmode") return {};
         press({menu::Key::Accept, menu::Key::Accept});
@@ -118,11 +176,22 @@ struct Flow {
         for (int i = 0; i < 24 && !rt->finished(); ++i) press({menu::Key::Accept});
         if (!rt->finished() || !rt->advance()) return {};
         rt->settle();
-        for (int i = 0; i < 6 && focus() != "GTmode"; ++i) press({menu::Key::Down});
+        if (!test::title_item(*rt, "GTmode")) return {};
         press({menu::Key::Accept});
         if (!rt->finished() || rt->wanted_project() != "gtmode" || !rt->advance()) return {};
         rt->settle();
         return page() == "TopRoot" ? typed : std::string();
+    }
+    // On a used car lot: down to the first car whose price when new is at most `most`, as the Sunday Cup of Spec II asks (its
+    // own regulation: 30,000 credits). On other discs the first car is fine.
+    bool used_car_for_the_sunday_cup(s32 most = 30000) {
+        if (!test::spec_ii(disc)) return true;
+        script::Vm& vm = rt->vm();
+        for (int i = 0; i < 40 && rt->focused(); ++i, press({menu::Key::Down})) {
+            const script::Value label[1] = {vm.attribute(vm.attribute(script::Value::of(script::Kind::Object, rt->focused()->self()), "gcar"), "car_code")};
+            if (vm.call(vm.attribute(vm.attribute(vm.lookup("menu"), "MCarData"), "GetPrice"), label).i <= most) return true;
+        }
+        return false;
     }
     // GT mode's map with a game standing in for a saved one: credits, a car bought at Alfa
     // Romeo's and driven. True on the map.
@@ -134,9 +203,12 @@ struct Flow {
         if (page() == "MovieRoot") press({menu::Key::Start}); // the opening after a game is loaded
         if (!rt->finished() || !rt->advance()) return false;
         rt->settle();
-        press({menu::Key::Down, menu::Key::Accept});
+        // (Gran Turismo mode below Arcade; the online public test's page starts on Online, above Arcade)
+        if (!test::title_item(*rt, "GTmode")) return false;
+        press({menu::Key::Accept});
         if (!rt->finished() || !rt->advance()) return false;
         rt->settle();
+        past_messages();
         // Italy's dealers, Alfa Romeo's new cars (named: the European and Japanese pages keep the focus elsewhere), the first car
         // and color bought and driven.
         map_focus("DealerItaly");
@@ -155,6 +227,46 @@ struct Flow {
         press({key});
         rt->game().race_units = before;
     }
+    // Spec II's Sunday Cup takes cars of less than 30,000 credits (its textdata/raw/CustomRegulations/): the Ka '01 got and driven
+    // there in place of the car driven.
+    void drive_a_cheap_car() {
+        if (!test::spec_ii(disc)) return;
+        script::Vm& vm = rt->vm();
+        const script::Value garage = vm.attribute(vm.lookup("main::game"), "garage");
+        const script::Value add[2] = {script::Value::string("ka_01"), script::Value::integer(0)};
+        const script::Value ride[1] = {vm.call(vm.attribute(garage, "addNewCar"), add)};
+        CHECK(vm.call(vm.attribute(garage, "changeRidingCar"), ride).as_string() == "OK");
+    }
+    // The messages Spec II shows over a page the first time it is there, answered.
+    void past_messages() {
+        for (int i = 0; i < 8 && test::spec_ii(disc) && page() == "ConfirmDialog"; ++i) press({menu::Key::Accept});
+    }
+    // From power on, without a card to ask about, to the name entry (Spec II: its language page and its message answered).
+    void boot_to_name_entry() {
+        rt->boot();
+        rt->start_project(rt->first_project());
+        to_name_entry();
+    }
+    // The same from a page on the way.
+    void to_name_entry() {
+        rt->settle();
+        if (test::spec_ii(disc) && page() == "LanguageRoot") press({menu::Key::Accept});
+        for (int i = 0; i < 600 && page() != "EntryRoot" && !(test::spec_ii(disc) && page() == "ConfirmDialog"); ++i) {
+            if (rt->finished() && (!test::spec_ii(disc) || !rt->advance())) break;
+            rt->update();
+        }
+        rt->settle();
+        past_messages();
+    }
+    // "P" typed on the name entry, the focus on Enter.
+    bool type_p() {
+        if (test::spec_ii(disc)) { // (its keys are in another order)
+            if (!focus_on("key_0_9")) return false;
+            press({menu::Key::Accept});
+            focus_on("key_enter");
+        } else press({menu::Key::Up, menu::Key::Left, menu::Key::Accept, menu::Key::Right, menu::Key::Down});
+        return focus() == "key_enter";
+    }
     // A widget of the page shown by its name (depth first), focused.
     bool focus_on(const std::string& name) {
         std::function<std::shared_ptr<menu::LiveWidget>(const std::shared_ptr<menu::LiveWidget>&)> find = [&](const std::shared_ptr<menu::LiveWidget>& w) {
@@ -167,6 +279,12 @@ struct Flow {
         if (w) rt->set_focus(*rt->current_page(), w);
         rt->settle();
         return w != nullptr;
+    }
+    // Arcade's car page: Right until the car `label` is the one shown.
+    bool arcade_car(const std::string& label) {
+        const auto there = [&] { return rt->vm().lookup("ArcadeProject::CarRoot::current_car").to_string() == label; };
+        for (int i = 0; i < 80 && !there(); ++i) press({menu::Key::Right});
+        return there();
     }
     std::string text_of(const std::string& name) {
         std::function<std::string(const menu::LiveWidget&)> find = [&](const menu::LiveWidget& w) -> std::string {

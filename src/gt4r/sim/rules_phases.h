@@ -56,7 +56,7 @@ struct PhaseExtra {
 };
 template <class X, class V> void phase_fields(X& x, V&& v) {
     using layout::Block;
-    const Block C = Block::Car, P = Block::Params;
+    const Block C = Block::Car;
     const u32 S = layout::kState;
     for (int k = 0; k < 8; ++k) v("phases.special", k, C, 0x788 + u32(k), x.special[size_t(k)]);
     v("phases.finished", -1, C, S + 0x4B2, x.finished), v("phases.failed", -1, C, S + 0x4B3, x.failed);

@@ -6,6 +6,7 @@
 // from a real card reads here and the other way round. Prologue's folder (BISCPS-15055GAMEDATA)
 // holds its game data file, icon.sys and icon0.ico.
 
+#include "gt4r/save/codec.h"
 #include "gt4r/save/game_data.h"
 
 #include <functional>
@@ -54,11 +55,11 @@ public:
     // The game data a save of the state would hold, unscrambled (in the release's layout).
     Bytes payload(const menu::GameState& s) const;
     Layout layout() const { return layout_; }
-    // Read-only helpers (no mutation of GameSave or live GameState), used by suspend/resume career verification.
+    // Read a complete career and remember its garage stamp. Refuse a missing or unreadable parked car record
+    // before the resumed race can overwrite the save. The state includes the canonical payload in saved_image.
+    Result load_for_resume(menu::GameState& into);
     std::optional<Bytes> read_normalized_game() const; // canonical Layout::Us (0x3A080); nullopt if missing/invalid/Prologue
-    std::optional<s64> read_garage_money(u32 garage_key) const;
     std::optional<menu::CarRecord> read_garage_record(int slot, u32 garage_key) const;
-    std::optional<u32> read_mod_race_unit(u32 garage_key, const std::string& race_code) const;
 
 private:
     std::string card_, folder_, name_;
@@ -66,10 +67,12 @@ private:
     // the file, no garage file, its disc's icon.
     bool prologue_ = false;
     Layout layout_ = Layout::Us; // the release's game data (game_data.h)
+    Coding coding_ = Coding::Retail; // the release's generator (codec.h)
     Codes codes_;
     Reader disc_;
     u32 stamp_ = 0; // the garage header's stamp last seen (0: none yet)
 
+    Result load_game(menu::GameState& into, bool for_resume);
     std::optional<Bytes> read(const std::string& file) const;
     // The mods' events' records (GameState::mod_race_units): a text file beside the save's folder on the card
     // ("<folder>.modevents"), outside it so the folder stays as the game writes it; with the save's garage key, read back only

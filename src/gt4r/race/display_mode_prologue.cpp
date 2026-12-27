@@ -1,5 +1,7 @@
 #include "gt4r/race/display_mode_prologue.h"
 
+#include "gt4r/race/race_display.h"
+
 #include "base/ee_float.h"
 
 #include <algorithm>
@@ -27,14 +29,7 @@ HudMode prologue_display_mode(HudRun run, HudPlay play) {
 }
 
 float prologue_times_opacity(int steps, float from) {
-    if (steps <= 0) return from;
-    constexpr float kRate = 6.66666698f * 0.0166666660f; // (the fades' rate, 1 / 0.15 as the program holds it, times its step 0x3C888888)
-    constexpr int kHold = 480;                          // (the step on which 8 s less a 60th a step falls below 0)
-    float a = std::max(0.0f, from - kRate);
-    if (steps == 1) return a;
-    a = std::min(1.0f, a + kRate * float(std::min(steps, kHold) - 1));
-    if (steps > kHold) a = std::max(0.0f, a - kRate * float(steps - kHold));
-    return a;
+    return called_up_opacity(steps, kTimesHold, from);
 }
 
 float prologue_screen_x(float x) {

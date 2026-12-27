@@ -32,7 +32,7 @@ names `SDDRV::SqSequencer` and `SDDRV::SeSequencer`); [F] from the files; 🔎 i
 | The course's ambience (0x398B70, the emitters 0x457918) | `course_sound.*` | Gran Turismo 4's, the `CRSS` section read by the shared reader (the same layout); the slots a course allows (0x3922B0) are not applied, as a wheel's notes follow the surface under it |
 | The count, the music's messages, the play list (0x39DA80, 0x389758, 0x438170), which music a run plays (0x3C0208, 0x389D48, 0x3A0228, 0x3E1C80, 0x3E1EA0) | `race_sound.*`, `race_playlist.*` | Gran Turismo 4's; Prologue's race music silent as its options have it |
 | The menus' sound object (`menu::MSound`) | `menu_sound.*` | Gran Turismo 4's; Prologue's music at its own level 1.0 (its level setter 0x421AB8 has no caller) |
-| Streams (`.ads`): reading, decoding, playing | `stream_voices.*`: a PS-ADPCM piece on the shared mixer's two spare voices (`VoiceMixer::key_on_spare`, the SPU2's last two, which the driver's 46 never take; its music bus), as the IOP's stream module plays it on core 1's voices 22 and 23; anything else (a mod's PCM `.ads`) through the shared `gt3r::AudioEngine` stream player | Gran Turismo 4's voices: the SPU2 pitch rate x 4096 / 48000 (3763 at 44.1 kHz), envelope 0x000F / 0x0000, no reverb, the level x 16384 on each voice's side, the piece from its start again when it repeats (the headers' loop fields are -1), the SPU2's interpolation. The stream module itself is not in `CORE.GT4` (its reading ahead is ours: two seconds at once, the rest on a thread that keeps four seconds ahead of the voices) |
+| Streams (`.ads`): reading, decoding, playing | `stream_voices.*`: a PS-ADPCM piece on the shared mixer's two spare voices (`VoiceMixer::key_on_spare`, the SPU2's last two, which the driver's 46 never take; its music bus), as the IOP's stream module plays it on core 1's voices 22 and 23; anything else (a mod's PCM `.ads`) through the shared `gt3r::AudioEngine` stream player | Gran Turismo 4's voices: the SPU2 pitch rate x 4096 / 48000 (3763 at 44.1 kHz), envelope 0x000F / 0x0000, no reverb, the level x 16384 on each voice's side, the piece from its start again when it repeats (the headers' loop fields are -1), the SPU2's interpolation. The stream module itself is outside `CORE.GT4`. Ours reads two seconds at once, then keeps four seconds ahead of the voices on a loader thread. The read window follows elapsed playback time measured at the start of the voices and each pause and resume. |
 | The player's own race songs (ours, not the game's) | `your_music.*`; `RaceSound::play_racing` / `play_song` / `skip_song`; the app's Settings > Audio and the race's pause (`screen_race.cpp` `draw_song`) | the folder's scan, the tags, the decoders and the loudness meter are the shared engine's (`gt3r::race::MusicLibrary`, `audio/music_file`, `audio/loudness`), and so are the Both mix's draw (`pick_custom`) and the held skip's repeat (`SongSkipHold`); the player's list is GT4's play list (`RacePlaylist`: its order, shuffle and rounds) and follows the game's list's shuffle; the songs' level is matched to the game's list's pieces, capped by the mix table's stream level (0.3), not GT3's |
 | The cars' narrations (Japan's disc) | `narration.*` (`AppSound::narration()`): Speex's decoder (fetched at build time), each clip turned into PS-ADPCM as it plays on one voice of the shared mixer (its music bus) | the program's clips, rate, level and pause (below); its decoding and output path are not followed |
 | A mod's recording of the menus' music | `MenuSound` (`MusicRecordings`), `app_sound.cpp` `music_recordings` | ours: the recording on the shared engine's stream at the menus' stream level, in place of the sequence; a fade out stops it at once |
@@ -441,6 +441,21 @@ Doppler factor (int(x 4096) held to 0..0x3FFF), +0x3C the priority (|level| x 21
 `+0 voice, +4 layer wanted, +8 layer playing, +0xC s16 left, +0xE s16 right, +0x10 pitch, +0x14
 the sample's address / 8`.
 
+The June 2006 beta's program (Spec II's too) has 24 players of 0x60 bytes at 0x6843B8, stepped by 0x533438 → 0x532C88
+while +0x5C is 2 (pitch 0x532A60, levels 0x532AD8, the sine table at 0x681BB8). Each slot is 0x1C bytes (the same words, then
+one more), so the rest moves: +0x38 the table, +0x3C the count, +0x40 a number copied to the voice's +0x3C, +0x44 the
+priority, +0x48 the Doppler factor, +0x50 the revs,
++0x54 the side levels (left the low half), +0x58 the reverb flag. The step's rules are the ones below, with one change: a
+layer's own revs are read signed (no layer on Spec II's disc has revs over 0x7FFF) ✔ (recorded inputs played back here match the program's sound: the step's timing exactly,
+the spectra 0.96, from 160 Hz up every octave within about 0.5 dB).
+In a race car k (0 the player's) has players 3k (its engine), 3k + 1 (its wind, on `sound/roadnoiz.es`'s table at 0x741770, one
+table for every car) and 3k + 2 (its exhaust). The driver's 46 voice records there are 0xE8 bytes from 0x6861F0: +0x10 the owner
+(a layer player, or a held note: 0x34-byte objects from 0x684D80), +0x30 4 for a layer player's voice and 5 for a held note's,
++0x34 the priority (|level| × 2147483520, as in US 1.01), so a held note's level reads off its voice. ✔ The player's car's held
+notes against ours in a race (the Sunday Cup): the spool of a turbo kit (Stage 4 on the RX-7 Type RS '00: 35/128 at full throttle),
+the 787B's gearbox whine (0.3675 off the throttle, 0.9040 on it, at Default) the same numbers; the cabin's rush within 0.1 dB while
+the speed holds.
+
 A step:
 
 - **The layers**: revs under 200 count as 200. The first layer i (from 0) whose `lo..hi` holds the
@@ -600,6 +615,15 @@ sides' crossfaded levels).
   (torque p[2] × 9.8 N m; pitch p[4] / 10 + (p[3] - p[4]) / 10 per 1047.2 rad/s); B25..B28 =
   p[0x1C..0x1E] / 100, p[0x1F] / 10 (US: 0.10, 0.10, 0.20, 2.5); contacts × p[0x26] / 100
   (0.6), thresholds p[0x28], p[0x29] / 100.
+- **The online public test** (SCUS-97436 v1.00): its gains table (at 0x5638F8 of the unpacked
+  image, right after the same afterfire table) has gains in columns 17..21 too, so only columns
+  22..23 hold 100; `race_tables.cpp` then takes the table only where the afterfire's is right
+  before it. Its block of numbers is 62 bytes after the same twelve records: the whine p[0..5],
+  two bytes 0, the roar and wind p[8..0x16], one byte (0x50), the cabin's rush p[0x18..0x1E],
+  one byte 0, a second wind and rush p[0x20..0x2F] (drag 0x78; the rest as the first), the
+  levels and contacts p[0x30..0x3D]. Every value ours reads equals US 1.01's. The cabin's rush, `in_car`, is two effects there,
+  `in_car_l` with the same tone and `in_car_r` with volume 0; ours plays the first. Its effects' bank has no programs 0, 3, 6, 9, 35,
+  37 and 38 (body_noiz, off_bound, on_bound, heri, on_jump, pushup, turf), so a landing and the helicopter are silent there.
 - **Held notes** (48 objects at 0x650500; a new note takes the voice of the lowest priority
   below its own; priority from |level|; side gains kept in s16, so up to 2): turbine
   G2 × spool / 128, pitch u16 / 6144, no Doppler; turbine2 (a gearbox that whines: P[0x10D1] is

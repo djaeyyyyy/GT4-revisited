@@ -134,7 +134,9 @@ TEST(disc_e2e_arcade_race_laps) {
         if (laps) f.rt->game().options["race_laps"] = laps;
         // Arcade Mode, Single Race, World Circuits, Tsukuba, Ford, the Ka, its first paint, OK.
         f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Right, menu::Key::Right, menu::Key::Accept, menu::Key::Down,
-                 menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
+                 menu::Key::Accept});
+        CHECK(f.arcade_car("ka_01"));
+        f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
         const std::optional<menu::RaceRequest> race = f.rt->race_request();
         CHECK(race && race->sequence == "single_race" && race->race == "sample_entry_6");
         if (race) CHECK(race->laps == (laps ? laps : 2));
@@ -152,7 +154,9 @@ TEST(disc_e2e_arcade_single_race) {
     CHECK(f.boot_to_title());
     // Arcade Mode, Single Race, World Circuits, Tsukuba, Ford, the Ka, its first paint, OK.
     f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Right, menu::Key::Right, menu::Key::Accept, menu::Key::Down,
-             menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
+             menu::Key::Accept});
+    CHECK(f.arcade_car("ka_01"));
+    f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
     const std::optional<menu::RaceRequest> race = f.rt->race_request();
     CHECK(race && race->sequence == "single_race" && race->course == "tsukuba" && race->car == "ka_01");
     if (!race) return;
@@ -203,24 +207,29 @@ TEST(disc_e2e_gt_mode_real_race) {
     s64 money = 0;
     u32 today = 0;
     size_t diary = 0;
+    int cars = 0;
     {
         Flow f(*disc, "US", dir);
         CHECK(f.boot_to_title());
         CHECK(!f.new_game().empty());
         menu::GameState& g = f.rt->game();
-        // The used car lot's first car.
+        // The used car lot's first car. (Spec II's costs more than a new game's credits.)
+        if (test::spec_ii(*disc)) g.money = 100'000;
         f.map_focus("UsedCarAsia");
         f.press({menu::Key::Accept});
         f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Right, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
         for (int i = 0; i < 4 && f.page() != "TopRoot"; ++i) f.press({menu::Key::Cancel});
-        CHECK(f.page() == "TopRoot" && g.garage_count() == 1);
-        if (g.garage_count() != 1) return;
-        std::printf("  bought %s, %lld credits left\n", g.garage[0].car.c_str(), static_cast<long long>(g.money));
+        const int owned = test::starting_cars(*disc);
+        CHECK(f.page() == "TopRoot" && g.garage_count() == owned + 1 && g.riding_car == owned);
+        if (g.garage_count() != owned + 1 || g.riding_car != owned) return;
+        std::printf("  bought %s, %lld credits left\n", g.garage[size_t(owned)].car.c_str(), static_cast<long long>(g.money));
         // The Sunday Cup's first race.
+        f.drive_a_cheap_car();
+        cars = g.garage_count();
         f.map_focus("BeginnerHall");
         f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
         const std::optional<menu::RaceRequest> race = f.rt->race_request();
-        CHECK(race && race->sequence == "solo_event" && race->race == "am_sunday_0001" && race->garage_slot == 0);
+        CHECK(race && race->sequence == "solo_event" && race->race == "am_sunday_0001" && race->garage_slot == g.riding_car);
         if (!race) return;
         Sequence s(f, *race);
         s.fill();
@@ -250,7 +259,7 @@ TEST(disc_e2e_gt_mode_real_race) {
         f.rt->settle();
         for (int i = 0; i < 6 && !f.rt->finished(); ++i) f.press({f.page() == "MovieRoot" ? menu::Key::Start : menu::Key::Accept});
         const menu::GameState& g = f.rt->game();
-        CHECK(f.rt->finished() && g.money == money && g.today == today && g.diary.size() == diary && g.garage_count() == 1);
+        CHECK(f.rt->finished() && g.money == money && g.today == today && g.diary.size() == diary && g.garage_count() == cars);
         CHECK(f.rt->advance());
         f.rt->settle();
         CHECK(f.rt->project()->name() == "gtmode" && f.page() == "TopRoot");

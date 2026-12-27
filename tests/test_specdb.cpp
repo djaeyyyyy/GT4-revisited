@@ -3,6 +3,7 @@
 #include "test_framework.h"
 
 #include "gt4r/formats/db/specdb.h"
+#include "gt4r/menu/project.h"
 
 #include <cstring>
 
@@ -184,4 +185,32 @@ TEST(disc_database_short_names) {
         CHECK(us == corvette->name && !blank(jp) && jp != us);
     }
     if (!tried) SKIP("needs Japan's Gran Turismo 4 disc (GT4R_DISC)");
+}
+
+// The cars' names in every language the menus are in: from that language's tables, else (Gran Turismo 4 Spec II's French,
+// German, Italian and Spanish have none) the program's first, the Japanese ones. No car and no paint goes without.
+TEST(disc_database_names_in_every_language) {
+    bool tried = false;
+    for (const std::unique_ptr<Disc>& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        gt3r::Volume* vol = &disc->volume();
+        const auto read = [vol](const std::string& path) -> std::optional<Bytes> {
+            const gt3r::Volume::Entry* e = vol->find(path);
+            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+        };
+        const auto list = [vol](const std::string& dir) { return vol->list_dir(dir); };
+        for (const std::string& code : menu::project_languages([&](const std::string& dir) { return list(dir); }, "boot")) {
+            const std::string wanted = db::names_language(code);
+            db::SpecDb sdb(read, list, wanted);
+            if (sdb.prologue()) break;
+            tried = true;
+            CHECK(sdb.table("CAR_NAME_" + wanted) ? sdb.language() == wanted : sdb.language() == "japanese");
+            size_t cars = 0, unnamed = 0;
+            for (const db::CarEntry& c : sdb.cars())
+                ++cars, unnamed += c.name.empty() || c.model.empty() || sdb.short_car_name(c.id, c.name, wanted).empty();
+            std::printf("  %s (%s): %zu cars in %s, %zu without a name or paints\n", code.c_str(), wanted.c_str(), cars, sdb.language().c_str(), unnamed);
+            CHECK(cars > 600 && unnamed == 0);
+        }
+    }
+    if (!tried) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
 }

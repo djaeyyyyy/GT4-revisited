@@ -1,9 +1,11 @@
 // The mouse and fingers on the game's pages (menu/pointer.h): a tap focuses and a second chooses, a hover focuses, a
-// list's rows by tap, wheel and drag, an open option list, the right button as Cancel. Layouts made up here; the boxes
+// list's rows by tap, wheel and drag, an open option list, the right button as Cancel, and Spec II's zoom. The boxes
 // are the widgets' own rectangles in drawing order (the app's come from its drawer).
 
-#include "test_framework.h"
+#include "menu_run_flow.h"
 
+#include "gt4r/app/menu_pointer.h"
+#include "gt4r/menu/faces_car.h"
 #include "gt4r/menu/native.h"
 #include "gt4r/menu/pointer.h"
 #include "gt4r/menu/runtime.h"
@@ -89,11 +91,23 @@ TEST(menu_pointer_tap_focuses_then_chooses) {
     b->set_state(menu::kInsensitive, true);
     CHECK(menu::pointer_hit(rt, boxes, 150, 215).kind == menu::PointerHit::Kind::None);
     b->set_state(menu::kInsensitive, false);
-    // The scripts take no keys (the context's event mask 0): nothing.
-    if (auto o = rt.context().as<menu::Object>()) o->set("event_mask", Value::integer(0));
-    CHECK(!menu::pointer_tap(rt, boxes, 150, 215));
+    // The context's default mask is 0x7fffffff. Keys and taps agree on every nonzero mask.
+    const auto context = rt.context().as<menu::Object>();
+    CHECK(context != nullptr);
+    if (!context) return;
+    for (const Value& mask : {Value::integer(0), Value::number(0.0f)}) {
+        context->set("event_mask", mask);
+        CHECK(!rt.key(menu::Key::Down));
+        CHECK(!menu::pointer_tap(rt, boxes, 150, 215));
+    }
     rt.settle();
     CHECK(rt.focused() == a.get());
+    for (const Value& mask : {Value::integer(0x7fffffff), Value::number(0.5f)}) {
+        context->set("event_mask", mask);
+        CHECK(rt.key(menu::Key::Down));
+        CHECK(rt.take_key(menu::Key::Down));
+        CHECK(menu::pointer_hit(rt, boxes, 150, 215).widget == b);
+    }
 }
 
 namespace {
@@ -159,6 +173,137 @@ TEST(menu_pointer_list_rows_tap_wheel_drag) {
     CHECK(focus_index(vm, list) == 3 && !drag.started);
     // A drag that starts off the list moves nothing.
     CHECK(!menu::pointer_drag(rt, boxes, drag, 500, 400, 500, 300, true));
+}
+
+TEST(menu_pointer_car_zoom) {
+    menu::Runtime rt(no_files());
+    const auto project = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
+        name string {"TestProject"}
+        children [2] {
+            RootWindow { name string {"Showroom"} children [2] {
+                CarFace { name string {"CarFace"} geometry rectangle {0 0 640 480} }
+                Button { name string {"Buy"} geometry rectangle {250 350 140 50} }
+            } }
+            RootWindow { name string {"Dialog"} }
+        }
+    })")));
+    const auto page = project->child("Showroom");
+    rt.open_page(page, true);
+    rt.settle();
+    const auto boxes = boxes_of(page);
+    CHECK(!menu::pointer_car_view(rt, boxes, 320, 200)); // an ordinary car face
+    page->define("zoom_range", Value::number(0.4f));
+    int ticks = 0;
+    count(page, "onTick", ticks);
+    CHECK(menu::pointer_car_view(rt, boxes, 320, 200));
+    CHECK(!menu::pointer_car_view(rt, boxes, 320, 370));
+    MenuCarZoom zoom;
+    menu::PointerDrag drag;
+    // UI units, with the page drawn at half size starting at x = 80.
+    const auto finger = [&](SDL_EventType type, int id, float x, float y = 100) {
+        SDL_Event e{};
+        e.type = type;
+        e.tfinger.fingerID = id, e.tfinger.x = x, e.tfinger.y = y;
+        zoom.event(e, rt, boxes, 80, 0.5f);
+    };
+    finger(SDL_EVENT_FINGER_DOWN, 1, 190);
+    finger(SDL_EVENT_FINGER_DOWN, 2, 290);
+    finger(SDL_EVENT_FINGER_MOTION, 2, 390);
+    CHECK(zoom.pad(rt, {}).sticks[1] == -1);
+    finger(SDL_EVENT_FINGER_MOTION, 2, 240);
+    CHECK(zoom.pad(rt, {}).sticks[1] == 1);
+    finger(SDL_EVENT_FINGER_UP, 1, 190);
+    finger(SDL_EVENT_FINGER_UP, 2, 240);
+    int bought = 0;
+    count(page->child("Buy"), "onActivate", bought);
+    using Action = gt3r::PointerInput::Action;
+    const Action tap{Action::Kind::Click, 240, 185, 0, 0, 0, true};
+    menu_pointer_actions({tap}, rt, boxes, drag, 80, 0.5f, &zoom);
+    rt.settle();
+    CHECK(bought == 0); // the pinch's release
+    menu_pointer_actions({tap}, rt, boxes, drag, 80, 0.5f, &zoom);
+    rt.settle();
+    CHECK(bought == 1);
+    CHECK(zoom.pad(rt, {}).sticks[1] == 1);
+    menu::Runtime::Pad stick;
+    stick.sticks[1] = -0.5f;
+    CHECK(zoom.pad(rt, stick).sticks[1] == -0.5f);
+    CHECK(zoom.pad(rt, {}).sticks[1] == 0);
+    finger(SDL_EVENT_FINGER_DOWN, 1, 240, 185); // the Buy button
+    finger(SDL_EVENT_FINGER_DOWN, 2, 190);
+    finger(SDL_EVENT_FINGER_MOTION, 2, 300);
+    CHECK(!zoom.take_pinch() && zoom.pad(rt, {}).sticks[1] == 0);
+    finger(SDL_EVENT_FINGER_CANCELED, 2, 300);
+    menu_pointer_actions({{Action::Kind::Wheel, 240, 100, 0, 0, 8}}, rt, boxes, drag, 80, 0.5f, &zoom);
+    CHECK(zoom.pad(rt, {}).sticks[1] == -1);
+    rt.open_page(project->child("Dialog"), false);
+    CHECK(zoom.pad(rt, {}).sticks[1] == 0);
+}
+
+namespace {
+
+void check_showroom(Disc& disc, bool spec_ii) {
+    auto zoom = MenuCarZoom::for_disc(&disc);
+    CHECK(bool(zoom) == spec_ii);
+    Flow f(disc);
+    menu::Runtime& rt = *f.rt;
+    rt.game().card.has_game_data = true;
+    rt.boot();
+    rt.start_project("gtmode");
+    rt.settle();
+    CHECK(f.page() == "TopRoot");
+    if (f.page() != "TopRoot") return;
+    f.map_focus("DealerJapan");
+    f.press({menu::Key::Accept});
+    CHECK(f.focus_on("toyota"));
+    f.press({menu::Key::Accept});
+    CHECK(f.focus_on("New"));
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "BuyCarRoot");
+    if (f.page() != "BuyCarRoot") return;
+    const auto page = rt.current_page()->self(), face = page->child("CarFace"), list = page->child("CarScroll");
+    CHECK(face && list && list->child("SelectBox"));
+    if (!face || !list || !list->child("SelectBox")) return;
+    const auto cars = list->child("SelectBox");
+    const int first = cars->index();
+    menu::PointerDrag drag;
+    const auto wheel = [&](float turns, float y) {
+        using Action = gt3r::PointerInput::Action;
+        menu_pointer_actions({{Action::Kind::Wheel, 320, y, 0, 0, turns}}, rt, boxes_of(page), drag, 0, 1, zoom.get());
+        for (int i = 0; i < 30; ++i) rt.set_pad(zoom ? zoom->pad(rt, {}) : menu::Runtime::Pad{}), rt.update();
+        return menu::car_face_settings(face->data).view.view_angle;
+    };
+    const float normal = menu::car_face_settings(face->data).view.view_angle;
+    if (spec_ii) {
+        CHECK(wheel(4, 200) < normal);
+        CHECK(wheel(-8, 200) > normal);
+    } else {
+        // Stock: even over the car the wheel still steps the focused list.
+        CHECK(wheel(-1, 200) == normal);
+        CHECK(cars->index() == first + 1);
+        CHECK(wheel(1, 200) == normal);
+    }
+    CHECK(cars->index() == first);
+    wheel(-1, list->screen_rect().y + 20);
+    CHECK(cars->index() == first + 1 && f.clean());
+}
+
+} // namespace
+
+TEST(disc_spec_ii_showroom_zoom) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Spec II (GT4R_DISC)");
+    check_showroom(*disc, true);
+}
+
+TEST(disc_stock_showroom_scroll) {
+    bool checked = false;
+    for (const auto& disc : test::discs()) {
+        if (test::spec_ii(*disc) || (disc->info().serial != "SCUS_973.28" && !test::online_test(*disc))) continue;
+        check_showroom(*disc, false);
+        checked = true;
+    }
+    if (!checked) SKIP("needs US Gran Turismo 4 or the unmodified Online Public Test (GT4R_DISC)");
 }
 
 namespace {

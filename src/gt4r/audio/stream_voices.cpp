@@ -59,7 +59,6 @@ void StreamVoices::stop() {
         if (loader_.joinable()) retired_.push_back({std::move(loader_), p});
     }
     reap(false);
-    paused_ = false;
 }
 
 namespace {
@@ -119,6 +118,9 @@ std::optional<Opened> open_piece(gt3r::Vfs& vfs, const std::string& path, bool r
 bool StreamVoices::play(const std::string& path, bool repeat, float level) {
     stop();
     const std::shared_ptr<Piece> piece = std::make_shared<Piece>();
+    piece->clock = clock_ ? clock_ : [] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
     const s16 v = voice_level(level);
     piece->level[0] = piece->level[1] = v;
     // Takes the opened piece's shape (with the piece's lock held).
@@ -131,7 +133,7 @@ bool StreamVoices::play(const std::string& path, bool repeat, float level) {
     };
     // Keys the voices (with the piece's lock held), each side's level on its side, silent and still while the piece is held.
     const auto key = [this](Piece& p, const Opened& o) {
-        const bool held = p.held.load();
+        const bool held = p.held;
         for (int c = 0; c < p.sides; ++c) {
             gt3r::VoiceParams vp;
             vp.data = o.side[size_t(c)];
@@ -145,6 +147,7 @@ bool StreamVoices::play(const std::string& path, bool repeat, float level) {
             vp.bus = gt3r::VoiceBus::Music;
             p.voice[c] = key_stream_voice(mixer_, c, vp);
         }
+        p.started = p.clock();
         return p.voice[0].valid();
     };
 
@@ -180,10 +183,7 @@ bool StreamVoices::play(const std::string& path, bool repeat, float level) {
 
     // The rest ahead of the voices (with an async start, the start too, then the voices; the disc's piece opened there
     // first). Each chunk is handed over through the mixer's lock (playing()), which the mixer takes before it renders a block.
-    std::function<double()> clock = clock_ ? clock_ : [] {
-        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    };
-    loader_ = std::thread([this, opened, key, shape, async, repeat, clock = std::move(clock), hook = start_hook_, piece, path]() mutable {
+    loader_ = std::thread([this, opened, key, shape, async, repeat, hook = start_hook_, piece, path]() mutable {
         try {
             gt3r::VoiceId voice;
             if (async) {
@@ -214,17 +214,14 @@ bool StreamVoices::play(const std::string& path, bool repeat, float level) {
             }
             const size_t blocks = opened->blocks;
             const double blocks_per_second = opened->blocks_per_second;
-            double played = 0, last = clock(); // seconds the voices have played (not while paused)
             for (size_t k = opened->first; k < blocks && !piece->cancel.load();) {
-                const double now = clock();
-                if (!piece->held.load()) played += now - last;
-                last = now;
-                const size_t due = size_t(std::ceil((played + kAhead) * blocks_per_second));
+                std::unique_lock<std::mutex> lock(piece->m);
+                const size_t due = size_t(std::ceil((piece->elapsed() + kAhead) * blocks_per_second));
                 if (k >= due) {
-                    std::unique_lock<std::mutex> lock(piece->m);
                     piece->cv.wait_for(lock, std::chrono::milliseconds(100), [&piece] { return piece->cancel.load(); });
                     continue;
                 }
+                lock.unlock();
                 const size_t k1 = std::min({blocks, k + kChunk, due});
                 opened->load(k, k1);
                 (void)mixer_.playing(voice);
@@ -241,11 +238,15 @@ bool StreamVoices::play(const std::string& path, bool repeat, float level) {
 }
 
 void StreamVoices::pause(bool paused) {
-    if (paused == paused_ || !piece_) return;
-    paused_ = paused;
+    if (!piece_) return;
     Piece& p = *piece_;
-    p.held = paused;
-    std::lock_guard<std::mutex> lock(p.m); // (not keyed yet: they start as held says)
+    std::lock_guard<std::mutex> lock(p.m);
+    if (paused == p.held) return;
+    if (p.voice[0].valid()) {
+        if (paused) p.played = p.elapsed();
+        else p.started = p.clock();
+    }
+    p.held = paused; // A pending async start keys the voices in this state.
     for (int c = 0; c < p.sides; ++c) {
         if (!p.voice[c].valid()) continue;
         if (paused) {

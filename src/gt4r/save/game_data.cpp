@@ -151,6 +151,7 @@ Codes database_codes(db::SpecDb& db) {
         case 0: return db.labels("GENERIC_CAR");
         case 0x22: return db.labels("COURSE");
         case 0x23: return db.labels("RACE");
+        case 0x26: return db.labels("ENEMY_CARS");
         case 29: return db.labels("WHEEL");
         case 30: return db.labels("WING");
         default: return nullptr;
@@ -279,7 +280,8 @@ Bytes write_game(const GameState& s, const Codes& codes) {
     b[kChampionship + 0x20] = u8(s.suspended), b[kChampionship + 0x21] = u8(s.suspended_session);
     if (s.championship_rest.size() == 0x66) std::memcpy(b.data() + kChampionship + 0x22, s.championship_rest.data(), 0x66);
     // A championship left in the middle (0x119BD8): its last race's number from 0 (the series' +0x174, which 0x3EF0E8 makes
-    // the label's race count - 1), then its six entrants (u64 the car's code, s32 the paint, s32 the points).
+    // the label's race count - 1), then its six entrants (u64 a code: the player's car's, an opponent's ENEMY_CARS row's; s32 the
+    // paint, s32 the points).
     if (s.suspended && s.series.label == s.suspended_racecode) {
         b[kChampionship + 0x22] = u8(std::max(0, s.series.race_count - 1));
         for (size_t k = 0; k < 6; ++k) {
@@ -368,6 +370,51 @@ constexpr size_t kJapanShift = 0x20, kJapanPayloadSize = kPayloadSize + kJapanSh
 // option's reset 0x4363A0 in each program).
 constexpr size_t kJapanMoved[][3] = {{0x1184, 0x1180, 0x10}, {0x1194, 0x1190, 0x10}, {0x1180, 0x11A0, 4}};
 
+// The online public test's payload (its Status's write 0x316B78 and the blocks' own): the profile 0x258 bytes (0x218 here), the
+// car driven's record 0x500 (0x4B8), the options' own block 0x1228 (0x11C0). [ours, its, bytes] of the runs that only move:
+constexpr size_t kTestPayloadSize = 0x3A170;
+constexpr u32 kTestOptionBlock = 0x1228;
+constexpr size_t kTestRecord = 0x1363C, kTestOption = 0x389A8;
+constexpr size_t test_option(size_t at) { return kTestOption + at; }
+constexpr size_t kTestMoved[][3] = {
+    {0x10, 0x10, 0x18 + 0x08},                                       // the name
+    {0x38, 0x38, 0x90 - 0x38},                                       // the last entry's name .. withdrawn (Prologue)
+    {0x90, 0x94, 1},                                                 // met_type
+    {kBspecBook, 0xE8, 0x180},                                       // the B-spec driver's book
+    {kDiaryCount, kDiaryCount + kTestGarageShift, kRidingRecord - kDiaryCount},  // the calendar, the garage's list
+    {kRaceUnits, kRaceUnits + 0x80, kOptionHead - kRaceUnits},       // the records .. the used cars
+    {option(0x0C), test_option(0x0C), 0x10DC - 0x0C},                // the options up to run_with_enemies
+    {option(0x10E4), test_option(0x10E4), 0x10FC - 0x10E4},          // penalty_type .. the views
+    {option(0x10FC), test_option(0x1104), 0x11A4 - 0x10FC},          // split_race_laps .. replay_color_correction, 8 later
+    {kGameZone, kGameZone + 0xF0, kPayloadSize - kGameZone},         // the zone .. the menus' place
+};
+constexpr u32 kNoNumber = 0x7F << 10;
+// Its network options page's: the entrance server's address, then four numbers.
+constexpr size_t kTestEntrance = 0x11AC, kTestEntranceSize = 0x40;
+constexpr std::pair<const char*, size_t> kTestNumbers[] = {{"entrance_port", 0x11EC}, {"use_upnp", 0x11F0}, {"udp_bind_port_setting", 0x11F4}, {"udp_bind_port", 0x11F8}};
+constexpr size_t kTestWithdrawn = 0x90, kTestAccount = 0x95, kTestPassword = 0xB5, kTestName = 0x20;
+// Its car record: three sheets of 0x190 bytes, the first 0x169 as here, then what follows the sheets (0x50) as here.
+constexpr size_t kTestRecordSize = 0x500, kTestSheet = 0x190, kSheetShared = 0x169, kSheets = 3 * CarRecord::kSheet, kAfterSheets = CarRecord::kSize - kSheets;
+static_assert(kTestRecordSize == 3 * kTestSheet + kAfterSheets);
+
+void put_test_record(u8* to, const u8* ours) {
+    for (size_t i = 0; i < 3; ++i) std::memcpy(to + kTestSheet * i, ours + CarRecord::kSheet * i, kSheetShared);
+    std::memcpy(to + 3 * kTestSheet, ours + kSheets, kAfterSheets);
+}
+void get_test_record(u8* ours, const u8* from) {
+    for (size_t i = 0; i < 3; ++i) std::memcpy(ours + CarRecord::kSheet * i, from + kTestSheet * i, kSheetShared);
+    std::memcpy(ours + kSheets, from + 3 * kTestSheet, kAfterSheets);
+}
+// A sheet's own bytes as its reset leaves them (0x303BF8): none (-1) at +0x169, zeros after.
+void fresh_test_record(u8* to) {
+    std::memset(to, 0, kTestRecordSize);
+    for (size_t i = 0; i < 3; ++i) to[kTestSheet * i + kSheetShared] = 0xFF;
+}
+bool valid_test_game(ByteSpan p) {
+    return p.size() >= kTestPayloadSize && get32(p, 0) == kPayloadMagic && get32(p, 4) == u32(-s32(kTestPayloadSize - 0x10)) &&
+           get32(p, 8) == crc32(ByteSpan(p.data() + 0x10, kTestPayloadSize - 0x10));
+}
+
 void fill_header(Bytes& b) {
     put32(b, 0, kPayloadMagic), put32(b, 4, u32(-s32(b.size() - 0x10))), put32(b, 12, 0);
     put32(b, 8, crc32(ByteSpan(b.data() + 0x10, b.size() - 0x10)));
@@ -376,14 +423,26 @@ void fill_header(Bytes& b) {
 } // namespace
 
 Layout layout_of_product(const std::string& product) {
+    if (online_test_product(product)) return Layout::OnlineTest;
     const std::string p = product.size() > 2 && product[0] == 'B' ? product.substr(2) : product;
     return p == "SCPS-17001" || p == "SCAJ-30007" ? Layout::Japan : Layout::Us;
 }
 
-size_t payload_size(Layout l) { return l == Layout::Japan ? kJapanPayloadSize : kPayloadSize; }
+size_t payload_size(Layout l) { return l == Layout::Japan ? kJapanPayloadSize : l == Layout::OnlineTest ? kTestPayloadSize : kPayloadSize; }
 
-Bytes to_layout(ByteSpan p, Layout l) {
+Bytes to_layout(ByteSpan p, Layout l, ByteSpan before) {
     if (l == Layout::Us || p.size() < kPayloadSize) return Bytes(p.begin(), p.end());
+    if (l == Layout::OnlineTest) {
+        Bytes b;
+        if (valid_test_game(before)) b.assign(before.begin(), before.begin() + std::ptrdiff_t(kTestPayloadSize));
+        else b.resize(kTestPayloadSize), fresh_test_record(b.data() + kTestRecord), put32(b, test_option(0x1100), 1); // (display_license_bestline: on)
+        for (const auto& m : kTestMoved) std::memcpy(b.data() + m[1], p.data() + m[0], m[2]);
+        if (std::memcmp(b.data() + kTestRecord, p.data() + kRidingRecord, 8) != 0) fresh_test_record(b.data() + kTestRecord); // (another car's)
+        put_test_record(b.data() + kTestRecord, p.data() + kRidingRecord);
+        put32(b, test_option(8), kTestOptionBlock);
+        fill_header(b);
+        return b;
+    }
     Bytes b(kJapanPayloadSize, 0);
     std::memcpy(b.data(), p.data(), kGameZone);
     std::memcpy(b.data() + kGameZone + kJapanShift, p.data() + kGameZone, kPayloadSize - kGameZone);
@@ -401,6 +460,16 @@ std::optional<Bytes> from_layout(ByteSpan p, Layout l) {
     if (l == Layout::Us) {
         if (!valid_game(p)) return std::nullopt;
         return Bytes(p.begin(), p.begin() + kPayloadSize);
+    }
+    if (l == Layout::OnlineTest) {
+        if (valid_game(p)) return Bytes(p.begin(), p.begin() + kPayloadSize); // (a game of this disc kept in the US layout)
+        if (!valid_test_game(p)) return std::nullopt;
+        Bytes b = new_game_payload();
+        for (const auto& m : kTestMoved) std::memcpy(b.data() + m[0], p.data() + m[1], m[2]);
+        std::memset(b.data() + kRidingRecord, 0, CarRecord::kSize);
+        get_test_record(b.data() + kRidingRecord, p.data() + kTestRecord);
+        fill_header(b);
+        return b;
     }
     if (p.size() < kJapanPayloadSize || get32(p, 0) != kPayloadMagic || get32(p, 4) != u32(-s32(kJapanPayloadSize - 0x10)) ||
         get32(p, 8) != crc32(ByteSpan(p.data() + 0x10, kJapanPayloadSize - 0x10)))
@@ -550,6 +619,73 @@ bool read_game(ByteSpan p, GameState& s, const Codes& codes, std::vector<int>* r
     std::memcpy(s.logger_display.data(), p.data() + kLogger, 5);
     s.saved_menu_depth = s32(get32(p, kContext + 0x40));
     s.saved_menu_stack.assign(p.begin() + kContext + 0x44, p.begin() + kContext + 0x144);
+    return true;
+}
+
+size_t garage_slot(Layout l) { return l == Layout::OnlineTest ? slot_size(kTestRecordSize) : kSlotSize; }
+size_t garage_file_size(Layout l) { return 0x40 + GameState::kGarageSize * garage_slot(l); }
+size_t garage_slot(size_t file_size) {
+    return file_size >= garage_file_size(Layout::OnlineTest) ? garage_slot(Layout::OnlineTest) : kSlotSize;
+}
+
+bool complete_garage(size_t file_size, Layout l) {
+    // Never treat a shortened Online file as a retail one just because its first
+    // few records fit. The compatibility layout has a specific length.
+    if (l == Layout::OnlineTest && file_size == garage_file_size(Layout::Us)) return true;
+    return file_size >= garage_file_size(l) && garage_slot(file_size) == garage_slot(l);
+}
+
+Bytes slot_record(const CarRecord& record, size_t slot, ByteSpan before) {
+    if (slot == kSlotSize) return Bytes(record.bytes.begin(), record.bytes.end());
+    Bytes b(kTestRecordSize);
+    fresh_test_record(b.data());
+    // (The slot's own bytes stay while it holds the same car.)
+    if (before.size() >= kTestRecordSize && std::memcmp(before.data(), record.bytes.data(), 8) == 0) std::memcpy(b.data(), before.data(), kTestRecordSize);
+    put_test_record(b.data(), record.bytes.data());
+    return b;
+}
+
+CarRecord record_of_slot(ByteSpan from) {
+    CarRecord r;
+    r.bytes.fill(0);
+    if (from.size() >= kTestRecordSize) get_test_record(r.bytes.data(), from.data());
+    else std::memcpy(r.bytes.data(), from.data(), std::min(from.size(), CarRecord::kSize));
+    return r;
+}
+
+void put_racing_numbers(Bytes& b, const GameState& s) {
+    for (size_t i = 0; i < GameState::kGarageSize; ++i)
+        if (i >= s.garage.size() || s.garage[i].kept_flags == 0) {
+            const size_t o = kGarageList + 0x20 * i + 0x18;
+            put32(b, o, get32(b, o) | kNoNumber);
+        }
+}
+
+Bytes write_release(const GameState& s, const Codes& codes, Layout l) {
+    Bytes ours = write_game(s, codes);
+    if (l == Layout::OnlineTest) put_racing_numbers(ours, s);
+    Bytes b = to_layout(ours, l, s.release_image);
+    if (l == Layout::OnlineTest) {
+        put32(b, kTestWithdrawn, u32(s.withdrawn_gt4));
+        put_text(b, kTestAccount, kTestName, s.account), put_text(b, kTestPassword, kTestName, s.password);
+        if (s.options.contains("entrance_addr")) put_text(b, test_option(kTestEntrance), kTestEntranceSize, s.option_text("entrance_addr"));
+        for (const auto& [name, at] : kTestNumbers)
+            if (s.options.contains(name)) put32(b, test_option(at), u32(s.option_int(name)));
+        fill_header(b);
+    }
+    return b;
+}
+
+bool read_release(ByteSpan p, GameState& s, const Codes& codes, Layout l, std::vector<int>* records_wanted) {
+    const std::optional<Bytes> ours = from_layout(p, l);
+    if (!ours || !read_game(*ours, s, codes, records_wanted)) return false;
+    if (l == Layout::OnlineTest && valid_test_game(p)) {
+        s.release_image.assign(p.begin(), p.begin() + std::ptrdiff_t(kTestPayloadSize));
+        s.withdrawn_gt4 = int(get32(p, kTestWithdrawn));
+        s.account = get_text(p, kTestAccount, kTestName), s.password = get_text(p, kTestPassword, kTestName);
+        s.options["entrance_addr"] = get_text(p, test_option(kTestEntrance), kTestEntranceSize);
+        for (const auto& [name, at] : kTestNumbers) s.options[name] = s32(get32(p, test_option(at)));
+    }
     return true;
 }
 

@@ -152,6 +152,73 @@ TEST(suspend_saves_paths_and_disc_isolation) {
     CHECK(race::suspend::format_run_id(0x00123456789abcdeull) == "00123456789abcde");
 }
 
+TEST(suspend_saves_older_launch_is_never_a_recovery_candidate) {
+    const std::string root = fresh_dir("gt4r-suspend-older");
+    const SuspendSaves saves(root, "us200");
+    const auto& store = saves.store(SaveKind::Manual);
+    const auto& paths = store.paths();
+    CHECK(write_next(saves, SaveKind::Manual, 11, 1000));
+    const Bytes current = read_bytes(paths.main);
+    // The list uses only the common launch prefix. Relabel that same payload to exercise the version boundary.
+    const auto older = [&](u16 version, u16 ghost_version = 0) {
+        const auto file = xs::parse_container(make_checkpoint(22, 2000, 9), sim::suspend::kGt4Container);
+        std::vector<xs::WriteChunk> chunks;
+        for (const auto& c : file.chunks) {
+            const bool launch = c.type == xs::tag("GLCH");
+            chunks.push_back({c.type, launch ? version : c.version, c.mandatory, c.compressed, c.payload});
+        }
+        if (ghost_version) chunks.push_back({xs::tag("GGHO"), ghost_version, false, true, Bytes{0x55}});
+        return xs::write_container(chunks, 3, xs::Compression::Zstd, sim::suspend::kGt4Container);
+    };
+
+    for (u16 version : {1, 2}) {
+        const Bytes file = older(version);
+        put_bytes(paths.main, file);
+        const auto scan = store.scan();
+        CHECK(scan.main.state == CheckpointFileState::Invalid);
+        CHECK(!scan.best() && !store.read());
+        CHECK(!race::suspend::read_launch_shell(file));
+        CHECK(saves.runs().empty());
+        CHECK(saves.manual_holds_other(0) && saves.manual_holds_other(22));
+        const auto list = saves.runs(race::suspend::RunList::IncludeOlder);
+        CHECK(list.size() == 1);
+        if (!list.empty()) {
+            CHECK(list.front().older_format());
+            CHECK(list.front().probe.resume->run_id == 22);
+            CHECK(list.front().probe.resume->display_title == "Tsukuba - lap 1");
+        }
+        CHECK(saves.remove_run(22)); // Finishing a race only clears current saves.
+        CHECK(read_bytes(paths.main) == file);
+    }
+
+    // A usable backup still wins, even one with an earlier generation than the older format.
+    put_bytes(paths.backup, current);
+    const auto recovered = saves.runs(race::suspend::RunList::IncludeOlder);
+    CHECK(recovered.size() == 1 && !recovered.front().older_format() && recovered.front().source == SlotSource::Backup);
+    CHECK(!saves.manual_holds_other(11));
+    CHECK(store.remove());
+
+    // With an older launch, only the ghost formats used alongside that version are recognized.
+    for (u16 launch : {1, 2}) {
+        for (u16 ghost : {1, 2, 3}) {
+            put_bytes(paths.main, older(launch, ghost));
+            CHECK(saves.runs(race::suspend::RunList::IncludeOlder).size() == (ghost <= launch ? 1u : 0u));
+            CHECK(!store.read());
+        }
+    }
+    put_bytes(paths.main, older(4));
+    CHECK(saves.runs(race::suspend::RunList::IncludeOlder).empty());
+    put_bytes(paths.main, corrupt_glch(older(1)));
+    CHECK(saves.runs(race::suspend::RunList::IncludeOlder).empty());
+    put_bytes(paths.main, older(1));
+    CHECK(write_next(saves, SaveKind::Background, 33, 900));
+    const auto both = saves.runs(race::suspend::RunList::IncludeOlder);
+    CHECK(both.size() == 2 && !both.front().older_format() && both.back().older_format());
+    CHECK(saves.remove_run(22, race::suspend::RunList::IncludeOlder));
+    CHECK(!gt3r::host_path_exists(paths.main));
+    CHECK(saves.runs().size() == 1);
+}
+
 TEST(suspend_saves_manual_background_and_run_id) {
     const std::string root = fresh_dir("gt4r-suspend-runs");
     const SuspendSaves saves(root, "us200");
@@ -194,6 +261,26 @@ TEST(suspend_saves_manual_background_and_run_id) {
     runs = saves.runs();
     CHECK(runs.size() == 1 && runs[0].probe.resume->run_id == 22);
     CHECK(saves.remove_run(22) && saves.runs().empty());
+}
+
+TEST(suspend_saves_confirm_current_manual_target) {
+    const SuspendSaves saves(fresh_dir("gt4r-suspend-confirm"), "us200");
+    const auto empty = saves.manual_target(11);
+    CHECK(!empty.needs_confirmation({}));
+    CHECK(write_next(saves, SaveKind::Manual, 22, 1000));
+    const auto other = saves.manual_target(11);
+    CHECK(other.needs_confirmation(empty));
+    CHECK(!saves.manual_target(11).needs_confirmation(other));
+    CHECK(!saves.manual_target(22).needs_confirmation(empty));
+
+    // The slot changed while the replacement question was open.
+    CHECK(write_next(saves, SaveKind::Manual, 22, 2000));
+    CHECK(saves.manual_target(11).needs_confirmation(other));
+    CHECK(saves.remove_run(22));
+    CHECK(write_next(saves, SaveKind::Manual, 33, 3000));
+    const auto different = saves.manual_target(11);
+    CHECK(different.next_generation == other.next_generation);
+    CHECK(different.needs_confirmation(other));
 }
 
 TEST(suspend_saves_rotation_and_generation_monotonicity) {

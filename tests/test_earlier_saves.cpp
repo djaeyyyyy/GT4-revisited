@@ -202,12 +202,8 @@ struct StatusFlow : Flow {
     }
     // Power on to Gran Turismo mode's map with a new game (a first boot: the game's name entry at once).
     bool to_map() {
-        rt->boot();
-        rt->start_project(rt->first_project());
-        for (int i = 0; i < 400 && page() != "EntryRoot" && !rt->finished(); ++i) rt->update();
-        rt->settle();
-        if (page() != "EntryRoot") return false;
-        press({menu::Key::Up, menu::Key::Left, menu::Key::Accept, menu::Key::Right, menu::Key::Down});
+        boot_to_name_entry();
+        if (page() != "EntryRoot" || !type_p()) return false;
         rt->key(menu::Key::Accept);
         rt->settle();
         press({menu::Key::Accept});
@@ -219,6 +215,7 @@ struct StatusFlow : Flow {
         press({menu::Key::Accept});
         if (!rt->finished() || rt->wanted_project() != "gtmode" || !rt->advance()) return false;
         rt->settle();
+        past_messages();
         return page() == "TopRoot";
     }
     bool to_status() {
@@ -254,6 +251,11 @@ TEST(disc_earlier_gt3_transfer_on_the_status_page) {
     // Start: "Transfer game data". The game asks for the save: the choice is offered (the game being played first).
     f.press({menu::Key::Start});
     std::optional<menu::TransferChoice> c = menu::take_transfer_choice(*f.rt);
+    if (test::online_test(*disc)) { // (its Status page takes nothing from an earlier game)
+        CHECK(!c && f.page() == "StatusRoot" && f.clean());
+        fs::remove_all(dir), fs::remove_all(gt3r);
+        return;
+    }
     CHECK(c && c->found.size() == 2 && c->found[0].name == "Started" && c->licenses && c->gt3 && !menu::take_transfer_choice(*f.rt));
     CHECK(f.page() == "StatusRoot"); // (the scripts wait)
     if (!c || c->found.size() < 2) return;
@@ -296,6 +298,7 @@ TEST(disc_earlier_gt3_transfer_on_the_status_page) {
 TEST(disc_earlier_gt3_transfer_from_a_console_card) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    if (test::online_test(*disc)) SKIP("the online public test's Status page takes nothing from an earlier game");
     if (disc->info().region != "us") SKIP("the US program's transfer (licenses and credits both from Gran Turismo 3's US save)");
     const fs::path dir = fresh("gt4r-test-transfer-card");
     put(dir / "memorycard" / "BASCUS-97102GAMEDATA" / "BASCUS-97102GAMEDATA", gt3_file(42'000, all(2, 8)));
@@ -333,6 +336,7 @@ TEST(disc_earlier_gt3_transfer_from_a_console_card) {
 TEST(disc_earlier_prologue_licenses_then_gt3_credits) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    if (test::online_test(*disc)) SKIP("the online public test's Status page takes nothing from an earlier game");
     const fs::path dir = fresh("gt4r-test-transfer-prologue"), gt3r = fresh("gt4r-test-transfer-prologue-gt3r");
     put(gt3r / "saves" / "Done.sav", gt3r_save(30'000, all(-1), "Done"));
     std::vector<int> medals = all(1, 6); // (B's lessons only: B)
@@ -350,7 +354,8 @@ TEST(disc_earlier_prologue_licenses_then_gt3_credits) {
     menu::answer_transfer_choice(*f.rt, *prologue);
     f.rt->settle();
     f.see();
-    CHECK(!f.dialogs.empty() && f.dialogs.back().rfind("GT4 Prologue game save: LIC\nThe B and A Licenses can be transferred from GT4 Prologue.", 0) == 0);
+    const std::string ask = "The B and A Licenses can be transferred from GT4 Prologue.";
+    CHECK(!f.dialogs.empty() && f.dialogs.back().rfind("GT4 Prologue game save: LIC\n" + ask, 0) == 0);
     std::printf("  asked: %s\n", f.dialogs.empty() ? "" : f.dialogs.back().c_str());
     f.press({menu::Key::Right, menu::Key::Accept}); // OK
     f.see();

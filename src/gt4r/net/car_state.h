@@ -20,9 +20,8 @@ using gt3r::net::PadInput;
 constexpr s32 kClockPerStep = 50;
 
 // The motion of a car's record, and the record with a motion put in: position, velocity, attitude, yaw rate, engine speed,
-// steering command and axle speeds bit for bit, the rates, wheel speeds and suspension in their fixed units. A field whose
-// own value is what the motion says (within its unit) stays as it is, so a prediction that has run as its owner's car did is
-// not touched. Returns the distance the car was moved (metres).
+// steering command, axle speeds, rates, wheel speeds and suspension bit for bit (the last three within gt3r::net::bounded's
+// limits). Returns the distance the car was moved (meters).
 CarMotion car_motion(const sim::Session& s, size_t car);
 float put_motion(sim::Session& s, size_t car, const CarMotion& m);
 

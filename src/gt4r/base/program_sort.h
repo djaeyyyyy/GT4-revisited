@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-namespace gt4r::menu {
+namespace gt4r {
 
 template <class T, class Less> void program_sort(std::vector<T>& v, Less less) {
     const long n = long(v.size());
@@ -28,9 +28,10 @@ template <class T, class Less> void program_sort(std::vector<T>& v, Less less) {
             const T pivot = less(a, b) ? less(b, c) ? b : less(a, c) ? c : a : less(a, c) ? a : less(b, c) ? c : b;
             long i = first, j = last;
             for (;;) {
-                while (less(v[size_t(i)], pivot)) ++i;
+                // (The bounds are ours: a compare function that contradicts itself must not leave the array.)
+                while (i < last && less(v[size_t(i)], pivot)) ++i;
                 --j;
-                while (less(pivot, v[size_t(j)])) --j;
+                while (j > first && less(pivot, v[size_t(j)])) --j;
                 if (!(i < j)) break;
                 std::swap(v[size_t(i)], v[size_t(j)]);
                 ++i;
@@ -43,7 +44,7 @@ template <class T, class Less> void program_sort(std::vector<T>& v, Less less) {
     auto unguarded = [&](long last) {
         T value = v[size_t(last)];
         long next = last - 1;
-        while (less(value, v[size_t(next)])) v[size_t(last)] = v[size_t(next)], last = next, --next;
+        while (next >= 0 && less(value, v[size_t(next)])) v[size_t(last)] = v[size_t(next)], last = next, --next;
         v[size_t(last)] = std::move(value);
     };
     const long head = std::min<long>(n, 16);
@@ -57,4 +58,4 @@ template <class T, class Less> void program_sort(std::vector<T>& v, Less less) {
     for (long i = head; i < n; ++i) unguarded(i);
 }
 
-} // namespace gt4r::menu
+} // namespace gt4r

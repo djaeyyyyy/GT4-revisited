@@ -43,6 +43,13 @@ bool g_extend_grid = false;
 OrigRace* active_race() { return g_active; }
 void set_extend_grid(bool on) { g_extend_grid = on; }
 
+void OrigRace::set_mode(Ee& ee, u32 value) {
+    // Both the conductor and the race object's mode word select the player's driver (0x3F1760).
+    mode = value;
+    const u32 offset = japan() ? 0xCC0 : running_release() == sim::Release::OnlineTest ? 0xD8C : 0xCC8;
+    ee.w32(ee.r32(info + 0x84) + offset, mode);
+}
+
 void pad_frame(const Pad& p, u8* b) {
     std::memset(b, 0, 0x20);
     auto axis = [](float v) { return s32(std::lround(std::clamp(v, -1.0f, 1.0f) * 4096.0f)); };
@@ -69,13 +76,17 @@ db::SpecDb open_db(Disc& disc) {
 
 void boot(Ee& ee, Disc& disc, db::SpecDb& sdb) {
     const gt3r::CoreImage core = gt3r::CoreImage::decode(disc.read_program());
-    // Only programs with an address map run (program_map.h: v1.01's own, Japan's): another build's routines are elsewhere.
+    // Only programs with an address map run (program_map.h: v1.01's own, Japan's, the online public test's): another build's
+    // routines are elsewhere.
     const std::optional<sim::Release> release = sim::release_of(core.program, core.load_address);
-    if ((release != sim::Release::Us && release != sim::Release::Japan) || sim::traditional_chinese_build(core.program, core.load_address))
+    if ((release != sim::Release::Us && release != sim::Release::Japan && release != sim::Release::OnlineTest) ||
+        sim::traditional_chinese_build(core.program, core.load_address))
         throw std::runtime_error(std::string("the interpreter has no address map for ") + disc.info().serial + "'s program");
     set_release(*release);
     const Segments seg = segments();
     ee.load_program(core.program, core.load_address, seg.text_end, seg.bss_start, seg.bss_end, seg.gp);
+    // The console's clock (0x5B8450: its timer's count), which the online public test's race step reads; 0 here.
+    if (const u32 a = pa_or_0(0x5B8450)) ee.hle(a, [](Ee& e) { e.set_v0(0); }, "clock");
     ee.hle(kCacheFind, [](Ee& e) { e.set_v0(0); }, "row cache find");
     ee.hle(kCacheKeep, [](Ee&) {}, "row cache keep");
     ee.hle(
@@ -146,16 +157,16 @@ bool setup_race(Ee& ee, Disc& disc, db::SpecDb& sdb, const std::string& course, 
         ee.w32(o.container + 4 * u32(course::kSlotRunway), o.runway);
         o.course = ee.alloc(0x200, 64);
         ee.w32(o.course + 4, o.container);
-        ee.w32(o.course + 0xB0, 0xFFFFFFFF); // no layout of the course's sections: the road's own grid
+        ee.w32(o.course + course_off(0xB0), 0xFFFFFFFF); // no layout of the course's sections: the road's own grid
         if (drivers) { // the driver file: its lines' section at +0x9C, the four driver sets at +0xA0 ..
             const gt3r::Volume::Entry* ad = disc.volume().find("crs/" + course + ".ad");
             if (!ad) return err = "no driver file crs/" + course + ".ad", false;
             const Bytes f = disc.volume().read(*ad);
             const u32 at = ee.alloc_bytes(f, 64);
             auto slot = [&](u32 k) { return f.size() >= 4 * (k + 1) ? rd32(f, 4 * k) : 0u; };
-            if (slot(1)) ee.w32(o.course + 0x9C, at + slot(1));
+            if (slot(1)) ee.w32(o.course + course_off(0x9C), at + slot(1));
             for (u32 k = 0; k < 4; ++k)
-                if (slot(2 + k)) ee.w32(o.course + 0xA0 + 4 * k, at + slot(2 + k));
+                if (slot(2 + k)) ee.w32(o.course + course_off(0xA0) + 4 * k, at + slot(2 + k));
         }
 
         u32 course_id = 0;
@@ -199,20 +210,21 @@ bool setup_race(Ee& ee, Disc& disc, db::SpecDb& sdb, const std::string& course, 
             },
             "pad frame");
         for (int i = 0; i < o.cars; ++i) {
-            const u32 entry = ee.alloc(0x4000, 64);
+            const EntryLayout E = entry_layout();
+            const u32 entry = ee.alloc(E.size, 64);
             const u32 controller = ee.alloc(0x200, 16);
             ee.w32(controller, u32(i)), ee.w32(controller + 0xD0, pad_vt);
             ee.w32(controller + 0x1CC, i < human ? 1 : 0); // a player's
-            ee.w32(entry + 0x343C, controller);
+            ee.w32(entry + E.controller, controller);
             u32 car_id = 0;
             for (const db::CarEntry& c : sdb.cars())
                 if (c.label == labels[size_t(i)]) car_id = c.id;
             if (!car_id) return err = "no car " + labels[size_t(i)], false;
-            ee.call(kSetCar, {Arg::ptr(entry + 0x20), Arg::integer(s64(db::part_id(0, car_id)))}, 50'000'000);
+            ee.call(kSetCar, {Arg::ptr(entry + E.equipment), Arg::integer(s64(db::part_id(0, car_id)))}, 50'000'000);
             if (equipment && size_t(i) < equipment->size())
-                for (u32 k = 0; k < 0x178; ++k) ee.w8(entry + 0x20 + k, (*equipment)[size_t(i)][k]);
-            ee.w32(entry + 0x3444, u32(i));                // the start place
-            ee.w32(entry + 0x344C, i < human ? 0 : 1);     // who drives
+                for (u32 k = 0; k < 0x178; ++k) ee.w8(entry + E.equipment + k, (*equipment)[size_t(i)][k]);
+            if (E.narrow) ee.w16(entry + E.start, u16(i)), ee.w8(entry + E.driver, i < human ? 0 : 1);
+            else ee.w32(entry + E.start, u32(i)), ee.w32(entry + E.driver, i < human ? 0 : 1); // the start place, who drives
             ee.w32(arr + 4 * u32(i), entry);
             o.entries.push_back(entry);
         }
@@ -222,24 +234,25 @@ bool setup_race(Ee& ee, Disc& disc, db::SpecDb& sdb, const std::string& course, 
             // (the driving line's heading at a car, which the pad's steering reads: 0 without the lines)
             ee.hle(pa(0x4649F0), [](Ee& e) { e.fpr[0] = 0; }, "line heading");
         }
-        // The race's end (the finish's countdown and what it starts) is left out of the step.
-        ee.hle(pa(0x35F658), [](Ee&) {}, "race end");
+        // The race's end (the finish's countdown and what it starts) is left out of the step (the online public test's step
+        // has no such call: none to leave out).
+        if (const u32 a = pa_or_0(0x35F658)) ee.hle(a, [](Ee&) {}, "race end");
         // The parts list of the pit stops' tire choices is a file of its own: its reads are left out (no choices).
         ee.hle(pa(0x449E10), [](Ee&) {}, "parts information open");
         ee.hle(pa(0x44A048), [](Ee& e) { e.set_v0(0); }, "parts information row");
-        o.cond = ee.alloc(kCondSize, 64);
+        o.cond = ee.alloc(cond_size(), 64);
         ee.call(conductor ? conductor : kConductorCtor, {Arg::ptr(o.cond)}, 50'000'000);
         if (vtable) ee.w32(o.cond + kCondVtable, vtable);
         // GT4R_STEP_FUEL: the race's fuel rule (the rule block's byte +0x4C) on, every car's tank filled at its set-up.
-        if (std::getenv("GT4R_STEP_FUEL")) ee.w8(o.cond + 0xF818 + 0x4C, 1);
+        if (std::getenv("GT4R_STEP_FUEL")) ee.w8(o.cond + cond_off(0xF818) + 0x4C, 1);
         // GT4R_STEP_TREAD: a tread wear curve in the rule block (+0x2C .. +0x34), which the configuration makes the wear rules of.
         if (std::getenv("GT4R_STEP_TREAD")) {
             const u8 b[9] = {40, 60, 20, 5, 3, 10, 10, 25, 30};
-            for (u32 i = 0; i < 9; ++i) ee.w8(o.cond + 0xF818 + 0x2C + i, b[i]);
+            for (u32 i = 0; i < 9; ++i) ee.w8(o.cond + cond_off(0xF818) + 0x2C + i, b[i]);
         }
-        if (std::getenv("GT4R_RACE_GRID") || g_extend_grid) ee.w8(o.cond + 0xF818 + 0x21, 0xFF); // (the course.s layout: none)
+        if (std::getenv("GT4R_RACE_GRID") || g_extend_grid) ee.w8(o.cond + cond_off(0xF818) + 0x21, 0xFF); // (the course.s layout: none)
         ee.w32(o.cond, o.info);
-        ee.w32(o.cond + kCondCars, u32(o.cars));
+        ee.w32(o.cond + cond_off(kCondCars), u32(o.cars));
         if (std::getenv("GT4R_AI_PLACES")) // (each car's set-up, 0x363B10: its start kind and place, record frame)
             ee.probe(pa(0x363B10), [](Ee& e) {
                 float f[4];
@@ -248,7 +261,7 @@ bool setup_race(Ee& ee, Disc& disc, db::SpecDb& sdb, const std::string& course, 
             });
         if (before_init) before_init();
         const u32 vt = ee.r32(o.cond + kCondVtable);
-        const u32 init = vt + 0xE0;
+        const u32 init = vt + cond_init();
         ee.call(ee.r32(init + 4), {Arg::ptr(o.cond + u32(s32(s16(ee.r16(init))))), Arg::integer(o.mode)}, 2'000'000'000);
     } catch (const std::exception& e) {
         char b[64];

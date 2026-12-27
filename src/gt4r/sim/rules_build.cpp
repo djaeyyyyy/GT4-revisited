@@ -74,7 +74,7 @@ void drive_blocks(const Spec& s, const Program& program, const gt3r::sim::exact:
     };
     for (u32 k = 0; k < n; ++k) e.torque.x[k] = int_to_f(s32(s.b(0xC0 + k)) * 100) * F::raw(0x3DD6774E);
     if (n > 0) {
-        const F low = s.b(0x10C) ? int_to_f(s.b(0x10C)) * kPercent : kOne;
+        const F low = s.low_factor() ? int_to_f(s.low_factor()) * kPercent : kOne;
         const F high = s.h(0x10A) ? int_to_f(s.h(0x10A)) * F::raw(0x3A83126E) : kOne;
         F out = s.h(0x108) ? int_to_f(s.h(0x108)) * F::raw(0x3A83126E) : kOne;
         out = out * kPercent;

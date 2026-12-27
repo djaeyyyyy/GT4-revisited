@@ -39,7 +39,7 @@ class OursBeside {
 public:
     explicit OursBeside(Disc& disc);
     ~OursBeside();
-    bool begin(gt3r::diff::Ee& ee, OrigRace& o, db::SpecDb& sdb, const std::string& course, int hold);
+    bool begin(gt3r::diff::Ee& ee, OrigRace& o, db::SpecDb& sdb, const std::string& course, int hold, bool license);
     void before_step(gt3r::diff::Ee& ee);               // before the program's step
     void step(gt3r::diff::Ee& ee, const u8* record);    // after the program's step: ours, then the comparison
     std::string error;
@@ -90,6 +90,7 @@ struct FloatDemoOptions {
     int extra = 600;        // steps played past the recording's end
     bool verbose = false;   // the run's steps every second
     bool ours = false;      // our session beside the program's run (OursBeside)
+    bool own_start = false; // set up our cars from the event instead of loading the program's starting state
     // Called once the race is set up, before its first step (to install probes; FloatCensus::attach).
     std::function<void(gt3r::diff::Ee&)> on_setup;
     // Called after each of the program's steps (0: the race's first).
@@ -132,6 +133,7 @@ struct FloatCensus {
 };
 
 // gt4r_diff <disc> floats [demos] [label,label,... | all]: every demonstration scored (the default: all);
+// gt4r_diff <disc> floats car-labels: each car's id and label in the disc's database;
 // gt4r_diff <disc> floats census <label>: the float operations of that demonstration's run, per kind and per address
 // (GT4R_FLOATS_OUT=<file>: the addresses' counts as "address kind count" lines, and the functions' calls).
 // The Replay Theater's demo replays (replay/<name>/<name>, a memory card's replay file: floats_replays.cpp): their names,

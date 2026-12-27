@@ -17,6 +17,8 @@
 namespace gt4r::menu {
 
 // What the common confirm dialog answers without being shown, or what it says instead.
+struct GameNatives;
+
 struct CardAnswer {
     int answer = 0;
     std::string shown; // "" : not shown; else this, as a notice with OK, and then `answer`
@@ -32,20 +34,25 @@ bool matches_template(const std::string& text, const std::string& pattern);
 void reword_card_texts(Project& project, const std::string& language);
 
 // Saving by itself: when the game has changed since it was last saved or loaded (the options' autosave on). Called where no
-// script is running.
+// script is running: Prologue's pages as they change; Gran Turismo 4 when the player leaves the game or the app (its scripts
+// save it where the program does).
 void autosave(Runtime& rt);
+// The mark of the game as a save would write it: what tells autosave whether it has changed since (set when it is saved or
+// loaded).
+u32 game_print(GameNatives& n);
 // The game being played read from its folder, as the boot does (Prologue, whose boot's project is not run). False: none there,
 // or not readable (told once).
 bool load_saved_game(Runtime& rt);
 // The game saved now; "" or why not.
 std::string save_game_now(Runtime& rt);
 
-// Read-only handle to the runtime's active save slot and code mapping (nullopt without a save folder / with console_card).
+// The active save slot and code mapping (nullopt without a save folder / with console_card).
 struct ActiveSaveHandle {
     std::shared_ptr<save::GameSave> save;
     save::Codes codes;
-    std::string card_id;
+    std::string card_id; // relative to the runtime data folder, e.g. "games/0002"
 };
-std::optional<ActiveSaveHandle> active_save_handle(Runtime& rt);
+// With a card ID, look up the named game in this library without changing which game is active.
+std::optional<ActiveSaveHandle> active_save_handle(Runtime& rt, const std::string& card_id = {});
 
 } // namespace gt4r::menu

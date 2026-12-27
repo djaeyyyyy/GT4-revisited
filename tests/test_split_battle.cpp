@@ -140,6 +140,13 @@ TEST(disc_split_rules_bytes) {
         return std::array<int, 4>{e.bytes[0x64], e.bytes[0x68], e.bytes[0x69], e.bytes[0x6A]};
     };
     CHECK((pace(0) == std::array<int, 4>{0xFF, 0, 0, 0}) && (pace(1) == std::array<int, 4>{0, 7, 20, 20}) && (pace(2) == std::array<int, 4>{0, 20, 10, 20}));
+    std::vector<u8> own = sample->bytes; // the online public test's
+    race::put_boost(own, 1, true);
+    CHECK(own[0x64] == 0 && own[0x68] == 5 && own[0x69] == 100 && own[0x6A] == 30);
+    race::put_boost(own, 2, true);
+    CHECK(own[0x64] == 0 && own[0x68] == 10 && own[0x69] == 30 && own[0x6A] == 20);
+    race::put_boost(own, 0, true);
+    CHECK(own[0x64] == 0xFF && own[0x68] == 0);
     std::vector<u8> short_row(8);
     race::put_boost(short_row, 1), race::put_tire_damage(short_row, 1);
     CHECK(short_row == std::vector<u8>(8));
@@ -248,9 +255,18 @@ TEST(disc_split_two_pads) {
             if (boost == 2) CHECK(behind > 1.1f && behind <= 1.2001f);
             else CHECK(behind == 1.0f);
             CHECK(session.cars()[1 - leader].speed > 5);
-            // The leader's finish: its driver cruises; the other's pad goes on.
+            // Finish while steering with the handbrake held. Only the leader's driver takes over.
+            in[leader].steer = 1;
+            in[leader].handbrake = true;
+            field->step(session, in);
+            CHECK(session.record(leader).handbrake.host() > 0);
             field->finish_run(session, leader);
             CHECK(field->kind(leader) == 5 && field->kind(1 - leader) == 0);
+            in[1 - leader].handbrake = true;
+            field->step(session, in);
+            CHECK(session.record(leader).handbrake.host() == 0);
+            CHECK(session.record(leader).steer_cmd.host() == field->snapshot(leader).steer);
+            CHECK(session.record(1 - leader).handbrake.host() > 0);
             for (int step = 0; step < 1200; ++step) {
                 for (size_t i = 0; i < 2; ++i) in[i] = {};
                 in[leader].throttle = 1; // (its pad does nothing now)

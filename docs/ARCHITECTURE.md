@@ -15,9 +15,12 @@ git submodule `engine/gt3r`; this repository adds what Gran Turismo 4 needs on t
 
 `CMakeLists.txt` compiles the submodule's engine sources into `gt3r_engine` exactly as its own
 build does (same sources, dependencies and generated headers), then `gt4r_engine` from
-`src/gt4r` (everything but `app/`), then the `gt4r` executable. The executable also compiles
-three files of the submodule's `src/app`: its UI toolkit (`ui.cpp`, `ui_font.cpp`,
-`button_prompts.cpp`), which is not game specific.
+`src/gt4r` (everything but `app/`), then the `gt4r` executable. The executable also compiles the shared app sources listed in
+`GT3R_UI_SOURCES`. They include the UI renderer, fonts and prompts, the landscape layout and
+gestures, the launcher, the vehicle catalog, pickers, the lobby and the race tools.
+`app/page.*` supplies GT4's common rows and confirmation dialogs. The screens own their
+disc queries, eligibility, save formats and actions. The [landscape notes](design/revisited-touch.md)
+cover the split between the app and the game's own pages.
 
 Includes tell the two apart: `"gt4r/disc/disc.h"` is ours, `"disc/iso9660.h"` the shared
 engine's. Our code is in namespace `gt4r`, the engine's in `gt3r`.
@@ -27,6 +30,14 @@ app name (`org.gt4revisited.gt4r`), message boxes, `--version`. At start it give
 name, version and log file stem (the engine's `base/app_identity.h`), which the engine uses for
 the log (`gt4r.log`, `gt4r.prev.log`, the build information it starts with), the text a host sends a player whose copy
 is too old, and the disc's volume in the log.
+
+The game logs memory at startup, on entering a course, after the load frame, every 15 seconds
+and when it detects a lost graphics device. Game RAM is the process's resident memory. On Windows,
+compare the game's local GPU usage with its current DXGI budget. The dedicated VRAM figure is
+the adapter's capacity. Windows also reports non-local usage where supported, the peak working
+set and how much more memory the process can commit. Metal reports allocated resources and the
+recommended working set. Linux reports resident VRAM where the driver exposes it through DRM.
+GPU memory can overlap game RAM, especially on unified memory systems. Don't add them together.
 
 ## Principles (the shared engine's, kept here)
 
@@ -140,7 +151,8 @@ Gran Turismo 4's.
 - **The program's tables.** Gran Turismo 4's are values in our code (`sim/program_tables*`,
   SCUS-97328 v1.01's). `sim::Program` serves them by their v1.01 address on any Gran Turismo 4
   disc and checks the disc's own program against them once, logging what differs or is missing
-  (physics.md "Program tables"). Prologue's are values too (`sim/program_tables_prologue*`,
+  (physics.md "Program tables"). The online public test's own values are read from its program instead
+  (physics.md "The releases"); Spec II's disc runs the same program with a module of its own (formats/spec_ii.md). Prologue's are values too (`sim/program_tables_prologue*`,
   SCPS-15055 v1.01's), served on any Prologue disc and checked against its program once
   (formats/prologue.md "The program").
 - **The engine's GT3 tables** are never used: `sim::core_program` (the engine's `ProgramData`) holds Gran

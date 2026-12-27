@@ -1,9 +1,12 @@
 #include "gt4r/menu/layout.h"
 
+#include "base/log.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
 
 namespace gt4r::menu {
 
@@ -90,8 +93,9 @@ Property read_property(Lexer& lx, std::string name, int depth) {
             if (p.items.size() + p.widgets.size() > kMaxItems) throw FormatError("layout: too many items");
         }
         lx.next();
+        // (the items are read to the list's end: a count that differs, as in edited files, is noted and not used)
         if (size_t(std::strtoul(n.text.c_str(), nullptr, 10)) != p.items.size() + p.widgets.size())
-            throw FormatError("layout: a list's count does not match its items");
+            LOG_DEBUG("layout: the list %s's count %s; it holds %zu items", p.name.c_str(), n.text.c_str(), p.items.size() + p.widgets.size());
         return p;
     }
     const Token type = lx.next();
@@ -182,6 +186,44 @@ void clip_select_bars(Widget& w, bool in_scroll_box) {
         for (Widget& c : p.widgets) clip_select_bars(c, w.type == "ScrollBox");
 }
 
+// The online public test's projects keep panels their pages share (`project_component`), and a page writes a part of one as
+// 'Panel::Part' with the properties that differ: each such widget gets the part's type and its other properties
+// (docs/formats/menu.md, "The online public test's shared panels").
+struct Copies {
+    std::unordered_map<std::string, const Widget*> parts;
+
+    void add(const Widget& part, const std::string& above) {
+        const std::string path = above.empty() ? part.name() : above + "::" + part.name();
+        parts.emplace(path, &part);
+        for (const Widget& c : part.children()) add(c, path);
+    }
+    void resolve(Widget& w) const {
+        for (Property& p : w.properties)
+            for (Widget& c : p.widgets) resolve(c);
+        if (w.type.size() < 2 || w.type.front() != '\'' || w.type.back() != '\'') return;
+        const std::string path = w.type.substr(1, w.type.size() - 2);
+        const auto it = parts.find(path);
+        if (it == parts.end()) {
+            LOG_WARN("layout: no shared part %s", path.c_str());
+            return;
+        }
+        w.prototype = path, w.type = it->second->type;
+        for (const Property& p : it->second->properties)
+            if (!w.find(p.name)) w.properties.push_back(p);
+    }
+};
+
+void resolve_copies(Widget& project) {
+    const Property* component = project.find("project_component");
+    if (!component) return;
+    // (from a copy: the parts stay where they are while the pages change)
+    const Property shared = *component;
+    Copies copies;
+    for (const Widget& holder : shared.widgets)
+        for (const Widget& panel : holder.children()) copies.add(panel, {});
+    copies.resolve(project);
+}
+
 } // namespace
 
 Widget parse_layout(std::string_view text) {
@@ -193,6 +235,7 @@ Widget parse_layout(std::string_view text) {
     Widget w = read_widget(lx, type.text, 0);
     if (lx.next().kind != Token::End) throw FormatError("layout: text after the widget");
     if (text.find("cond_active") != std::string_view::npos && text.find("visible_condition") == std::string_view::npos) clip_select_bars(w, false);
+    resolve_copies(w);
     return w;
 }
 
@@ -208,6 +251,10 @@ std::string Widget::text(std::string_view property, std::string_view fallback) c
 }
 
 float Widget::number(std::string_view property, float fallback) const {
+    if (property.size() == 6 && property.starts_with("chip_") && chip != std::array<u32, 4>{}) {
+        const size_t i = size_t(property.back() - '0');
+        if (i < chip.size()) return float(s32(chip[i]));
+    }
     const Property* p = find(property);
     return p && !p->values.empty() ? to_float(p->values[0]) : fallback;
 }

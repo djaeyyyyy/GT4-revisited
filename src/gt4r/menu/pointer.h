@@ -31,6 +31,8 @@ struct PointerHit {
     int row = -1; // Arrow: -1 back, 1 on
 };
 PointerHit pointer_hit(Runtime& rt, const std::vector<DrawnBox>& drawn, float x, float y);
+// The exposed part of a car view whose page takes right-stick zoom (Spec II).
+bool pointer_car_view(Runtime& rt, const std::vector<DrawnBox>& drawn, float x, float y);
 
 // A drag's progress along a list (pointer_drag).
 struct PointerDrag {

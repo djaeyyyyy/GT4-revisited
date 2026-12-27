@@ -13,19 +13,34 @@ if [ -z "$TAG" ] || [ -z "$XR_COMMIT" ]; then
   echo "Could not read SDL's version from $engine (git submodule update --init?)" >&2
   exit 1
 fi
-if [ "$1" = "--xr" ]; then
-  if [ ! -d third_party/SDL-xr ]; then
-    git init -q third_party/SDL-xr
-    git -C third_party/SDL-xr fetch -q --depth 1 https://github.com/libsdl-org/SDL.git "$XR_COMMIT"
-    git -C third_party/SDL-xr checkout -q FETCH_HEAD
+
+# Gradle supplies the SDL source directory to CMake, bypassing FetchContent's patch step.
+# Check each patch separately so an existing checkout can pick up a new one. Use SDL as
+# the work tree even if a cached copy lacks .git, or Git can silently skip the patch.
+apply_sdl_patch() {
+  if git -C "$sdl" --work-tree=. apply --reverse --check --ignore-whitespace "$PWD/$1" 2>/dev/null; then
+    return
   fi
-  exit 0
+  if ! git -C "$sdl" --work-tree=. apply --ignore-whitespace "$PWD/$1"; then
+    echo "Could not apply ${1##*/}. Move android/$sdl aside and rerun this script to fetch the pinned SDL." >&2
+    exit 1
+  fi
+}
+
+if [ "$1" = "--xr" ]; then
+  sdl=third_party/SDL-xr
+  if [ ! -d "$sdl" ]; then
+    git init -q "$sdl"
+    git -C "$sdl" fetch -q --depth 1 https://github.com/libsdl-org/SDL.git "$XR_COMMIT"
+    git -C "$sdl" checkout -q FETCH_HEAD
+  fi
+else
+  sdl=third_party/SDL
+  if [ ! -d "$sdl" ]; then
+    git clone --depth 1 --branch "$TAG" https://github.com/libsdl-org/SDL.git "$sdl"
+  fi
+  apply_sdl_patch ../engine/gt3r/android/sdl-pipeline-cache.patch
 fi
-if [ ! -d third_party/SDL ]; then
-  git clone --depth 1 --branch "$TAG" https://github.com/libsdl-org/SDL.git third_party/SDL
-fi
-# The shared engine's change to SDL: the Vulkan device keeps its pipelines in a file between runs (GpuOptions::pipeline_cache).
-patch=../../../engine/gt3r/android/sdl-pipeline-cache.patch
-if ! git -C third_party/SDL apply --reverse --check "$patch" 2>/dev/null; then
-  git -C third_party/SDL apply "$patch"
-fi
+
+# Both builds sample textures in compute shaders.
+apply_sdl_patch ../engine/gt3r/cmake/patches/sdl-vulkan-compute-sampling.patch

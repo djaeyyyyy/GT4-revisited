@@ -44,11 +44,14 @@ struct TextStyle {
     gt3r::text::HAlign align = gt3r::text::HAlign::Left;
     gt3r::text::VAlign valign = gt3r::text::VAlign::Top;
     TextColor color;
-    // `equalized`: each line broken at a soft break ('\v') is spread to this width at its spaces.
+    // `equalized`: each line broken at a soft break ('\v'; '\x0e' at a hyphen in a word) is spread to this width at its spaces.
     float justify_width = 0;
     // A text face that is not `multiline` draws its text on one line: a '\n' in it does nothing
     // (0x490760; the Nissan hub's "One-make\r\nRaces", whose "\r" is a space wide).
     bool one_line = false;
+    // The text's last letter steps the pen by its own width, not its advance (0x492DF8: the renderer looks one letter ahead,
+    // 0x4940E8). So in the menus; a race's texts step it whole (0x493C70 does not look ahead).
+    bool last_by_width = false;
     // "%Bc" to "%Bf" (the four shape buttons) are drawn in these; other buttons in gray.
     std::array<TextColor, 4> button_colors{};
 };
@@ -85,8 +88,8 @@ inline size_t utf8_before(std::string_view s, size_t at) {
 // `justify_width`).
 TextLayout layout_menu_text(std::string_view utf8, const TextStyle& style, float x, float y);
 // The widths of the text's beginnings in one walk: (end, width) for each place the layout's walk
-// steps from, in order, `width` being layout_menu_text(utf8.substr(0, end), style, ...).width. A
-// place inside a mark ("%Crgb", "%Bx", "%F<name> ") is not among them.
+// steps from, in order, `width` being layout_menu_text(utf8.substr(0, end), style, ...).width (with
+// `last_by_width` off). A place inside a mark ("%Crgb", "%Bx", "%F<name> ") is not among them.
 std::vector<std::pair<size_t, float>> menu_text_widths(std::string_view utf8, const TextStyle& style);
 // The same in a box (x, y, w, h) by a face's `align` 0..8 (rows from the top, columns from the
 // left; 4 the middle): the style's alignment is set from it.

@@ -287,10 +287,9 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
             const float y_lo = fp.cy - fp.fy * ty_hi, y_hi = fp.cy - fp.fy * ty_lo;
             // Pixels a page unit: the console's (640 x 448 for the page) or, with sharp menu
             // models, the screen's (at the 3D's render scale, as a view sizes a repeated picture).
-            float kx = 0, ky = 0;
-            if (const SDL_Point px = app_.menu_model_size({0, 0, dst.w * 1000, dst.h * 1000}); px.x > 0) {
-                kx = float(px.x) / (at.w * 1000), ky = float(px.y) / (at.h * 1000);
-            } else {
+            const bool sharp = app_.video().sharp_menu_models;
+            float kx = menu_face3d::kConsolePixels.x, ky = menu_face3d::kConsolePixels.y;
+            if (sharp) {
                 float sx = 1, sy = 1;
                 int lw = 0, lh = 0;
                 SDL_RendererLogicalPresentation mode;
@@ -298,26 +297,28 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
                 if (SDL_GetRenderLogicalPresentation(app_.renderer(), &lw, &lh, &mode) && lw > 0 && lh > 0 &&
                     SDL_GetRenderLogicalPresentationRect(app_.renderer(), &lr))
                     sx = lr.w / float(lw), sy = lr.h / float(lh);
-                const float scale = std::min(app_.gpu()->render_scale(), 1.0f);
+                // A picture first made during a cross transition stays at the size it will have
+                // when the page settles, just like a model drawn through its own view below.
+                const float scale = std::min(app_.gpu()->render_scale(), 1.0f) / page_scale_;
                 kx = dst.w / at.w * sx * scale, ky = dst.h / at.h * sy * scale;
             }
-            // A new face (its page opened again): a spare picture of the same model seen the same way, at pixels as near.
+            // Keep a nearby size as a face grows or shrinks, within the same resolution setting.
+            const auto fits = [&](const Picture& p) {
+                return p.sharp == sharp && p.kx >= kx / 2 && p.kx <= kx * 2 && p.ky >= ky / 2 && p.ky <= ky * 2;
+            };
+            // A new face (its page opened again): a spare picture of the same model seen the same way.
             if (!f.picture.gpu && !spare_.empty()) {
                 const PictureKey scene = key_of(view, {}, eye, o, 0, 0);
                 for (auto it = spare_.begin(); it != spare_.end(); ++it) {
                     const Picture& s = it->picture;
-                    if (s.kx >= kx / 2 && s.kx <= kx * 2 && s.ky >= ky / 2 && s.ky <= ky * 2 && s.key.same_scene(scene)) {
+                    if (fits(s) && s.key.same_scene(scene)) {
                         f.picture = s, spare_.erase(it);
                         break;
                     }
                 }
             }
-            // The picture it has, while its pixels are within half and twice those asked for: the same part of the page,
-            // so drawn again only when what it shows changes, and laid larger or smaller. A page coming in through a
-            // cross transition shrinks from twice its size: its faces' pictures are not drawn again each picture.
             const Picture& had = f.picture;
-            if (had.valid && had.kx > 0 && had.ky > 0 && had.kx >= kx / 2 && had.kx <= kx * 2 && had.ky >= ky / 2 && had.ky <= ky * 2)
-                kx = had.kx, ky = had.ky;
+            if (had.valid && fits(had)) kx = had.kx, ky = had.ky;
             // A pixel's margin; sizes rounded up to 32 pixels (a few sizes, so a few views),
             // the part grown to match about its middle.
             constexpr int kStep = 32;
@@ -334,6 +335,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
             const menu::Rect on_page{vx0, vy0, vx1 - vx0, vy1 - vy0};
             const SDL_FRect src{(vx0 - ax) * kx, (vy0 - ay) * ky, on_page.w * kx, on_page.h * ky};
             if (draw_kept(f, menu_face3d::on_screen(on_page, at, dst), src, width, height, view, proj, eye, o, opacity)) {
+                f.picture.sharp = sharp;
                 f.picture.kx = kx, f.picture.ky = ky;
                 return;
             }
@@ -362,7 +364,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
     render::View3D* v3 = own.get();
     if (f.drawn == shown_ || page_scale_ != 1) v3 = view_.get(), o.repeated = true;
     f.drawn = shown_;
-    if (const SDL_Point px = app_.menu_model_size(shown); px.x > 0) o.fixed_width = px.x, o.fixed_height = px.y;
+    if (!app_.video().sharp_menu_models) menu_face3d::set_console_size(o, part);
     else if (page_scale_ != 1) { // (the shared view: o.repeated)
         // A growing page (set_page_scale): the picture made at the size View3D::draw makes it for the face once the page
         // is in (the screen's pixels at the scale its targets are made for), and stretched over the grown face.

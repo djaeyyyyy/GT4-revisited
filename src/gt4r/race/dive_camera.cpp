@@ -3,6 +3,7 @@
 #include "gt4r/race/picture_settings.h"
 
 #include "gt4r/sim/program_tables.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <algorithm>
 #include <cmath>
@@ -48,7 +49,7 @@ void set_view(ViewPose& out, const RVec& eye, float yaw, float pitch, float roll
 float width_of(float r) { return (((3.0f / 7.0f) * r - 3.0f / 7.0f) * r + 1) * r * 10 + 1.5f; }
 float lens_at(float width, float distance) { return 2 * std::atan(width / (2 * std::max(distance, 0.1f))) * kDegrees; }
 
-// Which camera (0x376638's tables 0x6210B8, 0x6210E0, 0x621108, 0x621130 by the shot's length and the car): nine shares, the last
+// Which camera (0x376638's tables 0x6210B8, 0x6210E0, 0x621108 by the shot's length): nine shares, the last
 // the rest: 0 on board, 1 .. 3 round the car, 4 .. 6 a fixed camera beside the road, 7 from above, 8 a roadside point. The disc's program
 // holds them; these are the ways through them.
 enum Way { kOnBoard = 0, kRound0 = 1, kRound2 = 3, kFix0 = 4, kFix2 = 6, kHeli = 7, kPoint = 8 };
@@ -77,7 +78,7 @@ bool DiveClock::step(std::optional<float> next, bool passed) {
     bool cut = next && passed;
     const float t = next ? *next : 100.0f;
     if (t > 8) {
-        timer_ -= kStep;
+        timer_ -= sim::StepRate::current().length();
         if (timer_ < 0) timer_ = 8, cut = true;
     } else {
         timer_ = t;
@@ -87,14 +88,15 @@ bool DiveClock::step(std::optional<float> next, bool passed) {
 
 std::optional<float> MusicMarkers::next(float now) const {
     if (at.empty()) return std::nullopt;
-    const float t = now + 1.0f / 30;
+    const float t = now + 2 * sim::StepRate::current().length();
     const auto it = std::upper_bound(at.begin(), at.end(), t);
     return (it == at.end() ? at.front() + length : *it) - t;
 }
 
 bool MusicMarkers::passed(float before, float now) const {
     if (now < before) return true; // (the piece begun again)
-    const float a = before + 1.0f / 30, b = now + 1.0f / 30;
+    const float lead = 2 * sim::StepRate::current().length();
+    const float a = before + lead, b = now + lead;
     const auto it = std::upper_bound(at.begin(), at.end(), a);
     return it != at.end() && *it <= b;
 }
@@ -105,11 +107,13 @@ bool DiveDirector::load(ByteSpan program, u32 load_address) {
     // Japan's program (SCPS-17001) has these tables 0x8AA0 (the shares) and 0x8AA8 (the tints and hues) bytes earlier
     // (0x618608, 0x619C58, 0x619E50, where its routines address them), the Simplified Chinese release's (SCCS-60002) 0x2D40 and 0x2C58 bytes later
     // (0x623DE8, 0x625358, 0x625550), the Traditional Chinese release's (SCAJ-30007) 0x80 bytes before Japan's; Europe's are at v1.01's places.
+    // The online public test's (SCUS-97436) are 0x41948 (the shares) and 0x41480 (the tints and hues) bytes later (0x6629F0, 0x663B80, 0x663D78).
     const std::optional<sim::Release> release = sim::release_of(program, load_address);
     const u32 before_japan = sim::traditional_chinese_build(program, load_address) ? 0x80 : 0;
     auto f = [&](u32 at) {
         if (release == sim::Release::Japan) at -= (at >= 0x622700 ? 0x8AA8 : 0x8AA0) + before_japan;
         else if (release == sim::Release::SimplifiedChinese) at += at >= 0x622700 ? 0x2C58 : 0x2D40;
+        else if (release == sim::Release::OnlineTest) at += at >= 0x622700 ? 0x41480 : 0x41948;
         float v = 0;
         if (at >= load_address && at - load_address + 4 <= program.size()) std::memcpy(&v, program.data() + (at - load_address), 4);
         else v = NAN;
@@ -151,17 +155,27 @@ bool DiveDirector::step(const World& w, bool cut, float length, ViewPose& out) {
     ++since_car_, ++frames_;
     cut_ = false;
     if (w.cars == 0) return false;
+    const size_t previous = car_;
     car_ = std::min(car_, w.cars - 1);
-    if (cut || kind_ == Kind::None) {
-        // Another car, at random, from four seconds on (0x400BA8).
-        if (since_car_ > 240 && kind_ != Kind::None) car_ = size_t(r_.below(int(w.cars)));
-        if (begin_shot(w, length)) {
-            cut_ = true, frames_ = 0, first_ = true;
-            // One cut of ten lets the picture trail (0x376C98).
-            trail_ = r_.next() < 0.1f ? r_.next() * 0.5f + 0.5f : 0.0f;
-        }
+    // Only a marker or Cross can change cars. Check the chosen car's pit camera even between markers (0x376C40).
+    if (cut && since_car_ > 4 * sim::StepRate::current().hz) car_ = size_t(r_.below(int(w.cars)));
+    const PitView pit = w.pit_view ? w.pit_view(car_) : PitView::None;
+    if (pit != PitView::None) {
+        cut_ = pit_view_ != pit || previous != car_;
+        pit_view_ = pit;
+        kind_ = Kind::None;
+    } else if (cut || (kind_ == Kind::None && pit_view_ != PitView::Exit)) {
+        // The forward view out of the pits runs to the next cut, even past the end of the lane.
+        pit_view_ = PitView::None;
+        cut_ = begin_shot(w, length);
+    }
+    if (cut_) {
+        frames_ = 0, first_ = true;
+        // One cut of ten lets the picture trail (0x376C98).
+        trail_ = r_.next() < 0.1f ? r_.next() * 0.5f + 0.5f : 0.0f;
     }
     color(cut);
+    if (pit_view_ != PitView::None) return false;
     bool ok = false;
     out.haze = false, out.depth_of_field = false, out.f_number = 8, out.focus = 100, out.body_hidden = false;
     if (kind_ == Kind::Point) ok = point_pose(w, out);

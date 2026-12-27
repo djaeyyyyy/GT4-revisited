@@ -234,6 +234,8 @@ std::optional<Charts> Showroom::charts(const Equipment& eq, F condition, int aut
     Charts c;
     c.engine = engine_figures(r.x.drive.e, condition);
     c.engine.ps = c.engine.ps + extra_power(r.x.drive.d, program_);
+    // (0x34B960 makes the driveline alone: a stepless box's second ratio still has the down-shift speed its builder gave it)
+    r.x.drive.d.down_rpm[0] = r.x.drive.d.built_down_rpm0;
     c.gears = gear_chart(r.x.drive.d, r.x.drive.e);
     return c;
 }

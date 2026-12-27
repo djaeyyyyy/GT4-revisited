@@ -65,12 +65,14 @@ struct Edit {
     std::optional<save::SaveDocument> doc;
     std::unique_ptr<SaveEditor> editor;
 
-    Edit(Disc& d, const char* name) : disc(d), dir(fs::temp_directory_path() / name), sdb(reader(d), config(d).list, "american") {
+    Edit(Disc& d, const char* name, const std::map<std::string, std::string>& options = {})
+        : disc(d), dir(fs::temp_directory_path() / name), sdb(reader(d), config(d).list, "american") {
         fs::remove_all(dir);
         fs::create_directories(dir);
-        save::GameSave card((dir / "memorycard").string(), save::database_codes(sdb), reader(d));
+        save::GameSave card((dir / "memorycard").string(), save::database_codes(sdb), reader(d), d.info().product);
         menu::GameState s;
         s.option_defaults("us");
+        for (const auto& [k, v] : options) s.options[k] = v;
         s.username = "Driver", s.money = 10'000;
         s.monitor_params.assign(0x2C, 1); // (a game's are its screen's)
         if (card.save_new(s, "Game Data") != save::Result::Ok) return;
@@ -79,8 +81,8 @@ struct Edit {
     }
     bool open() {
         std::string why;
-        const auto place = save::edit_place((dir / "memorycard").string(), "BASCUS-97328", &why);
-        if (place) doc = save::SaveDocument::open(*place, save::database_codes(sdb), "BASCUS-97328", &why);
+        const auto place = save::edit_place((dir / "memorycard").string(), disc.info().product, &why);
+        if (place) doc = save::SaveDocument::open(*place, save::database_codes(sdb), disc.info().product, &why);
         if (!doc) {
             std::printf("  %s\n", why.c_str());
             return false;
@@ -100,7 +102,7 @@ struct Edit {
     }
     // As the disc's program reads the files on disk.
     bool program_reads() {
-        const auto files = save::read_files(doc->place(), "BASCUS-97328");
+        const auto files = save::read_files(doc->place(), disc.info().product);
         if (!files) return false;
         std::vector<int> slots;
         const menu::GameState& s = doc->state;
@@ -124,12 +126,15 @@ TEST(disc_save_edit_lists) {
     if (!e.doc) return;
     SaveEditor& ed = *e.editor;
     CHECK(!e.changed()); // (opening and reading every list changes nothing)
-    CHECK(ed.cars().size() == 722 && ed.licenses().size() == 6 && ed.missions().size() == 34 && ed.wheels().size() > 100 && ed.wings().size() > 10);
+    std::printf("  %zu cars, %zu licenses, %zu missions, %zu wheels, %zu wings\n", ed.cars().size(), ed.licenses().size(), ed.missions().size(), ed.wheels().size(), ed.wings().size());
+    const bool spec_ii = test::spec_ii(*disc);
+    CHECK(ed.cars().size() == (spec_ii ? 744 : test::online_test(*disc) ? 723 : 722) && ed.licenses().size() == 6 && ed.missions().size() == (spec_ii ? 40 : 34) && ed.wheels().size() > 100 && ed.wings().size() > 10);
     size_t events = 0, races = 0, prizes = 0;
     for (const SaveEditor::EventList& l : ed.events())
         for (const SaveEditor::Event& ev : l.events) ++events, races += ev.races.size(), prizes += !ev.prize.empty();
     std::printf("  %zu events, %zu races, %zu with a prize car, %zu presents, %zu courses\n", events, races, prizes, ed.presents().size(), ed.courses().size());
-    CHECK(events == 143 && races == 522);
+    if (spec_ii) CHECK(events == 160 && races == 479);
+    else CHECK(events == 143 && races == 522);
     CHECK(prizes > 100 && ed.presents().size() > 20 && ed.courses().size() > 60);
     for (const SaveEditor::License& l : ed.licenses()) CHECK(l.tests.size() == (l.category == "l0c" ? 5u : 16u));
     for (const SaveEditor::CarKind& k : ed.cars()) CHECK(!k.name.empty() && !k.maker.empty());
@@ -255,7 +260,10 @@ TEST(disc_save_edit_events_and_prizes) {
     const int got = ed.receive_presents(&full);
     std::printf("  everything won: %d prize cars waiting, %d received\n", waiting, got);
     CHECK(got == waiting && !full && ed.state().garage_count() == cars + got && ed.presents_waiting() == 0 && got > 120);
-    for (const SaveEditor::Present& p : ed.presents()) CHECK(p.ending || ed.present_given(p));
+    for (const SaveEditor::Present& p : ed.presents()) {
+        const bool for_points = p.kind.rfind("aspec_", 0) == 0; // (Spec II's, for the sum of A-spec points: none here)
+        CHECK(p.ending || ed.present_given(p) != for_points);
+    }
     ed.set_score(sunday.races[0].unit, 150);
     CHECK(ed.aspec_points() == 150);
     CHECK(e.write() && e.program_reads());
@@ -273,36 +281,42 @@ TEST(disc_save_slot_coding) {
     db::SpecDb sdb = diff::open_db(*disc);
     diff::Ee ee;
     diff::boot(ee, *disc, sdb);
-    ee.hle(0x5B8450, [](diff::Ee& e) { e.set_v0(12345); }, "clock"); // (as check_save: the timer and the locks' kernel calls)
-    for (u32 call = 0x5AD880; call < 0x5ADF70; call += 16) ee.hle(call, [](diff::Ee& e) { e.set_v0(1); }, "kernel");
-    const u32 slot = ee.alloc(save::kSlotSize, 64), mt = ee.alloc(0x9D0, 64), lcg = ee.alloc(16, 64);
+    ee.hle(diff::pa(0x5B8450), [](diff::Ee& e) { e.set_v0(12345); }, "clock"); // (as check_save: the timer and the locks' kernel calls)
+    for (u32 call = 0x5AD880; call < 0x5ADF70; call += 16) ee.hle(diff::pa(0x5AD880) + (call - 0x5AD880), [](diff::Ee& e) { e.set_v0(1); }, "kernel");
+    // (The online public test's records and slots are longer and its generator its own: codec.h.)
+    const save::Layout layout = save::layout_of_product(disc->info().product);
+    const save::Coding coding = save::coding_of_product(disc->info().product);
+    const u32 size = u32(save::garage_slot(layout)), car = layout == save::Layout::OnlineTest ? 0x500 : 0x4B8;
+    const u32 slot = ee.alloc(size, 64), mt = ee.alloc(0x9D0, 64), lcg = ee.alloc(16, 64);
     std::mt19937 random(20261126);
     int bad = 0;
     // (First three that came out wrong: on the exact product, and with the multiplication's operands the other way round.)
     const u32 known[3][3] = {{0xE9E064EB, 422, 0x751C9383}, {0xBFA8DE34, 173, 0x5DE34173}, {0x0FA3A624, 201, 0x55322BF3}};
     for (int n = 0; n < 403; ++n) {
         const u32 key = n < 3 ? known[n][0] : random(), index = n < 3 ? known[n][1] : random() % 1000, stamp = n < 3 ? known[n][2] : random();
-        Bytes record(0x4B8);
+        Bytes record(car);
         for (u8& b : record) b = u8(random());
-        const Bytes coded = save::encode_slot(ByteSpan(record.data(), record.size()), key, index, stamp);
-        std::memcpy(ee.host_ptr(slot, save::kSlotSize), coded.data(), save::kSlotSize);
-        ee.call(0x579420, {Arg::ptr(mt), Arg::integer(s32(key + index))});
-        ee.call(0x1D4BA0, {Arg::ptr(slot), Arg::integer(s32(save::kSlotSize)), Arg::ptr(mt)});
+        const Bytes coded = save::encode_slot(ByteSpan(record.data(), record.size()), key, index, stamp, coding);
+        CHECK(coded.size() == size);
+        std::memcpy(ee.host_ptr(slot, size), coded.data(), size);
+        ee.call(diff::pa(0x579420), {Arg::ptr(mt), Arg::integer(s32(key + index))});
+        ee.call(diff::pa(0x1D4BA0), {Arg::ptr(slot), Arg::integer(s32(size)), Arg::ptr(mt)});
         const u32 t = ee.r32(slot), crc = ee.r32(slot + 4);
-        ee.call(0x579420, {Arg::ptr(mt), Arg::integer(s32(key ^ t))});
-        ee.call(0x5792E8, {Arg::ptr(lcg), Arg::integer(s32(crc))});
-        ee.call(0x5D2750, {Arg::ptr(slot + 8), Arg::integer(s32(save::kSlotSize - 8)), Arg::ptr(mt), Arg::ptr(lcg)});
-        const bool good = t == stamp && u32(ee.call(0x572C90, {Arg::ptr(slot + 8), Arg::integer(s32(save::kSlotChecked))}).v0_s32()) == crc &&
-                          std::memcmp(ee.host_ptr(slot + 8, 0x4B8), record.data(), 0x4B8) == 0;
+        ee.call(diff::pa(0x579420), {Arg::ptr(mt), Arg::integer(s32(key ^ t))});
+        ee.call(diff::pa(0x5792E8), {Arg::ptr(lcg), Arg::integer(s32(crc))});
+        ee.call(diff::pa(0x5D2750), {Arg::ptr(slot + 8), Arg::integer(s32(size - 8)), Arg::ptr(mt), Arg::ptr(lcg)});
+        const bool good = t == stamp && u32(ee.call(diff::pa(0x572C90), {Arg::ptr(slot + 8), Arg::integer(s32(size - 0x40))}).v0_s32()) == crc &&
+                          std::memcmp(ee.host_ptr(slot + 8, car), record.data(), car) == 0;
         if (!good && bad++ < 5) std::printf("  key 0x%08X, slot %u, stamp 0x%08X: the program reads another record\n", key, index, stamp);
     }
     std::printf("  403 slots, %d read wrong\n", bad);
     CHECK(bad == 0);
 }
 
-// A new game and a garage car as our writer makes them, read by each release's own program (US v1.01 and Japan's v1.05; the
-// interpreter has no map for Europe's): its decoder's payload size, its check and read, its write giving back the same bytes,
-// the garage header. Japan's options block is longer (save/game_data.h Layout): the Japanese program refuses the US layout.
+// A new game and a garage car as our writer makes them, read by each release's own program (US v1.01, Japan's v1.05 and the
+// online public test; the interpreter has no map for Europe's): its decoder's payload size, its check and read, its write giving back the same bytes,
+// the garage header. Japan's options block is longer (save/game_data.h Layout): the Japanese program refuses the US layout,
+// and the online public test's has a longer profile and car record too.
 TEST(disc_save_layout_each_release) {
     int checked = 0;
     for (const std::unique_ptr<Disc>& d : test::discs()) {
@@ -334,6 +348,42 @@ TEST(disc_save_layout_each_release) {
     if (!checked) SKIP("set GT4R_DISC to a Gran Turismo 4 disc (US, Japan or Korea)");
 }
 
+// The online public test's garage: a car added in the editor has no racing number in the file, as one of a save the game writes.
+static void check_racing_numbers(Disc* d) {
+    Edit e(*d, "gt4r-test-save-edit-numbers");
+    CHECK(e.doc && e.editor);
+    if (!e.doc || !e.editor) return;
+    CHECK(e.editor->add_car("panda_super_ie_90", 0) == 0 && e.editor->add_car("impreza_wrx_sti_02", 1) == 1);
+    e.editor->set_active(1), e.editor->set_active(0); // (each changes the word the number is in)
+    CHECK(e.changed() && e.write());
+    const auto saved = e.doc->state.garage;
+    const auto files = save::read_files(e.doc->place(), d->info().product);
+    const std::optional<Bytes> file = files ? save::unscramble(files->game, 0) : std::nullopt;
+    const std::optional<Bytes> game = file ? save::from_layout(*file, save::Layout::OnlineTest) : std::nullopt;
+    CHECK(game.has_value());
+    if (game) {
+        Bytes numbered = *game;
+        save::put_racing_numbers(numbered, e.doc->state);
+        CHECK(numbered == *game);
+    }
+    // The three native sheets have their own number after the shared bytes.
+    if (file && file->size() >= 0x1363C + 0x500)
+        for (size_t s = 0; s < 3; ++s) CHECK((*file)[0x1363C + s * 0x190 + 0x169] == 0xFF);
+    CHECK(e.program_reads());
+    const bool reopened = e.open();
+    CHECK(reopened);
+    if (reopened) {
+        const auto& garage = e.doc->state.garage;
+        for (size_t i : {0u, 1u}) {
+            CHECK(i < garage.size() && i < saved.size() && saved[i].record && garage[i].record && garage[i].record->bytes == saved[i].record->bytes);
+        }
+        CHECK(!e.changed());
+    }
+    fs::remove_all(e.dir);
+}
+
+TEST(disc_save_edit_racing_numbers) { test::each_online_test_disc(check_racing_numbers); }
+
 TEST(disc_save_edit_garage) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
@@ -351,16 +401,16 @@ TEST(disc_save_edit_garage) {
     };
     // Every car of the disc, as a purchase makes it.
     for (size_t i = 0; i < ed.cars().size(); ++i) CHECK(ed.add_car(ed.cars()[i].label, int(i % 3)) == int(i));
-    CHECK(ed.state().garage_count() == 722);
+    CHECK(size_t(ed.state().garage_count()) == ed.cars().size() && ed.cars().size() >= 722);
     size_t figures = 0;
     for (size_t i = 0; i < ed.cars().size(); ++i) figures += ed.figures(int(i)).hp > 0;
-    std::printf("  722 cars added, %zu with their power shown\n", figures);
+    std::printf("  %zu cars added, %zu with their power shown\n", ed.cars().size(), figures);
     CHECK(figures > 690);
     // A full garage takes no more.
     while (ed.state().garage_count() < 1'000) CHECK(ed.add_car("panda_super_ie_90", 0) >= 0);
     CHECK(ed.add_car("panda_super_ie_90", 0) == -1);
-    for (int i = 722; i < 1'000; ++i) ed.remove_car(i);
-    CHECK(ed.state().garage_count() == 722);
+    for (int i = int(ed.cars().size()); i < 1'000; ++i) ed.remove_car(i);
+    CHECK(size_t(ed.state().garage_count()) == ed.cars().size() && ed.cars().size() >= 722);
     auto slot_of = [&](const char* label) {
         for (size_t i = 0; i < ed.state().garage.size(); ++i)
             if (ed.state().garage[i].used && ed.state().garage[i].car == label) return int(i);
@@ -470,7 +520,7 @@ TEST(disc_save_edit_garage) {
     CHECK(ed.state().riding_car == panda && ed.wheel(sti, 0) == ed.wheels()[3].label && ed.dirt(sti) == 80 && ed.odometer(sti) >= 12'344);
     // Removing the car driven leaves none, as selling it does.
     ed.remove_car(panda);
-    CHECK(ed.state().riding_car == -1 && ed.state().garage_count() == 721);
+    CHECK(ed.state().riding_car == -1 && size_t(ed.state().garage_count()) == ed.cars().size() - 1);
     CHECK(e.write() && e.program_reads());
 }
 
@@ -513,13 +563,47 @@ TEST(disc_save_edit_prologue) {
     CHECK(back && back->state.username == "XYZ");
 }
 
+// A game of the online public test's layout (the beta, Spec II) whose network option holds Spec II's settings text, edited in the
+// save editor (credits and name) and written: the game reads the text back as it was, and only the name's bytes and the check word
+// of the game data differ. The editor does not show the text; it keeps the file's own bytes.
+static void check_settings_text(Disc* disc) {
+    const std::string text = "r=5;o=-1;u=1;t=-1;as=-1;so=1;vm=1;c=6;g=0;tm=2";
+    Edit e(*disc, "gt4r-test-saveedit-settings-text", {{"entrance_addr", text}});
+    CHECK(e.doc && e.editor);
+    if (!e.doc || !e.editor) return;
+    auto as_the_game_reads = [&] {
+        save::GameSave card((e.dir / "memorycard").string(), save::database_codes(e.sdb), reader(*disc), disc->info().product);
+        menu::GameState s;
+        return card.load(s) == save::Result::Ok ? s : menu::GameState{};
+    };
+    CHECK(as_the_game_reads().option_text("entrance_addr") == text);
+    const auto before = save::read_files(e.doc->place(), disc->info().product);
+    e.editor->set_money(e.editor->state().money + 1), e.editor->set_name("Other");
+    CHECK(e.write());
+    const auto after = save::read_files(e.doc->place(), disc->info().product);
+    const menu::GameState back = as_the_game_reads();
+    CHECK(back.option_text("entrance_addr") == text && back.money == 10'001 && back.username == "Other");
+    const std::optional<Bytes> a = before ? save::unscramble(before->game, 0) : std::nullopt;
+    const std::optional<Bytes> b = after ? save::unscramble(after->game, 0) : std::nullopt;
+    CHECK(a && b && a->size() == b->size());
+    if (!a || !b || a->size() != b->size()) return;
+    size_t differ = 0;
+    for (size_t i = 0; i < a->size(); ++i) differ += (*a)[i] != (*b)[i];
+    std::printf("  %zu bytes differ\n", differ);
+    CHECK(differ > 0 && differ <= 12);
+    fs::remove_all(e.dir);
+}
+
+TEST(disc_save_edit_keeps_the_settings_text) { test::each_online_test_disc(check_settings_text); }
+
 // Garage cars as the game can make them, each an online race takes (net/car_choice.h): every third car of the disc with a wheel
 // and a wing, the last option of each kind of part then the first, every setting to its ends and its middle.
 TEST(disc_save_edit_online_garage_cars) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
     Edit e(*disc, "gt4r-test-saveedit-online");
-    if (!e.doc) return;
+    CHECK(e.doc && e.editor);
+    if (!e.doc || !e.editor) return;
     SaveEditor& ed = *e.editor;
     const sim::Program program = sim::Program::load(*disc);
     std::map<std::string, int> seen;

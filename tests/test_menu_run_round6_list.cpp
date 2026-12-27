@@ -27,8 +27,10 @@ TEST(disc_menu_race_table_short_names) {
     CHECK(work.p != nullptr);
     if (!work.p) return;
     const Value i0[1] = {Value::integer(0)}, i1[1] = {Value::integer(1)};
-    CHECK(vm.call(vm.attribute(work, "getGridCarName"), i0).to_string() == "Nissan SKYLINE GT-R V-spec II Nur `02");
-    CHECK(vm.call(vm.attribute(work, "getGridCarName"), i1).to_string() == "NISMO Skyline GT-R R-tune (R34) `99"); // (its short name has it)
+    const std::string quote = test::spec_ii(*disc) ? "'" : "`"; // (as its names write the year)
+    std::printf("  %s, %s\n", vm.call(vm.attribute(work, "getGridCarName"), i0).to_string().c_str(), vm.call(vm.attribute(work, "getGridCarName"), i1).to_string().c_str());
+    CHECK(vm.call(vm.attribute(work, "getGridCarName"), i0).to_string() == "Nissan SKYLINE GT-R V-spec II Nur " + quote + "02");
+    CHECK(vm.call(vm.attribute(work, "getGridCarName"), i1).to_string() == "NISMO Skyline GT-R R-tune (R34) " + quote + "99"); // (its short name has it)
 }
 
 // A text face's `color` takes a color object (the diary's days: 0.3 gray a car got, 0.25 0.25 0.35 a license), and the same
@@ -157,6 +159,10 @@ TEST(disc_replay_theater_demo_list) {
                         {"1'32.636", "paris_tarmac", "Lancia STRATOS", 0, 37},
                         {"1'21.289", "tsukuba_wet", "Opera Performance S2000", 0, 35},
                         {"2'14.171", "route5_club", "Plymouth Super Bird", 0, 34}};
+    if (test::online_test(*disc)) { // (no recorded races on it)
+        CHECK(vm.attribute(manager, "count").i == 0 && f.clean());
+        return;
+    }
     CHECK(vm.attribute(manager, "count").i == 13);
     for (int i = 0; i < 13; ++i) {
         const Value at[1] = {Value::integer(i)};

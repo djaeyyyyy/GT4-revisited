@@ -201,7 +201,7 @@ private:
         }
         ws.entries.push_back(e);
         ws.own_hold = true;
-        ws.showroom_cars = true;
+        ws.showroom_wheels = true;
         ws.options = rt_.game().options;
         world_ = std::make_unique<RaceWorld>(app_, ws);
         world_->quiet();
@@ -250,15 +250,10 @@ private:
     }
 
     void send_keys(const MenuInput& m) {
-        static const std::pair<PadButton, menu::Key> keys[] = {
-            {PadButton::Cross, menu::Key::Accept}, {PadButton::Triangle, menu::Key::Cancel}, {PadButton::Start, menu::Key::Start}, {PadButton::Select, menu::Key::Select},
-            {PadButton::L1, menu::Key::L1},        {PadButton::R1, menu::Key::R1},           {PadButton::L2, menu::Key::L2},       {PadButton::R2, menu::Key::R2},
-            {PadButton::Square, menu::Key::Cancel},
-        };
         // (The photo page's own modes take the directions: the page's script keeps them from the focus.)
         const bool map_mode = rt_.photo && rt_.photo->mode != photo::Mode::None && rt_.photo->mode != photo::Mode::MapZoom;
         send_menu_directions(rt_, m, !map_mode);
-        for (const auto& [button, key] : keys)
+        for (const auto& [button, key] : menu_button_keys())
             if (m.pressed(button)) rt_.key(key);
     }
 

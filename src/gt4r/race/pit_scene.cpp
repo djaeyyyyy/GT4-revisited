@@ -23,7 +23,18 @@ constexpr float kHub = 0.459999949f;   // the height the motions have a wheel's 
 
 const char* const kSequences[PitScene::kMen] = {"tiremanLF_1seq", "tiremanRF_1seq", "tiremanLR_1seq", "tiremanRR_1seq", "fuelman_1seq", "lollipopman_1seq"};
 
+constexpr float kMark = 0.05f;           // a mark is shorter (two frames, 1/30 s)
+constexpr float kMarkEnd = 1 / 60000.0f; // its last frame: this far before its end (an entry's end is the next one's start)
+
 } // namespace
+
+float PitScene::hold_at_mark(const menu::SkeletonMotion::Sequence& q, float before, float t, int want) {
+    const auto* e = q.at(t);
+    if (!e || e->number != want || e->duration >= kMark) return t;
+    const float end = std::max(e->start, e->start + e->duration - kMarkEnd);
+    // Going round: back to its start from later in it. Coming in from the movement before, the clock runs on to the end.
+    return q.at(before) == e && t < before ? end : std::min(t, end);
+}
 
 PitScene::PitScene(render::GpuContext* ctx, ByteSpan file) : ctx_(ctx) {
     // Sections (u32 offsets from 0x04): 1 the crew's motions, 2 the cameras', 3 the crew, 4 their shadow.
@@ -126,6 +137,7 @@ void PitScene::reset() {
         c = {};
         c.sizes = s;
     }
+    seed_ = 1;
     hose_ = false;
 }
 
@@ -274,6 +286,8 @@ void PitScene::step(std::span<const Car> cars, int shown, float dt, const std::f
     hose_ = false;
     for (size_t i = 0; i < cars.size() && i < cars_.size(); ++i) {
         Stop& c = cars_[i];
+        // The tires-on bit can stay set across unheard steps of a replay. The jack drops only on its leading edge.
+        if (int(i) == shown && sound && (cars[i].service & 0x200) && !(c.now.service & 0x200)) sound("jackdown");
         c.now = cars[i];
         // (The box's place and heading are read once, a car on the lane needs no more.)
         c.was = c.stage;
@@ -360,6 +374,7 @@ void PitScene::step(std::span<const Car> cars, int shown, float dt, const std::f
             if (!move || m.idle) continue;
             const float before = m.time;
             m.time = q.advance(before, dt, want);
+            m.time = hold_at_mark(q, before, m.time, want);
             if (k < 4) {
                 // The air hose's swing (0x3CF938), pushed by the motion's own values.
                 const auto p = pose_of(c, k);
@@ -542,7 +557,7 @@ void PitScene::step_leaving(Stop& c) {
         c.leaving_view = -1;
         return;
     }
-    static constexpr int kPlaces[5] = {21, 22, 23, 24, 0};
+    static constexpr int kPlaces[5] = {0, 21, 22, 23, 24};
     if (c.leaving_view < 0) c.leaving_view = kPlaces[std::clamp(int(random(0, 1) * 5), 0, 4)];
 }
 

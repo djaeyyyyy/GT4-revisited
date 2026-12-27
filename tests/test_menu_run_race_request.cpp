@@ -72,7 +72,8 @@ TEST(disc_race_request_garage_equipment) {
     CHECK(arcade.garage_slot == -1);
 }
 
-// The car's odometer and the engine's distance move by the run.
+// The car's odometer and the engine's distance move by the run; the garage list's odometer (the one the car came with,
+// +0x14) stays (0x434FD0 refreshes only +0x08).
 TEST(disc_race_request_odometer_moves) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
@@ -83,12 +84,18 @@ TEST(disc_race_request_odometer_moves) {
     const menu::CarRecord& rec = *g.garage[size_t(g.riding_car)].record;
     const u32 odometer = rec.odometer();
     const float engine = rec.condition(1);
+    const u32 came_with = g.garage[size_t(g.riding_car)].odometer;
     menu::RaceResult r;
     r.kind = menu::RaceResult::Kind::Course, r.course = "tsukuba", r.finished = true;
     r.garage_slot = g.race.garage_slot, r.distance_m = 4200;
     f.rt->race_finished(r);
-    std::printf("  odometer %u -> %u, engine %.0f -> %.0f\n", odometer, rec.odometer(), double(engine), double(rec.condition(1)));
+    script::Vm& vm = f.rt->vm(); // (the garage's list as its page reads it: the riding car's entry refreshed)
+    const script::Value garage = vm.attribute(vm.lookup("game"), "garage");
+    if (garage.p) vm.call(vm.attribute(garage, "pickup"), {});
+    std::printf("  odometer %u -> %u, engine %.0f -> %.0f; the list's %u -> %u\n", odometer, rec.odometer(), double(engine), double(rec.condition(1)),
+                came_with, g.garage[size_t(g.riding_car)].odometer);
     CHECK(rec.odometer() == odometer + 4200 && rec.condition(1) == engine + 4200);
+    CHECK(g.garage[size_t(g.riding_car)].odometer == came_with);
 }
 
 // A B-spec race starts from the saved book and adds to it; the sequence's next run starts from the book as it then is.

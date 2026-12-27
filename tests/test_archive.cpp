@@ -3,6 +3,7 @@
 
 #include "test_framework.h"
 
+#include "disc/timed_disc.h"
 #include "formats/tex1.h"
 #include "gt4r/disc/archive_image.h"
 #include "gt4r/disc/archive_index.h"
@@ -177,7 +178,7 @@ TEST(image_presents_files_plain) {
     add("crs/akasaka", b_packed, u32(b.size()), true);
     add("crs/none", {}, 0, false);
     add("photo/000.JPG", c, 1, false);
-    MemoryReader r(disc);
+    gt3r::TimedDisc r(std::make_unique<MemoryReader>(disc));
     ArchiveImage image(r, files);
     CHECK(image.size() % ArchiveImage::kSector == 0);
 
@@ -186,6 +187,7 @@ TEST(image_presents_files_plain) {
     CHECK(listed.size() == files.size());
     std::map<std::string, ArchiveFile> by;
     for (const ArchiveFile& f : listed) by[f.path] = f;
+    const u64 before = gt3r::hitch::work.disc_reads;
     for (const ImageFile& f : files) {
         CHECK(by.count(f.path) && by[f.path].size == f.size && !by[f.path].packed);
         if (f.path == "crs/akasaka") CHECK(image.read_at(by[f.path].offset, f.size) == b);
@@ -194,6 +196,8 @@ TEST(image_presents_files_plain) {
     // Reads across a file's end give the padding as zeros, then the next file.
     const u64 at = by["crs/akasaka"].offset;
     const Bytes tail = image.read_at(at + b.size() - 4, 4 + 16);
+    // Only the plain file and the packed cache miss reach the disc.
+    CHECK(gt3r::hitch::work.disc_reads == before + 2);
     CHECK(std::memcmp(tail.data(), b.data() + b.size() - 4, 4) == 0);
     for (size_t i = 4; i < tail.size(); ++i) CHECK(tail[i] == 0);
     const Bytes whole = image.read_at(0, size_t(image.size()));
@@ -259,6 +263,12 @@ TEST(known_discs_are_recognised) {
             CHECK(disc->volumes().size() == 2 && disc->volumes()[0].paged && disc->volumes()[1].paged);
             CHECK(disc->files().size() == 18419); // 18,352 in GT4.VOL and the 67 movies of GT4L1.VOL
             CHECK(disc->volume().find("mpeg/main/start_game.pss") && disc->volume().find("projects/GT4Application.adc"));
+        } else if (info.serial == "SCUS_974.36") {
+            CHECK(info.game == Game::GT4 && info.verified);
+            CHECK(disc->volumes().size() == 1 && disc->volumes()[0].paged && disc->files().size() == (test::spec_ii(*disc) ? 26891 : 19340));
+            // Its sound at the retail paths (release_layout.h).
+            CHECK(disc->volume().find("sound/gt4se.inf") && disc->volume().find("sound/engine/00001") && disc->volume().find("bgm/us/ads.inf"));
+            CHECK(disc->volume().find("music/us/mid.inf") && !disc->volume().find("sound_gt/sound/gt4sys.ins") && !disc->volume().find("carsound/engine/00001"));
         } else if (info.serial == "SCPS_150.55") {
             CHECK(info.game == Game::Prologue && info.verified);
             CHECK(disc->volumes().size() == 1 && !disc->volumes()[0].paged);

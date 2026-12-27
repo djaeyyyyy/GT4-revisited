@@ -11,6 +11,7 @@
 #include "gt4r/menu/native.h"
 #include "gt4r/menu/project.h"
 #include "gt4r/script/vm.h"
+#include "gt4r/save/codec.h"
 
 #include <deque>
 #include <map>
@@ -39,9 +40,9 @@ struct LiveWidget : script::Module {
     std::shared_ptr<script::Heap> actor;                              // what moves or fades it (`widget.actor`)
     std::map<std::string, std::shared_ptr<script::Reference>> extras; // attributes the program keeps that are no layout property
     bool by_name_ = false; // inside element(): a name that is not there is nil
+    std::weak_ptr<LiveWidget> prototype;                              // a copy's: the part of the shared panels it is of
     std::weak_ptr<LiveWidget> focus;                                  // a page's: the widget of it that has the focus
     std::vector<std::weak_ptr<LiveWidget>> focus_chain;               // a page's: the widgets that have the focus bits (the focus and its parents)
-    std::weak_ptr<LiveWidget> focus_seen;                             // a page's: the focus its last picture had (the focus events)
     Runtime* runtime = nullptr;                                       // the one running it (none for a page only drawn)
     // A list box's rows (mListBox's items): the widget the scripts gave or made for the row (none:
     // the template is drawn there, `drawn` its copy for the row), its place and size in the
@@ -75,6 +76,8 @@ struct LiveWidget : script::Module {
     static std::shared_ptr<LiveWidget> build(const Widget& layout, const std::shared_ptr<script::Module>& parent, Runtime* runtime = nullptr);
     // A copy with copies of its children and the same script functions; in no parent yet.
     std::shared_ptr<LiveWidget> copy() const;
+    // On a project: every copy of a part of its shared panels gets that part as its prototype, and the part's script functions.
+    void adopt_prototypes();
     void append(const std::shared_ptr<LiveWidget>& child, const LiveWidget* before = nullptr);
     void remove(const std::shared_ptr<LiveWidget>& child);
     void remove_children();
@@ -107,6 +110,7 @@ struct LiveWidget : script::Module {
     LiveWidget* project(); // the project widget above it
     std::shared_ptr<LiveWidget> self() { return std::static_pointer_cast<LiveWidget>(shared_from_this()); }
     std::shared_ptr<LiveWidget> child(const std::string& name) const;
+    script::Value handler(const std::string& name); // a function its script gave it, a method bound to it; nil without one
     Rect screen_rect() const;
     float opacity() const { return data.has("opacity") ? data.number("opacity") : 1.0f; }
 };
@@ -142,6 +146,8 @@ struct RuntimeConfig {
     std::string region = "us";   // menu::MSystem::GetRegionCode()
     std::string language = "US"; // the projects' language folder
     std::string product;          // the memory card folder's product (DiscInfo::product; empty: by the database, US or Prologue)
+    // The disc is the online public test's, Gran Turismo 4 Spec II's too (by its product): its program's own ways.
+    bool online_test() const { return save::online_test_product(product); }
     FolderLister list;           // the disc's folders (the car database's)
     std::function<Bytes()> program; // the disc's program file (CORE.GT4): the name lists the scripts read through MCarData
     std::function<std::shared_ptr<const gt3r::CoreImage>()> program_image; // the same unpacked (Disc::program_image), read before `program`
@@ -169,8 +175,11 @@ public:
     // world. Throws script::ScriptError when the main script cannot run.
     void boot();
     bool booted() const { return booted_; }
+    bool by_sides() const { return by_sides_; }
     // The project the configuration starts with ("boot").
     std::string first_project();
+    // The project running ("arcade"; "" before the first).
+    const std::string& project_name() const { return project_name_; }
 
     // Loads a project (its layout as live widgets, its script) and calls its onLoad. Throws
     // FormatError / script::ScriptError when the project cannot start.
@@ -242,6 +251,10 @@ public:
     LiveWidget* cursor_widget();
     // Gran Turismo 4 Prologue's disc (its configuration script config-prologue).
     bool is_prologue();
+    // The online public test's named colors (its script/MenuClassDefine's table, menu::BasicColormap): a name's number, -1 without
+    // one, and a number's color.
+    int basic_color_index(const std::string& name) const;
+    std::optional<Rgba> basic_color(int index) const;
     // The Replay Theater asked for as the menus' next project: labomode at ReplayTheaterRoot (0x10CA50); Prologue's the project
     // memcard with MODE_LOAD_REPLAY (its 0x10A388).
     void ask_replay_theater();
@@ -271,6 +284,9 @@ public:
     // have changed: at the end of the start, when a game is loaded, and when the scripts apply,
     // save or reset them. The app sets the menus' sound volumes from it.
     std::function<void(const GameSettings&)> on_options;
+    // Only tools inspecting the console's scripts use its anamorphic layout. The app always
+    // draws the pages on a 4:3 canvas, including when a resume replaces the whole GameState.
+    bool console_wide_mode = false;
     // MMovieFace::expandAlpha(on): the movies' pictures carry their alpha beside their colors.
     bool movie_expand_alpha = false;
     void options_changed();
@@ -286,10 +302,24 @@ public:
     // For the program's functions the scripts call (the natives):
     void sound(const std::string& object, const std::string& method, script::Args args);
     void note(std::string line);
+    // The next sync(seconds) a script asks for lasts until `over` gives true too (asked once a picture once its time is up,
+    // and before).
+    void hold_next_sync(std::function<bool()> over) { sync_hold_ = std::move(over); }
+    // The streams the scripts start wait while `token` lives (the last one asked for is kept); release_stream() starts it.
+    void hold_streams(const std::shared_ptr<void>& token) { stream_hold_ = token, held_stream_.reset(); }
+    void release_stream();
+    // True while `token` is the one holding the streams (a later hold_streams or release_stream takes its place).
+    bool streams_held_by(const std::shared_ptr<void>& token) const { return token && stream_hold_.lock() == token; }
+    bool streams_held() const { return !stream_hold_.expired(); }
+    bool sync_held() const { return bool(sync_hold_); } // a hold_next_sync no sync has taken yet
+    // Lets go of both: a hold_next_sync no sync has taken, and the streams (the held one starts).
+    void end_holds() { sync_hold_ = {}, release_stream(); }
+    // Hold each page by value. A caller can pass an entry of open_pages(), which a callback, a
+    // replacement or the close itself can erase.
     // then: called once the page's onInitialize has returned (a page opened after it runs its own then).
-    void open_page(const std::shared_ptr<LiveWidget>& page, bool replace, std::function<void()> then = {});
+    void open_page(std::shared_ptr<LiveWidget> page, bool replace, std::function<void()> then = {});
     void open_pages(std::vector<std::weak_ptr<LiveWidget>> pages, size_t at, bool replace);
-    void close_page(const std::shared_ptr<LiveWidget>& page);
+    void close_page(std::shared_ptr<LiveWidget> page);
     void set_focus(LiveWidget& page, const std::shared_ptr<LiveWidget>& w);
     void finish();
     void navigate_sound(LiveWidget& page);
@@ -328,6 +358,9 @@ public:
     std::string translate(const script::Value& module, const std::string& page, const std::string& key);
     // A text of ours for a key of a page of the text (a mod maker's name under "TunerName"), over every project's.
     void add_text(const std::string& page, const std::string& key, const std::string& text) { added_text_[page][key] = text; }
+    // A text of ours for a key of a page in one language (either game's code, gt3r::data::mod_event_language), over
+    // add_text's in that language and, for English, the other English; another code is not kept.
+    void add_localized_text(const std::string& page, const std::string& key, const std::string& lang, const std::string& text);
     std::shared_ptr<LiveWidget> common_page(const std::string& name);
     // Calls a widget's script function now, to its end (a wait in it is passed over).
     script::Value call_now(LiveWidget& w, const std::string& name, std::vector<script::Value> args);
@@ -391,13 +424,16 @@ private:
 
     FileReader read_;
     Config config_;
+    std::function<bool()> sync_hold_; // hold_next_sync
     bool saves_asked_ = false, autosave_due_ = false, suspend_exit_ = false;
     bool warmed_ = false; // warm_while_idle has nothing more to do
     std::unique_ptr<GameState> game_;
     std::unique_ptr<script::Vm> vm_;
     bool booted_ = false;
+    bool by_sides_ = false; // the disc's layouts are packed by sides (packing.cpp): the online public test's
     std::shared_ptr<Project> project_, common_;
     std::map<std::string, std::map<std::string, std::string>> added_text_; // add_text's
+    std::map<std::string, std::map<std::string, std::map<std::string, std::string>>> added_localized_text_; // add_localized_text's: [page][key][LANG]
     std::shared_ptr<LiveWidget> root_widget_, common_widget_; // the projects'
     struct Borrowed {
         bool tried = false;
@@ -418,9 +454,12 @@ private:
     std::vector<std::string> page_music_; // the opened pages' music, not asked for yet (step_page_music)
     u64 watchers_turn_ = ~u64(0); // the frame whose loop turn has stepped the watchers
     std::deque<std::string> log_;
+    std::weak_ptr<void> stream_hold_;
+    std::optional<SoundCall> held_stream_;
     std::vector<SoundCall> sounds_;
     u64 frame_ = 0, last_input_frame_ = 0, motion_frame_ = 0;
     bool key_repeated_ = false;
+    std::weak_ptr<LiveWidget> focus_seen_; // the top page's focus in the last picture (the focus events)
     std::weak_ptr<LiveWidget> entered_; // the widget the cursor last went into (its onEnter)
     bool finished_ = false;
     std::string sequence_ = "boot"; // the part of the game running: "boot", then "menu" (sequence())

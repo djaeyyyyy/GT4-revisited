@@ -129,6 +129,7 @@ struct DriveTables {
     ex::GearSettings gears;
     HybridTables hybrid; // (the hybrid one-speed box's, rules_hybrid.h)
     MotorTables motors;  // (layout 7's motors, rules_motors.h: 0x355978's)
+    bool online_test = false; // SCUS-97436's automatic box (0x230468): no anti-hunt count, no kick-down level
 };
 constexpr u32 kAwdFade = 0x62030A, kSteplessBytes = 0x6220F4, kControllerSettings = 0x622110;
 // From the bytes at those places (14, 14 and 12 of them), or from the program.

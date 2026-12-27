@@ -176,10 +176,7 @@ int SaveEditor::bspec_class_level(int k) const {
 
 void SaveEditor::set_bspec_class_level(int k, int percent) {
     if (k < 0 || k >= kCarClasses) return;
-    percent = std::clamp(percent, 0, 100);
-    for (int t = 0; t < 3; ++t)
-        for (int r = 0; r < 8; ++r)
-            if (class_cell(t, r, k) && !(k == 0 && r == 7)) state().bspec_book[size_t(t * 64 + r * 8 + k)] = u16((cell_most(t) * percent + 50) / 100);
+    bspec::set_class_level(state().bspec_book, k, percent);
 }
 
 // The courses whose marks the B-spec driver keeps: the second character of the course's attribute text (save.md).
@@ -198,19 +195,27 @@ int SaveEditor::bspec_course_level() {
     return int(std::min<u32>(100, (sum * 100 + 0xE718) / (2 * 0xE718)));
 }
 
-void SaveEditor::set_bspec_course_level(int percent) {
-    GameState& s = state();
+void set_bspec_course_level(Runtime& rt, int percent) {
+    GameState& s = rt.game();
     percent = std::clamp(percent, 0, 100);
-    Database& d = natives().db();
+    const std::shared_ptr<GameNatives> n = natives_of(rt);
+    if (!n) throw std::runtime_error("the game's natives are not there");
+    Database& d = n->db();
+    script::Vm& vm = rt.vm();
     // A course of the marked ones has a record (made as the game makes it) and its eight marks the level; the two sums are the
     // marks' (four each), as the program keeps them.
-    const Value record = rt_->vm().attribute(game(), "course_record");
+    const Value record = vm.attribute(vm.lookup("game"), "course_record");
+    const Value create = vm.attribute(record, "create");
     const u8 mark = u8((255 * percent + 50) / 100);
     std::vector<size_t> done;
     for (const std::string& c : marked_courses(d)) {
         std::string own = c; // (a 24 hours' course keeps its marks with the plain one's: bspec_course_unit)
         if (own.size() >= 2 && own.compare(own.size() - 2, 2, "24") == 0) own.resize(own.size() - 2);
-        if (percent > 0) method(record, "create", {Value::string(own)});
+        if (percent > 0) {
+            const Value arg = Value::string(own);
+            vm.instructions = 0;
+            vm.call(create, std::span<const Value>(&arg, 1));
+        }
         const std::optional<size_t> at = bspec_course_unit(d, s, c);
         if (!at || std::find(done.begin(), done.end(), *at) != done.end()) continue;
         done.push_back(*at);
@@ -223,6 +228,7 @@ void SaveEditor::set_bspec_course_level(int percent) {
     }
     s.bspec_book[64 + 56] = u16(std::min<u32>(sums[0], 0xFFFF)), s.bspec_book[128 + 56] = u16(std::min<u32>(sums[1], 0xFFFF));
 }
+void SaveEditor::set_bspec_course_level(int percent) { menu::set_bspec_course_level(*rt_, percent); }
 
 void SaveEditor::set_finishes(int place, u32 n) {
     if (place >= 0 && place < 7) state().rank_counts[size_t(place)] = std::min(n, kMaxCount);
@@ -320,6 +326,14 @@ bool SaveEditor::license_held(const License& l) {
 
 // ---- Events -------------------------------------------------------------------------------------------------------------------
 
+// An event list's title by its key, as its hall's page shows it.
+std::string SaveEditor::hall_title(const std::string& key) {
+    std::string title = text("EventHallRoot", "", key);
+    if (title != key) return title;
+    title = text("EventHallRoot", "", "INFO|" + key);
+    return title == "INFO|" + key ? text("EventHallRoot", "INFO", key) : title;
+}
+
 void SaveEditor::read_events() {
     events_.clear();
     Database& d = natives().db();
@@ -330,11 +344,7 @@ void SaveEditor::read_events() {
         if (!items || items->empty()) continue;
         EventList list;
         const std::string key = string_of((*items)[0]);
-        list.title = text("EventHallRoot", "", key);
-        if (list.title == key) {
-            list.title = text("EventHallRoot", "", "INFO|" + key);
-            if (list.title == "INFO|" + key) list.title = text("EventHallRoot", "INFO", key);
-        }
+        list.title = hall_title(key);
         for (size_t j = 1; j < items->size(); ++j) {
             Event e;
             e.code = string_of(rt_->vm().attribute((*items)[j], "race_code"));
@@ -520,6 +530,11 @@ void SaveEditor::read_presents() {
         else if (kind == "mission_2nd") missions("second or better");
         else if (kind == "mission_3rd") missions("third or better");
         else if (kind == "achievement") p.how = about + " % of the game complete";
+        else if (kind == "hall_clear") { // (Spec II: every event of a list won)
+            const Value hall = lookup("GTmodeProject::EventData::" + about);
+            const std::vector<Value>* items = hall.items();
+            p.how = (items && !items->empty() ? hall_title(string_of((*items)[0])) : about) + ", every event won";
+        } else if (kind.rfind("aspec_", 0) == 0) p.how = "A-spec points, prize " + about; // (Spec II; the script holds how many)
         else p.how = kind + " " + about;
         presents_.push_back(std::move(p));
     }
@@ -665,7 +680,7 @@ void SaveEditor::read_courses() {
             if (const std::string t = text("PhotoTravelRoot", "CourseName", label); t != label && !t.empty()) name = t;
             name += " (photo travel)";
         }
-        courses_.push_back({label, name});
+        courses_.push_back({label, name, photo});
     };
     for (const char* list : {"RealCircuitList", "RoadTrackList", "CityCourseList", "DirtAndSnowList", "DrivingParkList", "PowerAndSpeedList"})
         if (const std::vector<Value>* rows = lookup(std::string("GTmodeProject::EventData::") + list).items())

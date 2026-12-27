@@ -3,7 +3,6 @@ name: build
 on:
   # Branches build once, through their pull request; a push runs only for master and tags (a tag's run builds the
   # packages and reads the checks from its commit's push run: job `checked`).
-  # While the repository is private (no Actions minutes), pushes to master build nothing; tags and manual runs still do.
   push:
     branches: [master]
     tags: ['v*']
@@ -50,11 +49,16 @@ concurrency:
 # the workspace, kept by actions/cache per job and platform. Master's push runs save it; every run restores master's
 # newest, so a pull request recompiles only what it changed. The release packages and the nightly build from scratch,
 # without it.
-# These checks (desktop, android, ios) run once per commit: in its pull request and in its push to
-# master. A version tag's run doesn't run them again; its job `checked` waits for the commit's run
-# that passed them (tools/release/checks-passed.sh), and job `release` needs it.
+# Desktop, Android and iOS run on pull requests and master. The unsigned iOS build is advisory.
+# The tag waits for Linux, Windows and Android on the same commit. A pending macOS
+# test can finish separately once this tag's Mac package succeeds. Only a confirmed
+# GitHub capacity failure can defer the package itself (tools/release/release_gate.py).
 #
-# Needs: GitHub's hosted runners only. Secrets: only the release APKs' signing key (jobs
+# Runners: in a public repository every job runs on GitHub's runners. In a private repository the
+# checks (changes, desktop, android, ios) run on the project's own runners, a fresh VM or container
+# per job: gt3r-linux and gt3r-android (x86_64 Linux), gt3r-macos (macOS and iOS) and gt3r-windows.
+# The nightly runs only in public repositories.
+# Secrets: only the release APKs' signing key (jobs
 # package-android and package-quest: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD; docs/BUILDING.md "Making a
 # release"). The engine is the engine/gt3r submodule, fetched from its public repository, so the
 # submodule commit must be pushed there. SDL 3.4.12, zlib and libchdr are fetched by CMake
@@ -92,8 +96,8 @@ jobs:
   # Whether the checks (desktop, android, ios) have anything to build: a pull request that changes only documentation
   # (Markdown files anywhere, anything under docs/) doesn't; every other run does.
   changes:
-    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'push' || !github.event.repository.private)
-    runs-on: ubuntu-24.04
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "gt3r-linux"]') || 'ubuntu-24.04' }}
     permissions:
       contents: read
       pull-requests: read # the pull request's files
@@ -121,12 +125,12 @@ jobs:
 
   desktop:
     needs: changes
-    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'push' || !github.event.repository.private) && (github.event_name != 'workflow_dispatch' || inputs.platforms != 'android') && needs.changes.outputs.code == 'true'
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'workflow_dispatch' || inputs.platforms != 'android') && needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.platforms == 'windows' && '["windows-2022"]' || inputs.platforms == 'macos' && '["macos-15"]' || inputs.platforms == 'linux' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-2022", "macos-15"]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ github.event.repository.private && fromJSON(format('["self-hosted", "{0}"]', matrix.os == 'macos-15' && 'gt3r-macos' || matrix.os == 'windows-2022' && 'gt3r-windows' || 'gt3r-linux')) || matrix.os }}
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -147,7 +151,7 @@ jobs:
             libudev-dev libdbus-1-dev zlib1g-dev
       - name: Ninja and ccache (macOS)
         if: runner.os == 'macOS'
-        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ninja ccache
+        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ninja ccache zstd
       - name: ccache (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -165,16 +169,22 @@ jobs:
           key: ccache-desktop-${{ matrix.os }}-${{ github.sha }}
           restore-keys: ccache-desktop-${{ matrix.os }}-
       - name: Configure
+        env:
+          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build app, tools and tests
         run: |
           ccache -z
           cmake --build build --target gt4r gt4tool gt4r_tests
-          ccache -s
+          ccache -sv
       # Saved from master only: a pull request's cache would be visible to that pull request alone (and would push
       # master's out of the repository's 10 GB).
       - name: Compiler cache (save)
         if: github.ref == 'refs/heads/master'
+        # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: .ccache
@@ -187,8 +197,8 @@ jobs:
   # with HTTP 429).
   android:
     needs: changes
-    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'push' || !github.event.repository.private) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'android') && needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'android') && needs.changes.outputs.code == 'true'
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "gt3r-android"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -213,8 +223,13 @@ jobs:
             .gradle-home/wrapper/dists
           key: gradle-${{ hashFiles('android/build.gradle', 'android/app/build.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-
-      - name: ccache
+      - name: ccache (Linux)
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ccache
+      # (zstd: the cache's archive format must match across runners; GitHub's have it, the VMs may not)
+      - name: zstd and ccache (macOS)
+        if: runner.os == 'macOS'
+        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install zstd ccache
       - name: Compiler cache (restore)
         id: ccache
         uses: actions/cache/restore@v4
@@ -236,9 +251,12 @@ jobs:
         run: |
           ccache -z
           ./gradlew --no-daemon assembleDebug -PcompilerLauncher=ccache ${ABIS:+-Pabis=$ABIS}
-          ccache -s
+          ccache -sv
       - name: Compiler cache (save)
         if: github.ref == 'refs/heads/master'
+        # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: .ccache
@@ -246,6 +264,9 @@ jobs:
       # Saved from master only: a pull request's cache would be visible to that pull request alone.
       - name: Gradle cache (save)
         if: github.ref == 'refs/heads/master' && steps.gradle-cache.outputs.cache-hit != 'true'
+        # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: |
@@ -264,8 +285,8 @@ jobs:
   # generator, as the players do.
   ios:
     needs: changes
-    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'push' || !github.event.repository.private) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos') && needs.changes.outputs.code == 'true'
-    runs-on: macos-15
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos') && needs.changes.outputs.code == 'true'
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -277,7 +298,7 @@ jobs:
         with:
           submodules: recursive
       - name: Ninja and ccache
-        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ninja ccache
+        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ninja ccache zstd
       - name: Compiler cache (restore)
         id: ccache
         uses: actions/cache/restore@v4
@@ -286,6 +307,9 @@ jobs:
           key: ccache-ios-${{ github.sha }}
           restore-keys: ccache-ios-
       - name: Configure (Ninja)
+        env:
+          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: |
           cmake -S . -B build-ios -G Ninja -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release \
@@ -294,9 +318,12 @@ jobs:
         run: |
           ccache -z
           cmake --build build-ios --target gt4r
-          ccache -s
+          ccache -sv
       - name: Compiler cache (save)
         if: github.ref == 'refs/heads/master'
+        # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: .ccache
@@ -339,7 +366,7 @@ jobs:
   # nightly's players, and the nightly plays online with its x.y's releases (docs/specs/net.md
   # "Versions and updates").
   nightly:
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly)
+    if: ${{ !github.event.repository.private && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -438,11 +465,12 @@ jobs:
     timeout-minutes: 300
     permissions:
       actions: read       # the commit's runs and their jobs
+      checks: read        # hosted Mac runner annotations
       contents: read
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools/release/checks-passed.sh
+          sparse-checkout: tools/release
           sparse-checkout-cone-mode: false
       - name: The commit's checks passed
         env:
@@ -517,12 +545,12 @@ jobs:
       - name: Configure
         shell: bash
         run: |
-          extra=""
-          if [ "$RUNNER_OS" = "Windows" ]; then extra="-DGT3R_SDL_SHARED=ON -DGT3R_ANGLE_DIR=$GITHUB_WORKSPACE/angle"; fi
-          if [ "$RUNNER_OS" = "macOS" ]; then extra="-DGT4R_MAC_BUNDLE=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_OSX_ARCHITECTURES=arm64"; fi
-          if [ "$RUNNER_OS" = "Linux" ]; then extra="-DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12"; fi
+          extra=()
+          if [ "$RUNNER_OS" = "Windows" ]; then extra=(-DGT3R_SDL_SHARED=ON "-DGT3R_ANGLE_DIR=$GITHUB_WORKSPACE/angle"); fi
+          if [ "$RUNNER_OS" = "macOS" ]; then extra=(-DGT4R_MAC_BUNDLE=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_OSX_ARCHITECTURES=arm64); fi
+          if [ "$RUNNER_OS" = "Linux" ]; then extra=(-DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12); fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGT3R_FETCH_SDL=ON -DGT4R_BUILD_TESTS=OFF \
-            "-DGT4R_VERSION_NUMBER=${GT4R_VERSION_NUMBER:-}" "-DGT4R_VERSION_SUFFIX=${GT4R_VERSION_SUFFIX:-}" $extra ${{ matrix.cmake }}
+            "-DGT4R_VERSION_NUMBER=${GT4R_VERSION_NUMBER:-}" "-DGT4R_VERSION_SUFFIX=${GT4R_VERSION_SUFFIX:-}" "${extra[@]}" ${{ matrix.cmake }}
       - name: Build
         run: cmake --build build --config Release --parallel 4 --target gt4r gt4tool
       - name: Install
@@ -607,10 +635,11 @@ jobs:
           ext=zip; if [ "$RUNNER_OS" = Linux ]; then ext=tar.gz; fi
           if [ "${{ matrix.name }}" = linux-arm64-vr ]; then ext=AppImage; fi
           cp "$PKG.$ext" "gt4r-${{ matrix.name }}.$ext"
-          gh release upload "$RELEASE_TAG" "gt4r-${{ matrix.name }}.$ext" --clobber --repo "$GITHUB_REPOSITORY"
+          py=python3; if [ "$RUNNER_OS" = Windows ]; then py=python; fi
+          "$py" tools/release/tag_assets.py upload "gt4r-${{ matrix.name }}.$ext"
           if [ "${{ matrix.name }}" = linux-x86_64 ]; then
             cp "$PKG.AppImage" gt4r-linux-x86_64.AppImage
-            gh release upload "$RELEASE_TAG" gt4r-linux-x86_64.AppImage --clobber --repo "$GITHUB_REPOSITORY"
+            python3 tools/release/tag_assets.py upload gt4r-linux-x86_64.AppImage
           fi
       # Other manual runs: an artifact.
       - uses: actions/upload-artifact@v4
@@ -701,20 +730,21 @@ jobs:
       # release run versionName = the tag's x.y.z (v0.1.0, v0.1.0-citest: 0.1.0), so the release's APK can't carry
       # another version's number.
       - name: Check APK
+        shell: bash
         run: |
           apk=android/app/build/outputs/apk/release/app-release.apk
           [ -f "$apk" ] || { echo "::error::no signed $apk"; ls -l android/app/build/outputs/apk/release || true; exit 1; }
           bt=$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1) # (the newest)
           "$bt/apksigner" verify --verbose --print-certs "$apk" | grep -v '^WARNING' | grep -v 'public key\|SHA-1\|MD5'
           badging=$("$bt/aapt2" dump badging "$apk")
-          echo "$badging" | head -n 1
-          if echo "$badging" | grep -q '^application-debuggable'; then echo "::error::$apk is debuggable"; exit 1; fi
+          head -n 1 <<< "$badging"
+          if grep -q '^application-debuggable' <<< "$badging"; then echo "::error::$apk is debuggable"; exit 1; fi
           if [ -n "$RELEASE_TAG" ]; then
             want="${RELEASE_TAG#v}"; want="${want%%-*}"
-            echo "$badging" | grep -q "versionName='$want'" || { echo "::error::the APK's versionName is not $want (the version in CMakeLists.txt)"; exit 1; }
+            grep -Fq "versionName='$want'" <<< "$badging" || { echo "::error::the APK's versionName is not $want (the version in CMakeLists.txt)"; exit 1; }
           fi
           if [ -n "$NIGHTLY" ]; then
-            echo "$badging" | grep -q "versionName='$NIGHTLY'" || { echo "::error::the APK's versionName is not $NIGHTLY"; exit 1; }
+            grep -Fq "versionName='$NIGHTLY'" <<< "$badging" || { echo "::error::the APK's versionName is not $NIGHTLY"; exit 1; }
           fi
           cp "$apk" "$PKG.apk"
           ls -l "$PKG.apk"; sha256sum "$PKG.apk"
@@ -729,7 +759,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp "$PKG.apk" gt4r-android.apk
-          gh release upload "$RELEASE_TAG" gt4r-android.apk --clobber --repo "$GITHUB_REPOSITORY"
+          python3 tools/release/tag_assets.py upload gt4r-android.apk
       # Other manual runs: an artifact.
       - uses: actions/upload-artifact@v4
         if: env.RELEASE_TAG == ''
@@ -815,24 +845,26 @@ jobs:
       # As the phone APK's (signed, not debuggable, the tag's version), and the headset's: head tracking required, the
       # OpenXR loader in, arm64 only.
       - name: Check APK
+        shell: bash
         run: |
           apk=android/app/build/outputs/apk/release/app-quest-release.apk
           [ -f "$apk" ] || { echo "::error::no signed $apk"; ls -l android/app/build/outputs/apk/release || true; exit 1; }
           bt=$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1) # (the newest)
           "$bt/apksigner" verify --verbose --print-certs "$apk" | grep -v '^WARNING' | grep -v 'public key\|SHA-1\|MD5'
           badging=$("$bt/aapt2" dump badging "$apk")
-          echo "$badging" | head -n 1
-          if echo "$badging" | grep -q '^application-debuggable'; then echo "::error::$apk is debuggable"; exit 1; fi
+          head -n 1 <<< "$badging"
+          if grep -q '^application-debuggable' <<< "$badging"; then echo "::error::$apk is debuggable"; exit 1; fi
           if [ -n "$RELEASE_TAG" ]; then
             want="${RELEASE_TAG#v}"; want="${want%%-*}"
-            echo "$badging" | grep -q "versionName='$want'" || { echo "::error::the APK's versionName is not $want (the version in CMakeLists.txt)"; exit 1; }
+            grep -Fq "versionName='$want'" <<< "$badging" || { echo "::error::the APK's versionName is not $want (the version in CMakeLists.txt)"; exit 1; }
           fi
           if [ -n "$NIGHTLY" ]; then
-            echo "$badging" | grep -q "versionName='$NIGHTLY'" || { echo "::error::the APK's versionName is not $NIGHTLY"; exit 1; }
+            grep -Fq "versionName='$NIGHTLY'" <<< "$badging" || { echo "::error::the APK's versionName is not $NIGHTLY"; exit 1; }
           fi
-          echo "$badging" | grep -q "uses-feature: name='android.hardware.vr.headtracking'" || { echo "::error::$apk is not the headset's build (no head tracking feature)"; exit 1; }
-          echo "$badging" | grep -q "^native-code: 'arm64-v8a'$" || { echo "::error::$apk is not arm64 only"; echo "$badging" | grep '^native-code'; exit 1; }
-          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libopenxr_loader.so' || { echo "::error::no OpenXR loader in $apk"; exit 1; }
+          grep -q "uses-feature: name='android.hardware.vr.headtracking'" <<< "$badging" || { echo "::error::$apk is not the headset's build (no head tracking feature)"; exit 1; }
+          grep -q "^native-code: 'arm64-v8a'$" <<< "$badging" || { echo "::error::$apk is not arm64 only"; echo "$badging" | grep '^native-code'; exit 1; }
+          files=$(unzip -Z1 "$apk")
+          grep -Fxq 'lib/arm64-v8a/libopenxr_loader.so' <<< "$files" || { echo "::error::no OpenXR loader in $apk"; exit 1; }
           cp "$apk" "$PKG.apk"
           ls -l "$PKG.apk"; sha256sum "$PKG.apk"
       - uses: actions/attest-build-provenance@v2
@@ -846,7 +878,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp "$PKG.apk" gt4r-quest.apk
-          gh release upload "$RELEASE_TAG" gt4r-quest.apk --clobber --repo "$GITHUB_REPOSITORY"
+          python3 tools/release/tag_assets.py upload gt4r-quest.apk
       # Other manual runs: an artifact.
       - uses: actions/upload-artifact@v4
         if: env.RELEASE_TAG == ''
@@ -860,18 +892,26 @@ jobs:
   # attestations. Re-run this job alone after the repository is made public to attest a release
   # made before: it checks the repository's visibility when it runs. A job that was not asked for
   # (a manual run for one platform) is skipped; any that failed stops it, and so does a failed `checked`
-  # (the commit's checks).
+  # (the commit's checks). On public version tags only, confirm a cancelled Mac runner
+  # shortage in the job annotations before accepting the other packages.
   release:
     needs: [draft, checked, package, package-android, package-quest]
     if: >-
-      !cancelled() && needs.draft.result == 'success' &&
-      (needs.checked.result == 'success' || needs.checked.result == 'skipped') &&
-      (needs.package.result == 'success' || needs.package.result == 'skipped') &&
-      (needs.package-android.result == 'success' || needs.package-android.result == 'skipped') &&
-      (needs.package-quest.result == 'success' || needs.package-quest.result == 'skipped') &&
-      (needs.package.result == 'success' || needs.package-android.result == 'success' || needs.package-quest.result == 'success')
+      always() && needs.draft.result == 'success' && (
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private &&
+         needs.checked.result == 'success' && needs.package.result != 'skipped' &&
+         needs.package-android.result == 'success' && needs.package-quest.result == 'success') ||
+        ((github.event_name != 'push' || github.event.repository.private) &&
+         !cancelled() &&
+         (needs.checked.result == 'success' || needs.checked.result == 'skipped') &&
+         (needs.package.result == 'success' || needs.package.result == 'skipped') &&
+         (needs.package-android.result == 'success' || needs.package-android.result == 'skipped') &&
+         (needs.package-quest.result == 'success' || needs.package-quest.result == 'skipped') &&
+         (needs.package.result == 'success' || needs.package-android.result == 'success' || needs.package-quest.result == 'success')))
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
+      checks: read
       contents: write     # upload to the release
       id-token: write     # sign the provenance attestations
       attestations: write
@@ -880,11 +920,19 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
     steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && !github.event.repository.private
+        with:
+          sparse-checkout: tools/release
+      - name: Download release packages
+        run: gh release download "$TAG" --pattern 'gt4r-*' --dir assets
+      - name: Check all package jobs and files for the public tag
+        if: github.event_name == 'push' && !github.event.repository.private
+        run: python3 tools/release/tag_assets.py validate
       - name: Checksums
+        working-directory: assets
         run: |
-          mkdir assets && cd assets
-          gh release download "$TAG" --pattern 'gt4r-*'
-          ls -l
+          export LC_ALL=C
           sha256sum gt4r-* > SHA256SUMS && cat SHA256SUMS
           gh release upload "$TAG" SHA256SUMS --clobber
       - name: Repository visibility

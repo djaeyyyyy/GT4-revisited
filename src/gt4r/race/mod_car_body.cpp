@@ -34,6 +34,7 @@ std::string ModCarBody::key() const {
                   double(lower));
     // (its [lamps]: two cars of one body may place them apart)
     std::string k = b;
+    if (driver_left) k += *driver_left ? "|driver left" : "|driver right";
     for (size_t l = 0; l < 3; ++l) {
         char t[48];
         if (lamps.scale[l]) std::snprintf(t, sizeof t, "|s%zu %.4g %.4g", l, double((*lamps.scale[l])[0]), double((*lamps.scale[l])[1])), k += t;
@@ -77,6 +78,11 @@ std::string ModCarBody::key() const {
         std::snprintf(t, sizeof t, "|wg %.4g %.4g %.4g %.4g", double(wing->pos[0]), double(wing->pos[1]), double(wing->pos[2]), double(wing->width));
         k += t;
     }
+    const std::pair<const char*, const std::string*> tires[] = {{"|t0", &tire_path.still},        {"|t1", &tire_path.turning},
+                                                                {"|tf0", &tire_path.axle[0]},    {"|tr0", &tire_path.axle[1]},
+                                                                {"|tf1", &tire_path.axle_turning[0]}, {"|tr1", &tire_path.axle_turning[1]}};
+    for (const auto& [tag, path] : tires)
+        if (!path->empty()) k += tag + *path;
     if (donor_fit) {
         char t[64];
         std::snprintf(t, sizeof t, "|df %.0f %.0f %.0f %.0f", double(donor_fit->to_length), double(donor_fit->to_wheelbase), double(donor_fit->to_width), double(donor_fit->to_height));
@@ -85,21 +91,45 @@ std::string ModCarBody::key() const {
     return k;
 }
 
-std::string mod_car_wheel(db::SpecDb& db, const std::string& label, const std::string& fitted) {
-    if (!fitted.empty()) return fitted;
+std::array<std::shared_ptr<const gt3r::scene::Texture>, 2> ModCarBody::tire_pictures(int axle) const {
+    const size_t a = axle ? 1 : 0;
+    const auto read = [&](const std::string& path) { return path.empty() || !tire_reader ? nullptr : tire_reader(path); };
+    std::array<std::shared_ptr<const gt3r::scene::Texture>, 2> out;
+    out[0] = read(tire_path.axle[a]);
+    const bool own = out[0] != nullptr;
+    if (!own) out[0] = read(tire_path.still);
+    if (!out[0]) return {};
+    out[1] = read(tire_path.axle_turning[a]);
+    if (!out[1] && !own) out[1] = read(tire_path.turning);
+    if (!out[1]) out[1] = out[0];
+    return out;
+}
+
+std::string mod_car_wheel(db::SpecDb& db, const std::string& label, const std::string& fitted) { return mod_car_wheels(db, label, fitted).front; }
+
+AxleWheels mod_car_wheels(db::SpecDb& db, const std::string& label, const std::string& fitted) {
+    if (!fitted.empty()) return {fitted, fitted};
     const db::ModCarDef* def = db.mod_cars().def(label);
-    return def ? def->wheel : std::string();
+    if (!def) return {};
+    return {def->wheel_front.empty() ? def->wheel : def->wheel_front, def->wheel_rear.empty() ? def->wheel : def->wheel_rear};
 }
 
 std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label, bool menu, int time_of_day, int paint) {
-    const db::ModCarDef* d = db.mod_cars().def(label);
+    const db::ModCars& cars = db.mod_cars();
+    const db::ModCarDef* d = cars.def(label);
     if (!d) return std::nullopt;
     ModCarBody out;
+    // (the pictures are decoded where the model is built, off the menus' thread)
+    out.tire_path.still = d->file_path(d->tire), out.tire_path.turning = d->file_path(d->tire_blur);
+    out.tire_path.axle = {d->file_path(d->tire_front), d->file_path(d->tire_rear)};
+    out.tire_path.axle_turning = {d->file_path(d->tire_blur_front), d->file_path(d->tire_blur_rear)};
+    if (out.tire_path.any()) out.tire_reader = cars.tire_reader();
     if (const std::string path = d->model_path(menu, time_of_day); !path.empty()) {
         if (std::optional<Bytes> f = gt3r::read_host_file(path)) {
             out.glb = std::make_shared<const Bytes>(std::move(*f));
             out.glb_path = path;
             out.lower = d->model_lower_mm * 0.001f;
+            out.driver_left = d->driver_left();
             out.lamps = d->lamps;
             for (const db::ModCarDef::ExhaustSpec& e : d->exhausts) out.exhausts.push_back({e.pos, e.dir});
             if (d->wing) out.wing = ModCarBody::WingSpec{d->wing->pos, d->wing->width};
@@ -127,7 +157,7 @@ std::optional<ModCarBody> mod_car_body(db::SpecDb& db, const std::string& label,
             else out.fit = f;
         }
     }
-    if (!out.glb && !out.fit) return std::nullopt;
+    if (!out.glb && !out.fit && !out.tire_path.any()) return std::nullopt;
     return out;
 }
 

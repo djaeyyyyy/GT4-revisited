@@ -81,6 +81,40 @@ float value_float(const Value& v);
 // whole run and writes the counts there at its end.
 extern std::map<std::string, size_t>* mixed_notes;
 
+// A trace of the lenient paths (docs/formats/script.md "Lenient paths"): each place where the interpreter or a native of
+// ours answers a case the program's own code does not plainly define, or defines in a way that was not compared (a name
+// asked of nil, a stand-in, a text taken as a number, an index outside an array, a division by 0, a shift of 32 or
+// more, an int that wraps, a float made an int, a comparison of two kinds, a sort with equal keys, a script error, the
+// arguments a native was given ...). Counted by "file:line what [native]". Off (null) by default: then each place costs
+// one test. GT4R_VM_LENIENT=<file> turns it on for a whole run and writes the counts there at its end.
+extern std::map<std::string, size_t>* lenient_trace;
+// Counts `what` at the script position running now: the innermost script frame of the interpreter running on this
+// thread, and the program's function it called, if any. Callers test `lenient_trace` first.
+void note_lenient(const std::string& what);
+// "an int", "a text", ... for the trace's notes.
+const char* kind_name(const Value& v);
+// A stand-in: what the runtime gives for a name nothing provides (Vm::make_stub), such as an attribute an object lacks.
+bool is_stand_in(const Value& v);
+// A diagnostic for the tools: which instructions of the scripts ran. When set, each script file an interpreter reads
+// (REQUIRE, Module.load) is noted, and each instruction run is marked; when the interpreter ends, its marks are added here
+// by file and function. GT4R_VM_COVERAGE=<file> sets it for a whole run and adds the marks to that file at its end
+// (Coverage::write). Off, an instruction costs one test of a null pointer.
+struct Coverage {
+    // A file's key: its path as read and its contents' FNV-1a ("/projects/gtmode/gtmode@1a2b3c4d"), so two discs' files of
+    // one name stay apart. A function's: its modules and name ("GTModeProject::EventRoot::onInitialize"); the file's top
+    // level is "(top)", a function defined inside another is named after both, a name defined again gets "#2", "#3".
+    std::map<std::string, std::map<std::string, std::vector<u8>>> files; // file -> function -> one mark per instruction
+    void merge(const std::string& file, const std::string& function, const std::vector<u8>& ran);
+    // Adds the marks a file holds (lines "file\tfunction\tmarks", marks a text of 0 and 1); false when it cannot be read.
+    bool read(const std::string& path);
+    // Writes the marks, with those the file held already.
+    bool write(const std::string& path) const;
+    // Every function of a block, by the names above, in their order (for the reports).
+    static void walk(const Code& top, const std::function<void(const std::string& function, const Code&)>& each);
+    static std::string file_key(const std::string& path, ByteSpan contents);
+};
+extern Coverage* coverage;
+
 // How a stand-in (Stub: a name of the program's nothing here provides) behaves, for the whole process.
 //   Record: it answers anything with another stand-in and tests true; what was asked is counted (`Vm::stub_uses`). Play.
 //   False:  as Record, but it tests false (`!` of it true): a check of how far a flow's path leans on stand-ins.
@@ -152,6 +186,7 @@ struct Module : Heap {
     std::shared_ptr<Variable> define(const std::string& name, Value v = {});
     std::string path() const; // "BootProject::MovieRoot"
     std::shared_ptr<Reference> member(Vm&, const Value& self, const std::string& name) override;
+    std::shared_ptr<Reference> element(Vm&, const Value& self, const std::string& name) override;
     bool callable() const override { return is_class; }
     Value call(Vm&, Args) override;
     bool native_class() const; // its objects are the program's (it or a base has `construct`)
@@ -184,6 +219,9 @@ struct Function : Heap {
     std::string describe() const override { return "<function " + name + ">"; }
     void clear() override { scope.reset(), self = {}; }
 };
+
+// A method's cell as it is asked of `self`: the method bound to it. Any other cell as it is.
+std::shared_ptr<Variable> bound_method(const std::shared_ptr<Variable>& cell, const Value& self);
 
 // A stand-in for something of the program's that is not written yet: any member of it is
 // another, calling it gives another, and the interpreter counts what was asked of it.
@@ -244,6 +282,10 @@ public:
 
     // Names nothing provides become stubs instead of errors.
     bool stub_natives = false;
+    bool whole_modules = false; // the pages' widgets are in their modules (menu::Runtime): module["absent"] is nil, not a stand-in
+    // A text's integer reads "0x" or "0X" and a hexadecimal digit as a hexadecimal number (the online public test's
+    // program, hString 0x4FB050 in SCUS-97436); otherwise decimal only, as US v1.01's 0x314A40.
+    bool hex_texts = false;
     // Called when a script file has run into a module (Module.load, REQUIRE): its name as asked for and the module.
     std::function<void(Vm&, const std::string& name, const std::shared_ptr<Module>& into)> after_load;
     // What was asked of stubs: "menu::MSound()" -> times. "load <file>" and "require <name>": files and modules not there.
@@ -294,6 +336,11 @@ public:
 
     Value binary(const std::string& op, const Value& a, const Value& b);
     Value unary(const std::string& op, const Value& a);
+    s32 integer(const Value& v) const; // the value's integer, as this interpreter's operators take it
+
+    // The script position running now ("gtmode.ad:120"), and the program's function it is in ("" in none): the trace's.
+    std::string where() const;
+    const std::string& native_running() const { return native_; }
 
 private:
     enum class Step { Returned, Called, Waiting };
@@ -311,6 +358,13 @@ private:
     void note_mixed(const Frame& f, size_t pc, const std::string& op, const Value& a, const Value& b); // (mixed_notes)
     void note_test(const Frame& f, size_t pc, const Value& v, const char* what = nullptr);
 
+    // (coverage) The files read, by their keys, and each block's marks while this interpreter lives.
+    std::vector<std::pair<std::string, std::shared_ptr<const Code>>> covered_files_;
+    std::map<const Code*, std::pair<std::shared_ptr<const Code>, std::vector<u8>>> marks_;
+    std::vector<u8>* marks_of(const std::shared_ptr<const Code>& code);
+    void cover_file(const std::string& path, ByteSpan contents, const std::shared_ptr<const Code>& code);
+    void fold_coverage();
+
     Loader loader_;
     std::map<std::string, NativeModule> natives_;
     std::shared_ptr<Module> root_;
@@ -318,6 +372,7 @@ private:
     Task* current_ = nullptr; // the task whose code is running
     int nesting_ = 0;         // calls from the program's side inside script calls
     bool probing_ = false;    // (lookup)
+    std::string native_;      // the program's function a script called, while it runs (the trace's)
 };
 
 } // namespace gt4r::script

@@ -28,6 +28,7 @@ Tables tables(const Program& program, const ex::Statics&) {
     t.globals.steer_mode = 1;
     t.globals.camber_ref = F::raw(program.w(kCamberRef)), t.globals.camber_gain = F::raw(program.w(kCamberGain));
     t.globals.mean_on = 1;
+    t.globals.online_test = program.known() && program.release() == Release::OnlineTest;
     t.drive = drive_tables(program);
     t.body = body_globals(program);
     t.aids = aid_tables(program);
@@ -65,8 +66,19 @@ void step_params(const Spec& s, Record& r) {
 
 void prep_tires(ex::Car& c, Extra& x, const WheelLayout& l, const Tables& t, const std::array<F, 3>* grip) {
     engine_torques(c, x.drive, t.condition, t.condition_japan);
-    // F +0x5BC (0x357700): the resistances against the weight's part along the ground's slope
-    x.aids.road_load = -((c.rolling + c.drag) + (-(((c.ground_fwd.z * c.p.mass) * F::raw(0x411CCCCC)))));
+    // F +0x5BC (0x357700): the resistances against the weight's part along the ground's slope (the online public test's,
+    // 0x21A2D8: each wheel's load against its own ground's slope along the body's forward axis)
+    if (t.body.online_test) {
+        F slope = F();
+        for (int w = 0; w < l.count && w < 4; ++w) {
+            const ex::Vec3& n = c.g[size_t(w)].normal;
+            const F along = ((c.fwd.x * (n.y * n.x)) + (c.fwd.y * (n.y * -n.z))) + (c.fwd.z * ((n.y * n.y) + F::raw(0xBF800000)));
+            x.aids.wheel_slope[size_t(w)] = along;
+            slope = slope + along * c.w[size_t(w)].load;
+        }
+        x.aids.road_load = -((c.rolling + c.drag) + slope);
+    } else
+        x.aids.road_load = -((c.rolling + c.drag) + (-(((c.ground_fwd.z * c.p.mass) * F::raw(0x411CCCCC)))));
     const bool wear = wear_grip(c, x.wear, x.tires, l, t.wear);
     peak_force(c, x.tires, l, wear, grip);
     slip_angles(c, l);
@@ -77,6 +89,36 @@ std::array<s8, 4> single_race_class_grip(std::array<s8, 4> event) {
         if (g == 0) g = 20;
     return event;
 }
+
+namespace {
+// The online public test's standstill hold (0x215FF0, after the tire forces): a car under 3 km/h either way holds
+// against its slope on its braked wheels whose rims turn under 1 km/h either way and that have grip. Each such wheel's
+// braking force and its reaction lose its slope term x its peak force x every wheel's peak force over the held ones'.
+void standstill_hold(ex::Car& c, const AidExtra& x, const WheelLayout& l) {
+    const F three = F::raw(0x3F555554), one = F::raw(0x3E8E38E3);
+    if (!(-three < c.speed && c.speed < three)) return;
+    F all = F(), held = F();
+    std::array<bool, 4> on{};
+    int n = 0;
+    for (int w = 0; w < l.count && w < 4; ++w) {
+        const ex::Wheel& wh = c.w[size_t(w)];
+        all = all + wh.peak_force;
+        if (one < wh.rim_speed || wh.rim_speed < -one) continue;
+        if (c.t[size_t(w)].brake_torque == F() || wh.peak_force == F()) continue;
+        held = held + wh.peak_force;
+        on[size_t(w)] = true, ++n;
+    }
+    if (n == 0) return;
+    const F share = all / held;
+    for (int w = 0; w < l.count && w < 4; ++w) {
+        if (!on[size_t(w)]) continue;
+        ex::Wheel& wh = c.w[size_t(w)];
+        const F d = (x.wheel_slope[size_t(w)] * share) * wh.peak_force;
+        wh.fx_brake = wh.fx_brake - d;
+        c.t[size_t(w)].react_brake = c.t[size_t(w)].react_brake - d;
+    }
+}
+} // namespace
 
 void dynamics(ex::Car& c, Extra& x, const WheelLayout& l, const Tables& t, const std::array<F, 3>* grip) {
     brakes_and_clutch(c, x.drive, l);
@@ -97,13 +139,17 @@ void dynamics(ex::Car& c, Extra& x, const WheelLayout& l, const Tables& t, const
     }
     tire_long_force(c, l, t.slip);
     tire_slip_force(c, x.tires, l, t.globals);
+    if (t.body.online_test) standstill_hold(c, x.aids, l);
     forward_step(c, x.chassis, x.tires, l);
     wheel_torques(c, x.drive, l);
     if (x.drive.d.layout == 7) front_motors(c, x.drive, x.tires, l, t.drive.motors); // (0x356418, in 0x36D2F8)
     vectoring(c, x.drive, l);
     axle_step(c, x.drive, l, t.drive);
     wheel_speeds(c, x.drive, l);
-    engine_speed(c, x.drive, l, &t.drive);
+    if (x.drive.d.kind == 3) // (0x3694D0: a hybrid one-speed box's engine keeps the speed its box gave it, 0x368628, and stands at 0 rpm)
+        c.rpm = s16(gt3r::ee::to_int((c.omega * gt3r::ee::F::raw(0x42700000)) / gt3r::ee::F::raw(0x40C90FDA)));
+    else engine_speed(c, x.drive, l, &t.drive);
+    c.p.special = x.wear.category; // (P +0x32: the gear's rules of categories 2 and 4)
     gear_step(c, x.drive, l, x.tires, t.drive);
     const bool air = airborne(c, l);
     lateral_yaw(c, x.chassis, x.tires, l, air, t.globals, grip);

@@ -77,6 +77,10 @@ RaceInput read_player(const gt3r::InputManager& input, int player, const WheelSe
 GamePort pad_port(const gt3r::PadState& menu, const gt3r::PadState& race);
 GamePort wheel_port(const gt3r::PadState& menu, const gt3r::PadState& race, const WheelSettings& wheel);
 RaceInput modern_input(const gt3r::PadState& menu, const gt3r::PadState& race);
+// Mouse steering's pedals on the console's layout (pad_port's buttons are the menu pad's; the engine merges the mouse into the
+// race pad alone): the race pad's Cross presses the keys `config` gives Accel and its Square those of Brake, as far as it is
+// pressed (a button the port already has fully pressed stays so).
+void press_mouse_pedals(GamePort& port, const gt3r::PadState& race, const PortConfig& config);
 
 // The config's own words: [player1] race = original / modern, rumble = auto / modern / original, [ffb] wheel_mode =
 // auto / modern / original. The engine's "gt3" in each is its word for the original's.

@@ -2,15 +2,20 @@
 //
 // config.ini [online] (the lobby's, screen_online_lobby.cpp): `server` the relay server (online_server: the offered one
 // until the player chooses another or none), `port` the local network's, `name`, `course`, `laps`, `ghost_ms`, and the
-// host's rules `tire_wear`, `boost`, `max_power`, `garage_cars`, `any_car`, `allowed_tires` (a mask of the tire kinds); our
-// car `car`, `paint`, `tire` (its tire kind, -1 its own), `gearbox`, `asm`, `tcs`.
+// host's rules `tire_wear`, `boost`, `mods`, `garage_cars`, `stock_settings`, `any_car`, `category`, `drive`, `aspiration`,
+// `max_power`, `allowed_tires` (a mask of the tire kinds); our car `car`, `paint`, `gearbox`, `asm`, `tcs`; `car_page_filter`.
+// [online_tune]: the tires and settings of each car in the lobby. [online_cpu]: the host's CPU cars (the engine's OpponentGrid).
 // GT4R_NET_LOOPBACK=1: nothing but this machine is asked or told (tests).
 //
 // GT4R_ONLINE="host,players=2,course=tsukuba,laps=2,car=<label>" / "join=127.0.0.1,car=<label>,name=Two" with
 // --screen online: a race between copies without the menus (`server=127.0.0.1:47751,codefile=/tmp/code.txt`: through a
-// relay server; `paint`, `tire`, `mt=1`, `races=2` more; `port`). The race itself reads GT4R_RACE as Drive does.
+// relay server; `paint` (a livery's too: sent as the lobby sends it), `tire`, `mt=1`, `races=2` more; `port`; the host's
+// `wait=3000`: the milliseconds it waits once all are in, for their downloads). A guest's
+// `accept=1` consents to a missing mod course, otherwise it leaves. The race itself reads GT4R_RACE as Drive does.
 
 #include "gt4r/app/online.h"
+#include "gt4r/app/car_picker.h"
+#include "gt4r/net/course_package.h"
 #include "gt4r/net/version_check.h"
 
 #include "base/config.h"
@@ -18,6 +23,7 @@
 #include "base/log.h"
 #include "gt4r/menu/game.h"
 #include "gt4r/menu/runtime.h"
+#include "gt4r/net/discovery.h"
 #include "gt4r/net/identity.h"
 #include "gt4r/script/vm.h"
 #include "gt4r/sim/program.h"
@@ -46,6 +52,7 @@ bool loopback_only() {
 struct OnlineDisc {
     std::string key;
     db::SpecDb* db = nullptr; // the database the builder is of (the mods' cars change it)
+    u32 generation = 0;
     sim::Program program;
     std::unique_ptr<net::CarBuilder> builder;
 };
@@ -78,20 +85,22 @@ std::string online_server(const gt3r::IniDocument& cfg) {
     return s ? std::string(gt3r::trim(*s)) : std::string(kOfferedServer);
 }
 
+net::CarBuilder* online_builder() { return online_side().builder.get(); }
+
 bool online_setup(App& app) {
     if (!app.disc() || !app.db() || !app.vfs()) return false;
     const std::optional<rv::OnlineDisc> disc = net::online_disc(app.disc()->info());
     if (!disc) return false;
     OnlineDisc& d = online_side();
     net::Lobby& l = net::lobby();
-    if (d.key != app.disc()->info().digest || d.db != app.db()) {
+    if (d.key != app.disc()->info().digest || d.db != app.db() || d.generation != app.mods_generation()) {
         d.builder.reset();
         if (d.key != app.disc()->info().digest) try {
                 d.program = sim::Program::load(*app.disc());
             } catch (const std::exception& e) {
                 LOG_WARN("Online: the program: %s", e.what());
             }
-        d.key = app.disc()->info().digest, d.db = app.db();
+        d.key = app.disc()->info().digest, d.db = app.db(), d.generation = app.mods_generation();
         if (d.program.known()) {
             gt3r::Vfs* vfs = app.vfs();
             d.builder = std::make_unique<net::CarBuilder>(*app.db(), d.program, [vfs](const std::string& path) { return vfs->read(path); });
@@ -111,8 +120,34 @@ bool online_setup(App& app) {
     };
     l.tires_of = [b](const net::CarChoice& c) { return b->tires(c); };
     l.tire_choices = [b](const net::CarChoice& c) { return b->tire_choices(c); };
+    l.loose_course = [sdb](const std::string& course) {
+        const std::optional<sim::CourseRow> row = sim::course_row(*sdb, course);
+        return row && (row->kind == 2 || row->kind == 3);
+    };
+    App* a = &app;
+    l.car_name = [a](const std::string& label) {
+        try {
+            return CarCatalog::of(*a)->name(label);
+        } catch (const std::exception&) {
+            return label;
+        }
+    };
     online_mod_cars(app, l);
+    online_liveries(app, l);
     return true;
+}
+
+gt3r::game::CourseLibrary online_courses(App& app) {
+    return {*app.vfs(), net::gt4_course_format(), app.mods_dir(),
+            [&app](const std::string& label) {
+                db::SpecDb* db = app.db();
+                if (!db) throw FormatError("cannot read the course list");
+                return net::course_kind(*db, *app.vfs(), label);
+            },
+            [&app] {
+                app.rescan_mods();
+                if (!online_setup(app)) throw FormatError("could not reload the online database");
+            }};
 }
 
 void online_power_unit(const menu::GameState& g) {
@@ -162,6 +197,7 @@ public:
             else if (k == "name") name = v;
             else if (k == "players") players_ = std::clamp(std::atoi(v.c_str()), 1, net::kMaxLobbyPlayers);
             else if (k == "course") course_ = v;
+            else if (k == "accept") accept_ = v == "1";
             else if (k == "laps") rules_.laps = std::clamp(std::atoi(v.c_str()), 1, 99);
             else if (k == "wear") rules_.tire_wear = v != "0";
             else if (k == "boost") rules_.boost = std::atoi(v.c_str());
@@ -175,12 +211,14 @@ public:
             else if (k == "codefile") code_file_ = v;
             else if (k == "port") port = std::atoi(v.c_str());
             else if (k == "races") races_ = std::atoi(v.c_str());
+            else if (k == "wait") wait_ = std::atof(v.c_str()) / 1000;
         }
         if (!online_setup(app)) {
             status_ = "no online races on this disc";
             return;
         }
         net::Lobby& l = net::lobby();
+        if (const std::string why = online_livery(app, c); !why.empty()) LOG_WARN("Online script: %s", why.c_str());
         c.digest = l.digest_car(c);
         if (!c.digest) {
             status_ = "this disc has no car " + c.label;
@@ -198,18 +236,18 @@ public:
             return;
         } else ok = s.join(join.find(':') == std::string::npos ? join + ":" + std::to_string(port) : join, name, "", 0, &error);
         status_ = ok ? (host_ ? "hosting" : "joining") : error;
-        if (ok) begin();
+        if (ok) begin(app);
     }
     ~OnlineScript() override { net::lobby().end(); }
 
-    void update(App& app, double) override {
+    void update(App& app, double dt) override {
         net::Lobby& l = net::lobby();
         if (waiting_code_) {
             const std::optional<Bytes> code = gt3r::read_host_file(code_file_);
             if (!code || code->size() < 8) return;
             std::string error;
             waiting_code_ = false;
-            if (l.session().join_code(server_, std::string(gt3r::trim(std::string(code->begin(), code->end()))), name_, "", 0, &error)) begin();
+            if (l.session().join_code(server_, std::string(gt3r::trim(std::string(code->begin(), code->end()))), name_, "", 0, &error)) begin(app);
             else status_ = error;
             return;
         }
@@ -231,11 +269,24 @@ public:
             code_written_ = gt3r::write_host_file(code_file_, ByteSpan(reinterpret_cast<const u8*>(code.data()), code.size()));
         }
         if (!entered_) l.enter_sync(), entered_ = true;
+        if (!host_ && !l.session().course_ready()) {
+            const std::string why = course_download_.update(l.session(), online_courses(app));
+            if (!why.empty()) return leave(why);
+            if (course_download_.prompting()) {
+                if (!accept_) return leave("declined the required course");
+                course_download_.accept(l.session());
+            }
+            if (!l.session().course_ready()) return;
+        }
+        if (accept_)
+            for (const auto& offer : l.offers(true))
+                for (const auto& wheel : offer.wheels) l.accept(wheel.hash);
         if (l.synced() && !told_) {
             told_ = true;
             l.change([&](net::Member& m) { m.choice = choice_, m.sequence = 8, m.rules = rules_; });
+            online_offer_livery(l, choice_);
         }
-        if (host_ && l.count() >= players_) l.want_race(course_);
+        if (host_ && l.count() >= players_ && (waited_ += dt) >= wait_) l.want_race(course_);
         status_ = std::to_string(l.count()) + " players" + (l.host() ? ", waiting for " + l.waiting_for() : "");
         if (std::optional<net::OnlineRace> online = l.take_race()) {
             RaceStart start;
@@ -253,12 +304,31 @@ public:
     }
 
 private:
-    void begin() {
-        net::lobby().begin(name_);
-        net::lobby().change([&](net::Member& m) { m.rules = rules_; });
+    void leave(const std::string& why) {
+        status_ = "Left the lobby: " + why;
+        LOG_WARN("Online script: %s", status_.c_str());
+        net::lobby().end();
     }
+    void begin(App& app) {
+        net::Lobby& l = net::lobby();
+        l.begin(name_);
+        if (host_) {
+            auto settings = l.session().settings();
+            settings.course = course_;
+            const auto why = gt3r::game::offer_course(l.session(), settings, online_courses(app));
+            if (!why.empty()) return leave(why);
+            l.session().set_settings(settings);
+        }
+        l.change([&](net::Member& m) {
+            m.rules = rules_;
+            if (host_) m.course = course_;
+        });
+    }
+    gt3r::game::CourseDownload course_download_;
+    bool accept_ = false;
     bool host_ = false, waiting_code_ = false, racing_ = false, entered_ = false, told_ = false, code_written_ = false;
     int players_ = 2, races_ = 1;
+    double wait_ = 0, waited_ = 0;
     std::string course_ = "tsukuba", status_, server_, code_file_, name_;
     net::RaceRules rules_;
     net::CarChoice choice_;

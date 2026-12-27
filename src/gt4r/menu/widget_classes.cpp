@@ -15,6 +15,7 @@
 #include "gt4r/menu/transform.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -112,9 +113,13 @@ void arrange_option_menu(LiveWidget& menu) {
     const bool open = popup_open(menu);
     const std::vector<W> items = rows_of(*list);
     const int index = menu.index();
+    if (!items.empty()) om_set(menu, "om_arranged", 1);
     for (size_t i = 0; i < items.size(); ++i) {
         const bool chosen = int(i) == index;
-        if (menu.data.number("packing") == 0) {
+        if (menu.runtime && menu.runtime->by_sides()) { // (0x4339C0)
+            items[i]->set_property("packable", Value::integer(1));
+            items[i]->set_property("pack_type_x", Value::integer(4));
+        } else if (menu.data.number("packing") == 0) {
             items[i]->set_property("pack_expand_x", Value::integer(1));
             items[i]->set_property("pack_fill_x", Value::integer(1));
         }
@@ -134,8 +139,9 @@ float option_stack(const LiveWidget& menu, float& chosen_y) {
     const W list = option_list(menu);
     chosen_y = 0;
     if (!list) return 0;
-    const float top = list->data.has("pad_top") ? list->data.number("pad_top") : list->data.number("border_height");
-    const float bottom = list->data.has("pad_bottom") ? list->data.number("pad_bottom") : list->data.number("border_height");
+    // (the online public test's names: `inner_pad_*`)
+    const auto pad = [&](const char* side, const char* inner) { return list->data.number(list->data.has(side) ? side : list->data.has(inner) ? inner : "border_height"); };
+    const float top = pad("pad_top", "inner_pad_top"), bottom = pad("pad_bottom", "inner_pad_bottom");
     float y = top;
     const std::vector<W> items = rows_of(*list);
     for (size_t i = 0; i < items.size(); ++i) {
@@ -161,8 +167,10 @@ void option_place(LiveWidget& menu, float screen_y) {
     }
 }
 
+// What the widget's script has of the menu's calls. (Whether a widget has a script is asked of the loaded scripts, not of the
+// layout's `has_script`: the program sets it again for every widget once they run, 0x218910.)
 void option_script(Runtime& rt, LiveWidget& menu, const char* name, std::vector<Value> args) {
-    if (menu.data.number("has_script") != 0) rt.call_now(menu, name, std::move(args));
+    rt.call_now(menu, name, std::move(args));
 }
 
 void option_open(Runtime& rt, LiveWidget& menu) {
@@ -177,6 +185,11 @@ void option_open(Runtime& rt, LiveWidget& menu) {
     om_set(menu, "om_total", total);
     list->set_property("h", Value::number(total));
     const std::vector<W> items = option_items(menu);
+    // Packed by sides, the list and its rows open as wide as the menu, whatever the layout gives them (0x433C08, 0x4339C0).
+    if (const std::optional<Rect> g = menu.data.rect("geometry"); g && g->w > 0 && menu.runtime && menu.runtime->by_sides()) {
+        list->set_property("w", Value::number(g->w));
+        for (const W& item : items) item->set_property("w", Value::number(g->w));
+    }
     LiveWidget* page = menu.page();
     if (!items.empty() && page) {
         // The band the list keeps inside: the page's height less a twentieth at each edge.
@@ -233,6 +246,8 @@ bool option_move(LiveWidget& menu, int step) {
 // Each picture (0x2C9C90): the open popup fades in by 0.1, and a list taller than the band
 // eases 0.4 of the way to where it scrolls to.
 void step_option_menu(LiveWidget& menu) {
+    // (A menu whose index no script sets shows its chosen row from the start, as any other: 0x2C84A0.)
+    if (om_num(menu, "om_arranged") == 0) arrange_option_menu(menu);
     if (!popup_open(menu)) return;
     const W popup = menu.child("popup");
     if (!popup) return;
@@ -309,10 +324,10 @@ void play(Runtime& rt, const char* name) {
     rt.sound("sound", "play", Args(&arg, 1));
 }
 
-// SliderBar: onValueChanged(context, index) at once, with `has_script` (0x2DF3A0).
+// SliderBar: onValueChanged(context, index) at once (0x2DF3A0).
 void slider_notify(Runtime& rt, LiveWidget& w, bool sound) {
     if (sound) play(rt, "param");
-    if (w.data.number("has_script") != 0) rt.call_now(w, "onValueChanged", {rt.context(), Value::integer(w.index())});
+    rt.call_now(w, "onValueChanged", {rt.context(), Value::integer(w.index())});
 }
 
 // ScaleBar: onValueChanged(context, bar) and onStepChanged(context, bar) queued (0x238978,
@@ -786,8 +801,9 @@ bool scroll_window_target(LiveWidget& window, const LiveWidget& inside, float& x
 // the page's and keeps its text; so does a tip whose `lock` a script set (+0x108, read by both of
 // the tip's setters 0x249B70 and 0x249EE8: the garage's car description).
 static void reset_page_tooltips(LiveWidget& w) {
-    if (w.data.type == "ToolTipFace" && w.data.number("detached") == 0 && w.data.number("lock") == 0 && !w.data.text("value").empty())
-        w.set_property("value", Value::string({}));
+    if (w.data.type == "ToolTipFace" && w.data.number("detached") == 0 && w.data.number("lock") == 0 &&
+        (w.data.number("told") != 0 || !w.data.text("value").empty() || !w.data.text("key").empty()))
+        w.set_property("value", Value::string({})), w.set_property("key", Value::string({})), w.set_property("told", Value::integer(0));
     for (const W& c : w.children) reset_page_tooltips(*c);
 }
 
@@ -897,6 +913,12 @@ bool condition_holds(const LiveWidget& w) {
     if (!w.visible()) return false;
     const LiveWidget* up = w.parent_widget();
     return state_shows(is_face(w) && up ? up->state : w.state, int(w.data.number("visible_condition")), int(w.data.number("visible_compare")));
+}
+
+bool widget_updated(const LiveWidget& w) {
+    for (const LiveWidget* p = &w; p; p = p->parent_widget())
+        if (!condition_holds(*p)) return false;
+    return true;
 }
 
 namespace {
@@ -1166,11 +1188,10 @@ namespace {
 void set_chip_words(LiveWidget& w, const Value& words) {
     const std::vector<Value>* list = words.items();
     if (!list) return;
-    bool any = false;
-    for (size_t i = 0; i < 4 && i < list->size(); ++i) any |= (*list)[i].kind == Kind::Int && (u32((*list)[i].i) & 0x1000000u);
-    if (!any) return;
-    for (size_t i = 0; i < 4; ++i)
-        w.set_property("chip_" + std::to_string(i), Value::integer(i < list->size() && (*list)[i].kind == Kind::Int ? s32((*list)[i].i) : 0));
+    std::array<u32, 4> chip{};
+    for (size_t i = 0; i < chip.size() && i < list->size(); ++i)
+        if ((*list)[i].kind == Kind::Int) chip[i] = u32((*list)[i].i);
+    if (std::any_of(chip.begin(), chip.end(), [](u32 word) { return word & 0x01000000u; })) w.data.chip = chip;
 }
 
 // How a scrolling list stands in its box, as fractions of its whole length: where the shown part
@@ -1215,6 +1236,19 @@ void place_scroll_box_pinch(LiveWidget& box, const LiveWidget& list) {
 
 // A scroll window's bars, `hbar` and `vbar`: their `base`, `pinch` and arrows `dec` / `inc`.
 Rect own_rect(const LiveWidget& w) { return w.data.rect("geometry").value_or(Rect{0, 0, 128, 128}); }
+} // namespace
+
+// By sides, a widget asks its box for the size its layout gave it, or the last a script set as its `w` and `h` (0x3CE078).
+// The calls that size a widget from its content (adjustSize, arrange..., updateGeometry) change its rectangle only
+// (0x3CD528, 0x3CD6E8): this notes the asked size before they do.
+void keep_asked_size(LiveWidget& w) {
+    if (!w.runtime || !w.runtime->by_sides() || w.data.has("pack_bw")) return;
+    const Rect r = own_rect(w);
+    w.set_property("pack_bw", Value::number(r.w)), w.set_property("pack_bh", Value::number(r.h));
+}
+
+namespace {
+
 void put_rect(LiveWidget& w, const Rect& r) {
     w.set_property("x", Value::number(r.x)), w.set_property("y", Value::number(r.y));
     w.set_property("w", Value::number(r.w)), w.set_property("h", Value::number(r.h));
@@ -1306,6 +1340,7 @@ static void step_progress_face(LiveWidget& w) {
 }
 
 void step_widgets(Runtime& rt, LiveWidget& w) {
+    if (!condition_holds(w)) return; // not updated, nor what is in it (widget_updated)
     if (is_select_box(w)) select_box_layout(w, false);
     if (w.is("SliderBar") || w.is("ScaleBar")) arrange_slider(w);
     if (w.is("OptionMenu")) step_option_menu(w);
@@ -1479,14 +1514,22 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
                 if (Project* p = r->project(); p && !a.empty()) p->load_pack("projects/" + p->name(), arg_text(a, 0));
                 return Value{};
             });
-        if (n == "buildDefaultList" || n == "fadein" || n == "fadeout" || n == "crossfade" || n == "resetToolTip") return nothing();
+        if (n == "buildDefaultList" || n == "fadein" || n == "fadeout" || n == "crossfade") return nothing();
+        // resetToolTip (0x235CF8, the same as each focus entry's): the focused widget's own tool tip, or none.
+        if (n == "resetToolTip")
+            return fn([w](Vm&, const Value&, Args) {
+                reset_page_tooltips(*w);
+                return Value{};
+            });
     }
 
     if (type == "SelectBox" || type == "SelectBar") {
-        auto move = [r, w](int step) {
-            return [r, w, step](Vm&, const Value&, Args) {
+        // incIndex(n) / decIndex(n): n rows on (1 without an argument), kept at the ends as a key's step (a dealer's R1 and L1
+        // move its list ten cars).
+        auto move = [r, w](int sign) {
+            return [r, w, sign](Vm&, const Value&, Args a) {
                 const int before = w->index();
-                select_box_step(*r, *w, step);
+                select_box_step(*r, *w, sign * arg_int(a, 0, 1));
                 return Value::integer(w->index() != before);
             };
         };
@@ -1801,6 +1844,7 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
                 if (w->is("ScrollWindow")) {
                     LiveWidget* space = scroll_content(*w);
                     if (!space) return Value{};
+                    keep_asked_size(*space);
                     if (space->children.empty()) put_rect(*space, {0, 0, own_rect(*w).w, own_rect(*w).h});
                     else {
                         float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -1843,11 +1887,13 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
         // `value`: what the face shows: the value set, else its text, else its key's text in
         // the page the layout has it in (the memory card pages' StoreHouse texts).
         // `color`: the text's colour (`text_color`): the race menus copy a hidden face's to the
-        // player's grid row (quick-arcade's MyGridColor) and to the tires' column.
-        if (n == "color") {
+        // player's grid row (quick-arcade's MyGridColor) and to the tires' column. `text_color` and `shadow_color`
+        // take a color object too (the diary's title; Spec II's dealers' closed counters and its results' prizes).
+        if (n == "color" || n == "text_color" || n == "shadow_color") {
+            const std::string to = n == "shadow_color" ? n : "text_color";
             auto a = std::make_shared<Accessor>();
-            a->read = [w] { return w->get("text_color"); };
-            a->write = [w, r](const Value& v) {
+            a->read = [w, to] { return w->get(to); };
+            a->write = [w, r, to](const Value& v) {
                 // A color object (MColorObject: its r, g, b, a, 0 .. 1), as the diary's days give it.
                 if (v.kind == Kind::Object && r->vm().attribute(v, "r").is_number()) {
                     std::vector<Value> rgba;
@@ -1855,10 +1901,22 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
                         const Value p = r->vm().attribute(v, part);
                         rgba.push_back(Value::integer(s32(std::lround((p.is_number() ? std::clamp(p.as_float(), 0.0f, 1.0f) : 1.0f) * 255.0f))));
                     }
-                    w->set_property("text_color", Value::array(std::move(rgba)));
+                    w->set_property(to, Value::array(std::move(rgba)));
                     return;
                 }
-                w->set_property("text_color", v);
+                w->set_property(to, v);
+            };
+            return a;
+        }
+        // The online public test's scripts name the page a text face's key is looked up in ("GTmodeProject::Template"):
+        // the page's name is kept as the layout's own faces keep theirs (key_page, widgets.cpp).
+        if (n == "localized_text_page" && type == "TextFace") {
+            auto a = std::make_shared<Accessor>();
+            a->read = [w] { return Value::string(w->data.text("key_page")); };
+            a->write = [w](const Value& v) {
+                const std::string path = v.to_string();
+                const size_t at = path.rfind("::");
+                w->set_property("key_page", Value::string(at == std::string::npos ? path : path.substr(at + 2)));
             };
             return a;
         }
@@ -1904,6 +1962,17 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
             });
     }
     if (type == "ToolTipFace") {
+        // `value` = a text (0x249EE8), also an empty one, or `key` = a text's name (0x249B70; an empty name changes
+        // nothing): the tip's until the next focus entry (`told`). A locked tip takes neither.
+        if (n == "value" || n == "key") {
+            auto a = std::make_shared<Accessor>();
+            a->read = [w, n] { return w->get(n); };
+            a->write = [w, n](const Value& v) {
+                if (w->data.number("lock") != 0 || (n == "key" && v.to_string().empty())) return;
+                w->set_property(n, v), w->set_property(n == "key" ? "value" : "key", Value::string({})), w->set_property("told", Value::integer(1));
+            };
+            return a;
+        }
         // A tip is its page's when it loads (0x24A020) and shows the focused widget's tool tip
         // (its `tooltip_key`); remove() takes it off the page (0x249FF0) and its text away,
         // attach() puts it back (0x249FB8).
@@ -1958,6 +2027,7 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
         if (n == "adjustSize")
             return fn([r, w](Vm&, const Value&, Args) {
                 if (const auto size = picture_size(r, *w)) {
+                    keep_asked_size(*w);
                     w->set_property("w", Value::number(size->first));
                     w->set_property("h", Value::number(size->second));
                 }
@@ -2270,6 +2340,7 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
         // of its own stays so: it is at the top left already and fills the box at its new size.)
         if (n == "adjustSize")
             return fn([r, w](Vm&, const Value&, Args) {
+                keep_asked_size(*w);
                 float width = 0, height = 0;
                 for (const auto& c : w->children) {
                     if (!is_face(*c)) continue;
@@ -2302,6 +2373,7 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
                     bottom = std::max(bottom, float(row) * (ch + gap_y) + ch);
                     ++i;
                 }
+                keep_asked_size(*w);
                 if (bottom > 0) w->set_property("h", Value::number(bottom));
                 return Value{};
             });

@@ -194,6 +194,13 @@ race's driver sets.
   weight[4] / 127 (summing to 127): 13 bytes, 10 without normals.
 - **The float block**: u16 vertices, u16 the normals' place; groups: u16 count (| 0x8000), u16 4,
   u8 bone[4]; per vertex f32 position[3], normal[3], weight[4].
+- **The unpacks' block** (the online public test's, SCUS-97436, in every figure under `character/`, GT Auto's mechanic, the car
+  wash and the pits; the flags and the header's place as the packed block's): f32 position scale, u8 vertices, u8 the normals'
+  place, u8 vertices again, u8 0xFD (a packed block has the first group's 4 there, which tells them apart); +0x10 a DMA tag whose
+  low 16 bits are the quadwords after +0x20; +0x14 u32 0x002000nn; from +0x18 VIF codes. They are STCYCL 4, 1 and, for each batch
+  of up to 32 vertices, four unpacks, each taking every fourth quadword: V3-16 the positions (from 0x80) x scale, V3-8 signed the normals (0x81), V4-5 the
+  weights (0x82: 5 bits each, 16 a whole weight), V3-8 unsigned the bones (0x83: the palette's rows, four a bone, 0xFF none). The
+  weights stand for themselves (1/16 a step), not 1/127.
 - The program blends a group's vertices in VU0 (micro-routine 0x2E8, 0x460 without normals; the micro
   program, 0xA80 bytes at 0x6D3280, is loaded once at 0x4A03C0) with the four bones' palette matrices
   P_k (row vectors): w = int x 1/127 (a multiply by 0x3C010204; the weights are never made to sum to
@@ -253,6 +260,11 @@ to two cars when the open top is chosen. Offsets from the file's start:
   x patches]`, each to `u32 target (from the body set's start), u32 bytes`, the bytes. A paint is
   put on by copying its patches over the set before it is read: they rewrite material colours
   and texture palettes.
+  The wheel set has a table of its own (+0x24; 592 of the online public test's 806 race cars): the same paint's patches
+  go on the wheels, so a paint can have rims of its own (the last of `acra0004`'s six). The program (0x2F9978 in SCUS-97436, called for the body, then the wheels, 0x2F35B0)
+  copies every patch into the file it loaded: an entry of 0 is skipped, a paint the table does not have changes nothing (Spec II's
+  added colors are in the body's table alone on 13 models: their wheels stay as stored), and a target is not held to its set, so one past the body's end
+  lands in the wheel set behind it (Spec II's `chry0001`, whose body is another than its table was made for). `car::painted_file`.
 - **Wheels and tires** are in units of the **rim's radius** (the game draws both scaled by it,
   below). The tire sets hold one tire shape for every car (1,515 of the 1,614 sets measure the
   same: one unit wide from the outer face at x = 0, radius 0.86 to 1.32), which the game
@@ -626,16 +638,37 @@ half track, y = R - q, z = -+ wheelbase / 2, no angles.
 ### The turning-wheel pictures
 
 The model keeps a spin speed per wheel: s = (the wheel's turn in one simulation step, radians)
-x the course environment's wheel-blur factor (`Env0` +0xEA0 🔎 as the shared engine's) x
-57.2958. In the views drawn with blur kind 2 or more it is also multiplied by exp(-20 x d), d
-the distance the hub moved on screen since the last draw (in units of the half screen).
+x the course environment's wheel-blur factor (`Env0` +0xEA0, as the shared engine's) x
+57.2958 (`RaceCarParamSponsor::vf14` 0x3D73A0). With blur kind 2 or more it is also multiplied
+by exp(-20 x d), d the distance the hub's centre moved on screen since the last draw
+(normalised device coordinates; 0x4522D8; the -20 is the program's own, not Env0 +0xEA4 as
+GT3's); with kind 0 it is 0.
 
 - **Tire**: texture list 1 instead of 0 when |s| > 5 (one step: still or turning).
-- **Wheel face**: the wheel set's callback gets the still set's number n from the program and
-  binds to slot 2: set n with blur kind 0; set n + 1 instead when |s| > 5 with kind 1 (the
-  prepared turning picture, one level); with kind 2 and above a picture the game makes by
-  smearing set n round the axle by s (program 0x453BB0 🔎 not read). The race passes the kind
-  per view ❓.
+- **Wheel face** (`GT4Model::CarModel::WheelCallback::vf2` 0x453E68): the wheel set's callback
+  gets the still set's number n and binds to slot 2: set n with blur kind 0; set n + 1 when
+  |s| > 5 degrees (0.0873 rad) with kind 1 (the prepared turning picture); with kind 2 and
+  above set n smeared round the axle by |s| (0x453BB0), made again only when the picture or
+  the angle changes: the picture (a square of min(width, 64) texels) is blended at 50 % with
+  itself turned about its centre by |s| / 2, then the result with itself turned by |s| / 4, and
+  so on while the step 2, 4, 8 .. stays below the kind: kind 16 is the mean of 16 copies turned
+  by every sum of a subset of |s| / 2, / 4, / 8, / 16 (GT3's rim blur, by |s| and not turned the
+  other way on the right wheels), alpha included.
+- **The kind per view** (the race's car pass, `RacePS2Base::vf112` 0x340950, through
+  `RaceCarModel::vf22`): in the main view (0x33EAB8 called with no car of its own, -1) the car
+  the camera follows draws kind 16 and the others kind 1; that pass with a car of its own, the
+  dynamic environment map's (vf109) and vf120's draw kind 0, and so do `RaceCarModel::vf23` and
+  vf24.
+
+Ours: `race::CarVisual` (`LodView::view_proj`, `focus`): the face found as the primitives whose
+picture the turning set changes, drawn with the shared engine's rim blur (`DrawItem::wheel_blur`
+2, `race/wheel_fx.h`). A mod rim's (.glb) face is its opaque, alpha-tested or alpha-blended textured primitives that are
+a shape of revolution about the axle with a picture turning with it about the picture's middle (`race::rim_face_picture`),
+the only ones the picture's turned copies show spinning; the rest of it, an atlas-mapped rim's whole, keeps its turning
+rim. Each car keeps its own wheels' places on the screen (`race::HubTrack`: cars of one model, paint and wheels share
+their models); a wheel not seen in the main view the frame before (the first frame, after an on-board view hid the car,
+out of the view, after a split screen or a headset) has no camera term that frame. The camera term is taken over 1/60 s
+(the displayed frames' time). The other views keep kind 1.
 
 ### A car in a race
 
@@ -876,6 +909,13 @@ it is 0, 1 or 2, else -1, and then 0x3B5438 takes the car's slot (+0x14) mod 3. 
 object's byte +0x3D0 (❓ not traced), a replay to its record's. So kind 1 is `driver3` (the orange and red suit and red
 helmet), as the original shows on an open MR-S at Tsukuba; `driver` and `driver2` wear white. `character/driver.mdl`: five models,
 `RHAND_BONE` 0 and `LHAND_BONE` 1 (the gloves), `SKINNING` 2, `CRANIUM2` 3, `CRANIUM` 4, 20 bones.
+
+**Auto Union V16 Type C Streamline '37** (`auni0001`). The seat is empty in races on the online public test
+and Spec II. The driver set in `car/lod/auni0001` names two empty models (`SCAPULA` 0 and `CRANIUM` 1).
+Model 2 has the helmet's 75 triangles but no symbol. The set lacks bones and a skinned torso. On both discs
+the showroom file (`car/menu/auni0001`) contains a complete driver set that matches the US retail race set
+byte for byte. The cockpit positions also match. GT4 Revisited uses the race file's own set.
+
 **Cockpit kind 0 with a set of its own** (`nike0001`, the Nike One; `ford0013`, the Model T, which Single Race refuses):
 0x3B5700 sets RaceCarModel +0x1670 for them (0x38FE30 succeeds), and 0x403260 resets the driver's record and stops there
 (it steps nothing for kind 0). ✔ Yet the original draws no driver: PCSX2, Arcade Single Race at Tsukuba, the Nike One in
@@ -1004,7 +1044,7 @@ A `VARIATION<language>` row (52 bytes; a car's rows share the id that its
 `CAR_VARIATION_<language>` row holds):
 
 ```
-+0x00 u32 string number   (the same on all of a car's rows; +0x08 repeats it) ❓
++0x00 u32 string number   the name of the car's files ("niss0021"), the same on all of a car's rows; +0x08 repeats it
 +0x04 u32 paint number, from 1: Pat0's paint (number - 1). The rows are not in order
 +0x0C u32 string number: the colour's name
 +0x10 f32 x4  the body's box in mm: height above y = 0, width, length ahead of and behind

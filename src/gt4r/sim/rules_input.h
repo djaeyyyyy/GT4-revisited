@@ -72,6 +72,8 @@ PedalCurve pedal_curve_of(u32 kind, s32 pct);
 // The tables the input reads: what 0x347A00 builds at the race's start (the conductor's virtual 26) from the controller
 // settings' bytes at 0x622110 (K below; static), and the static words beside them it reads as they are.
 struct PadTables {
+    bool online_test = false;         // SCUS-97436's line ground (0x2138A0): from 2 m above the line's last height; its
+                                      // follower (0x209718) on InputExtra::follow_value
     // 0x620248 .. 0x620284
     F wheel_slew;                     // 0x620248: K +0x5C degrees: a steering wheel's lock bounds' slew (a second)
     std::array<F, 2> least_lock_a;    // 0x62024C / 0x620250: K +0x5D / +0x5E degrees: wheel types 1 and 3's least lock (paved, loose)
@@ -180,9 +182,12 @@ struct InputExtra {
     s16 steer_seen = 0, steer_seen_last = 0; // F + 0x458 / + 0x45A: the same, as the pad's controls saw them
     F steer_view;                 // F + 0x45C: the steering as the view and the collision step's stuck nudge take it (+-1)
     u8 throttle_state = 0;        // F + 0x464: a digital or released throttle: 0 none, 1 rising, 2 rising from the back axis
+                                  // (the online public test's: 2 rising, 3 from the back axis, 1 reverse held after it)
     u8 steer_kind = 0;            // F + 0x465: how the command follows: 0 a wheel's (kind 4), 1 the stick's or digital, 2 a kind
                                   // 2 stick, 3 a kind 6 wheel
     F steer_rate;                 // F + 0x484: the follower's rate
+    F follow_value;               // (the online public test's F + 0x690: the value its follower follows from, set with the
+                                  // command by the wheels' kinds and copied into it; a later aid's change is not followed on)
     F active_last;                // F + 0x4A0: the active steering's last heading error
     u8 pit_request = 0;           // F + 0x5C1
     std::array<F, 2> line_point;  // F + 0x61C / + 0x620: a point (x, y) of the driving line by the car (the driver object's)
@@ -301,7 +306,7 @@ void pit_answer(ex::Car& c, sim::Extra& x, const PadFrame& f);
 // 0x3F19E0: a B-spec command (frame +0x14: 4 pace, 5 overtaking, 6 pit, 10 who drives; +0x15 its value).
 void bspec_command(ex::Car& c, sim::Extra& x, const PadTables& t, const InputHooks& h, u8 kind, u8 value);
 // 0x350C20: the road's height under the line's point (F + 0x624 / + 0x628).
-void line_ground(ex::Car& c, InputExtra& x, const InputHooks& h);
+void line_ground(ex::Car& c, InputExtra& x, const InputHooks& h, bool online_test = false);
 // 0x348800: the steering command x 12 / pi within +-1.
 F steer_unit(F steer);
 

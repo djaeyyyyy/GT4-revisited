@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gt4r::sim::suspend {
@@ -102,6 +103,13 @@ constexpr s64 clock_ms(s64 units) { return units / 3; }
 // Returns each entry's place (0 the front).
 std::vector<int> grid_places(size_t entries, size_t player);
 
+// The HUD's decimal place (clamped to 1 .. kMaxRaceCars).
+std::string place_text(int place);
+// Leave room for the title and the button prompt on the 360-unit race screen.
+constexpr size_t kResultsPerPage = 16;
+// A page of the plain results list: half-open row range, clamped to the last page.
+std::pair<size_t, size_t> results_page_range(size_t rows, size_t page, size_t per_page = kResultsPerPage);
+
 // The hold's length in steps for a start type (0 for none).
 int start_hold_steps(StartType type, int given_seconds, int steps_a_second = 60);
 
@@ -161,7 +169,7 @@ public:
     int hold_total() const { return hold_total_; }
     // A run taken up at a moment of it (a free run's recording, at its lap's line): the car's crossings, where its times count from
     // (F + 0x614, ms) and the race's clock; no hold.
-    void resume(size_t car, int crossings, s64 base_ms, s64 clock, float v);
+    void resume(size_t car, int crossings, s64 base_ms, s64 clock, float v, u8 back = 0);
     // After a step of the simulation (held or not), with the cars' states it left.
     Events step(std::span<const CarState> cars);
 
@@ -343,9 +351,11 @@ struct CountdownMessage {
     bool start = false; // START (the race text's RaceStart)
     int seconds = 0;    // else the digits: whole seconds left (0: nothing shown)
     int steps = 0;      // steps since the message came up
-    float hold = 0;     // seconds shown in full, then
-    float fade = 0;     // seconds of its fade out (0: gone at once)
+    float opacity = 0;  // the message's duration includes its fade
 };
+// The pit exit uses the same START as a release from the grid.
+float start_message_opacity(int steps, int steps_a_second = 60);
+float finish_message_opacity(int steps, int steps_a_second = 60);
 CountdownMessage countdown_message(int left, int total, bool display_full, int steps_since_start, bool start_signal, int steps_a_second = 60);
 
 } // namespace gt4r::race

@@ -354,6 +354,9 @@ void write_params(xs::Writer& w, const ai::Params& p) {
     boolean(w, p.straight_bonus);
     fw(w, p.bonus_angle), fw(w, p.bonus_speed);
     for (F v : p.grip) fw(w, v);
+    boolean(w, p.along_line);
+    w.u8v(p.look_by_speed);
+    for (F v : p.look_curve) fw(w, v);
     write_aids(w, p.aids);
 }
 ai::Params read_params(xs::Reader& r) {
@@ -366,6 +369,9 @@ ai::Params read_params(xs::Reader& r) {
     p.straight_bonus = boolean(r);
     p.bonus_angle = fr(r), p.bonus_speed = fr(r);
     for (F& v : p.grip) v = fr(r);
+    p.along_line = boolean(r);
+    p.look_by_speed = r.u8v();
+    for (F& v : p.look_curve) v = fr(r);
     p.aids = read_aids(r);
     return p;
 }
@@ -452,6 +458,8 @@ void write_sglb(xs::Writer& w, const SessionGlobalState& g) {
     flw(w, g.pending);
     w.u8v(g.course_kind), w.u8v(g.course_road), w.u8v(g.loose);
     w.u8v(g.gt4_rules), w.u8v(g.japan), w.u8v(g.simplified_chinese), w.u8v(g.step_rate_fifty);
+    boolean(w, g.online_test);
+    w.u8v(g.rule_kind);
     w.u8v(g.hit_pylons), w.u8v(g.hit_car_limit), w.u8v(g.hit_wall_limit), w.u8v(g.hit_penalty);
     w.u8v(g.aid_course_kind);
     w.u8v(g.aid_speed_cap[0]), w.u8v(g.aid_speed_cap[1]);
@@ -472,6 +480,8 @@ SessionGlobalState read_sglb(xs::Reader& r) {
     g.course_kind = r.u8v(), g.course_road = r.u8v(), g.loose = r.u8v();
     need(g.loose <= 1, "loose out of range");
     g.gt4_rules = r.u8v(), g.japan = r.u8v(), g.simplified_chinese = r.u8v(), g.step_rate_fifty = r.u8v();
+    g.online_test = boolean(r);
+    g.rule_kind = r.u8v();
     need(g.gt4_rules == 1, "not a Gran Turismo 4 session");
     need(g.japan <= 1 && g.simplified_chinese <= 1 && g.step_rate_fifty <= 1, "release or step rate flag out of range");
     g.hit_pylons = r.u8v(), g.hit_car_limit = r.u8v(), g.hit_wall_limit = r.u8v(), g.hit_penalty = r.u8v();
@@ -511,6 +521,7 @@ void write_driver(xs::Writer& w, const DriverSnapshot& d) {
     w.u32v(d.eps_bits), w.u32v(d.aim_x_bits), w.u32v(d.aim_y_bits);
     flw(w, d.brake_dist), flw(w, d.brake_to);
     w.s32v(d.kind), w.u8v(d.event_done);
+    boolean(w, d.ended);
 }
 DriverSnapshot read_driver(xs::Reader& r) {
     DriverSnapshot d;
@@ -547,6 +558,7 @@ DriverSnapshot read_driver(xs::Reader& r) {
     d.eps_bits = r.u32v(), d.aim_x_bits = r.u32v(), d.aim_y_bits = r.u32v();
     d.brake_dist = flr(r), d.brake_to = flr(r);
     d.kind = r.s32v(), d.event_done = r.u8v();
+    d.ended = boolean(r);
     need(d.event_done <= 1, "event_done out of range");
     return d;
 }
@@ -845,9 +857,14 @@ WorldSnapshot read_world(xs::Reader& r) {
 constexpr std::array<xs::ChunkTag, 8> kSectionTags = {xs::tag("SGLB"), xs::tag("SCAR"), xs::tag("SPRM"), xs::tag("SBOD"),
                                                       xs::tag("SAID"), xs::tag("SPIT"), xs::tag("SFLW"), xs::tag("SWLD")};
 
+// Version 1 lacked the Online driver settings and the release flag. A default here silently changes the next step.
+constexpr u32 section_schema(xs::ChunkTag tag) {
+    return tag == xs::tag("SGLB") || tag == xs::tag("SAID") ? 2 : 1;
+}
+
 void write_section(xs::Writer& w, xs::ChunkTag tag, const Bytes& payload) {
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(tag.data()), 4));
-    w.u32v(1);    // the section's schema
+    w.u32v(section_schema(tag));
     w.u32v(0);    // reserved
     w.u64v(payload.size());
     w.bytes(ByteSpan(payload.data(), payload.size()));
@@ -929,7 +946,7 @@ SnapshotPackage parse_snapshot(ByteSpan bytes) {
     for (size_t k = 0; k < 8; ++k) {
         const Bytes tag_bytes = r.bytes(4);
         need(std::equal(tag_bytes.begin(), tag_bytes.end(), kSectionTags[k].data()), "exact snapshot section order mismatch");
-        need(r.u32v() == 1, "unsupported snapshot section schema");
+        need(r.u32v() == section_schema(kSectionTags[k]), "unsupported snapshot section schema");
         need(r.u32v() == 0, "snapshot section reserved word nonzero");
         const u64 n = r.u64v();
         need(n <= r.remaining(), "snapshot section beyond end");
@@ -1056,6 +1073,8 @@ struct SessionAccess {
         g.japan = s.japan_ ? 1 : 0;
         g.simplified_chinese = s.simplified_chinese_ ? 1 : 0;
         g.step_rate_fifty = s.rate_.fifty() ? 1 : 0;
+        g.online_test = s.online_test_;
+        g.rule_kind = s.rule_kind_;
         g.hit_pylons = s.hit_rules_.pylons, g.hit_car_limit = s.hit_rules_.car_limit;
         g.hit_wall_limit = s.hit_rules_.wall_limit, g.hit_penalty = s.hit_rules_.penalty;
         g.aid_course_kind = s.aid_race_.course_kind;
@@ -1111,8 +1130,10 @@ struct SessionAccess {
         s.pending_ = g.pending;
         need(s.course_kind_ == g.course_kind && s.course_road_ == g.course_road, "course kind mismatch against the rebuilt race");
         need(s.loose_ == (g.loose != 0), "course surface mismatch against the rebuilt race");
-        need(s.gt4_rules_ == (g.gt4_rules != 0) && s.japan_ == (g.japan != 0) && s.simplified_chinese_ == (g.simplified_chinese != 0),
+        need(s.gt4_rules_ == (g.gt4_rules != 0) && s.japan_ == (g.japan != 0) && s.simplified_chinese_ == (g.simplified_chinese != 0) &&
+                 s.online_test_ == g.online_test,
              "release mismatch against the rebuilt race");
+        need(s.rule_kind_ == g.rule_kind, "rule kind mismatch against the rebuilt race");
         need(s.rate_.fifty() == (g.step_rate_fifty != 0), "step rate mismatch against the rebuilt race");
         s.hit_rules_.pylons = g.hit_pylons, s.hit_rules_.car_limit = g.hit_car_limit;
         s.hit_rules_.wall_limit = g.hit_wall_limit, s.hit_rules_.penalty = g.hit_penalty;

@@ -25,6 +25,9 @@ int car_experience(const Book& b, const Weights& w);
 int course_experience(const Book& b, const Weights& w);
 int battle_experience(const Book& b, const Weights& w);
 int total_experience(const Book& b, const Weights& w);
+// A class's level (0 .. 100 %) set in every cell of the class's column the Status page's figures count: the first two tables
+// up to 1,024, the third up to 256; the cell [7][0] of the second and third tables (the courses' sum) left alone.
+void set_class_level(Book& b, int k, int percent);
 
 // The race's record for a car of class `k` (0x468710): the column k of each table (its row 7 left 0 for class
 // 0, that cell being the courses' sum), then the course's four marks twice (the course record's +0x228 .. +0x22F

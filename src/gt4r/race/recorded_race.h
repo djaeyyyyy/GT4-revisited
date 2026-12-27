@@ -62,6 +62,34 @@ private:
     size_t laps_in_run_ = 0; // of laps_, those crossed within the recording's records
 };
 
+struct GhostLap {
+    std::shared_ptr<const sim::Session> seed; // the car at the lap's crossing, alone (the recorder's moment)
+    std::vector<PadRecord> frames;             // the controller's record each step after it
+    s64 ms = -1;                              // the lap's time
+    std::vector<s64> sections;                // its time at each split point (-1 not passed): the recorder's +0x928 ..
+    replay::RecorderState moment{};           // the recorder header's clock fields (units, remainder, share)
+    Bytes record;                             // the car's record then as the program lays it out, its driver's plan in it
+    // What the race gave the car each step besides its frame (its driver's line, the pit flow's flags): the ghost's car,
+    // alone, is given the same (the original's ghost entry has a driver of its own). Empty for a lap with a recorder header.
+    std::vector<sim::Session::Given> given;
+    bool from_line = false; // a file's lap from the line (a free run's): the pit flow's flags by race::recorded_lap_flags
+    // The record after which the race let the car go from its start's pace (-1: never held in the lap). A license test's
+    // lap begins as its hold ends, with the car still held on its moving start until it takes the line (RaceFlow::start_car,
+    // RaceWorld::release_start); its copy is let go after the same record.
+    s64 release_at = -1;
+    // The input the car took at each record while it was held (its driver's, not its controller's): its copy takes the same.
+    std::vector<CarInput> held;
+    Bytes license_run; // Online's complete version-5 license replay, including the countdown, for Save Best Run
+
+    // Apply the controller and driver inputs from a single step to the solo car.
+    void step(sim::Session& car, sim::ai::Field* planner, size_t k) const;
+};
+
+// A saved license run with controls from the countdown, including the approach to a moving start. Rebuild its
+// own car at the first controllable step, then keep only the timed part. Reject unrelated or incomplete runs.
+std::shared_ptr<GhostLap> recorded_license_lap(Disc& disc, db::SpecDb& db, const std::string& event, const std::string& course,
+                                               const sim::Equipment& car, const replay::Demonstration& file);
+
 // A free run's recorded lap (a best lap replay's) for a copy of its car run beside another race: the file's own car, alone, at the
 // lap's moment. Throws as RecordedRace does.
 std::unique_ptr<sim::Session> recorded_lap_car(Disc& disc, db::SpecDb& db, const replay::Demonstration& lap);

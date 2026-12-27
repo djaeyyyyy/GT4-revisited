@@ -1,7 +1,7 @@
 #pragma once
 
 // GT Mode career contract for GT4R suspend/resume (GLCH career fields, docs/formats/suspend.md):
-// - Layout-normalized canonical SHA-256 projection (both Layout::Us and Layout::Japan normalize to 0x3A080 Layout::Us
+// - Layout-normalized canonical SHA-256 projection (US, Japan and OnlineTest all normalize to 0x3A080 Layout::Us
 //   before hashing) covering career progress, money (from garage header), garage slot identity + the suspended race's
 //   own garage_slot CarRecord, race_units + matching mod_race_units entry, license/machine records, non-zero B-spec
 //   course marks, and championship state.
@@ -52,13 +52,12 @@ bool fill_career_capture(sim::suspend::LaunchShell& launch, const menu::RaceRequ
 
 // True when the suspended race can still resume against `save` (always true for non-career checkpoints; ignores
 // arcade-only changes made since the suspend).
-bool career_unchanged(const sim::suspend::LaunchShell& launch, const save::GameSave& save, const save::Codes& codes,
-                      std::string* error = nullptr);
+bool career_unchanged(const sim::suspend::LaunchShell& launch, const save::GameSave& save, std::string* error = nullptr);
 
 // Validates `save` against `launch.base_career_sha256`, reconstructs the capture-time career state onto a temporary
 // GameState (retaining current arcade-only state from disk), proves `launch.capture_live_career_sha256`, and only then
 // replaces `live`.
-bool restore_career(const sim::suspend::LaunchShell& launch, const save::GameSave& save, const save::Codes& codes,
+bool restore_career(const sim::suspend::LaunchShell& launch, save::GameSave& save, const save::Codes& codes,
                     menu::GameState& live, std::string* error = nullptr);
 
 // Test-visible strict delta codec (magic "GT4CDLT1", version 1). Applies scoped career changes onto `state`; throws

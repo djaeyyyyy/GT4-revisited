@@ -59,6 +59,7 @@ struct RaceSoundTables {
         float wind_speed_lo = 0, wind_speed_hi = 1; // metres per second
         float wind_rpm_lo = 2500, wind_rpm_hi = 2500;
         float wind_max = 1;
+        float wind_share = 1;                       // of the slipstream taken off the wind (the online public test's 0.8)
         float incar_gain = 0;
         float incar_speed_lo = 0, incar_speed_hi = 1;
         float incar_pitch_lo = 1, incar_pitch_hi = 1;
@@ -82,7 +83,7 @@ struct RaceSoundTables {
     std::array<u8, 16> afterfire{};
     float afterfire_chance(int kind, bool boosted, float ps) const;
 
-    bool found_gains = false, found_mics = false, found_params = false, found_afterfire = false;
+    bool found_gains = false, found_mics = false, found_params = false, found_afterfire = false, found_transmission = false;
     // The master takes the effects option's level (Gran Turismo 4: its raw value / 128). Prologue's
     // program (its gains as floats) takes only the option's flag: 1 or 0 ([0x503978], 0x3A13E0).
     bool option_level = true;
@@ -93,9 +94,18 @@ struct RaceSoundTables {
     // of the car is at the camera (no places ahead and behind); the panner's gain is held to 1 before the master; the held
     // notes follow at once and the wheels' take the master once; no landing, afterfire, nitrous or heartbeat.
     bool prologue = false;
+    // The online public test's program (by its block of numbers): its random numbers for the afterfire (ProgramRandom).
+    bool online_test = false;
     bool found() const { return found_gains && found_mics && found_params; }
 
     float view_gain(SoundView v, SoundChannel c) const { return gain[size_t(v)][size_t(c)]; }
+    // The gearbox's whine's gains taken from another column of the program's table, which lies by views in one run of
+    // numbers: Spec II's transmission sound (the number its module writes into the program's instruction at 0x27EAD8, by
+    // the level: on 1.10, 0 past the table, silent; 1 column 19; 2 column 11; 3 column 25, which is the next view's second).
+    // Without the module's numbers (another program) the gains stay as they are.
+    void set_transmission_volume(int level);
+    // The module's four numbers, levels 0 .. 3, as its code writes them (found_transmission).
+    std::array<int, 4> transmission_columns{};
     const Mic& mic(OutputMode mode, int n) const { return mics[size_t(mode)][size_t(n)]; }
 
     // Every gain 1, flat curves.

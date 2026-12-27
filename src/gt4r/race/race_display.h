@@ -7,6 +7,7 @@
 #include "formats/tex1.h"
 #include "gt4r/base/types.h"
 
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <string>
@@ -26,6 +27,9 @@ struct DisplayPlace {
     int x = 0, y = 0, w = 0, h = 0; // w, h 0: the picture's own size
     u8 anchor_x = 2, anchor_y = 2;
 };
+
+// RaceDisplay::vf9 (0x39B9C8): the opening logo belongs to the picture's bottom right.
+inline constexpr DisplayPlace kCourseLogo{0x11B0, 604, 441, 0, 0, 13, 1};
 
 struct DisplayRect {
     float x = 0, y = 0, w = 0, h = 0;
@@ -148,10 +152,20 @@ DisplayPlace boost_gauge_place(bool nitrous);
 // The gap line's horizontal offset from the event line (0x3A0E40, 0x3A1098): 32 units right when
 // another car's picture is drawn beside it, 0 (centered under the event line) without one.
 inline float event_gap_offset_x(bool has_car_icon) { return has_car_icon ? 32.0f : 0.0f; }
+// How far the display draws its panel, the steering picture and the status line above their places (its projection moved up
+// by the display + 0x6C, 0x39F698): in display mode 1 (B-spec, the mode word +0x20 = 1) the help strip's height 42 less
+// min(0.3 x 42, 12), so 30; else 0 (the setup 0x39BBE0 through 0x3A2270; the online public test's 0x1C1424 through 0x1C8480).
+inline float panel_lift(bool display_mode_1) {
+    if (!display_mode_1) return 0;
+    const float h = 42.0f;
+    return h - std::min(h * 0.3f, 12.0f);
+}
 
 // A lap time as the display writes it: M'SS.mmm; no time (negative, or past 99 hours):
 // -'--.--- with the font's dash (character 0x7F).
 std::string format_lap_time(s64 milliseconds);
+// A gap under the event line (0x3A1098): the sign (a lead's the font's dash), a space, the time.
+std::string format_gap(s64 milliseconds);
 
 // The lit part of the rev bar (0..1): 40 segments, full at the red line / 0.7, so the red line
 // is where the bar's red segments begin.
@@ -182,6 +196,24 @@ Blinker hybrid_lamp_blinker();
 // 0.05 s and out in 0.1 s.
 Blinker wrong_way_blinker();
 
+// The opacity of a line that is called up (its fader 0x3A98E8 with no delay, a hold and fades of 0.15 s, stepped by 0x3A9780 a
+// 60th of a second a race step): the call's own step fades out, the next ones fade in while the hold counts down (it runs out on
+// the step `hold`), then the line fades out. `steps`: race steps since the call (< 0: none yet); `from`: its opacity then.
+float called_up_opacity(int steps, int hold, float from = 1);
+inline constexpr int kTimesHold = 480; // 8 s less a 60th a step falls below 0 on this one
+inline constexpr int kPlaceHold = 171; // 2.85 s
+// With the option race_display_config (the display's flags +0x58 bit 10: "Position/Timing Display" off) the place and the Best
+// and Last lines show until START and are called up after it: both by START for 8 s (RaceDisplay::vf40 0x3A1488), by each lap
+// of the display's car (vf47 0x3A0A78) the times for 8 s and the place for 2.85, by a section's end (vf48 0x3A0C30) the place
+// alone for 2.85. Steps since each (< 0: not yet).
+struct CalledUp {
+    float times = 1, place = 1;
+};
+CalledUp called_up(int since_start, int since_lap, int since_section);
+
+// Whether a car went back along the course in a step, from its distance before and after it (0x358608: across the line too).
+bool went_back(float was, float now, float lap_length);
+
 // Wrong-way detection (0x3C0878, 0x3C0038): true while the car travels backwards along the lap over 5 km/h (1.3888888 m/s)
 // with no wall/car contact and not blocked (hold/auto-drive/finished/handover); cleared when moving forward or under 3 km/h
 // (0.8333333 m/s).
@@ -207,6 +239,14 @@ struct CourseMap {
     float center_x = 0, center_z = 0; // the course's point at the picture's middle
     float scale = 1;                  // picture pixels per metre
     float rotation = 0;               // degrees
+    // The middle of the drawn course in picture pixels (+0x34, +0x36); 0: the picture's (a file without either).
+    u16 middle_x = 0, middle_y = 0;
+    // Where a box w x h (whole units) shows the map (the Race Monitor's, 0x3BF268): the picture's middle from the box's top
+    // left, and the size of a picture pixel, at most 1, with which the drawn course fits.
+    struct Fit {
+        float x = 0, y = 0, scale = 1;
+    };
+    Fit fit(float w, float h) const;
     bool valid() const { return image.width > 0 && image.height > 0; }
     // A place of the course in picture pixels from the picture's top left.
     void map(float x, float z, float& px, float& py) const;

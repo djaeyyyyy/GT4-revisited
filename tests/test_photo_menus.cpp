@@ -132,7 +132,7 @@ TEST(disc_photo_shoot_pages) {
         for (int i = 0; i < 4 && f.page() != "PreviewRoot"; ++i) push(f, menu::Key::Accept, Pad::kCross), step(f, Pad{}, 90);
         std::printf("  after saving: %s\n", f.page().c_str());
         CHECK(f.clean());
-        const save::PhotoCard card((dir / "memorycard").string(), {});
+        const save::PhotoCard card((dir / "memorycard").string(), {}, disc->info().product);
         const auto photos = card.list('P');
         CHECK(photos.size() == 1 && photos[0].info && photos[0].info->course_file == "ss_times" && photos[0].number == 0);
         CHECK(!photos.empty() && card.picture(photos[0].folder).has_value());
@@ -164,7 +164,7 @@ TEST(disc_photo_shoot_pages) {
         const auto title = vm.member(file, "title");
         if (title) title->set(vm, script::Value::string("Broadway"));
         CHECK(call(file, "writeInfo", {manager}).to_string() == "OK");
-        const save::PhotoCard card((dir / "memorycard").string(), {});
+        const save::PhotoCard card((dir / "memorycard").string(), {}, disc->info().product);
         const auto photos = card.list('P');
         CHECK(photos.size() == 1 && photos[0].info && photos[0].info->name == "Broadway");
         // The slide show's list.
@@ -207,7 +207,7 @@ TEST(disc_photo_slide_list_asked) {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-photo-test-slides";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir / "memorycard");
-    save::PhotoCard card((dir / "memorycard").string(), {});
+    save::PhotoCard card((dir / "memorycard").string(), {}, disc->info().product);
     save::PhotoInfo info;
     info.course_file = "ss_times", info.name = "P0000", info.car_name = "Ford GT";
     const std::vector<u8> rgb(64 * 48 * 3, 0x80);

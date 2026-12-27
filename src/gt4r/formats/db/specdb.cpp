@@ -232,6 +232,15 @@ SpecDb::SpecDb(Reader read, const Lister& list, std::string language) : read_(st
     prologue_ = prologue::is_prologue_folder(folder_);
     for (const std::string& name : list(folder_))
         if (name.size() > 4 && name.compare(name.size() - 4, 4, ".dbt") == 0) names_.push_back(name.substr(0, name.size() - 4));
+    language_ = names_of(language_);
+}
+
+std::string SpecDb::names_of(const std::string& language) const {
+    const auto has = [&](const std::string& l) { return std::find(names_.begin(), names_.end(), "CAR_NAME_" + l) != names_.end(); };
+    if (prologue_ || has(language)) return language;
+    for (const char* other : {"japanese", "american"})
+        if (has(other)) return other;
+    return language;
 }
 
 SpecDb::~SpecDb() = default;
@@ -518,6 +527,22 @@ const Strings* SpecDb::strings(const std::string& name) {
 // COURSE_NAME_<language> rows one. The rows have the ids of GENERIC_CAR's and COURSE's.
 // CAR_VARIATION_<language> rows start with the id of the car's rows in VARIATION<language>, one
 // row per paint, labelled "<model>_<n>".
+
+std::string SpecDb::paint_model(const std::string& language, u32 group) {
+    const Labels* labelled = labels("VARIATION" + language);
+    const std::string* label = labelled ? labelled->label(group) : nullptr;
+    if (!label) return {};
+    // The program reads the files' name from the row's first word, a number of the language's strings (0x307970 in SCUS-97436).
+    // The label is that name and the paint's number; a row may be labelled with the name alone (Spec II's fpv_0003). A mod
+    // car's row keeps its donor's number: its label names its own files.
+    const Table* paints = table("VARIATION" + language);
+    const Strings* pool = strings(language + "_StrDB");
+    size_t first = 0;
+    if (paints && pool && paints->rows(group, first))
+        if (const ByteSpan row = paints->row_at(first); row.size() >= 4 && pool->at(rd32(row, 0)) == *label) return *label;
+    return label->substr(0, label->rfind('_'));
+}
+
 std::vector<CarEntry> SpecDb::cars() {
     std::vector<CarEntry> out;
     const Labels* l = labels("GENERIC_CAR");
@@ -525,18 +550,17 @@ std::vector<CarEntry> SpecDb::cars() {
     const Strings* pool = strings(language_ + "_StrDB");
     const Table* car_paints = table("CAR_VARIATION_" + language_);
     const Table* paints = table("VARIATION" + language_);
-    const Labels* paint_labels = labels("VARIATION" + language_);
     if (!l) return out;
     for (const auto& [label, id] : l->entries) {
         CarEntry c{id, label, {}, {}, 0};
         if (names && pool)
             if (const ByteSpan row = names->row(id); row.size() >= 4) c.name = pool->at(rd32(row, 0));
-        if (car_paints && paints && paint_labels)
+        if (car_paints && paints)
             if (const ByteSpan row = car_paints->row(id); row.size() >= 4) {
                 const u32 group = rd32(row, 0);
                 size_t first = 0;
                 c.paints = u32(paints->rows(group, first));
-                if (const std::string* pl = paint_labels->label(group)) c.model = pl->substr(0, pl->rfind('_'));
+                c.model = paint_model(language_, group);
             }
         out.push_back(std::move(c));
     }
@@ -719,7 +743,8 @@ std::vector<CourseEntry> SpecDb::courses() {
     return out;
 }
 
-std::string SpecDb::short_car_name(u32 car_id, const std::string& name, const std::string& language) {
+std::string SpecDb::short_car_name(u32 car_id, const std::string& name, const std::string& wanted) {
+    const std::string language = names_of(wanted);
     const auto blank = [](const std::string& s) { return s.find_first_not_of(' ') == std::string::npos; };
     std::string short_name;
     const size_t at = prologue() ? 12 : 8;

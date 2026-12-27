@@ -36,7 +36,7 @@ EngineCurve engine_curve(const sim::Spec& s) {
     const int n = s.b(0xBF) <= 24 ? s.b(0xBF) : 24;
     if (n < 2) return c;
     const float out = (s.h(0x108) ? float(s.h(0x108)) : 1000.0f) * 0.001f * (s.b(0x07) ? float(s.b(0x07)) * 0.01f : 1.0f);
-    const float lo = s.b(0x10C) ? float(s.b(0x10C)) * 0.01f : 1.0f, hi = s.h(0x10A) ? float(s.h(0x10A)) * 0.001f : 1.0f;
+    const float lo = s.low_factor() ? float(s.low_factor()) * 0.01f : 1.0f, hi = s.h(0x10A) ? float(s.h(0x10A)) * 0.001f : 1.0f;
     const float w0 = float(s.b(0xC0)), w1 = float(s.b(0xC0 + u32(n) - 1));
     std::vector<float> rpm, ps, kgfm;
     for (int i = 0; i < n; ++i) {

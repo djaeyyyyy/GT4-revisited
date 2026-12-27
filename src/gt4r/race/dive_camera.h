@@ -51,7 +51,7 @@ private:
 struct MusicMarkers {
     std::vector<float> at;
     float length = 0;
-    // From `before` to `now` seconds of playing (0x33D170, which looks 1 / 30 s ahead).
+    // From `before` to `now` seconds of playing (0x33D170, which looks two steps ahead).
     std::optional<float> next(float now) const;
     bool passed(float before, float now) const;
 };
@@ -68,6 +68,8 @@ public:
         gt3r::render::Vec3 box_min, box_max;
         std::span<const CameraMount> mounts;
     };
+    // The pit scene supplies these views. Dive chooses when they take over from its own shots.
+    enum class PitView { None, Stop, Exit };
     // What the director asks of its caller.
     struct World {
         size_t cars = 0;
@@ -78,12 +80,14 @@ public:
         std::function<bool(const gt3r::render::Vec3& a, const gt3r::render::Vec3& b)> blocked;
         // Where a car is in so many seconds (a recorded run's); none: straight on from where it is.
         std::function<std::optional<gt3r::render::Vec3>(size_t car, float seconds)> ahead;
+        std::function<PitView(size_t car)> pit_view;
     };
     void reset(u32 seed, size_t car);
-    // One step: `cut` the clock's (or asked for), `length` the shot's if it is one. The pose of this step.
+    // One step: `cut` the clock's (or asked for), `length` the shot's if it is one. False when the race supplies the pose.
     bool step(const World& w, bool cut, float length, ViewPose& out);
     size_t car() const { return car_; }
     bool is_cut() const { return cut_; }
+    PitView pit_view() const { return pit_view_; }
     // The trail's weight (a circled car behind a wall trails too: CameraRound's vf27).
     float trail() const { return (kind_ == Kind::Round || kind_ == Kind::Above) && wall_ > 0 ? wall_ : trail_; }
     gt3r::render::DrawOptions::PostGrade grade(const gt3r::render::DrawOptions::PostGrade& plain) const;
@@ -109,6 +113,7 @@ private:
 
     Draws r_;
     Kind kind_ = Kind::None;
+    PitView pit_view_ = PitView::None;
     size_t car_ = 0;
     int frames_ = 0, since_car_ = 0;
     bool cut_ = false, first_ = true;

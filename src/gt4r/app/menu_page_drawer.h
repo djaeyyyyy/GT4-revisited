@@ -24,9 +24,11 @@
 #include "gt4r/menu/project.h"
 #include "gt4r/menu/picture_place.h"
 #include "gt4r/menu/pointer.h"
+#include "gt4r/menu/prize_roulette.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/text_layout.h"
 #include "gt4r/menu/transform.h"
+#include "gt4r/save/game_data.h"
 
 #include "disc/core_image.h"
 #include "gt4r/disc/disc.h"
@@ -90,6 +92,7 @@ public:
         for (const gt3r::text::FontFile& f : files_)
             for (const gt3r::text::LatinFont& font : f.fonts) fonts_.emplace(font.name, &font);
         button_colors_ = program_button_colors(app);
+        online_test_ = app.disc() && save::online_test_product(app.disc()->info().product);
     }
     ~PageDrawer() {
         for (auto& [image, t] : textures_) SDL_DestroyTexture(t.texture);
@@ -146,12 +149,13 @@ public:
             if (const LiveWidget* parent = face.parent_widget()) own = parent->data.rect("geometry");
         const std::optional<Rect> geometry = d.rect("geometry");
         const int flags = (d.number("multiline") != 0) | (d.number("packing") != 0) << 1 | (d.number("abbreviate") != 0) << 2 |
-                          (d.number("adjust_scale") != 0) << 3 | d.has("aligned") << 4 | (d.number("aligned") != 0) << 5 | (d.type == "TextFace") << 6 |
+                          (int(d.number("adjust_scale")) & 3) << 9 | d.has("aligned") << 4 | (d.number("aligned") != 0) << 5 | (d.type == "TextFace") << 6 |
                           (d.type == "TextBoxFace") << 7 | int(fonts_.count("hn_14")) << 8;
-        char head[200];
-        std::snprintf(head, sizeof head, "%p %p %p %a %a %d %d %d %d %d %a %a|", static_cast<const void*>(st.font), static_cast<const void*>(st.gaiji),
+        char head[224];
+        std::snprintf(head, sizeof head, "%p %p %p %a %a %d %d %d %d %d %a %a %a|", static_cast<const void*>(st.font), static_cast<const void*>(st.gaiji),
                       static_cast<const void*>(st.kanji), double(st.scale_x), double(st.scale_y), st.spacing.wide_advance, st.spacing.pair,
-                      int(st.spacing.gt3), int(st.one_line), flags, double(own ? own->w : -1), double(geometry ? geometry->w : -1));
+                      int(st.spacing.gt3), int(st.one_line), flags, double(own ? own->w : -1), double(geometry ? geometry->w : -1),
+                      double(geometry ? geometry->h : -1));
         std::string key = head + s;
         Measured& m = measured_[&face];
         m.seen = menu_frame;
@@ -172,13 +176,16 @@ public:
         // An abbreviated text measures as it is drawn, cut and ended in dots (the header's car name
         // is placed by its width: gtmode's refreshHeaderAlignment).
         if (const std::optional<Rect>& g = geometry; g && g->w > 0 && d.number("abbreviate") != 0 && d.number("adjust_scale") == 0 &&
-                                                      s.find('\n') == std::string::npos && width_of(s, st) > g->w) {
-            while (s.size() > 1 && width_of(s + "...", st) > g->w) s.pop_back();
-            s += "...";
-        }
+                                                      s.find('\n') == std::string::npos)
+            s = abbreviated(std::move(s), st, g->w);
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
         const menu::TextLayout lay = menu::layout_menu_text(s, st, 0, 0);
         w = lay.width, h = lay.height;
+        // adjustScale() makes the text's scale fit its face (text()): a box that packs the face asks for no more.
+        if (const int adjust = int(d.number("adjust_scale")); adjust != 0 && geometry) {
+            if ((adjust & 1) && geometry->w > 0) w = std::min(w, geometry->w);
+            if ((adjust & 2) && geometry->h > 0) h = std::min(h, geometry->h);
+        }
         // A text that is not `aligned` measures as wide as its rectangle and as high as its pen came
         // down: its line steps, without the last line (0x491618 to 0x491638).
         if (d.type == "TextFace" && d.has("aligned") && d.number("aligned") == 0) {
@@ -193,17 +200,19 @@ public:
     void draw(menu::Project& project, const LiveWidget& page, float x, float y, float scale, int state, const Affine& base = {}, float opacity = 1) {
         use(project);
         ox_ = x, oy_ = y, scale_ = scale, page_ = page.name, widgets_drawn = 0, m_ = base;
-        if (menu_frame % 60 == 0)
+        if (menu_frame % 60 == 0) {
             for (auto it = textures_.begin(); it != textures_.end();)
                 if (menu_frame > it->second.used + 600) SDL_DestroyTexture(it->second.texture), it = textures_.erase(it);
                 else ++it;
+        }
         for (auto it = tips_.begin(); it != tips_.end();) // tips not shown for ten seconds
             if (menu_frame > it->second.seen + 600) it = tips_.erase(it);
             else ++it;
-        if (menu_frame % 60 == 0) // the sizes of faces not measured for ten seconds
+        if (menu_frame % 60 == 0) { // the sizes of faces not measured for ten seconds
             for (auto it = measured_.begin(); it != measured_.end();)
                 if (menu_frame > it->second.seen + 600) it = measured_.erase(it);
                 else ++it;
+        }
         const Rect whole{0, 0, 640, 480};
         set_clip(whole);
         over_.clear();
@@ -435,18 +444,18 @@ private:
     // from one to the next), the gloss picture added to them: the first for a metallic paint, the
     // second for a solid one. With no colour nothing is drawn.
     void chip(const Widget& w, const Rect& at, float opacity, const std::vector<Rgba>& tint) {
-        u32 word[4] = {};
+        const auto& word = w.chip;
         int n = 0;
-        for (int i = 0; i < 4; ++i) {
-            word[i] = u32(s32(w.number("chip_" + std::to_string(i))));
-            n += (word[i] >> 24) & 1;
-        }
+        for (u32 band : word) n += (band >> 24) & 1;
         if (n <= 0) return;
         const bool metallic = (word[0] >> 25) & 1, shaded = (word[0] >> 26) & 1, reversed = (word[0] >> 27) & 1;
         // The bands' ends, as parts of the height from the first color on.
         static const float ends[4][4] = {{1, 1, 1, 1}, {0.5f, 1, 1, 1}, {0.5f, 0.75f, 1, 1}, {0.5f, 0.75f, 0.875f, 1}};
         static const float shades[4][4] = {{1, 1, 1, 1}, {1, 1, 1, 1}, {0.5f, 1, 1, 1}, {0.5f, 0.75f, 1, 1}};
-        auto color = [&](int i) { return Rgba{u8(word[i]), u8(word[i] >> 8), u8(word[i] >> 16), 255}; };
+        auto color = [&](int i) {
+            const u32 band = word[size_t(i)];
+            return Rgba{u8(band), u8(band >> 8), u8(band >> 16), 255};
+        };
         const int bands = shaded && n > 1 ? n - 1 : n;
         float from = 0;
         for (int i = 0; i < bands; ++i) {
@@ -592,7 +601,13 @@ private:
     // picture stretched over it in the face's colour; with four, each part's corners have the face's own colours there
     // (0x2979A8). A part without a picture is filled with the colour.
     void frame(const Widget& w, const Rect& at, const std::vector<Rgba>& colors, float opacity, bool add) {
-        for (const menu::FramePart& part : menu::frame_parts(w, at.w, at.h)) {
+        std::vector<menu::FramePart> parts;
+        if (online_test_) parts = menu::pictured_frame_parts(w, at.w, at.h);
+        if (parts.empty()) {
+            const auto nine = menu::frame_parts(w, at.w, at.h);
+            parts.assign(nine.begin(), nine.end());
+        }
+        for (const menu::FramePart& part : parts) {
             const Rect r{at.x + part.at.x, at.y + part.at.y, part.at.w, part.at.h};
             const std::vector<Rgba> c = menu::frame_part_colors(colors, part.at, at.w, at.h);
             const std::string path = w.text(part.picture);
@@ -627,6 +642,7 @@ private:
         if (const auto g = fonts_.find("Gaiji"); g != fonts_.end()) st.gaiji = g->second;
         st.button_colors = button_colors_;
         st.scale_x = w.number("scale_x", 1), st.scale_y = w.number("scale_y", 1);
+        st.last_by_width = !st.spacing.gt3; // (❓ Prologue's renderer is not read for it)
         // ❓ The double-byte face nearest the font's cell (unicode.kf has one).
         if (kanji_ && st.font) st.kanji = kanji_->face_for_height(st.font->kanji_height);
         return st;
@@ -636,7 +652,7 @@ private:
         project_ = &project;
         auto [it, fresh] = kanji_fonts_.try_emplace(project.language());
         if (fresh && vfs_)
-            for (const std::string& path : menu::kanji_font_paths(project.language())) {
+            for (const std::string& path : menu::kanji_font_paths(project.language(), online_test_)) {
                 const std::optional<Bytes> file = vfs_->read(path);
                 if (!file) continue;
                 try {
@@ -655,6 +671,19 @@ private:
     float width_of(const std::string& line, menu::TextStyle st) const {
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
         return menu::layout_menu_text(line, st, 0, 0).width;
+    }
+    // abbreviate() (0x48F790): a text not narrower than `w` keeps as many letters as stay narrower with three dots, at most its
+    // share w / width of them. It measures as a text of several lines does, half a space less than the pen's way.
+    std::string abbreviated(std::string s, menu::TextStyle st, float w) const {
+        st.one_line = false;
+        const float width = width_of(s, st);
+        if (width < w || s.empty()) return s;
+        std::vector<size_t> ends{0}; // where each letter ends
+        for (size_t i = 1; i <= s.size(); ++i)
+            if (i == s.size() || (u8(s[i]) & 0xC0) != 0x80) ends.push_back(i);
+        for (size_t n = size_t(float(ends.size() - 1) * (w / width)); n > 0; --n)
+            if (std::string cut = s.substr(0, ends[n]) + "..."; width_of(cut, st) < w) return cut;
+        return "...";
     }
     // Whether the program's word wrapper spreads an `equalized` face's lines: not in Japanese,
     // Korean and Chinese (0x245568: language 0 and 9 to 11), nor in Prologue.
@@ -733,34 +762,41 @@ private:
         }
         return out + line;
     }
-    std::string wrapped_words(const std::string& s, const menu::TextStyle& st, float width) const {
-        // The program's word wrapper (0x245C90): each word measured by itself; a word starts a new
-        // line when the line so far (its words, each with a space after it) and it reach the
-        // width less the font's double-byte step (❓ that margin: the renderer's own right edge,
-        // 0x490660, which the four reference texts' breaks agree with; the comparison read at
-        // 0x245F1C is against the bare width).
+    // The program's word wrapper (0x245C90, the online public test's 0x3BA5D0): each word measured by itself, its last letter
+    // by its own width, then a space. The word that reaches the face's width starts the next line; one with hyphens leaves there
+    // the part up to the last hyphen that fits, judged by the word's mean letter (0x245B48). Spaces before a word are skipped.
+    std::string wrapped_words(const std::string& s, menu::TextStyle st, float width) const {
         const gt3r::text::FontGlyph* space_glyph = st.font ? st.font->glyph(' ') : nullptr;
-        const int advance = space_glyph ? int(space_glyph->advance) : st.font ? int(st.font->size / 2) : 8;
-        const float space = float(advance) * st.scale_x;
-        // (A word's width is its pen's: width_of() gives a line's, half a space less.)
-        const float pen_extra = float(advance / 2) * st.scale_x;
-        const float limit = width - float(st.spacing.wide_advance) * st.scale_x;
+        const float space = float(space_glyph ? int(space_glyph->advance) : st.font ? int(st.font->size / 2) : 8) * st.scale_x;
+        st.one_line = true, st.last_by_width = true, st.justify_width = 0; // (a word's width is its pen's)
         std::string out, line;
         float cur = 0;
-        auto flush = [&] { out += line, line.clear(), cur = 0; };
-        size_t at = 0;
-        while (at <= s.size()) {
+        auto flush = [&](const char* end) { out += line, out += end, line.clear(), cur = 0; };
+        for (size_t at = 0; at < s.size();) {
+            at = std::min(s.find_first_not_of(' ', at), s.size());
             const size_t end = std::min(s.find_first_of(" \n", at), s.size());
-            const std::string word = s.substr(at, end - at);
-            const float x = word.empty() ? 0.0f : width_of(word, st) + pen_extra;
-            if (!line.empty() && cur + x >= limit) flush(), out += '\v';
-            line = line.empty() ? word : line + " " + word;
-            cur += x + space;
-            if (end < s.size() && s[end] == '\n') flush(), out += '\n';
+            std::string word = s.substr(at, end - at);
+            float w = word.empty() ? 0.0f : width_of(word, st);
+            while (!line.empty() && cur + w >= width) {
+                size_t hyphen = std::string::npos;
+                if (w > 0 && word.size() < 64) {
+                    const int letters = int((width - cur) / (w / float(word.size())));
+                    for (int k = 0; k < letters && size_t(k) + 1 < word.size(); ++k)
+                        if (word[size_t(k)] == '-') hyphen = size_t(k);
+                }
+                if (hyphen == std::string::npos) {
+                    flush("\v");
+                    break;
+                }
+                line += " " + word.substr(0, hyphen + 1), flush("\x0e");
+                word.erase(0, hyphen + 1), w = width_of(word, st);
+            }
+            if (!word.empty()) line = line.empty() ? word : line + " " + word;
+            cur += w + space;
+            if (end < s.size() && s[end] == '\n') flush("\n");
             at = end + 1;
         }
-        flush();
-        return out;
+        return out + line;
     }
 
     SDL_Texture* atlas_of(const gt3r::text::LatinFont& font, gt3r::text::FontVariant variant) {
@@ -828,10 +864,7 @@ private:
                 const float height = menu::layout_menu_text(s, plain, 0, 0).height;
                 if ((adjust & 1) && width > at.w) st.scale_x *= at.w / width;
                 if ((adjust & 2) && height > at.h && at.h > 0) st.scale_y *= at.h / height;
-            } else if (width > at.w && w.number("abbreviate") != 0 && s.find('\n') == std::string::npos) {
-                while (s.size() > 1 && width_of(s + "...", st) > at.w) s.pop_back();
-                s += "...";
-            }
+            } else if (w.number("abbreviate") != 0 && s.find('\n') == std::string::npos) s = abbreviated(std::move(s), st, at.w);
         }
         if ((w.number("multiline") != 0 || w.type == "TextBoxFace") && w.number("packing") == 0 && at.w > 0) s = wrapped(s, st, at.w, w);
         // Where in its rectangle: 0..8, rows from the top, columns from the left; the middle (4)
@@ -843,7 +876,9 @@ private:
         const bool spread = w.number("equalized") != 0 && at.w > 0 && word_wrapper();
         const bool unaligned = w.type == "TextFace" && w.has("aligned") && w.number("aligned") == 0;
         const int align = spread || unaligned ? 0 : w.has("align") ? int(w.number("align")) : 4;
-        const int col = align % 3, row = align / 3;
+        // (An input's letters start at the left whatever `align` says, 0x411028; its row is kept.)
+        const bool input = w.type == "InputTextFace";
+        const int col = input ? 0 : align % 3, row = align / 3;
         st.align = col == 0 ? gt3r::text::HAlign::Left : col == 1 ? gt3r::text::HAlign::Center : gt3r::text::HAlign::Right;
         st.valign = row == 0 ? gt3r::text::VAlign::Top : row == 1 ? gt3r::text::VAlign::Middle : gt3r::text::VAlign::Bottom;
         float x = col == 0 ? at.x : col == 1 ? at.x + at.w / 2 : at.x + at.w;
@@ -870,6 +905,9 @@ private:
         const Rgba base = w.color("text_color").value_or(Rgba{212, 212, 212, 255}); // the text style's default
         st.color = {base.r, base.g, base.b, base.a};
         if (spread) st.justify_width = at.w;
+        // An input's line longer than the face runs on to the left, with 16 kept for the caret after it.
+        if (input && at.w > 0)
+            if (const float over = width_of(s, st) + 16 - at.w; over > 0) x -= over, tip_clip = menu::cut(clip, bounds(at));
         const menu::TextLayout lay = menu::layout_menu_text(s, st, x, y);
 
         // A pass of the glyphs; `shadow`: all in one colour, offset. A font drawn narrow for a 16:9 TV widens the line about where
@@ -927,7 +965,8 @@ private:
     void widget(const LiveWidget& live, const Rect& parent, float opacity, const Rect& clip, int parent_state, bool on_plate = false) {
         const Widget& w = live.data;
         const int state = menu::drawn_state(live, parent_state) | forced_;
-        if (w.has("visible") && w.number("visible") == 0) return;
+        // (The present page hides its car face while its roulette runs in the face's place.)
+        if (w.has("visible") && w.number("visible") == 0 && !(w.type == "CarFace" && menu::prize_roulette_of(live))) return;
         if (!menu::state_shows(state, int(w.number("visible_condition")), int(w.number("visible_compare")))) return;
         Rect at = parent;
         if (const std::optional<Rect> g = w.rect("geometry")) at = {parent.x + g->x, parent.y + g->y, g->w, g->h};
@@ -1000,7 +1039,7 @@ private:
             image(w.text("image_path"), at, colors, face, add, has_uv ? uv : nullptr, w.number("from_disk") != 0, chunk, base_at.w, !on_plate);
         }
         else if (t == "FrameImageFace") frame(w, at, colors, face, add);
-        else if (t == "ToolTipFace" && w.number("detached") == 0 && w.text("value").empty() && w.text("text").empty() && !w.has("key")) {
+        else if (t == "ToolTipFace" && w.number("detached") == 0 && w.number("told") == 0 && w.text("value").empty() && w.text("text").empty() && w.text("key").empty()) {
             // An attached tip: the focused widget's own tool tip (0x235CF8 on focus entry: the root's focus
             // +0xC8, its `tooltip` flag +0x98 bit 25 and `tooltip_key` +0x8C; no parent's), none without.
             Widget tip = w;
@@ -1013,9 +1052,13 @@ private:
             };
             LiveWidget* page = const_cast<LiveWidget&>(live).page();
             std::shared_ptr<LiveWidget> focus = page ? page->focus.lock() : nullptr;
-            if (const LiveWidget* f = focus.get(); f && f->data.number("tooltip") != 0 && !f->data.text("tooltip_key").empty()) {
-                put("key", f->data.text("tooltip_key"));
-                if (LiveWidget* fp = const_cast<LiveWidget*>(f)->page()) put("key_page", fp->name);
+            if (LiveWidget* f = focus.get(); f && f->data.number("tooltip") != 0) {
+                // Added wheel makers supply the name directly, without a translation key on the disc.
+                if (f->data.has("tooltip_text")) put("text", f->data.text("tooltip_text"));
+                else if (!f->data.text("tooltip_key").empty()) {
+                    put("key", f->data.text("tooltip_key"));
+                    if (LiveWidget* fp = f->page()) put("key_page", fp->name);
+                }
             }
             text(tip, at, face, clip, &live);
         } else if (t == "TextFace" || t == "InputTextFace" || t == "InputNumberFace" || t == "ToolTipFace" || t == "TextBoxFace")
@@ -1104,6 +1147,7 @@ private:
     Affine m_; // the transforms of the widgets being drawn
     gt3r::Vfs* vfs_ = nullptr;
     App* app_ = nullptr;
+    bool online_test_ = false; // the online public test: its frames (menu::pictured_frame_parts) and double-byte font
     std::map<std::string, std::unique_ptr<gt3r::Tex1::Image>> mod_pack_images_; // (pack_image: by page and path)
     struct Flash {
         bool tried = false, ok = false;

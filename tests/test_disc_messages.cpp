@@ -33,7 +33,7 @@ bool plain(const std::string& s) { return !contains(s, "CORE.") && !contains(s, 
 TEST(disc_message_missing_file) {
     const std::string path = (std::filesystem::temp_directory_path() / "gt4r-no-such-folder" / "Gran Turismo 4.iso").string();
     const std::string m = open_message(path);
-    CHECK(contains(m, "is not there"));
+    CHECK(contains(m, "File not found"));
     CHECK(contains(m, path.c_str()));
     CHECK(contains(m, "moved or renamed"));
 }

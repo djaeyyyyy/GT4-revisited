@@ -34,6 +34,8 @@ constexpr u32 kLineObject = 0xDA50;  // conductor +: the computer drivers' line 
 constexpr u32 kRuleBlock = 0xF818;   // conductor +: the rule block
 constexpr u32 kCounters = 0xCBFC;    // conductor +: each car's start hold counter
 
+bool online_test() { return running_release() == sim::Release::OnlineTest; }
+
 F f(Ee& ee, int r) { return F::raw(ee.fpr[r]); }
 u32 car_a0(Ee& e) { return u32(e.a(0)); }
 
@@ -56,9 +58,10 @@ Road& road_of(const OrigRace& o) {
 
 rules::StartTables start_tables(Ee& ee) {
     rules::StartTables t;
-    t.fuel_less = ee.r8(0x620E24);
-    t.motor_scale = F::raw(ee.r32(0x8438DC));
-    t.steer_mode = ee.r32(rules::kSteerMode);
+    t.fuel_less = online_test() ? u8(0) : ee.r8(da(0x620E24)); // (its fuel is the tank whole, 0x217698)
+    t.online_test = online_test();
+    t.motor_scale = F::raw(ee.r32(da(0x8438DC)));
+    t.steer_mode = ee.r32(da(rules::kSteerMode));
     return t;
 }
 
@@ -68,7 +71,7 @@ rules::PoseHooks pose_hooks(Ee& ee, const OrigRace& o) {
     h.query = [&r](ex::Ground& g) -> u8 {
         if (!r.ground) return 0;
         sim::GroundHit hit;
-        const F at[3] = {g.x, g.h + F::raw(0x40A00000), g.z};
+        const F at[3] = {g.x, g.h + (online_test() ? F::raw(0x40000000) : F::raw(0x40A00000)), g.z}; // (its 0x277188: from 2 m above)
         if (!r.ground->query(at, hit)) {
             g.miss = 1;
             return 0;
@@ -78,16 +81,16 @@ rules::PoseHooks pose_hooks(Ee& ee, const OrigRace& o) {
         g.attr_a = F(hit.attr_a), g.attr_b = F(hit.attr_b);
         g.normal = {F(hit.normal.x), F(hit.normal.y), F(hit.normal.z)}, g.plane_d = F(hit.plane_d);
         g.seg = s32(u32(u16(s16(hit.cluster))) << 16 | u32(u16(hit.triangle)));
-        g.material = hit.material, g.x32 = 0, g.flags = u8(hit.flags & 1);
+        g.material = hit.material, g.x32 = 0, g.flags = u8(hit.flags);
         return u8(sim::surface_index(hit.material, hit.flags));
     };
-    h.soft = [&ee](const ex::Ground& g) { return ee.r32(rules::kSoftMaterials + 4 * u32(g.material & 31)) != 0; };
+    h.soft = [&ee](const ex::Ground& g) { return ee.r32(da(rules::kSoftMaterials) + 4 * u32(g.material & 31)) != 0; };
     return h;
 }
 
 // The car's line in the line object (0x34C760 → 0x46BDA0): 8 less its index with lines loaded, else 0; the line's heading
 // (0x34C7C0 → 0x46BE70) 0 without lines (❓ with lines: not read here).
-bool have_lines(Ee& ee, u32 cond) { return ee.r16(cond + kLineObject + 0xC) != 0; }
+bool have_lines(Ee& ee, u32 cond) { return ee.r16(cond + cond_off(kLineObject + 0xC)) != 0; }
 
 // ---- span checks: ours run at a place inside a routine, compared at a later place ----------------------------------
 
@@ -136,7 +139,7 @@ void span_from(Ee& ee, size_t k) {
     p.mine.car.behaviour = rules::behaviour();
     load(p.mine, p.before);
     u8 row[rules::kWheelLayoutSize];
-    ee.read_bytes(rules::kWheelLayouts + rules::kWheelLayoutSize * p.before.params[0x30], row, sizeof row);
+    ee.read_bytes(da(rules::kWheelLayouts) + rules::kWheelLayoutSize * p.before.params[0x30], row, sizeof row);
     p.mine.layout = rules::wheel_layout(row);
     TapCall call{ee, *r.race, index, p.mine, p.mine.car, *r.inputs, {}};
     s.ours(call);
@@ -238,10 +241,10 @@ void setup_ours(TapCall& t) {
     a.pedal_style = u8(ee.r32(sp + 0x54));
     a.start_kind = s32(ee.r32(sp + 0x5C));
     a.speed = gt3r::ee::int_to_f(s32(ee.r32(sp + 0x108)));
-    a.fuel_rule = ee.r8(cond + kRuleBlock + 0x4C);
+    a.fuel_rule = ee.r8(cond + cond_off(kRuleBlock + 0x4C));
     a.hint = s32(ee.r32(sp + 0));
     a.x = F::raw(ee.r32(sp + 4)), a.y = F::raw(ee.r32(sp + 8)), a.z = F::raw(ee.r32(sp + 0xC)), a.heading = F::raw(ee.r32(sp + 0x10));
-    a.start_mark = u8(ee.r32(sp + 0x70));
+    a.start_mark = u8(ee.r32(sp + (online_test() ? 0x74 : 0x70)));
     a.line = have_lines(ee, cond) ? u8(8 - a.index) : 0;
     rules::SetupHooks h;
     h.pose = pose_hooks(ee, t.race);
@@ -250,12 +253,13 @@ void setup_ours(TapCall& t) {
     rules::car_setup(t.car, t.rec.x, t.rec.layout, start_tables(ee), rules::wear_rules(wb), a, h);
 }
 
-// The race step's start hold for the car at the loop's $v0 (0x34DDA0 .. 0x34DDF8: $s6 the countdown, $s3 the counter).
+// The race step's start hold for the car at the loop's $v0 (0x34DDA0 .. 0x34DDF8: $s6 the countdown, $s3 the counter; the online public test's $s5 and $s0).
 void hold_ours(TapCall& t) {
     Ee& ee = t.ee;
-    u32 counter = ee.r32(ee.g32(19));
-    rules::start_hold(t.car, ee.g32(22) != 0, counter);
-    t.mem_i("counter", ee.g32(19), counter);
+    const u32 at = ee.g32(online_test() ? 16 : 19);
+    u32 counter = ee.r32(at);
+    rules::start_hold(t.car, ee.g32(online_test() ? 21 : 22) != 0, counter);
+    t.mem_i("counter", at, counter);
 }
 
 } // namespace
@@ -267,11 +271,11 @@ void install_setup_taps(Ee& ee, const OrigRace& race, const ex::RaceInputs& inpu
     // (the distance along the course is the conductor's, F + 0x4A4 through its virtual +0x108; the laps and sectors
     // from the place the race's; the computer driver's part of the record its own, with the B-spec driver's pace and TCS
     // class the race's command 2 sets, 0x3F1BD8)
-    add_span(ee, {"start: car set-up", 0x363FB8, 0x364718, [](Ee& e) { return u32(e.g32(19)); }, setup_ours,
+    add_span(ee, {"start: car set-up", online_test() ? 0x22796Cu : 0x363FB8u, online_test() ? 0x2280B8u : 0x364718u, [](Ee& e) { return u32(e.g32(19)); }, setup_ours,
                   {"f3e4", "laps", "lap_base", "near.", "aids.tcs_class", "input.pace_", "shift_factor", "phases.special"}}); // (shift_factor: car +0x83, the pace's; phases.special: car +0x788 .., the hybrid's and the motors' state on their cars, compared under their own names)
     // The race step's start hold, per car (0x34DDA0: $v0 the car).
-    add_span(ee, {"start: countdown hold", 0x34DDA0, 0x34DDF8, [](Ee& e) { return u32(e.g32(2)); }, hold_ours, {}});
-    if (std::getenv("GT4R_START_DELAY")) ee.hle(0x35DF80, [](Ee&) {}, "the race's message"); // (the race's part: left out)
+    add_span(ee, {"start: countdown hold", online_test() ? 0x2109A4u : 0x34DDA0u, online_test() ? 0x210A00u : 0x34DDF8u, [](Ee& e) { return u32(e.g32(2)); }, hold_ours, {}});
+    if (std::getenv("GT4R_START_DELAY")) ee.hle(pa(0x35DF80), [](Ee&) {}, "the race's message"); // (the race's part: left out)
 }
 
 void start_spans(const std::function<void(const std::string& name, u64 calls, u64 clean)>& each) {
@@ -279,18 +283,18 @@ void start_spans(const std::function<void(const std::string& name, u64 calls, u6
 }
 
 void start_before_step(Ee& ee, OrigRace& o, int step) {
-    const u32 car = o.car(0), F0 = car + kF;
+    const u32 car = o.car(0);
     if (step == 0) {
-        if (const char* n = std::getenv("GT4R_START_PITHOLD")) ee.w16(F0 + 0x4BA, u16(std::atoi(n)));
+        if (const char* n = std::getenv("GT4R_START_PITHOLD")) ee.w16(car + car_off(kF + 0x4BA), u16(std::atoi(n)));
         if (const char* n = std::getenv("GT4R_START_COUNTDOWN")) ee.w32(o.info + 0xBC, u32(std::atoi(n)));
-        if (const char* n = std::getenv("GT4R_START_DELAY")) ee.w32(o.cond + kCounters, u32(std::atoi(n)));
+        if (const char* n = std::getenv("GT4R_START_DELAY")) ee.w32(o.cond + cond_off(kCounters), u32(std::atoi(n)));
         if (std::getenv("GT4R_START_ROLLING")) { // (called on its own: compared here, the tap sees no return)
             sim::Record mine;
             mine.car.behaviour = rules::behaviour();
             load(mine, read_image(ee, car));
             const bool to6 = rules::rolling_hold(mine.car, mine.x);
             const u32 line = ee.r8(car + 0x30);
-            const gt3r::diff::CallResult r = ee.call(0x3452F0, {Arg::ptr(car)}, 10'000'000);
+            const gt3r::diff::CallResult r = ee.call(pa(0x3452F0), {Arg::ptr(car)}, 10'000'000);
             sim::Record theirs;
             theirs.car.behaviour = rules::behaviour();
             load(theirs, read_image(ee, car));
@@ -318,7 +322,7 @@ void add_taps_start(Taps& taps) {
               }});
     taps.add({0x36A298, "start: hold lift height", [](Ee& e) {
                   const u32 ra = e.g32(31);
-                  return ra >= 0x36A318 && ra < 0x36A48C ? u32(e.g32(18)) : 0u;
+                  return ra >= pa(0x36A318) && ra < pa(0x36A318) + 0x174 ? u32(e.g32(18)) : 0u;
               },
               [](TapCall& t) {
                   u32 kind = 0;
@@ -329,10 +333,11 @@ void add_taps_start(Taps& taps) {
     taps.add({0x345228, "start: release", car_a0, [](TapCall& t) {
                   // (the driver's line change through the line object: made when the line object has lines, or at once on a
                   // course whose byte conductor + 0x10000 - 0x341F is set)
-                  const bool line_ok = t.ee.r8(t.race.cond + 0x10000 - 0x341F) != 0 || have_lines(t.ee, t.race.cond);
+                  const bool line_ok = t.ee.r8(t.race.cond + cond_off(0x10000 - 0x341F)) != 0 || have_lines(t.ee, t.race.cond);
                   t.ret_i("returns", release(t.car, t.rec.x, line_ok) ? 1 : 0);
               },
-              {"start.rolling_steps"}}); // (0x3F37B8: the caller's)
+              // (0x3F37B8: the caller's; the driver's bytes and line: the line object's change, which ours makes in its driver)
+              {"start.rolling_steps", "input.driver_31", "input.driver_32", "near.driver_line"}});
 }
 
 } // namespace gt4r::diff

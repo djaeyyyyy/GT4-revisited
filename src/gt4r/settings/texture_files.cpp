@@ -40,15 +40,12 @@ void parts(const std::string& path, ByteSpan data, const FileReader& read, const
         char name[24];
         std::snprintf(name, sizeof name, "/paint%02u", p);
         try {
-            const Bytes painted = car::apply_paint(data.subspan(c.body, end - c.body), pat, p);
-            each(path + name, painted);
+            const Bytes painted = car::painted_file(data, pat, p);
+            each(path + name, ByteSpan(painted).subspan(c.body, end - c.body));
+            // (the wheels have a paint table of their own)
+            if (c.wheel > c.body && c.wheel_paint > c.wheel && c.wheel_paint < data.size() && p < car::paint_count(data.subspan(c.wheel_paint)))
+                each(path + name + "/wheel", ByteSpan(painted).subspan(c.wheel, c.wheel_paint - c.wheel));
         } catch (const std::exception&) {
-            // (a patch past the part: the whole set after the body's start)
-            try {
-                const Bytes painted = car::apply_paint(data.subspan(c.body), pat, p);
-                each(path + name, ByteSpan(painted).first(end - c.body));
-            } catch (const std::exception&) {
-            }
         }
     }
     if (c.body) each(path, data.first(c.body));

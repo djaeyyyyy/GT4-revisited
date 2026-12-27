@@ -8,6 +8,7 @@
 
 #include "gt4r/menu/runtime.h"
 
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,6 +36,21 @@ struct ProgressPlan {
     // The car driven at the end: the garage's car of this label when there is one (else the
     // last car bought).
     std::string driven;
+    // The presents taken on the present page; else they wait for the next entry into Gran Turismo mode.
+    bool presents = true;
+    // The B-spec driver's level (0 .. 100 %) in every class, as the save editor sets it; -1 leaves the new game's.
+    int bspec_percent = -1;
+    // Its courses (0 .. 100 %): every marked course's marks, as the save editor sets them; -1 leaves the new game's.
+    int bspec_courses_percent = -1;
+    // Single races run after the events (a race of an event not won: one of its races and not the others).
+    struct RaceRun {
+        std::string event;
+        int race = 0;  // from 0
+        int place = 0; // from 0
+    };
+    std::vector<RaceRun> races;
+    // Options the game is saved with, over the ones the menus left (Spec II's settings: "entrance_addr").
+    std::map<std::string, OptionValue> options;
 };
 
 struct ProgressReport {

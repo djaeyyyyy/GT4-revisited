@@ -86,6 +86,37 @@ transform is the box around the turned rectangle.
 A page on its own is drawn with the rectangles the layout gives; the boxes' packing, the focus,
 navigation and the actors are part of running the menus (below).
 
+### The online public test's shared panels
+
+The online public test's projects (SCUS-97436) have one more member after the pages:
+`project_component MComponent { name string {"MComponent"} children [...] }`, a widget of class `MComponent` holding
+root windows the pages share (the options' `SetupPanel`: its title, a slider, a pull-down, text and number inputs and the
+Cancel / OK buttons, which every settings page builds its rows from). The scripts reach them as
+`<Project>::MComponent::<panel>` (`OptionProject::MComponent::SetupPanel::Slider`). They are built with the project but
+not loaded where they are kept: their `onLoad` runs in the pages they are copied into (`widgets.cpp`, `runtime.cpp`).
+
+**The copies.** A page writes a copy of a part with the part's path in the type's place, in single quotes:
+`'SetupPanel::Slider' { name string {"ConnectIdx"} geometry rectangle {0 56 320 32} children [3] { 'SetupPanel::Slider::bg' ... } }`.
+Each part, with everything below it, is registered as a prototype under that path (0x36A470); the layout's reader (0x3D8DA8)
+finds the prototype of the name, copies its node (0x39EB90) and reads the copy's own properties over it. So the type and
+every property the copy does not write are the part's; the children are those the copy lists, which may leave out some of the
+part's or have others. `parse_layout` does this (`layout.cpp` `resolve_copies`; `Widget::prototype` keeps the path).
+
+The scripts see it as `widget.__prototype__`, the part itself: the panels' `onLoad` goes through a panel's rows
+(`first_window`, `next_window`), tells a title, a slider, a spacer and the buttons apart by it and gives the rows their two
+shades in turn. A copy has the functions the scripts gave its part (`LiveWidget::adopt_prototypes`), and a function defined as
+a method (METHOD_DEFINE) runs with `self` the widget it was asked of. ❓ `__copy_init__` (0x39EA10) is run on the copies a script makes by
+calling a part, after the copy and before `__init__`; no page of the disc makes one, and the layouts' copies do not run it.
+
+**Named colors.** `script/MenuClassDefine` fills `menu::BasicColormap`: nine rows of a name and red, green, blue and alpha
+(0 to 255). A layout gives a color of it by name (`color color_name {"basic_color_selected"}`, also inside a list), a script by
+its number or its name on a color object (`MColorObject.color_index`, `color_name`: 0x35A9E8, 0x35AB88), which takes that
+color's parts. Read from the script's table (`Runtime::basic_color`).
+
+**Frames** (0x400970): a side of a `FrameImageFace` has its `frame_width` or `frame_height` only when one of its three parts has
+a picture, and a part without a picture is not drawn (the retail programs fill it with the face's color). A text field's
+left, middle and right pictures alone are as high as the field (`menu::pictured_frame_parts`).
+
 ## Running (`runtime.*`, `widgets.cpp`, `widget_classes.cpp`, `actors.cpp`, `packing.cpp`)
 
 The program's menu system as the scripts drive it: from power on the game's own scripts run
@@ -103,8 +134,10 @@ the scripts use the thing, or by eye, and is not read from the program.
 
 1. The main script `/projects/GT4Application` runs (loaded at 0x10AFC8). It makes the world's
    objects (`main::game`, `main::sound`, ...) and reads the configuration script whose name
-   the program gives it: `config-main` (0x43A4F0); Prologue's disc has `config-prologue`
-   (❓ taken by which file the disc has). The configuration names the first project
+   the program gives it: `config-main` (0x43A4F0); a text of the program, the one NUL-ended
+   `config-...` in it: `config-main` in the US, European, Japanese and Korean programs,
+   `config-prologue` in Prologue's, `config-beta` in the online public test's (0x6F98C0), whose
+   Arcade's first page then offers Online above Arcade. The configuration names the first project
    (`StartProject`) and the title's (`TopProject`).
 2. A project runs (0x109D00, `/projects/<name>/<name>`): each widget of the layout is a module
    of the script world named as in the layout
@@ -196,15 +229,20 @@ each): 1, 2, 4, 8 the directions, 0x10 Triangle, 0x20 Cross, 0x40 Square, 0x80 C
 0x200 L2, 0x400 L3, 0x800 R1, 0x1000 R2, 0x2000 R3, 0x4000 Start, 0x8000 Select, 0x10000 accept,
 0x20000 cancel (the table's entries are {u8 how, u8 source, u8 the menus' button, 0}, `how` 1 .. 6
 and, or, xor and the three with the source inverted, 7 .. 12 the same on a menus' button made
-before; the sources 16 .. 31 the pad's buttons in libpad's order); 0x40000 L1 and R1 held
+before; the sources 16 .. 31 the pad's buttons in libpad's order). Accept is made of Cross and Circle, cancel of Triangle and
+Square, in every program but Prologue's, whose table is not read (❓ taken as the same); 0x40000 L1 and R1 held
 together; 0x80000 and 0x100000 three or four buttons held at once. The scripts that read the
 held mask (`getPadButtonState`: the photo pages, the slide show, the list box) test Cross and
 Circle together.
 
-`setFocus` changes only the page's focus reference; each picture the page's focus is
-compared with the one its last picture had, and an `onFocusLeave` for the old and an
+`setFocus` changes only the page's focus reference; each picture the top page's focus is
+compared with the one the last picture had, and an `onFocusLeave` for the old and an
 `onFocusEnter` for the new are queued (0x22FBE0): they run the picture after, behind the
-events already queued.
+events already queued. The focus last seen is one for all the pages (the render context's
++0x78), so a page opened over another takes the focus from that one's widget. Closing a page
+(0x22FA08, and the closing in 0x22F6A0 when one replaces another) forgets it, and the widget
+the cursor was in: the page under it gets its `onFocusEnter` and `onEnter` again, and the
+closed page's widget no leave.
 
 `onActivate` and `onCancel` get a third argument, the widget whose function it is (a page's
 `object.getFocusedWidget()`; ❓ from the scripts' use).
@@ -292,6 +330,8 @@ moves the pad makes, so the scripts see nothing new:
 - **The wheel** over a list or select box (else the one with the focus): a notch, a key along it. **A drag** that starts
   on a list or select box: a key along it for each row's pitch it goes, the rows following the finger. A tap on a scroll box's `dec_arrow` or
   `inc_arrow`: a key along its list. **The right button**: Cancel.
+- Over the car on [Spec II's car pages](spec_ii.md), the wheel and a two-finger pinch zoom the view. Four notches or a
+  doubling of the fingers' spread move the right stick from center to full up. The controls over the car keep their own input.
 - **A drag in a scroll window** (Gran Turismo mode's map) moves its space with the finger, kept inside the clip's
   edges, the window holding it there (`pointer_pan`, ours); let go, the candidate inside it nearest the clip's middle
   takes the focus and the window glides on to it as it follows the focus. ❓ The program's own `floating` (the space
@@ -357,6 +397,28 @@ packing), so it follows a box that grows. Without a rectangle a window has the p
 size (a page 640 x 480, a window 128 x 128). Packing the gtmode, setting, cursor and
 quick-event pages gives the rectangles their files were saved with, every one.
 
+**Boxes of the online public test** (SCUS-97436's program) are packed by sides. A child takes part when it is `packable` and its box has `pack_children`
+on. A box of the MBox kind has both on from its constructor (0x3578B8); a page (0x3ABD58) and a scroll window (0x43DB90) turn both
+off; any other widget has them off unless its layout turns them on. A script's `packing` sets both and reads them back (0x3D5740,
+0x3D56F0).
+
+- A child says where it goes: `pack_side` 0 the top, 1 the left, 2 the right, 3 the bottom of the room the children before it
+  left; `pack_type_x`, `pack_type_y` 0 keeps its place, 1 the middle, 2 the start, 3 the end, 4 fills; `pack_pad_left`,
+  `_right`, `_top`, `_bottom` the room around it.
+- A box has `inner_pad_*` inside it (`border_width` and `border_height` set both of an axis); a line of children has
+  `homogeneous` and `spacing`.
+- A child asks for the larger of its own size and its request on each axis it allocates (`pack_allocate_x`, `_y`, `_w`, `_h`, on
+  unless turned off; 0x3CE288). Its own size is the layout's, or the last one a script set as `w` and `h` (0x3CE078) or as
+  `minimum_width` and `minimum_height`, which are the same two numbers here (0x3CC5F0, 0x3CC708). A script sets the minimum to 0
+  to have a box as small as its rows (Arcade's Driving Options: 190 high with five rows, its layout's 222 with six). The
+  calls that size a widget from its content (`adjustSize` 0x35D268, the rows and columns 0x35D038, a scroll window's
+  `updateGeometry` 0x43E200) change its rectangle only, so the box still asks for the size its layout gave it: an event's
+  Regulations, four rows that fill a list 220 high, are 55 high each.
+- The kinds: the lines 0x453EC8 / 0x4540C8, a box of single children 0x3F7018 / 0x3F7360 / 0x3F76C8, one with a child per side
+  0x438DF8 / 0x438F60, the rows of an option menu's pop-up 0x4339C0.
+
+A disc's layouts are of this kind when one of their widgets has `packable` (`packs_by_sides`).
+
 **SelectBox, SelectBar** (0x2D8C90: ratio 0.2, magnify 1, item 16 x 16, no repeat): the first
 child appended gives the rows their size (0x2DB8B8); rows lie along `direction` with
 `spacing`, across at `border_width` (vertical) or against the far edge less the border
@@ -375,7 +437,9 @@ disc's Arcade car list is a list box, whose chosen row is active). `clearChildre
 (0x2DB870, the box's own form of the composite's 0x208210): Arcade's car list, filled again for another maker,
 starts at that maker's first car. Layout: `magnify_ratio`, `alignment`, `repeat`. Functions: `index`, `incIndex`,
 `decIndex`, `moveIndex`, `getItem`, `getFocusedWidget`, `Count`, `callFocus`, `outFocus`,
-`insertSortChild`, `sort`, `makeDisableList`.
+`insertSortChild`, `sort`, `makeDisableList`. `incIndex(n)` and `decIndex(n)` move n rows (one without an argument), held at
+the ends as a key's step is: a dealer's car list moves ten cars with R1 and L1, and from the first of five cars R1 comes to the
+last.
 
 `makeDisableList(disabled)` (Prologue's 0x22FA98) asks the script's function of every row (the row, its number) and keeps the
 answers. A step by a key, `incIndex` or `decIndex` that comes to a disabled row goes on the same way to the next that is not
@@ -396,7 +460,7 @@ list's rows (the children that are no faces), held at the ends unless the layout
 (0x2C9DB0; 0x57CF10). Closed, the menu shows a copy of the chosen row named `selected_item` at
 its top left, not active (0x2C8198); the chosen row of the list is active (its dot, 0x2C8410).
 - **Accept opens** (the menu's activate, 0x2C9568 -> 0x2C9098): sound `cursor`, the script's
-  `onPopupOpen(context)` (with `has_script`); the rows stacked from the list's top pad, `spacing`
+  `onPopupOpen(context)` (a widget with a script, below); the rows stacked from the list's top pad, `spacing`
   between two, the bottom pad, each row made to fill the list's width (x_expand, x_fill) when the
   menu does not pack (0x2C8FA8); the list as tall as that; the list moved up by the chosen row's
   top, so that row lies on the menu. The page's band is its height less a twentieth at each
@@ -404,7 +468,8 @@ its top left, not active (0x2C8198); the chosen row of the list is active (its d
   scrolls; else a list above the band is put at its top, one below it moved up to end at its
   bottom. The shadow lies 4 right and 4 down of the list at its size; the popup's opacity is
   0 and rises 0.1 a picture to 1 (0x2C9C90); the focus goes to the chosen row; the open popup is
-  drawn over everything.
+  drawn over everything. Where the layouts pack by sides (the online public test's program), the list and
+  its rows are made as wide as the menu, whatever the layout gives them (0x433C08, 0x4339C0).
 - **Open, the menu has every key** (0x2C95E8): up and down step the counter, then to the next
   row that way that is not insensitive (0x2C9740, 0x2C97E8; none: the index stays); a move plays
   `cursor` and focuses the row (0x2C8DD0). The chosen row above the band sets the list to scroll
@@ -413,6 +478,11 @@ its top left, not active (0x2C8198); the chosen row of the list is active (its d
 - **Closing** (0x2C93C0): sound `cursor`; cancel puts the index back as it was at opening;
   accept shows the chosen row and always calls `onValueChanged(context, index)`, changed or
   not; the focus back on the menu; then `onPopupClosed(context)`.
+- **Which widgets have a script**: the layout's `has_script` counts for the project and its windows, whose script file is
+  loaded for it (0x2189C8). Then the program sets the flag again for every widget under the window (0x218910): on when the
+  widget's script object has more members than the widget has children, so a script's own functions on a widget count
+  whatever the layout says (Gran Turismo 4 Spec II's Meter Display list, which turns the G meter's and the suggested
+  gear's lists off, has none in the layout).
 - `setIndex(context, i)` (0x2C9898): the first sensitive row at or after i (none: unchanged), no
   script call. `applyAppend()` (0x2C8CC8): the counter over the rows there now, the list closed.
   `setInsensitive(context, flags)` (0x2C9B68): a flag per row; the chosen row made insensitive
@@ -442,7 +512,7 @@ invisible at load) accept opens it (sound `cursor`, the cursor hidden) and only 
 keys along the bar move the value (sound `param`); while open every other key is the bar's;
 accept closes keeping the value, cancel puts the old one back and tells the script again.
 Without a popup the keys move it directly; at an end the key goes on to the page. SliderBar
-calls `onValueChanged(context, index)` at once (with `has_script`); ScaleBar queues
+calls `onValueChanged(context, index)` at once (a widget with a script); ScaleBar queues
 `onValueChanged(context, bar)` and `onStepChanged(context, bar)` (also at focus enter and a
 fresh press). The pinch slides after the value (0.4 a picture, 0.2 for the ScaleBar) between
 the display ends, in the popup while open, else in the bar. `incIndex` / `decIndex` move by
@@ -519,11 +589,18 @@ corners', the left corners' u, the right corners'. The photo-saving progress bar
 `texcoord_right` to the same fraction, so it shows that part of its picture rather than the whole picture squeezed.
 An **InputTextFace** keeps the place the next letter goes (the keys of the script's keyboard: `putString` puts there, `left` / `right`
 move it, `backspace` takes the letter before it, `delete` the one after) and draws a caret there (0x2A8170): 4 wide, a line high,
-half the text's color, in the focus state, 15 pictures of 30 (0x2A8480).
+half the text's color, in the focus state, 15 pictures of 30 (0x2A8480). Its letters start at the face's left edge whatever its
+`align`; a line longer than the face scrolls, with 16 pixels kept for the caret, and is cut at the face's edges (0x411028 in
+the online public test's program).
 
 ### Actors and transitions
 
-A widget's `actor` is stepped each picture.
+A widget's `actor` is stepped each picture while the widget is updated. Each picture the program updates a page's
+widgets from its root (0x2072E8, 0x263A68); a widget that fails its shown check (0x265DC8: its visible flag, bit 14 of +0x98,
+and its visible condition) is not updated, and neither is anything in it: its actors (the list at +0x60, stepped by
+0x263A68) stand still and a box's children wait until it shows again. A move actor writes its widget's place every picture
+it is stepped (0x2C1960), so a place a script gives a hidden widget stays while it is hidden (the dealer's car page with its
+list hidden: y 900). The render context's widget at +0x1D10 (bit 19) is the one exception the program keeps updating while hidden.
 
 - **MFadeActor** (0x20B520, 0x20B650, update 0x20C478): from 1 to 0 at 1/30 a picture until
   told otherwise; `period` sets the step to the distance / (seconds x 60) (0x20C2B0), `out`
@@ -631,7 +708,8 @@ program's tables of names (0x437758; the accessors 0x436810 on): `unit_velocity`
 `replay_play_mode` +0x114C (`STRAIGHT`, `SHUFFLE`) (Option offsets); a new game's are the
 constructors' (`MILD`, `STEREO`, `NONE`, `SUBJECTIVE`, `STANDARD` / `SUPER_FINE`, `4x3`, `typeA`,
 `AMATEUR`, `NORMAL`, `STRAIGHT`). They are also kept as text lines in
-`<data folder>/gt4r-options.txt`.
+`<data folder>/gt4r-options.txt`. The `physical_monitor_size` line holds the flag and ten numbers
+from the monitor block (save.md), so Spec II's Zoom and Distance also persist without a career save.
 
 **The program's start** ends with the configuration's `last_strap()` (0x108BF8 -> 0x10B268):
 the zone, the credits a new game has (10,000), the music play lists. A loaded game's credits
@@ -677,7 +755,8 @@ over it are the program's, with their addresses in save.md and here:
   place (1 when it was the car driven), `undelCar` puts it back; `riding_car` is an object on
   the garage's own record. The program reads and writes a car's slot of the garage file in
   `changeRidingCar`, `pushRidingCar`, `popGarageCar`; here the records are in the state (they
-  answer `OK`). A change of the car driven (0x435388) takes the car's record (to a car never
+  answer `OK`). A change of the car driven (0x435388) first gives the car left its list's power
+  and weight from its record (fresh oil shows in the list), then takes the car's record (to a car never
   driven: made as sold with its odometer, and marked so, 0x435568), marks the place as having a
   record and moves it first in the order of driving, every car driven more recently one further
   (0x435690); `setRidingCar(place, car)` is that change with the car's record, `(place, label,
@@ -690,7 +769,7 @@ over it are the program's, with their addresses in save.md and here:
 - **MCarGarage** (a car; 0x141B90, 0x14EF00; `game_car.cpp`): its record's three sheets, `slot`
   the sheet in use; the parts that fit it (its file `specdb/<set>/CARS/<the car's code>`: u64
   count, then {u64 part, u8 category, 7 bytes}); a parts type is the table id, type 31 the
-  body's stiffness work (Cr. 30,000); a category the stage, a byte of the part's row; the
+  body's stiffness work (Cr. 30,000; `getEquipedParts(31)` answers its flag, -1 when it is not done); a category the stage, a byte of the part's row; the
   price a column of the row (`getPartsPrice`); `getParts` marks one owned (96 bits), `setParts`
   fits it with its settings at the row's defaults, on the sheet in use, or on all three for
   the parts that cannot be undone (lightweight, port polish, balancing, displacement, wheels,
@@ -706,10 +785,13 @@ over it are the program's, with their addresses in save.md and here:
   first row of the program's table 0x6A6988 ({s32 thousands of km, f32 factor}, -1 the last) whose
   distance is above the odometer's (85 % below 1,000 km ... 10 % from 100,000), a quarter of that when
   sold (0x4411F0). Used Car Showroom II's first rows on 9 APR, 17 JUL and 23 JUL (names, prices,
-  mileage, power, torque) are the reference's (`disc_gt_mode_used_cars_by_day`); the sorts, one key each
+  mileage, power, torque) are the reference's (`disc_gt_mode_used_cars_by_day`), and so are the online public test's on
+  25 OCT (its lists go round in 100 weeks; its mileages are its own generator's, MRandom below); the sorts, one key each
   (power, weight, kg/PS, date, order of driving, aspiration, name, price, year, country,
   tuner, drivetrain, the paint's hue), by the program's own sort (0x2F03C8, an introsort, not stable:
-`menu/program_sort.h`; a garage of more than 16 cars by a column they share stands newest first, as the original's). The gears' ranges (`getGearRange`, 0x3553A0): the gears
+`base/program_sort.h`; a garage of more than 16 cars by a column they share stands newest first, as the original's);
+  a sort down is the sort up turned round (0x5C6428), and the online public test's sorts put the list back into the garage's
+  order first (its 0x12A6D0), the release's start from the list as it stands. The gears' ranges (`getGearRange`, 0x3553A0): the gears
   the slider and final drive give (0x354FF8), each gear's ends a third of the way to its
   neighbours' ratios, the first gear's top 9/8 of its ratio, the last's bottom 7/8, the reverse
   gear 7/8 and 9/8 (0x355278; thousandths, truncated); in the array [7 + 2g] the lower end of gear
@@ -722,9 +804,9 @@ over it are the program's, with their addresses in save.md and here:
   (0x148940: the argument in the spec's +0x156; 0x34B808) a pair of points per forward gear, (road speed /
   100 m/s, rpm / the highest gear's top rpm) at the gear's lowest rpm (1,000 for first, else the down-shift
   speed into it) and its highest (the up-shift speed; the rev limit in top). The engine's chart equals the
-  program's on every car, new and worn (`gt4r_diff <disc> charts`); the gear chart on 719 of 722: ❓ the three
-  cars with a stepless box of kind 1 (the Fit, the Colt, the i concept) show their second gear's lowest rpm as the
-  converter's hold speed (0x360780 sets it after 0x34ACA8), where the chart (0x34B8E8, 0x34ACA8 alone) has 0x34ACA8's.
+  program's on every car, new and worn, and so does the gear chart (`gt4r_diff <disc> charts`). On the three cars with a
+  stepless box of kind 1 (the Fit, the Colt, the i concept) the second gear's lowest rpm is 0x34ACA8's down-shift speed: the
+  chart (0x34B8E8) builds the driveline alone, without the converter's hold speed (0x360780) the race has there.
 - **MRaceData** (0x1A0F80 on; `game_race.cpp`): the RACE row's columns (database.md "RACE"):
   the medal times as text, entries, the course, the opponents' pool (`car_code(i)`), the
   requirements (license, drivetrain, aspiration, car type, tires, power, weight, length,
@@ -735,7 +817,15 @@ over it are the program's, with their addresses in save.md and here:
   `getEvent(y, m, d)` gives a past day as an array by its kind; the license predicates
   (`isLicenseAllBronze`, ...) and `isMissionClear` test the units of `"%s%04d"`.
 - **MRandom** (0x2CB888): the program's generator, its state from 0x12345678; with a third
-  argument one draw from that seed. ❓ The float made of a draw (0x578598) is as read.
+  argument one draw from that seed. The online public test's generator steps its state the same way, but the number it
+  gives is a CRC-32 of the state's four bytes, lowest first, started at 0 and not inverted at its end (0x609190, its table at
+  0x731DB0); the float is made of it as in the other programs (0x52DEF0). `makeUsed`, the
+  opponent picker (the shared generator at 0x89E348 on Online, 0x52E250), the exhaust's flames (0x28B050), a shuffled music list's order (0x3140D8) and the wheel flaps (0x52E290, each number's
+  state the console's clock; ours goes on from the last) use it too. Ours: `ProgramRandom` (`src/gt4r/base/program_random.h`).
+- **MSystem::GetVersionBranch** answers "gt4"; the online public test's answers "beta" (0x16F0F0). Its scripts then name the
+  Status page's help without the transfer from an earlier game and do not offer it there, hide the title's Ending, do not ask about a saved game at
+  the boot, do not show the first day's notice at Home, do not play an ending for a prize car, and leave out the options'
+  Narration.
 - **MColorObject.interpolate(a, b, t)** (0x2039E0): a x t + b x (1 - t).
 
 **A race request.** When a project finishes with `next_sequence` naming a race,
@@ -746,15 +836,17 @@ test's or a mission's car, the first of the race's pool.
 
 **After a race** (`Runtime::race_finished(RaceResult)`, `game_race.cpp`): what the program's
 result routines write. The race's menus' work (MQuickWork) gets `prize`, the rows in finishing
-order with their times (0x114390; a race the player did not finish has "-" rows and no times,
-0x110898: ❓ here the rows are left empty) and `playerGridNumber`, the player's place. A race
+order with their times (0x114390; an event's race the player left has "-" in every car's place, no paint and no times,
+0x110898, and `playerGridNumber` stays the player's place on the grid) and `playerGridNumber`, the player's place. A race
 sequence starts when the scripts that asked for it finish (a new work object, 0x127E60).
 
 - **An event** (0x114498): not finished, a race counted as such and no prize; finished in
   place p, the row's prize of p, the place counted, the prize added to the prize total, the
   race's best score when the player drove it (0x430A20), and the race's record unit
   ("event", p; 0x430A58) only when p is better than every earlier place of the same sequence;
-  the diary's day ("family" races as a course run).
+  the diary's day ("family" races as a course run). The day's time, for an event, a championship's race and a mission
+  alike (0x114498, 0x119CB8, 0x119F28, 0x11C328), is the player's car's best lap (its +0x71C, 0x35E3F0), not the race's whole
+  time (✔ Spec II's card after an Event Synthesizer race at Tsukuba keeps 1'07.764, the best of a 2'20.447 race).
 - **A championship's race** (0x119CB8; the last, 0x119F28): every entrant's points by the
   finishing order from the program's table (0x6A6EF0: 10, 6, 4, 3, 2, 1; 0x3EEFE0; when the
   player did not finish, none for the player and the others move up, 0x3EF1E8); the race's
@@ -763,11 +855,11 @@ sequence starts when the scripts that asked for it finish (a new work object, 0x
   championship is won when no other of the first six entrants has as many points as the player
   (0x3EF298): its own record unit gets "1" and `GrandPrize` the row's +0x2C x 100;
   `SeriesRank` is the number of the others with at least the player's points (0x3EF2D8); the
-  diary's note is 0 for a won championship. The race's menus' rows (0x11A168), in finishing order, carry the place's points (the work's +0x37C + 4 i, read by `getWeight`: Session Results' Pts) and the entrant's points so far (+0x364 + 4 i, `getPower`: Total; the pre-race page's Pts column reads it too, 0 before the first race; when the player did not finish, 0x11A2D8: the others moved up, the player in the last row with no points); the work's race label is the session's race (the series' label with the race's number), whose last two digits the prize page writes as "Race n". A championship left in the middle is kept
+  diary's note is 0 for a won championship; the day's time is the best lap, as an event's (0x119E50, 0x11A080). The race's menus' rows (0x11A168), in finishing order, carry the place's points (the work's +0x37C + 4 i, read by `getWeight`: Session Results' Pts) and the entrant's points so far (+0x364 + 4 i, `getPower`: Total; the pre-race page's Pts column reads it too, 0 before the first race; when the player did not finish, 0x11A2D8: the others moved up, the player in the last row with no points); the work's race label is the session's race (the series' label with the race's number), whose last two digits the prize page writes as "Race n". A championship left in the middle is kept
   (`GameState::suspend_series`, 0x119BD8) in the save and offered again on the map.
 - **A mission** (its sequence 0x11BB60): a run that ended other than by Retry (end code 4) counts only when the
   player's car finished (its +0x5B6): then 0x11C328, the place's prize whatever the place, the record ("mission",
-  the place) and its score, the diary's mission day (place, note 15, time), `IsSessionFinished` 1 and the page's
+  the place) and its score, the diary's mission day (place, note 15, the best lap, 0x11C3C8), `IsSessionFinished` 1 and the page's
   Results rows; otherwise (the pause's Exit, end code 2; a time-out) 0x11C2E0 puts only the day in the diary (place
   15, note 15, no time) and the mission's page comes back as before the run with `canReplay` 1 (Replay and Save
   added). ✔ The original's mission 1 exited (reference 21-gtmode-deep `mission1_page_after_exit.png`); ours the
@@ -845,7 +937,14 @@ pedalRight and time).
 
 **The race's entry table** (`getEntryCarCode(i)`, `setEntryCarCode(i, car, paint)`): [car,
 paint] by the entry's number, entry 0 the player's car (`car_code`, `car_color`), the opponents
-the scripts chose from 1 to `overwrite_enemy_num` (`RaceRequest::entries`, `entry_paints`).
+the scripts chose from 1 to `overwrite_enemy_num` (`RaceRequest::entries`, `entry_paints`). The race takes them into its own
+places (0x110938, called by the event's, Arcade's and one more sequence when `overwrite_enemy_num` is above 0; 0x10D448 in
+the online public test's program): entry i into place i, for i from 1 to min(`overwrite_enemy_num` + 1, the race's cars) - 1,
+so a race of fewer cars than the scripts chose runs the first of them (`sim::ai::scripted_entries`). ✔ Spec II's Event
+Synthesizer with the Chrysler Prowler '02 at Tsukuba: the scripts choose five, the race (eventgen_2car_0000, a grid of 2)
+shows one opponent, the Mazda MX-5 Miata J-Limited II (J) '93, and the player's car (test `disc_spec_ii_event_synthesizer_grid`).
+❓ The race's places past `overwrite_enemy_num` keep the cars the race drew from its own pool; here a race with entries from
+the scripts has no others.
 
 **Arcade's dirt and snow versions.** Arcade's `doGame` passes every entry, the player's (0) and the opponents' (1 ..
 `overwrite_enemy_num`), through `MCarData.ShiftCarCode(car, course)` (0x12F3E0) and writes it back with `setEntryCarCode`:
@@ -902,7 +1001,8 @@ a race under 3,000 m and 0.01 under 5,000 m; range 0.005; count `max_entry - 1`.
   paints stay in their turns, so a paint drawn for one car can go with another);
 - answers [[car, paint], ...] without the places of -1.
 The sort, the search, the draw and the dirt step equal the program's on made-up lists
-(`gt4r_diff <disc> picker`, `sim_program_picker_steps_equal`). With the reference's settings (level 0,
+(`gt4r_diff <disc> picker`, `sim_program_picker_steps_equal`). The same 400 sorts, 400 searches, 400 draws and
+200 dirt selections agree on both US discs, Japan, the Online public test and Spec II 1.10. With the reference's settings (level 0,
 Tsukuba: offset -0.035) the Ford Ka '01's window is the six cars of the reference's four Arcade races
 there (VW Beetle 1100 '49, Honda Z ACT '70, N360 '67, TODAY G '85, Daihatsu Midget II '98, Honda S500
 '63), and a Ford GT '05's at Special Stage Route 5, Normal (-0.025), holds the reference's five
@@ -932,7 +1032,9 @@ the condition block given, else a default one, 0x3433E8: no wear) and the engine
   changes with speed of kind 7; the evaluation the eighth root of x (three square roots) / 2.5, at most
   1, and 0.01 below 0.
 Bit for bit on all 722 cars as sold, and with worn condition blocks (`gt4r_diff <disc> showroom`,
-`sim_program_showroom_equal`). The Panda Super i.e. '90: 44.545 PS, evaluation 0.335.
+`sim_program_showroom_equal`). Online builds a new 0x1868-byte showroom car at 0x228228 (allocation at
+0x228100). Its power and torque start at +0x1768, and the weight and evaluation use its own parameter
+block layout. The same check covers both sizes, including the engine condition and worn cars. The Panda Super i.e. '90: 44.545 PS, evaluation 0.335.
 
 **The engine's condition** (0x350868; `sim::engine_condition`): a factor on the torque from the
 condition block (the record's +0x498: +0x04 the engine's distance, +0x08 the oil's, +0x14 no wear: 1),
@@ -983,11 +1085,16 @@ asked for until then (here the running one when none was asked) becomes the last
 | `wide_mode`, `monitor_size`, `screen_adjust_h/v`, `sharpness_mode`, `race_display_mode` | `wide`, `screen_adjust_*`, `sharpness` | the console's picture: its shape, place and video mode (Options > Screen, `ScreenRoot`: Wide 4:3 / 16:9, Vertical, Horizontal, HiVision normal / 480p / 1080i); on the console `wide_mode` also puts a two-player race's halves side by side | the app makes the picture, so Settings > Display decides its shape and size: the Screen page's table is hidden and a Display Settings button opens Settings > Display (`menu/app_button.h`, screen_menu_viewer.cpp); while the game runs, `wide_mode` is 0 (4:3): the pages are drawn 4:3 at every shape, never stretched (*16:9* under *Models* below: the title's logos); the screen's figures are saved (save.md) |
 | `vibration_*`, `steering_forcefeedback_*`, the Key Configuration, the wheel's POWER and POWER_ASSIST | `controllers` | the player's controls and what is sent back (`src/gt4r/input`) | the controller block ([input.md](../specs/input.md)); screen_race.cpp `player_choice` |
 
-The race is built behind the pre-race page with the options it finds then. Coming back to the page from a project of the
-menus (the Options among them), it takes the game's options as they are now (screen_race.cpp `options_back`): the Race
-pane's display parts, the Replay pane's display and cameras, the picture quality's screen settings and the Sound pane's
-volumes and output. Arcade's race and time trial take the gearbox from their Quick Tune, which their script fills from
-`automatic_gear`; the other sequences read `automatic_gear` at each run's start.
+The race stays loaded behind the pre-race page. On returning from Options, `options_back` in screen_race.cpp reads
+the Race and Replay displays, replay cameras, picture settings, sound volumes and output again. It also reads the
+enabled custom cameras in their saved order and the wheel type and rotation from the app's settings.
+
+Arcade's single race and time trial take the gearbox and driving assists from Quick Tune. Changing either in Options
+updates that choice in Quick Tune. The other sequences read `automatic_gear` at each run's start. A change of Arcade's
+lap count, tire wear or penalties applies to the next single race. The last run keeps its rules for its replay.
+Opening Options to change something else preserves the race's chosen lap count and Quick Tune settings.
+`python3 tests/pre_race_options.py "<disc>"` checks the camera cycle and the recorded lap count, gearbox and
+assists after changes from the grid on a PAL, US, Japanese or Korean retail disc.
 
 **The Replay Theater** (Prologue's is another page: prologue.md; the title's third item; the program's sequence `load_replay`,
 0x10CA50): the runtime turns the sequence into the project `labomode` with the menu argument
@@ -1054,11 +1161,11 @@ A running page is drawn from the live widgets with the rules of the table above,
 a text of several lines (`multiline`) is broken by its style: an `equalized` one as the
 program's word wrapper does (0x245C90; not in Japanese, Korean or Chinese, language index 0 and 9
 to 11, 0x245568, nor in Prologue): each word measured by itself, a word starts a new line when the
-line so far (its words each with a space after it) and it reach the face's width less the font's
-double-byte step (❓ that margin is the renderer's right edge, 0x490660, which the four reference
-texts' breaks agree with; the comparison read at 0x245F1C is against the bare width); a line broken
+line so far (its words each with a space after it) and it reach the face's width (0x245F1C; the online public test's
+0x3BA5D0 is the same); spaces before a word are skipped; a word with hyphens leaves on the line the part up to the last hyphen that
+fits, judged by the word's mean letter (0x245B48), and that line ends at the width; any other line broken
 to fit is spread at its spaces to end a space short of the width, each space at most 2.5 spaces
-wide (0x24600C), the last line and a line ended by a line end keep plain spaces. Any other text
+wide (0x24600C), the last line and a line ended by a line end keep plain spaces. A word's last letter steps by its own width. Any other text
 `aligned` 1 (the default) breaks only at its line ends; one `aligned` 0 at the character after which
 the pen reaches the width less the double-byte step (0x490660), unless the next one may not start a
 line (. , ' and after a double-byte character also 、 。 「 ゃ ゅ ょ っ －: 0x492748). A text that is not
@@ -1069,17 +1176,25 @@ nothing (0x490760). A carriage return is as wide as a space, as is any character
 text as wide as its rectangle and as high as its pen came down, without the last line (0x491618).
 A line's width, for its alignment, is its pen's less half a space (0x491028), but the pen's whole in a
 face of one line (0x4912AC).
+The last letter of a text steps the pen by its own width instead of its advance (0x492DF8, the online public
+test's 0x33DB90); a race's texts step it whole. `abbreviate()` (0x48F790) measures the text so: one not narrower than its face keeps at
+most its share (face / width) of the letters, and of those as many as stay narrower with "..." after them.
 ❓ `TextBoxFace`'s own break is not read: at spaces, where the next word would pass the width. A face
 without `geometry` takes its parent's width. A text is made narrower when
-the script asked (`adjustScale`, 0x2455C0: the widest line to the face's width, and by itself the height to the face's), or cut with an ellipsis
+the script asked (`adjustScale`, 0x2455C0: the widest line to the face's width, and by itself the height to the face's; a box that packs the
+face then asks for the fitted size), or cut with an ellipsis
 (`abbreviate`); a key is looked up in the page the layout has the widget in, wherever the
-scripts copy it; an open option list is drawn over the page; the cursor and the transitions
+scripts copy it (the online public test looks it up when the key is set, 0x3B9938, and again when the face comes to a page,
+0x3BA140, in the page the face is then in unless it has its own `localized_text_page`; a key without a text there is shown
+itself, so labels copied from a template page read "Play List" and "Slide Show"); an open option list is drawn over the page; the cursor and the transitions
 as below.
 
 **Names in the menus' language**: the car database's names come from `CAR_NAME_<language>`
 and `<language>_StrDB` of the menus' language (Prologue, Japan: `japanese`, "フェアレディ 240ZG
 `71"; the US disc: `american`; Europe's `british`, `french`, `german`, `italian`, `spanish` by the language chosen,
-Portuguese ❓ `british`).
+Portuguese ❓ `british`). A language without a table takes the program's first, `japanese` (0x303968 in SCUS-97436 looks the
+name up in {japanese, american}): Gran Turismo 4 Spec II's menus are also in French, German, Italian and Spanish, and its
+two tables hold the same English names. `db::SpecDb::names_of`.
 
 **The release's region and language** (`DiscInfo::region` / `language`): `MSystem::GetRegionCode` answers "us" on
 SCUS-97328, "uk" on SCES-51719, "jp" on SCPS-17001 and Prologue, "cn" on SCCS-60002, "tw" on SCAJ-30007 (each program's own string, 0x68BB20 in the US one, 0x68E9A0 in the Simplified Chinese release's). The
@@ -1175,7 +1290,8 @@ in by their fade actors (set by `setFadeActor`), waits for them (`context.sync`)
 - a code from U+0300 on is a double-byte character: the font's cell (+0x10 size, +0x12 offset,
   one more across after a glyph) from the language's double-byte font, then the font's wide
   step (+0x14, the cell's width in every font of both discs). The font: Gran Turismo 4 loads
-  `jp_menu.kf`, `kr_menu.kf` or `tw_menu.kf` by its region (the Simplified Chinese program `cn_menu.kf` too) and none for the US and Europe
+  `jp_menu.kf`, `kr_menu.kf` or `tw_menu.kf` by its region (the Simplified Chinese program `cn_menu.kf` too) and none for the US and Europe,
+  but the online public test Japan's two (0x105728: its texts have a "■" before some help lines)
   (0x108D80; its race display `jp_race.kf`, `kr_race.kf` or `tw_race.kf` by the same choice);
   its system font is `system.fnt`, or Korea's `kr_system.fnt` and Taiwan's `tw_system.fnt` in its
   place (0x108CB8: the same ten fonts, other glyph pictures; `menu::system_font_path`); Prologue `unicode.kf` (languages 0, 8, 9) or `big5.kf` (10) (0x4439D8). The cell
@@ -1193,7 +1309,9 @@ in by their fade actors (set by `setFadeActor`), waits for them (`context.sync`)
 - Each line is aligned by itself; its width is the pen less half a space's advance (Prologue's 0x445328: less a quarter of
   the font's size, its record's +0x0C >> 2, the same for the race fonts, which have no space, 1 to 3 less for `sw_16` / `sw_20`).
 - Marks: `%%` a percent sign; `%Crgb` a colour (hex digits x 17, 0x493BC0); `%Bx` the button
-  x of the `Gaiji` font at scale 1, `c` .. `f` (triangle, circle, cross, square) in the
+  x of the `Gaiji` font at the text's scale (0x494228 puts the scale back before it draws; ✔ the Diary's help line on the US disc),
+  a blank half the font's size wide for one it lacks (the online public test's has no arrows, L1 or R1: its Diary's help line
+  has gaps there), `c` .. `f` (triangle, circle, cross, square) in the
   colours of the program's table before the name "Gaiji" (found by that), the others gray
   (100, 100, 100); ❓ `%F<name> ` (a font) is skipped.
 
@@ -1204,7 +1322,8 @@ original's does (to the pixel, `disc_menu_text_layout`).
 own text when there is none, and nothing when the key has no text either). A tip is its page's when it loads (0x24A020 calls attach,
 0x249FB8: the page's +0xEC), and then shows the focused widget's own tool tip (0x235CF8, called on focus entry by
 mWidget::vf81 0x265610: the root's focus +0xC8, its `tooltip` flag +0x98 bit 25 and its `tooltip_key` +0x8C; no parent's:
-with an option's list open, its rows have none and the strip is empty, as in the original's pictures). Each focus entry, before the widget's `onFocusEnter`, replaces the page's tip's text with that tip or none, so a text a script gave the tip (the event hall's descriptions in the shared `Common::ToolTip`) lasts until the focus moves; `remove()` takes it off the page (0x249FF0; here its text is
+with an option's list open, its rows have none and the strip is empty, as in the original's pictures). Each focus entry, before the widget's `onFocusEnter`, replaces the page's tip's text with that tip or none, so a text a script gave the tip (the event hall's descriptions in the shared `Common::ToolTip`) lasts until the focus moves or a page over it closes, also when the text is empty (0x249EE8: Spec II's Event Settings
+window has no help on *Start Race*). A page's `resetToolTip()` does the same as a focus entry. A script's `key` (0x249B70: the text's name, an empty one ignored) lasts as long as its `value`; a tip whose `lock` is set takes neither. `remove()` takes it off the page (0x249FF0; here its text is
 cleared too) and `attach()` puts it back. It is not aligned (its style's `aligned` off,
 0x248DD0). Its motion (update 0x24A840, states 0x24A2F8 by the table at 0x699310; constructor
 0x248DD0: +0x148 8, +0x14C 10, +0x10C 1): a new text is measured; when it fits 95 % of the
@@ -1227,14 +1346,22 @@ middle 0°, 3 (and 9 on) bottom right -22.5°, 4 right middle -45°, 5 top right
 middle 45°, 7 top left 45°, 8 the middle -22.5°; kept on the screen. Each picture it moves
 0.15 of the way (snapping under a pixel), then turns the same way; the picture
 (`CursorRoot::Cursor`) hangs from the middle of its top edge, turned clockwise by the angle.
-`cursor_target` 0 leaves it where it was; shown again it starts from where it last aimed.
+`cursor_target` 0 leaves it where it was; shown again it starts from where it last aimed. It aims at the
+focus whether or not that shows (0x230B68 asks only `cursor_target`): a hidden focus far below the page puts its point on
+the screen's bottom edge, where the picture, hanging down from it, is out of sight.
 
 **Units**: a course's length "%.2t%s" (hundredths rounded, `miles` or `km`, 0x1AEE18), its
-height "%.1t%s" (tenths, `ft` or `m`, 0x1AEFC0): "12.94miles", "984.2ft".
+height "%.1t%s" (tenths, `ft` or `m`, 0x1AEFC0): "12.94miles", "984.2ft" (x 0.00062139 and x 3.2808, 0x472C90). A mass is in `kg` whatever the
+options' units are (`MUnit::GetUnitOfMass`): the programs have no other name for it.
 
 The menus step at the program's 60 pictures a second whatever the display's rate. The faces
 with content of their own are drawn in their place in the page's order (`draw_live` of
 `app/menu_page_drawer.h`): movies, cars and models below.
+
+With **Cars and prizes in menus** set to **640x448 (PS2)**, a car's view spans the 640 x 480 page
+at 640 x 448 pixels. A model drawn over part of the page uses the same number of pixels per page
+unit. During car fades and cross transitions the page is drawn into a texture at its displayed
+size. The page can zoom while the car and model views keep their resolution.
 
 Here: every model face keeps a picture of its own, drawn again only when what it shows changes
 (the model, its turn, the camera, the lights, the reflection, the picture's size), and laid in its
@@ -1495,9 +1622,15 @@ stage's below): its eye, the point looked at, up and field of view at its clock'
 0 until the page plays it: the wheel and wing shops never do), and its named values: `fade` the
 model sets' opacity (not drawn under 0.02), `lift` the car raised on the jack (0.276 m in the oil
 change; ❓ the whole car is raised here, the program lets each wheel hang, 0x1569A0),
-`shadowOpacity` the car's shadow (mCarModelPS2::vf58 0x156F18). `loadModelSet(path)` more model
+`shadowOpacity` the car's shadow (mCarModelPS2::vf58 0x156F18). The motion's lights light the car in place of
+the face's (the opcodes set them, 0x42D024 on): each of GT Auto's has a key light from the car's side (the car wash's at
+(-3.35, 2.61, -1.50), ambient 0.37, diffuse 0.66, specular 0.59) and a fill from the camera's side at the floor's height
+(diffuse 0.12 to 0.20); the oil change's has the key light alone. `loadModelSet(path)` more model
 sets (MCarModel +0x68, in their order: `garageShadow.mdl`, the GT Auto mechanic `pitmanFix.mdl`,
-the wash cloths, the oil change's cart); a skinned set is posed by its motion ([model.md](model.md)
+the wash cloths, the oil change's cart). Home's `garageShadow.mdl` is ten black veils hung from one line over the car's front
+(alpha 23 / 128 there, 0 at their lower edges), fanned out behind one another, the nearest drawn first, under the alpha test
+GREATER 0x7F with AFAIL RGB_ONLY: none writes depth, so all ten darken the garage and the car behind them (✔ beside the original on
+the US disc and the online public test: the back wall at a fifth to a half of its picture). A skinned set is posed by its motion ([model.md](model.md)
 "Skinned sets").
 
 **Model motions** (`menu/model_motion.*`, `app/menu_cars.cpp`): `loadModelMotion(path, set,
@@ -1651,9 +1784,22 @@ their 3D 3/4 as wide in 16:9 (camera.md, *the 3D screen scale*), for a TV that s
 scripts, only the title page sizes anything by it: `ArcadeProject::TopRoot`, as it fades them in, draws `GT` (the
 Gran Turismo 4 logo, `image/arcade/top/JP/gt.png`, 400 x 240) and `Maker` 3/4 as wide in 16:9, centred (`x = (640 - w) /
 2`), and leaves them at their own size in 4:3. The other readers are the option pages that set and show it
-(`option`, `option2`, `option3`, and `apply_option` / `reflect_option` of Arcade's and Online's `OptionPopup`). Here
-the pages are drawn at 4:3 whatever the display and never stretched, so `wide_mode` stays 0 while the game runs
-(screen_menu_viewer.cpp `sync_wide_mode`) and the title's logos keep their own size and shape.
+(`option`, `option2`, `option3`, and `apply_option` / `reflect_option` of Arcade's and Online's `OptionPopup`).
+
+Spec II 1.10 also sets the flag on the language page and reads it in the cursor, Arcade and Gran Turismo mode
+scripts. For example, it can shrink the maker logos to 0.4 of their original width at 0.5 of their height.
+The app fits a 4:3 page to the display itself, so `GameNatives::build_option` returns 0 to page scripts from
+the first read, including copies made by `getOption`. The original value survives edits and saves. This policy
+belongs to the menu runtime because a cold race resume replaces the career state and can show results before
+the next ordinary menu update. For console comparisons, `gt4tool menu-run` and the card preparation command
+use `Runtime::console_wide_mode` to expose the saved value to the scripts.
+
+The online public test (SCUS-97436) adds one thing to it ✔: with the wide flag (there 0x6655A0) its text is drawn 0.8 as wide
+at the same height, so a TV that stretches the picture 4/3 across shows it close to its shape (1.07 of its width). The screen's
+option hands the flag to the text drawing too (0x33A460, kept at 0x6651B4), and the race display turns the narrowing off
+while it draws its own text (0x33A488, 0x33A4A0), its canvas being 853.33 wide already. The retail discs have no such step: their menu
+text is stretched with the page. Every other place that reads the flag is the same on both. With the pages at 4:3 here, neither
+the stretch nor the narrowing arises, on any disc.
 
 ### The Car database
 
@@ -1706,7 +1852,7 @@ engine's Gran Turismo 3 code or on a judgment:
 | Model faces' reflections | `app/menu_models.cpp` | the engine's prize-scene path (`static_env_maps`: Gran Turismo 3's kernel), ALPHA 0x58 as plain addition (the frame alpha's weight left out) | the VU1 lookup |
 | Movies | `app/menu_movies.cpp` | the engine's MPEG / IPU player | (same format) |
 | Fonts | `menu/font.cpp` | the engine's font reader plus Gran Turismo 4's two bytes; the layout is ours (`text_layout.cpp`, 0x491028) | — |
-| Text breaking | `app/menu_page_drawer.h` `wrapped()` | the program's word wrapper (0x245C90) with a margin judged from the pictures (❓); the renderer's per-character break (0x490660); a text box's break judged; 0x490D08 (the renderer's other break, T +0x50) not read | mTextBoxFace's break, 0x490D08 |
+| Text breaking | `app/menu_page_drawer.h` `wrapped()` | the program's word wrapper (0x245C90); the renderer's per-character break (0x490660); a text box's break judged; 0x490D08 (the renderer's other break, T +0x50) not read | mTextBoxFace's break, 0x490D08 |
 | The loading page | `app/menu_loading.h` | the black and the capture modes; their holds judged | LoadingPS2's other modes (0x104B68) |
 | The slide show | `app/menu_slides.h` | its timing and places from the program; the card's list or the disc's; our JPEG decoder | — |
 | The photo pages' faces | `app/screen_photo.cpp`, `app/photo_faces.h` | [photo.md](photo.md) "What runs where" | |
@@ -1722,7 +1868,8 @@ GT4's own routines, checked against the user's program where the note says so:
   car), the engine's condition (0x350868; equal on made-up blocks), the cars' figures through them
   (`updateCurrentStatus` 0x146648, garage entries 0x434FD0, the race menus' grid HP and kg 0x364E90 / 0x364FA8);
 - Arcade's opponent picker (0x1308C8; its sort, search, draw and dirt step equal the program's) and the
-  program's generator (0x579330, 0x578598: the draws equal);
+  program's generator (0x579330, 0x578598: the draws equal); `PickUpEnemyCars` keeps its original five-car cap, and
+  only Quick Race's custom fill uses the port-only wider cap;
 - the option menu (0x2C9098 open, 0x2C98F0 keys, 0x2C9C90 fade and scroll, 0x2C93C0 close, 0x2C9898, 0x2C9B68,
   0x2C8CC8) and the list box (0x2B29C0, 0x2B3918, 0x2B3670, 0x2B4A00, 0x2B48F0; its drag mode not written);
 - the B-spec driver's book and the Status page's figures (0x468B58, 0x468710, 0x468860; game_bspec.h), equal to

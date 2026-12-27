@@ -22,6 +22,10 @@ RaceRules race_rules(ByteSpan row, const Program& program) {
     r.hits.pylons = row[0x75], r.hits.car_limit = row[0x8B], r.hits.wall_limit = row[0x8A], r.hits.penalty = row[0x88];
     if (program.known()) {
         r.penalty_cap = kPenaltyCap;
+        if (program.release() == Release::OnlineTest) { // (0x222448: a limit of 0 is none)
+            if (r.hits.wall_limit == 0) r.hits.wall_limit = 0xFF;
+            if (r.hits.car_limit == 0) r.hits.car_limit = 0xFF;
+        }
     } else if (PrologueProgram::locate(program).recognized()) {
         r.penalty_cap = kProloguePenaltyCap; // (the constant 0x3C5B48 loads)
         // The test's case of the switch 0x3E1C20 (its table 0x572CC0, tests 1 .. 36), as values (program_tables_prologue.h).

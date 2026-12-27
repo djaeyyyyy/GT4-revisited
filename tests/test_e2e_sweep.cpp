@@ -12,7 +12,9 @@
 #include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/ai/run.h"
 #include "gt4r/sim/car_spec.h"
+#include "gt4r/sim/ground.h"
 #include "gt4r/sim/line_driver.h"
+#include "gt4r/sim/start_grid.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/session.h"
 
@@ -70,9 +72,9 @@ std::vector<double> drive(Disc& disc, db::SpecDb& db, const sim::Program& progra
 
 } // namespace
 
-// Every course file: its road read, a session of two cars set up on it, and where the course has a
-// driver file, 10 s of racing: both cars' states stay numbers, and where it has a main driving line the
-// field gets going.
+// Every course file: its road read, a session of two cars (or as many as its safe grid holds) set up on it, and where the
+// course has a driver file, 10 s of racing: the cars' states stay numbers, and where it has a main driving line the field
+// gets going.
 TEST(disc_e2e_sweep_every_course) {
     Disc* disc = sweep_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
@@ -88,18 +90,41 @@ TEST(disc_e2e_sweep_every_course) {
         if (!road) continue;
         ++courses;
         try {
+            // The race trims a field to the course's safe grid capacity; this sweep asks for at most two cars.
+            sim::RoadGround ground(*road);
+            sim::GroundHit hit;
+            int material = 0;
+            bool have_material = false;
+            for (const auto& p : road->grid)
+                if (ground.at_place(p.pos, hit)) {
+                    material = hit.material;
+                    have_material = true;
+                    break;
+                }
+            const std::optional<sim::CourseRow> row = sim::course_row(db, name);
+            size_t n = entries.size();
+            if (have_material) {
+                const sim::StartGridResult fit = sim::build_start_grid(
+                    {&ground, road.get(), material, row ? row->way : 0, int(entries.size()), sim::kGridCapacityCarHalfWidth,
+                     sim::kGridCapacityCarLength});
+                n = std::min(entries.size(), fit.places.size());
+            }
+            if (n == 0) continue;
+            const std::vector<sim::Entry> field(entries.begin(), entries.begin() + std::ptrdiff_t(n));
             const std::optional<course::AiData> ai = sim::ai::Field::read(*disc, name);
             if (!ai) {
-                sim::Session session(db, program, road, entries); // (set up only)
+                sim::Session session(db, program, road, field); // (set up only)
                 continue;
             }
-            const std::vector<double> m = drive(*disc, db, program, name, road, entries, 10.0);
+            const std::vector<double> m = drive(*disc, db, program, name, road, field, 10.0);
             ++raced;
             // (A course without a main driving line, the photo locations and the gymkhanas, is not raced:
             // its states are checked only.)
             const bool raced_course = !ai->lines[0].empty();
-            const bool ok = m[0] >= 0 && m[1] >= 0 && (!raced_course || std::max(m[0], m[1]) > 20.0);
-            if (!ok) std::printf("  %s: %.0f m, %.0f m in 10 s\n", name.c_str(), m[0], m[1]);
+            double best = 0.0;
+            for (double v : m) best = std::max(best, v);
+            const bool ok = m[0] >= 0 && (n < 2 || m[1] >= 0) && (!raced_course || best > 20.0);
+            if (!ok) std::printf("  %s: %zu cars, %.0f m, %.0f m in 10 s\n", name.c_str(), n, m[0], m.size() > 1 ? m[1] : 0.0);
             CHECK(ok);
         } catch (const std::exception& e) {
             std::printf("  %s: %s\n", name.c_str(), e.what());

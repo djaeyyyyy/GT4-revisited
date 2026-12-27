@@ -2,6 +2,7 @@
 // country's page of Gran Turismo mode with its pictures and name.
 
 #include "test_framework.h"
+#include "title_page.h"
 #include "menu_run_flow.h"
 
 #include "gt4r/formats/db/mod_cars.h"
@@ -17,6 +18,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
+#include <memory>
+#include <set>
 
 using namespace gt4r;
 
@@ -137,7 +141,8 @@ TEST(disc_mod_maker_dealer) {
     if (page() == "MovieRoot") press({menu::Key::Start});
     CHECK(rt->finished() && rt->advance());
     rt->settle();
-    press({menu::Key::Down, menu::Key::Accept});
+    CHECK(test::title_item(*rt, "GTmode"));
+    press({menu::Key::Accept});
     CHECK(rt->finished() && rt->wanted_project() == "gtmode" && rt->advance());
     rt->settle();
     // The car's row: the maker's numbers and country.
@@ -197,6 +202,104 @@ TEST(disc_mod_maker_dealer) {
     CHECK(clean);
 }
 
+// Spec II's dealer page: it draws two different pictures of the maker's by their number, which is that of the pictures the
+// mod has (numbered from 0, up to the first one missing); with one or none it asks for the first alone.
+TEST(disc_spec_ii_mod_maker_dealer_pictures) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Spec II (GT4R_DISC)");
+    const std::string folder = "piece/tuner_screen/img/";
+    const gt3r::Volume::Entry* own = disc->volume().find(folder + "fiat_0.img");
+    CHECK(own != nullptr);
+    if (!own) return;
+    const Bytes picture = disc->volume().read(*own);
+    struct Case {
+        std::vector<int> numbers;
+        int count;
+    };
+    for (const Case& c : {Case{{}, 0}, Case{{0}, 1}, Case{{0, 1}, 2}, Case{{0, 1, 2}, 3}, Case{{0, 1, 3}, 2}}) {
+        std::set<std::string> files;
+        for (const int n : c.numbers) files.insert(folder + "voltra_" + std::to_string(n) + ".img");
+        const menu::FileReader disc_files = reader(*disc, the_list());
+        Flow f(*disc, "US", {}, true, {}, {}, [=](const std::string& path) -> std::optional<Bytes> {
+            return files.count(path) ? std::optional<Bytes>(picture) : disc_files(path);
+        });
+        CHECK(f.gt_mode_with_a_car());
+        script::Vm& vm = f.rt->vm();
+        const std::string info = "GTmodeProject::DealerRoot::ExtraDealerInfo::";
+        CHECK(vm.lookup(info + "voltra_bgnum").i == c.count && vm.lookup(info + "fiat_bgnum").i == 4);
+        f.map_focus("DealerUSA");
+        f.press({menu::Key::Accept});
+        CHECK(f.page() == "NationRoot");
+        std::shared_ptr<menu::LiveWidget> item;
+        std::function<void(menu::LiveWidget&)> find = [&](menu::LiveWidget& w) {
+            for (const auto& child : w.children) {
+                if (child->name == "voltra") item = child;
+                else if (!item) find(*child);
+            }
+        };
+        find(*f.rt->current_page());
+        CHECK(item != nullptr);
+        if (!item) return;
+        std::set<std::string> seen;
+        for (int visit = 0; visit < 12; ++visit) {
+            f.rt->set_focus(*f.rt->current_page(), item);
+            f.press({menu::Key::Accept});
+            CHECK(f.page() == "DealerRoot");
+            if (f.page() != "DealerRoot") return;
+            const std::shared_ptr<menu::LiveWidget> a = f.rt->current_page()->child("screenimg"), b = f.rt->current_page()->child("screenimg2");
+            CHECK(a && b);
+            if (!a || !b) return;
+            const std::string first = a->get("image_path").to_string(), second = b->get("image_path").to_string();
+            seen.insert(first), seen.insert(second);
+            if (c.count > 1) CHECK(first != second && files.count(first) && files.count(second));
+            else CHECK(first == folder + "voltra_0.img" && second == first);
+            f.press({menu::Key::Cancel});
+            CHECK(f.page() == "NationRoot");
+        }
+        std::printf("  %zu pictures, %d counted: %zu shown in 12 visits\n", files.size(), c.count, seen.size());
+        CHECK(int(seen.size()) == std::max(c.count, 1));
+        CHECK(f.clean());
+    }
+}
+
+// Spec II's dealer page after the mods change: a mod maker's pictures counted again, the disc's makers' numbers as the disc's
+// script gives them.
+TEST(disc_mod_maker_dealer_pictures_recounted) {
+    Disc* disc = test::spec_ii_disc();
+    const bool stand_in = !disc;
+    if (!disc) disc = gt4_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 (GT4R_DISC)");
+    const std::string folder = "piece/tuner_screen/img/";
+    const Bytes picture{1}; // Only the file's presence is checked during a recount.
+    const auto files = std::make_shared<std::set<std::string>>(std::set<std::string>{folder + "voltra_0.img"});
+    const menu::FileReader disc_files = reader(*disc, the_list());
+    Flow f(*disc, "US", {}, true, {}, {}, [=](const std::string& path) -> std::optional<Bytes> {
+        return files->count(path) ? std::optional<Bytes>(picture) : disc_files(path);
+    });
+    CHECK(f.gt_mode_with_a_car());
+    script::Vm& vm = f.rt->vm();
+    if (stand_in) {
+        // The retail disc has no ExtraDealerInfo. Supply just that module and one existing dealer's count.
+        const auto dealer = vm.lookup("GTmodeProject::DealerRoot").as<script::Module>();
+        const auto natives = menu::natives_of(*f.rt);
+        CHECK(dealer && natives);
+        if (!dealer || !natives) return;
+        const auto extra = std::make_shared<script::Module>();
+        extra->define("fiat_bgnum", script::Value::integer(4));
+        dealer->define("ExtraDealerInfo", script::Value::of(script::Kind::Module, extra));
+        menu::add_mod_makers_to_menus(*natives);
+    }
+    const std::string info = "GTmodeProject::DealerRoot::ExtraDealerInfo::";
+    CHECK(vm.lookup(info + "voltra_bgnum").i == 1 && vm.lookup(info + "fiat_bgnum").i == 4);
+    files->insert(folder + "voltra_1.img"), files->insert(folder + "voltra_2.img");
+    menu::refresh_mod_cars(*f.rt);
+    CHECK(vm.lookup(info + "voltra_bgnum").i == 3 && vm.lookup(info + "fiat_bgnum").i == 4);
+    files->erase(folder + "voltra_1.img");
+    menu::refresh_mod_cars(*f.rt);
+    CHECK(vm.lookup(info + "voltra_bgnum").i == 1 && vm.lookup(info + "fiat_bgnum").i == 4);
+    CHECK(f.clean());
+}
+
 // Arcade's makers' page: the maker's button (its own picture, at half its size as the page puts every maker's) on its
 // country's row, and its car on the car page behind it.
 TEST(disc_mod_maker_arcade) {
@@ -214,6 +317,7 @@ TEST(disc_mod_maker_arcade) {
     if (page() == "MovieRoot") press({menu::Key::Start});
     CHECK(rt->finished() && rt->advance());
     rt->settle();
+    CHECK(test::title_item(*rt, "Arcade"));
     press({menu::Key::Accept}); // Arcade: single race
     press({menu::Key::Accept}); // a category
     press({menu::Key::Accept}); // its first course

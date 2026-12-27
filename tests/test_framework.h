@@ -33,6 +33,21 @@ const std::vector<std::unique_ptr<Disc>>& discs();
 // use discs().
 const std::vector<Disc*>& reference_discs();
 
+// The online public test's disc (SCUS-97436): its program's tables are its own stretches (test
+// disc_program_tables_online_test), its race display another build's (test disc_race_display_online_test), its saved games longer
+// (docs/formats/save.md "The online public test's game data"), and its license demonstrations are under cn, eu and kr (85 each) and
+// none under its own region's us, so the tests of each release's places leave it out (docs/specs/physics.md "The releases").
+inline bool online_test(const Disc& d) { return d.info().serial == "SCUS_974.36"; }
+// Gran Turismo 4 Spec II, made from the online public test: its program and saved games, with a module, pages and data of its own
+// (docs/formats/spec_ii.md). online_test() answers true for it too.
+inline bool spec_ii(const Disc& d) { return d.info().mod == DiscMod::SpecII; }
+// The first disc of Gran Turismo 4 Spec II, wherever it stands in GT4R_DISC; none without it.
+inline Disc* spec_ii_disc() {
+    for (const auto& d : discs())
+        if (spec_ii(*d)) return d.get();
+    return nullptr;
+}
+
 struct Registrar {
     Registrar(const char* name, std::function<void()> fn) { registry().push_back({name, std::move(fn)}); }
 };
@@ -56,3 +71,14 @@ struct Skip {
     } while (0)
 
 #define SKIP(reason) throw ::gt4r::test::Skip{reason}
+
+namespace gt4r::test {
+// `body` on the online public test's disc and on Spec II's, each of GT4R_DISC's; skipped without one.
+template <typename Body>
+void each_online_test_disc(Body body) {
+    bool any = false;
+    for (const auto& d : discs())
+        if (online_test(*d)) any = true, body(d.get());
+    if (!any) SKIP("needs the online public test's disc (GT4R_DISC)");
+}
+} // namespace gt4r::test

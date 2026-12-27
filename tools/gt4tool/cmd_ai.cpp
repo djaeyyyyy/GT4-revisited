@@ -26,6 +26,7 @@
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/course/runway_gtrw.h"
+#include "gt4r/formats/db/race_labels.h"
 #include "gt4r/formats/replay/demonstration.h"
 #include "gt4r/sim/ai/bspec_skill.h"
 #include "gt4r/sim/ai/demo_driver.h"
@@ -196,8 +197,13 @@ int survey(Disc& disc) {
             }
             int sets = 0;
             for (const auto& s : d->sets) sets += s ? 1 : 0;
-            std::printf("  sets %d  class 0: brake %d corner %d look %d..%d\n", sets, d->sets[0] ? (*d->sets[0])[0] : 0, d->sets[0] ? (*d->sets[0])[1] : 0,
+            std::printf("  sets %d  class 0: brake %d corner %d look %d..%d", sets, d->sets[0] ? (*d->sets[0])[0] : 0, d->sets[0] ? (*d->sets[0])[1] : 0,
                         d->sets[0] ? (*d->sets[0])[7] : 0, d->sets[0] ? (*d->sets[0])[8] : 0);
+            // (each set's bytes 0x27 .. 0x2A: the online public test's look ahead by speed and its switch)
+            std::printf("  +27:");
+            for (const auto& set : d->sets)
+                if (set) std::printf(" %u/%u/%u/%u", (*set)[0x27], (*set)[0x28], (*set)[0x29], (*set)[0x2A]);
+            std::printf("\n");
         } catch (const std::exception& e) {
             std::printf("%-24s %s\n", course.c_str(), e.what());
         }
@@ -328,6 +334,7 @@ int demo(Disc& disc, const Args& a) {
         labels.push_back(a[1]);
     }
     const bool frames = a.size() > 2 && a[2] == "frames";
+    const bool raw = a.size() > 2 && a[2] == "raw"; // (each entry's bytes as read)
     int bad = 0;
     for (const std::string& label : labels) {
         const gt3r::Volume::Entry* e = vol.find(replay::demonstration_path(label));
@@ -358,7 +365,14 @@ int demo(Disc& disc, const Args& a) {
             std::printf(" stream %u frames", s.frame_count);
             if (!s.frames.empty()) std::printf(" kind %u", s.frames.back().kind());
         }
-        std::printf("\n");
+        std::printf(" (ReplayData version %u, race header %08x)\n", d->layout, d->version);
+        if (raw)
+            for (size_t i = 0; i < d->entries.size(); ++i)
+                for (size_t k = 0; k < d->entries[i].raw.size(); k += 32) {
+                    std::printf("  entry %zu +%03zx", i, k);
+                    for (size_t j = k; j < k + 32 && j < d->entries[i].raw.size(); ++j) std::printf("%s%02x", j % 4 ? "" : " ", d->entries[i].raw[j]);
+                    std::printf("\n");
+                }
         if (!frames) continue;
         for (const replay::ControlStream& s : d->streams) {
             const replay::PadRecord* last = nullptr;
@@ -389,6 +403,8 @@ int demo_run(Disc& disc, const Args& a, int hold) {
     db::SpecDb sdb = open_db(disc);
     const db::RaceEvents ev(sdb, reader(disc));
     auto event = ev.event(a[1]);
+    for (const std::string& l : db::race_labels(a[1].size() > 2 ? a[1].substr(2) : a[1], disc.info().region))
+        if (!event) event = ev.event(l); // (another region's recording of the disc's test)
     if (!event) event = ev.event(u32(run->demo.code_b0));
     if (!event) {
         std::printf("%s: no event\n", a[1].c_str());

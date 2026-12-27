@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <vector>
 
 namespace gt4r::audio {
 
@@ -18,23 +19,32 @@ float f32_at(ByteSpan d, size_t o) {
 }
 s16 s16_at(ByteSpan d, size_t o) { return s16(rd16(d, o)); }
 
-// The views' gains: five rows of 24 words in hundredths. The last seven columns have no sound
-// and hold 100 in every row, which is what the table is known by.
-constexpr size_t kGainRow = 2 * RaceSoundTables::kChannels, kSpare = 7;
+// The views' gains: five rows of 24 words in hundredths. The last columns have no sound and hold
+// 100 in every row, which is what the table is known by: seven in the retail programs, two in the
+// online public test's (its columns 17 to 21 have gains; ours reads none of them), whose table is
+// then also the one right after the afterfire's (below).
+constexpr size_t kGainRow = 2 * RaceSoundTables::kChannels;
 
-bool find_gains(ByteSpan d, RaceSoundTables& t, size_t* where = nullptr) {
-    u8 tail[2 * kSpare];
-    for (size_t i = 0; i < kSpare; ++i) tail[2 * i] = 100, tail[2 * i + 1] = 0;
-    const size_t size = kGainRow * RaceSoundTables::kViews, lead = kGainRow - sizeof tail;
+bool find_afterfire(ByteSpan d, size_t gains, RaceSoundTables& t);
+
+bool find_gains(ByteSpan d, RaceSoundTables& t, size_t* where, size_t spare) {
+    u8 tail[2 * 7];
+    for (size_t i = 0; i < spare; ++i) tail[2 * i] = 100, tail[2 * i + 1] = 0;
+    const size_t tail_size = 2 * spare;
+    const size_t size = kGainRow * RaceSoundTables::kViews, lead = kGainRow - tail_size;
     const u8* const begin = d.data();
     const u8* const end = begin + d.size();
     for (const u8* p = begin;;) {
-        p = std::search(p, end, tail, tail + sizeof tail);
+        p = std::search(p, end, tail, tail + tail_size);
         if (p == end) return false;
         const size_t at = size_t(p - begin);
         bool ok = at >= lead && (at - lead) % 2 == 0 && at - lead + size <= d.size();
-        for (int v = 1; ok && v < RaceSoundTables::kViews; ++v) ok = std::memcmp(p + kGainRow * size_t(v), tail, sizeof tail) == 0;
+        for (int v = 1; ok && v < RaceSoundTables::kViews; ++v) ok = std::memcmp(p + kGainRow * size_t(v), tail, tail_size) == 0;
         for (size_t k = 0; ok && k < size; k += 2) ok = s16_at(d, at - lead + k) >= 0;
+        if (ok && spare < 7) {
+            RaceSoundTables probe;
+            ok = find_afterfire(d, at - lead, probe);
+        }
         if (ok) {
             for (int v = 0; v < RaceSoundTables::kViews; ++v)
                 for (int c = 0; c < RaceSoundTables::kChannels; ++c)
@@ -104,11 +114,56 @@ bool find_mics(ByteSpan d, RaceSoundTables& t) {
     return false;
 }
 
-// The block of numbers: 42 bytes after the tire sounds' curve records (0x28 bytes each, each
-// starting with an input's number and three counts of four points).
-constexpr size_t kRecord = 0x28, kBlock = 0x2A;
+// The block of numbers, right after the tire sounds' curve records (0x28 bytes each, each starting with an input's
+// number and three counts of four points): groups of bytes for the gear whine, the road's roar, the wind, the in-car
+// rush and the levels. The retail programs' block is 42 bytes; the online public test's 62, each group from a later
+// place (two bytes after the whine, one after the roar with the wind and after the rush) and a second wind and rush
+// before the levels (ours reads the first).
+constexpr size_t kRecord = 0x28;
+
+struct ParamsLayout {
+    size_t roar, wind, incar, levels, size;
+    size_t wind_share; // the wind group's byte of the slipstream's share, hundredths (0: none, all of it)
+};
+constexpr ParamsLayout kParamsLayouts[] = {
+    {0x06, 0x0E, 0x15, 0x1C, 0x2A, 0}, // the retail programs
+    {0x08, 0x10, 0x18, 0x30, 0x3E, 7}, // the online public test's (its 0x212698: 1 - share x the slipstream)
+};
 
 bool curve_record(ByteSpan d, size_t at) { return at + kRecord <= d.size() && d[at] <= 1 && d[at + 1] == 4 && d[at + 2] == 4 && d[at + 3] == 4; }
+
+// Spec II's transmission sound (its module's setTransmissionVolume, 0x68C124 in 1.10): for each level in turn it has its
+// patch routine write an instruction "addiu $a1, $zero, N" into the program's code (at 0x27EAD8), the instruction made as
+// "lui rX, 0x2405; ori $a1, rX, N" and the place as "lui rY, hi; ori $a0, rY, lo" just before the call. The four such writes
+// aimed at one place through one routine, in the code's order, are the levels 0 .. 3; N is the column of the views' gains
+// the whine then takes.
+bool find_transmission(ByteSpan d, RaceSoundTables& t) {
+    struct Write {
+        u32 place, routine;
+        int number;
+    };
+    std::vector<Write> writes;
+    const auto word = [&](size_t o) { return rd32(d, o); };
+    for (size_t o = 0; o + 6 * 4 <= d.size(); o += 4) {
+        const u32 lui = word(o), ori = word(o + 4);
+        if ((lui & 0xFFE0FFFFu) != 0x3C002405u) continue; // lui rX, 0x2405
+        const u32 x = (lui >> 16) & 31;
+        if ((ori >> 26) != 0x0D || ((ori >> 21) & 31) != x || ((ori >> 16) & 31) != 5) continue; // ori $a1, rX, N
+        const u32 hi = word(o + 8), lo = word(o + 12), call = word(o + 16);
+        const u32 y = (hi >> 16) & 31;
+        if ((hi >> 26) != 0x0F || (lo >> 26) != 0x0D || ((lo >> 21) & 31) != y || ((lo >> 16) & 31) != 4) continue; // $a0
+        if ((call >> 26) != 0x03) continue; // jal
+        writes.push_back({((hi & 0xFFFFu) << 16) | (lo & 0xFFFFu), call & 0x03FFFFFFu, int(ori & 0xFFFFu)});
+    }
+    for (size_t i = 0; i + 4 <= writes.size(); ++i) {
+        bool same = true;
+        for (size_t k = 1; k < 4 && same; ++k) same = writes[i + k].place == writes[i].place && writes[i + k].routine == writes[i].routine;
+        if (!same || (i + 4 < writes.size() && writes[i + 4].place == writes[i].place)) continue;
+        for (size_t k = 0; k < 4; ++k) t.transmission_columns[k] = writes[i + k].number;
+        return true;
+    }
+    return false;
+}
 
 bool find_params(ByteSpan d, RaceSoundTables& t) {
     for (size_t at = 0; at + kRecord <= d.size(); at += 4) {
@@ -117,35 +172,40 @@ bool find_params(ByteSpan d, RaceSoundTables& t) {
         while (curve_record(d, at + kRecord * n)) ++n;
         if (n < 9 || n > 16) continue;
         const size_t b = at + kRecord * n;
-        if (b + kBlock > d.size()) continue;
-        const u8* p = d.data() + b;
-        // (the wind's and the cabin's speeds and revs rise; the whine's torque is not 0)
-        if (p[0x02] == 0 || p[0x10] >= p[0x11] || p[0x12] > p[0x13] || p[0x17] >= p[0x18] || p[0x09] >= p[0x0A]) continue;
-        RaceSoundTables::Params& o = t.params;
-        const float kmh10 = 10.0f / 3.6f; // a byte counts 10 km/h
-        const float drag = float(p[0x0E]) / 10.0f;
-        const auto square = [](float v) { return v * v; };
-        o.wind_gain = drag * square(float(p[0x0F]) / 10.0f / 100.0f);
-        o.wind_speed_lo = float(p[0x10]) * kmh10, o.wind_speed_hi = float(p[0x11]) * kmh10;
-        o.wind_rpm_lo = float(p[0x12]) * 100.0f, o.wind_rpm_hi = float(p[0x13]) * 100.0f;
-        o.wind_max = float(p[0x14]) / 10.0f;
-        o.incar_gain = drag * square(float(p[0x16]) / 10.0f / 100.0f);
-        o.incar_speed_lo = float(p[0x17]) * kmh10, o.incar_speed_hi = float(p[0x18]) * kmh10;
-        o.incar_pitch_lo = float(p[0x19]) / 100.0f, o.incar_pitch_hi = float(p[0x1A]) / 100.0f;
-        o.incar_max = float(p[0x1B]) / 10.0f;
-        o.roar_narrow = float(p[0x06]) / 100.0f, o.roar_wide = float(p[0x07]) / 100.0f;
-        o.roar_gain = float(p[0x08]) / 100.0f;
-        o.roar_speed_lo = float(p[0x09]) * kmh10, o.roar_speed_hi = float(p[0x0A]) * kmh10;
-        o.roar_pitch_lo = float(p[0x0B]) / 100.0f, o.roar_pitch_hi = float(p[0x0C]) / 100.0f;
-        o.roar_max = float(p[0x0D]) / 10.0f;
-        o.whine_gain_lo = float(p[0x00]) / 100.0f, o.whine_gain_hi = float(p[0x01]) / 100.0f;
-        o.whine_torque = float(p[0x02]) * 9.8f; // kgf m
-        o.whine_pitch_lo = float(p[0x04]) / 10.0f;
-        o.whine_pitch_rate = (float(p[0x03]) / 10.0f - o.whine_pitch_lo) / 1047.1976f; // (over 10,000 turns a minute)
-        o.engine_level = float(p[0x1C]) / 100.0f, o.exhaust_level = float(p[0x1D]) / 100.0f;
-        o.turbine_level = float(p[0x1E]) / 100.0f, o.blowoff_scale = float(p[0x1F]) / 10.0f;
-        o.clash_scale = float(p[0x26]) / 100.0f, o.clash_mid = float(p[0x28]) / 100.0f, o.clash_hard = float(p[0x29]) / 100.0f;
-        return true;
+        for (const ParamsLayout& l : kParamsLayouts) {
+            if (b + l.size > d.size()) continue;
+            const u8* p = d.data() + b;
+            const u8 *r = p + l.roar, *w = p + l.wind, *i = p + l.incar, *v = p + l.levels;
+            // (the wind's and the cabin's speeds and revs rise; the whine's torque is not 0)
+            if (p[0x02] == 0 || w[2] >= w[3] || w[4] > w[5] || i[2] >= i[3] || r[3] >= r[4]) continue;
+            RaceSoundTables::Params& o = t.params;
+            const float kmh10 = 10.0f / 3.6f; // a byte counts 10 km/h
+            const float drag = float(w[0]) / 10.0f;
+            const auto square = [](float x) { return x * x; };
+            o.wind_gain = drag * square(float(w[1]) / 10.0f / 100.0f);
+            o.wind_speed_lo = float(w[2]) * kmh10, o.wind_speed_hi = float(w[3]) * kmh10;
+            o.wind_rpm_lo = float(w[4]) * 100.0f, o.wind_rpm_hi = float(w[5]) * 100.0f;
+            o.wind_max = float(w[6]) / 10.0f;
+            t.online_test = l.wind_share != 0;
+            o.wind_share = l.wind_share ? float(w[l.wind_share]) / 100.0f : 1.0f;
+            o.incar_gain = drag * square(float(i[1]) / 10.0f / 100.0f);
+            o.incar_speed_lo = float(i[2]) * kmh10, o.incar_speed_hi = float(i[3]) * kmh10;
+            o.incar_pitch_lo = float(i[4]) / 100.0f, o.incar_pitch_hi = float(i[5]) / 100.0f;
+            o.incar_max = float(i[6]) / 10.0f;
+            o.roar_narrow = float(r[0]) / 100.0f, o.roar_wide = float(r[1]) / 100.0f;
+            o.roar_gain = float(r[2]) / 100.0f;
+            o.roar_speed_lo = float(r[3]) * kmh10, o.roar_speed_hi = float(r[4]) * kmh10;
+            o.roar_pitch_lo = float(r[5]) / 100.0f, o.roar_pitch_hi = float(r[6]) / 100.0f;
+            o.roar_max = float(r[7]) / 10.0f;
+            o.whine_gain_lo = float(p[0x00]) / 100.0f, o.whine_gain_hi = float(p[0x01]) / 100.0f;
+            o.whine_torque = float(p[0x02]) * 9.8f; // kgf m
+            o.whine_pitch_lo = float(p[0x04]) / 10.0f;
+            o.whine_pitch_rate = (float(p[0x03]) / 10.0f - o.whine_pitch_lo) / 1047.1976f; // (over 10,000 turns a minute)
+            o.engine_level = float(v[0]) / 100.0f, o.exhaust_level = float(v[1]) / 100.0f;
+            o.turbine_level = float(v[2]) / 100.0f, o.blowoff_scale = float(v[3]) / 10.0f;
+            o.clash_scale = float(v[0x0A]) / 100.0f, o.clash_mid = float(v[0x0C]) / 100.0f, o.clash_hard = float(v[0x0D]) / 100.0f;
+            return true;
+        }
     }
     return false;
 }
@@ -172,11 +232,12 @@ RaceSoundTables RaceSoundTables::flat() {
 RaceSoundTables RaceSoundTables::find(ByteSpan image) {
     RaceSoundTables t = flat();
     size_t gains = 0;
-    t.found_gains = find_gains(image, t, &gains);
+    t.found_gains = find_gains(image, t, &gains, 7) || find_gains(image, t, &gains, 2);
     t.found_afterfire = t.found_gains && find_afterfire(image, gains, t);
     if (!t.found_gains && find_float_gains(image, t)) t.found_gains = true, t.option_level = false, t.layer_adsr1 = LayerPlayer::kPrologueAdsr1, t.prologue = true;
     t.found_mics = find_mics(image, t);
     t.found_params = find_params(image, t);
+    t.found_transmission = find_transmission(image, t);
     return t;
 }
 
@@ -194,6 +255,17 @@ RaceSoundTables RaceSoundTables::from_program(ByteSpan program) {
     } catch (const std::exception&) {
         return flat();
     }
+}
+
+void RaceSoundTables::set_transmission_volume(int level) {
+    if (!found_transmission) return;
+    const size_t column = size_t(transmission_columns[size_t(std::clamp(level, 0, 3))]);
+    std::array<float, size_t(kViews)> whine{};
+    for (size_t v = 0; v < whine.size(); ++v) {
+        const size_t at = v * size_t(kChannels) + column;
+        whine[v] = at < size_t(kViews * kChannels) ? gain[at / size_t(kChannels)][at % size_t(kChannels)] : 0.0f;
+    }
+    for (size_t v = 0; v < whine.size(); ++v) gain[v][size_t(SoundChannel::GearWhine)] = whine[v];
 }
 
 } // namespace gt4r::audio

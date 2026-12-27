@@ -68,13 +68,24 @@ struct Object : script::Heap {
 
 inline script::Value object_value(const std::shared_ptr<script::Heap>& p) { return script::Value::of(script::Kind::Object, p); }
 
-// Arguments as numbers and text, with a fallback when missing or of another kind.
-inline float arg_number(script::Args a, size_t i, float fallback = 0) { return i < a.size() && a[i].is_number() ? a[i].as_float() : fallback; }
-inline s32 arg_int(script::Args a, size_t i, s32 fallback = 0) {
+// (The lenient trace's note of an argument read as a kind it is not, or not given: script::lenient_trace.)
+void note_argument(script::Args a, size_t i, const char* as);
+
+// Arguments as numbers and text, with a fallback when missing or of another kind. A text given where a number is asked for
+// counts as the number it starts with, as every value's integer and float do in the program.
+inline float arg_number(script::Args a, size_t i, float fallback = 0) {
+    if (script::lenient_trace && (i >= a.size() || !a[i].is_number())) note_argument(a, i, "a number");
     if (i >= a.size()) return fallback;
+    return a[i].kind == script::Kind::String ? script::value_float(a[i]) : a[i].is_number() ? a[i].as_float() : fallback;
+}
+inline s32 arg_int(script::Args a, size_t i, s32 fallback = 0) {
+    if (script::lenient_trace && (i >= a.size() || a[i].kind != script::Kind::Int)) note_argument(a, i, "an int");
+    if (i >= a.size()) return fallback;
+    if (a[i].kind == script::Kind::String) return script::value_int(a[i]);
     return a[i].kind == script::Kind::Int ? a[i].i : a[i].kind == script::Kind::Float ? s32(a[i].f) : fallback;
 }
 inline std::string arg_text(script::Args a, size_t i, const std::string& fallback = {}) {
+    if (script::lenient_trace && (i >= a.size() || a[i].kind != script::Kind::String)) note_argument(a, i, "a text");
     return i < a.size() && a[i].kind == script::Kind::String ? a[i].as_string() : fallback;
 }
 

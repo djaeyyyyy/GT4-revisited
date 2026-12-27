@@ -25,7 +25,7 @@ The only data files are the picture pack `race_display/gt4/<REGION>/display.gpb`
 builds the path `/race_display/%s/%s/display.gpb` from the constant `gt4` and the region
 folder: `US`, `GB`, `JP`, ...), the fonts of `font/system.fnt` (Korea's `kr_system.fnt`, the Simplified Chinese release's `cn_system.fnt`) with the
 region's double-byte font for kana, kanji and hangul (`jp_race.kf`, `kr_race.kf`, `cn_race.kf`; none in the US and
-Europe: [menu.md](menu.md) "Drawn in the app"), the race's text table
+Europe, Japan's in the online public test: [menu.md](menu.md) "Drawn in the app"), the race's text table
 `rtext/race<LANG>.rt2` in the game's language, as the menus' texts (0x3AEA30 fills the name from the
 language 0x624978 holds, through 0x48EDA0's codes: Japan's `raceJP.rt2`, its pace commands and
 messages in Japanese; Korea's `raceKR.rt2`, the Simplified Chinese release's `raceCN.rt2`), the course's map (`GTCM`, course slot 33), and the car's numbers from
@@ -62,6 +62,22 @@ pack (193,312 bytes) and its other languages' packs have 5 (`rev_6000`, `rev_800
 them (`race::find_dial_face`). `gt4tool tables <disc> survey` makes the sites from candidate code, and `gt4tool tables <disc>
 find` looks for a survey's sites in another disc's program.
 
+### The online public test (SCUS-97436 v1.00)
+
+Its program has the same tables 0x4BFE0 to 0x4C008 bytes later, with the same places, where its own
+routines load them: the single race's common table 0x6EC988 (loaded at 0x1C8840), the times'
+0x6EC818, the total time's 0x6EC8D0, display mode 1's 0x6ECBA8, the stacked split's 0x6ECDE8,
+the side by side 0x6ECFE0; the rev counter's faces 0x6EEDE0 (0x1FE0A0), the speedometer's in
+mph 0x6F1B80 (0x297644) and in km/h 0x6F1BB8 (0x2976B0). `race_display.cpp` knows the program
+by the loads at 0x1C8840 and 0x297644.
+
+Its `RaceDisplay` members are numbered differently: below 0x2600 each is 0x40 lower (the
+position 0x1358, the lap count 0x12C0, the map 0x10C8, the message 0x24EC); v1.01's 0x291C,
+0x2A6C (the replay's sign), 0x2BBC (its mode) and 0x2D78 are 0x2A2C, 0x2B7C, 0x2CCC and 0x4300
+there. Its common table has one element more, member 0x28DC at 320, 100, 560 wide (anchors 2,
+2), which ours does not draw; v1.01's second line at 40, 441 (0x23DC, 350 wide) is 320 wide
+there. Paired row by row by their places in all six tables.
+
 ## Screen units
 
 - The display is laid out on a **640 x 480 canvas**, y down, drawn through an orthographic
@@ -73,7 +89,11 @@ find` looks for a survey's sites in another disc's program.
   from -106.667 to 746.667 (the same frame, which the television stretches), so everything keeps
   its shape and the middle of the 4:3 layout stays in the middle. Elements that belong to a
   screen side move out by **96 units** (below). Text is drawn with a base x scale of 0.75 on the
-  frame in this mode (1 otherwise), which is the same thing for glyphs.
+  frame in this mode (1 otherwise), which is the same thing for glyphs. On the console's frame
+  (640 wide either way) a wide screen's text is therefore 0.75 as wide as a 4:3 screen's, and
+  stretched back by the television. ✔ Spec II at 4:3 (Test Course, B-1): the lap time "0'00.000"
+  at 290-380 of 640 and the medal times at about 521-609, in the original and ours alike; at
+  16:9 (Autumn Ring Mini Reverse, B-spec) "SPEED LIMIT" is 0.141 of the picture's width in both.
 - Text is positioned on the canvas and drawn in frame pixels (640 x 448): a pen (x, y) lands on
   frame pixel (x, y * 448/480) (4:3).
 
@@ -279,8 +299,13 @@ opaque. Setting a color also sets the outlined fonts' outline: black, with alpha
 
 - Text `"%d/%d"`: the lap being driven (at most 999) and the race's laps; `"%d"` alone when the
   race has no lap count.
-- Not drawn (the byte +0x3A: 0x39B874) on a road section (0x34C470: its start 1 m .. the lap less 1 m along), on a course without
-  a lap (COURSE +0x12) and in a license test that counts cones (0x3BCE70).
+- Not drawn (the display's byte +0x3B, set by 0x39B874 and read as it draws, 0x1C59A0 in the 2006 build's program) on a road
+  section (0x34C470: its start 1 m .. the lap less 1 m along), on a course without a lap (COURSE +0x12) and in a license test
+  that counts cones (0x3BCE70). ✔ Mission 1 (a section of Deep Forest): no lap count. A license test's section does not hide
+  it: ✔ B-1 (section 0 of the test course, 100 m short of the line) shows "1/1" on retail and Spec II, its run and its retry
+  (❓ why: the check reads the course's section as RaceLicense::vf38 sets the display up, before RaceBase::vf39 has the
+  conductor set the test's own, CFG +0x21, through its vf26; what the course holds then was not traced). Here
+  (`screen_race.cpp`) the section is not counted in a license test.
 - Font `FC_26*80,80`, color 0x80C8C8C8, plain draw: left edge from the anchor (middle at
   x 135, tied left) using the text's width, baseline at y (74: the vertical anchor 1 puts the
   line's bottom, top + line height, at y). When the text is wider than the element's width
@@ -323,7 +348,7 @@ and shows one, chosen from a **panel layout** number (0x3A18A8, 0x3A1970):
 |---|---|---|---|---|
 | 0 | The car's own views (the in-car views, the roof view and the bumper view: the original's roof view shows this panel ✔ by picture, reference `35-ice-arena/bonnet_view.png`); in a replay with its display on, the car's in-car place (place 0) alone (✔ the original's replay on the car's own cameras, issue #377's video: the dials on place 0, the small panel on the bonnet place 7 and the bumper place 5) | `RaceOnboardPanel` (member 0x108) | 320, 452, 640, 0 (2, 1) | Status message (0x228C) 320, 348 (2, 1); text line (0x23DC) 24, 328, w 280 (4, 1) |
 | 1 | The other views (the chase views, the TV view); every two-player half above / below; a replay's other cameras that show meters | `RaceSimplePanel` (member 0xD58) | 320, 464, 640, 0 (2, 1) | Status message 320, 430, w 240 (2, 1); text line 320, 430, w 240 (2, 1); `RaceSteeringDisplay` (0x10E4) 320, 450, 85 x 85 (2, 2) |
-| 2 | Display mode 1 | `RaceSimplePanel`, reduced | 320, 463, 640, 0 (2, 1) | Status message 320, 400 (2, 1); tool tip bar (0x2DA0) 0, 480, 640 x 42 (0, 1) |
+| 2 | Display mode 1 | `RaceSimplePanel`, reduced | 320, 463, 640, 0 (2, 1) | Status message 320, 400 (2, 1); tool tip bar (0x2DA0) 0, 480, 640 x 42 (0, 1). The panel and the status message are drawn 30 higher ("B-spec": the panel's lift) |
 | 3 | Two players side by side | `RaceSimplePanel`, split form | 213, 464, 426, 0 (6, 1) | Status message 203, 380 (6, 1); text line 203, 410, w 240 (6, 1) |
 | 4 | A car with the hybrid one-speed box (gearbox kind 3, 0x368398), outside replays | `RacePriusPanel` (member 0x39FC; `meter_prius_base_*`, 406 x 42) | 617, 459, 406 x 42 (1, 1) | Text line 24, 360, w 280 (4, 1) |
 
@@ -450,11 +475,15 @@ and the left group at L + 0 (pedals), L + 32 (tire wear), L + 80 (fuel), L + 92 
 (signs), no G meter; the reduced form (display mode 1) has the plate 82 x 28 at (R - 26, B)
 (13, 1), the speed at (R - 59, B - 8), fuel at L + 74 and tire wear at L + 26.
 
-❓ Which of the optional parts (pedals, tire wear, fuel, signs, G meter, suggested gear, the
-steering picture `replay_sign_gtforce`) are shown in a given race: the race's rules and the
-options `race_display_meter`, `race_display_steering`, `race_display_g_meter`,
-`race_display_suggested_gear`, `race_display_map`, `race_display_time`, `race_display_lap`,
-`race_display_position` (the display's flag words at +0x5C / +0x60) decide; not read.
+The options' parts ✔ (the online public test's program, its display 0x1C5D38; one word of the display holds the options): bit 0x1
+`race_display_replay`, 0x2 `_map`, 0x4 `_steering`, 0x8 `_meter`, 0x10 `_time`, 0x20 `_lap`, 0x40 `_position`, 0x80 `_car_name`,
+0x100 `_suggested_gear`, 0x200 `_g_meter`. The meter's bit draws the whole panel; the suggested gear and the G meter are parts of it.
+
+**The steering display** (`RaceSteeringDisplay`, 0x1C8058): only with a steering wheel as the player's controller (the steering
+follower's kind, F +0x465, 0 or 3), from the wheel's first turn, and not in two players' halves. While it shows, the panel is the small
+one in the car's own views too and has no G meter. It is `replay_sign_gtforce`, 170 x 170, about (320, 450), turned by -90 degrees
+times the steering as the views take it (F +0x45C, +-1, + to the left): four copies from the last frame's angle to this one's, each at
+0.4375 of the display's opacity. ❓ Not compared with a picture of the original with a wheel.
 
 ### The hybrid's panel: `RacePriusPanel`
 
@@ -655,7 +684,8 @@ of the road's edges added. Read on the 110 course files of the US disc.
 0x20 f32 scale: map pixels per meter   0x24 f32 rotation, degrees
 0x28 u32 -> a Tex1 set with one picture (0x80)
 0x2C u32 points (255; 50 or 500 on a few courses)   0x30 u32 -> the points (0x41E0)
-0x34 u16, 0x36 u16 ❓ (83, 54 on Grand Valley; 0, 0 on Tsukuba), then zeros to 0x80
+0x34 u16, 0x36 u16 the drawn course's half size across and down for the Race Monitor's panel (83, 54 on Grand Valley;
+        0, 0 on Tsukuba: half the picture's), then zeros to 0x80
 points: {f32 x, z of one road edge; f32 x, z of the other} at even steps round the lap, the last
         equal to the first (NaN on the gymkhana and slalom courses)
 ```
@@ -692,7 +722,12 @@ In order:
 
 A car in state 2 or 3 of the race's car-state query (🔎 out of the race / in the pits) is
 drawn at half alpha. In the network races the markers are the letters `carptr_0` .. `carptr_5`
-("A" to "F", 18 x 22) per entry and the player's is tinted 0x805EA8F2.
+("A" to "F", 18 x 22, white) per entry and the player's is tinted 0x805EA8F2 (orange), drawn last.
+
+**In the Race Monitor** (0x3BF268, for the movie's external `map`, a box W x H of 178 x 178): with cx, cy the file's +0x34, +0x36,
+or half the picture's size when either is 0, the picture's middle is at (W - cx, H - cy) of the box and everything is scaled by
+min(W / 2cx, H / 2cy, 1); the letters as in the network races, the followed car's the tinted one. ✔ Beside the original
+(Autumn Ring Mini Reverse). Here `race::CourseMap::fit`, `RaceHud::draw_map_box`.
 
 ## Messages
 
@@ -706,20 +741,26 @@ name).
 
 | Message | Where | What |
 |---|---|---|
-| Start countdown | 0x252C: 320, 224 | The whole seconds left of the race's count (🔎 the count's source is the race object, not read), `"%d"`, once a second: font `FC_48` (`FC_48*75,75` for two players), color 0x80C8C8C8; from 3 down each shows 0.8 s and fades out in 0.15 s. The display has **no lights**: numbers only. `FC_48` holds the digits and A C D E F G H I L M N O P R S T U V W Z É Ó |
-| Start | same | Key `RaceStart` ("START"), 1 s, fade out 0.15 s |
-| Finish | same | Key `RaceFinish` ("FINISH"), 3.7 s, fade out 0.3 s (`RaceDisplay::vf41` 0x3A1568); with it the display's fader (+0xBC) keeps the rest full 1 s and takes it out over 0.25 s; FINISH, the lap's line and the A-spec points stay on their own times (✔ the original's chase race), under the results page A license test's display (RaceLicenseDisplay) has no FINISH (its virtual 41 does nothing) and goes out over 0.25 s from the test's end (0x3BCFF0, as the result word is set, and its virtual 36: the fader +0xBC), under the page's title (✔ the original's B-1 pass in 0.1 s frames: the display gone 0.3 s after the stop; ours by picture). A run that ends with a time posts it to the lap line (0x3F8AB0 → RaceDisplayGeneralTimeEvent 0x35E550, not after a rule failure): the time alone for 3 s, under the page's title (✔ the original's "0'11.166"; ours by picture) |
-| Lap time at the line | Event line: 320, 139, w 580 | `RaceDisplay::vf47` (0x3A0A78), told by the lap's events (0x39F200: a `RaceDisplayLapTimeEvent` and a `RaceDisplayDiffEvent`, posted at each lap's line and at the finish by 0x35E550 from `DynamicsConductor::vf21`) for the display's car: the time alone, `"%s%d/%d   %s"` (key `WordOfLapTime` "L", the lap, the laps, the time; `"%s%d   %s"` without a lap count) only with the display's flags +0x58 bit 10 (the option `race_display_config`, off in a new game) or on a two-player half. Font `hn_20R`, color 0x80C8C8C8, 3 s, fades 0.15 s. ✔ the original's chase race: "1'47.118" with "+0'14.284" at lap 1, "1'42.771" with "+0'25.374" (the winner's gap) at the finish; in B-spec the finish shows none (03-race B-spec, 30-championship; ❓ why), the other laps do |
-| Section time | Event line | `"%s%d   %s"` with key `WordOfSectionTime` ("T"): "T1   0'35.123", as above. The split points are the road's (RNW4) first checkpoint list (`race/sections.*`; ✔ Tsukuba 505.9 and 1072.2 m, where the original's chase race shows T1 and T2); the lap step 0x358608 compares each car's distance with its next point (F +0x4B4) and pushes event 15 with the time (0x359C10). Here the gap under it is to the first car through that split on that lap, in red, and the leader's lead, blue ("Gap to another car") (the single race's; who is told which gap: race_flow.md "2 Player Battle"; the original's: "T1 0'27.247 / +0'05.800" with a car's picture); the car's picture is not drawn |
-| Gap to another car | Event line, offset (32, 25) with car picture, (0, 25) without | A `RaceDisplayTimeDiffEvent` (0x35E078) for a car, with a time: shown when that car is the display's (0x3A04B0), the time signed, red (0x800000C8) over 0, blue (0x80E3B896) at 0 or under; `hn_20R`, 3 s, with the other car's picture beside it (`RaceCarIconDisplay`, member 0x2D14, placed 82 or 89 left of and 22 below the line, 2.85 s). In `0x3A0E40` and `0x3A1098`, the horizontal offset is `32` only when a car picture is drawn (valid car index and car-icon bank present); otherwise (negative car index in license tests, time trials, and free runs, or split screen without car icons) it is `0`, centering the gap under the event line. Posted by 0x359238 (the race's conductors' vf1: the single player's, the battles', the mission's) over each line's crossings in their order (the split points and the lap line, kept by vf18 0x3578B0): the second car through a line on, when its place (car +0x5B3, 1 the leader) is at most its count through, is given its time less the first car's through; when the second car through is in second place, the first car through is given its own time less that car's (under 0: its lead, blue), as that car crosses. Not tied to the line's 3 s: a leader sees its lead whenever the car behind crosses. Free practice (`DynamicsConductorFreePractice`, championship Free Qualify and course Practice: vf19 0x3F5028, vf21 0x3F5150) does not post car-to-car crossing gaps; instead it diffs section and lap times against the session's overall best lap (`race +0x928..+0x968`, updated by 0x3C0C60 / 0x3C0CC8 -> 0x3BB8C8 whenever any car completes a faster lap), with no car picture and nothing shown until a lap is completed. Here (`screen_race.cpp` `step_lap_gaps`, `step_splits`, `lead_gap`, `race::SessionBestLap`): both race gaps, every car after the first given its gap whatever its place, and free-practice session-best gaps |
+| Start countdown | 0x252C: 320, 224 | The whole seconds left of the race's count (🔎 the count's source is the race object, not read), `"%d"`, once a second: font `FC_48` (`FC_48*75,75` for two players), color 0x80C8C8C8; from 3 down each lasts 0.8 s including the 0.15 s fade. Higher digits last a full second without fading. The display has **no lights**: numbers only. `FC_48` holds the digits and A C D E F G H I L M N O P R S T U V W Z É Ó |
+| Start | same | Key `RaceStart` ("START"), 1 s including a 0.15 s fade |
+| Finish | same | Key `RaceFinish` ("FINISH"), 3.7 s including a 0.3 s fade (`RaceDisplay::vf41` 0x3A1568); with it the display's fader (+0xBC) keeps the rest full 1 s and takes it out over 0.25 s; FINISH, the lap's line and the A-spec points stay on their own times (✔ the original's chase race), under the results page A license test's display (RaceLicenseDisplay) has no FINISH (its virtual 41 does nothing) and goes out over 0.25 s from the test's end (0x3BCFF0, as the result word is set, and its virtual 36: the fader +0xBC), under the page's title (✔ the original's B-1 pass in 0.1 s frames: the display gone 0.3 s after the stop; ours by picture). A run that ends with a time posts it to the lap line (0x3F8AB0 → RaceDisplayGeneralTimeEvent 0x35E550, not after a rule failure): the time alone for 3 s, under the page's title (✔ the original's "0'11.166"; ours by picture) |
+| Lap time at the line | Event line: 320, 139, w 580 | `RaceDisplay::vf47` (0x3A0A78), told by the lap's events (0x39F200: a `RaceDisplayLapTimeEvent` and a `RaceDisplayDiffEvent`, posted at each lap's line and at the finish by 0x35E550 from `DynamicsConductor::vf21`) for the display's car: the time alone, `"%s%d/%d   %s"` (key `WordOfLapTime` "L", the lap, the laps, the time; `"%s%d   %s"` without a lap count) only with the display's flags +0x58 bit 10 (the option `race_display_config`, off in a new game) or on a two-player half. Font `hn_20R`, color 0x80C8C8C8, 3 s, fades 0.15 s. ✔ the original's chase race: "1'47.118" with "+ 0'14.284" at lap 1, "1'42.771" with "+ 0'25.374" (the winner's gap) at the finish; in B-spec the finish shows none (03-race B-spec, 30-championship; ❓ why), the other laps do |
+| Section time | Event line | `"%s%d   %s"` with key `WordOfSectionTime` ("T"): "T1   0'35.123", as above. The split points are the road's (RNW4) first checkpoint list (`race/sections.*`; ✔ Tsukuba 505.9 and 1072.2 m, where the original's chase race shows T1 and T2; ✔ Las Vegas's drag strip 100.7 and 200.7 m: the original's Event Synthesizer race with the Ford GT '05 in B-spec T1 0'05.420, T2 0'09.306, ours 0'05.433, 0'09.316). A race on a road section (a license test or mission with a section, race_flow.md) takes the section's own split point lists instead (`RoadSection::splits`), which no section on the discs has: no section times there (✔ the original's IA-9 at Opera Paris shows none where the road's point lies 2.8 m into its section); the lap step 0x358608 compares each car's distance with its next point (F +0x4B4) and pushes event 15 with the time (0x359C10). Here the gap under it is to the first car through that split on that lap, in red, and the leader's lead, blue ("Gap to another car") (the single race's; who is told which gap: race_flow.md "2 Player Battle"; the original's: "T1 0'27.247 / + 0'05.800" with a car's picture). See "The gap's car picture" below |
+| Gap to another car | Event line, offset (32, 25) with car picture, (0, 25) without | A `RaceDisplayTimeDiffEvent` (0x35E078) for a car, with a time: shown when that car is the display's (0x3A04B0), the sign (+, or the font's dash 0x7F for a lead), a space and the time, red (0x800000C8) over 0, blue (0x80E3B896) at 0 or under; `hn_20R`, 3 s, with the other car's picture beside it (`RaceCarIconDisplay`, member 0x2D14, placed 82 or 89 left of and 22 below the line, 2.85 s). In `0x3A0E40` and `0x3A1098`, the horizontal offset is `32` only when a car picture is drawn (valid car index and car-icon bank present); otherwise (negative car index in license tests, time trials, and free runs, or split screen without car icons) it is `0`, centering the gap under the event line. Posted by 0x359238 (the race's conductors' vf1: the single player's, the battles', the mission's) over each line's crossings in their order (the split points and the lap line, kept by vf18 0x3578B0): the second car through a line on, when its place (car +0x5B3, 1 the leader) is at most its count through, is given its time less the first car's through; when the second car through is in second place, the first car through is given its own time less that car's (under 0: its lead, blue), as that car crosses. Not tied to the line's 3 s: a leader sees its lead whenever the car behind crosses. Free practice (`DynamicsConductorFreePractice`, championship Free Qualify and course Practice: vf19 0x3F5028, vf21 0x3F5150) does not post car-to-car crossing gaps; instead it diffs section and lap times against the session's overall best lap (`race +0x928..+0x968`, updated by 0x3C0C60 / 0x3C0CC8 -> 0x3BB8C8 whenever any car completes a faster lap), with no car picture and nothing shown until a lap is completed. Here (`screen_race.cpp` `step_lap_gaps`, `step_splits`, `lead_gap`, `race::SessionBestLap`): both race gaps, every car after the first given its gap whatever its place, and free-practice session-best gaps |
 | Information | Event line | `hn_20R#1`, color 0x80C8C8C8, 3 s: "Final Lap" (key `EnduranceFinal`), "%d laps left", "%s is making a pit stop", ... |
 | Wrong way | Status message 0x228C (320, 430 in the chase views; 320, 348 in the driver's) | The picture `GT4_meter_texture_wrongway` (32 x 32, a no-entry sign), color 0x80FFFFFF, blinking: period 0.2 s, on for 0.3 of it, rise 0.05 s, fall 0.1 s; kept up while the car goes the wrong way |
 | Other status lines | 0x228C | Text in `hn_20R`, color 0x80C8C8C8 ("AUTO DRIVE", pit messages, ...) |
 | A penalty | 0x228C | The word `Penalty` with the seconds left (0x35FC80), color 0x800000C8 (RaceDisplay::vf27); before the pit messages |
 | Replays | 0x2A6C; 0x1170 | `JP/replay` (144 x 32) at 32, 34; the logo `JP/gt_logo_mini` (188 x 50) with its right bottom corner at (604, 441), tied right. With the replay's display on, the map, place, laps, times and meters by the options' parts, as in the race, and no REPLAY sign (camera.md "Watching a replay") |
 
-The lap-time and best-time elements blink / fade through the same helpers when a lap is
-completed (🔎 0x3A0D10, 0x3A0D78: fades of 0.15 s).
+**The place and the Best and Last lines, called up alone**: with the option `race_display_config` (the display's flags +0x58
+bit 10; Gran Turismo 4 Spec II's "Position/Timing Display" off sets it) they show until START and are then called up for a time.
+`RaceDisplay::vf50` (0x3A0D10) does it for the place (the fader of the place's number, +0x13BC, which its word follows, 0x39FCB0)
+and `vf49` (0x3A0D78) for the times (the faders of the best and last lap's times, +0x14D0 and +0x15B0; both words follow the
+first): a hold from the fader's call, with fades of 0.15 s. START (`vf40` 0x3A1488, play modes 0 and 1) calls both for 8 s, the
+line of a lap (`vf47` 0x3A0A78) the times for 8 s and the place for 2.85 s, a section's time (`vf48` 0x3A0C30) the place for
+2.85 s. Without the option both only fade in, and stay. The current lap's time, the laps, the map and the meter are not touched.
+✔ the original's El Capitan race with it off: both there at 0'06.9, gone at 0'12.8. Ours: `race::called_up`.
 
 ### The two timing helpers
 
@@ -777,7 +818,9 @@ kind 1 vf31 (0x39C318), kind 4 vf32, the others vf30 (the replay's, below).
 nothing until the delay, then up at 1 / in a second for the length, then down at 1 / out; a length below 0 keeps it up. A
 message's schedule (`fn_003A4E00`, and `fn_003A4CF0` that sets its words with it) takes a length and a delay and gives the fader
 the length less the message's fade out, so **a message's length ends with its fade out** (the A-spec points' 2 s are gone at
-2 s). The display's own fader is +0xBC (`fn_003A99A8` sets it to 0); its value is copied to the panels each frame (vf3).
+2 s). The same applies to the countdown, START and FINISH. The online public test schedules them at 0x1C2C40,
+0x1C7280 and 0x1C7360. Its 0x1CAA60 subtracts the fade just as v1.01 does. START is gone at step 60 at 60 Hz
+and step 50 at 50 Hz (`race_middle_message_fades`). The display's own fader is +0xBC (`fn_003A99A8` sets it to 0); its value is copied to the panels each frame (vf3).
 
 **vf29** asks the conductor's vf10 (`DynamicsConductor` 0x34C1B0: K +0xF866 is 0; `DynamicsConductorSinglePlayer` 0x3475B8: and
 not a rolling start with a speed, K +0xF884 < 0 with K +0xF886 not 0). It answers 1 for a standing start, 0 for a rolling one
@@ -803,6 +846,15 @@ the same way; its target times are on faders of their own (below), so they show 
 else (✔ the original's B-4 in PCSX2: the camera over the car at the section's start, the three times and the Deep Forest logo).
 ❓ B-spec's is not checked against the original.
 
+The course logo's bottom right is at (604, 441) with anchors 13, 1 (0x39B9C8 .. 0x39B9F4). On a wide screen
+that puts its right edge 96 units farther right, as for the little GT logo. Here the opening logo stays
+on the right when the on-screen controls move the meters. It lifts just enough to clear the pedal labels.
+
+Both lines of the A-spec offer (vf43) and award (vf44, 0x39C6D0) and both lines of the replay card (vf45)
+use the same two messages (+0x267C and +0x27CC). All six font settings (0x3A4D80) set the shadow flag
+(message +0x24), as does the replay car's name (+0x23DC, 0x39B968). Each glyph has a black shadow
+1.2 frame pixels right and down (0x3A4C20, the same draw as the status line below).
+
 ## A replay's opening card (`RaceDisplay::vf45`, 0x39C838)
 
 Two lines in the middle of the picture, color 0x80C8C8C8: the car's name (the entry's +0x348C) in
@@ -810,10 +862,9 @@ Two lines in the middle of the picture, color 0x80C8C8C8: the car's name (the en
 ("%s  %s  %s") filled with the car's power as built (`"%d%s"` in the unit the options name; `"--%s"`
 when its GENERIC_CAR row hides it), its tires (`"%s/%s"`: the words `TireShort_NN` of the front and
 rear tires, "SM/SM") and the race's name (a word the organization gives, `"%s%d"` with a number:
-`ARCADE_SINGLE_RACE` "Single Race"); the times it shows and fades are its caller's (❓ not read).
-In the original's replay the picture under it is darkened and the course's logo shows bottom right;
-here the card shows the first 3.5 s with fades of 0.5 s over a darkening of 75 % (judged), and the
-course logo is not drawn (❓ its picture was not found).
+`ARCADE_SINGLE_RACE` "Single Race"). The card starts 0.1 s in and is gone at 6.1 s, with a second's fade
+each way (vf30, 0x39BEC8). The course logo appears at the bottom right. The picture under the card
+is black until about 2.1 s and fully visible by 2.9 s (judged from the original's replays).
 
 ## The small gauges
 
@@ -833,10 +884,23 @@ A picture "in its tint" below: the pack's picture is white where drawn and the o
   `hn_20R` ending at x + 241, its baseline at y + 18.
 - **Pit messages** (RaceDisplay::vf28 0x39D7C8, by F +0x5FA, on the status line 0x228C): 4 `AutoDriveFullThrottle`, 5 `AutoDriveReady`,
   6 `AutoDriveGo`, 7 `PitTooFast`, 8 `PitLastLap`, 9 `PitNoTireWear`, 10 `PitSpeedLimit`, 11 `PitWork`, 12 `PitGetOut`; 1 .. 3 the
-  wrong way. (7 .. 9, 11 and 12 without the letters' extra 1.2.)
-- **START out of the pits** (0x3A06B0, the display's information events): event 6, sent as a car comes off the pit lane back onto the
-  course (0x35ADF0), shows START (vf40: the start's middle message, 1.0 s and a fade of 0.15 s) and plays the start's sound, for the
-  display's car alone, driven by the pad or by the B-spec driver. `RaceWorld::left_pits`.
+  wrong way. (7 .. 9, 11 and 12 with the text renderer's drop shadow at 1.2, the others without: the flag 0x39D9D8 passes on;
+  see "B-spec" below.) The online public test's codes are one more (0x1C3108, its record's
+  +0x71A: 5 `AutoDriveFullThrottle` .. 13 `PitGetOut`); its 6 is `AutoDriveReadyTT` for a motorcycle.
+- **A car's pit stop** (0x3A06B0, information event 1): sent by 0x35AD10 as the race counts a car's stop (crossing the stop
+  line's marker m(1) down the pit lane, docs/specs/ai.md "The pits"), for any car, not only the display's: the race word `PitIn`
+  ("%s is making a pit stop", French "%s s'arrête au stand…") with the entry's name (+0x348C) on the event line, 3 s. The race's
+  step (0x38AD94) asks the player's car each step (0x35BC70: the service's bit 0 made 0x10) and opens the PIT STOP menu on the
+  step the stop is counted, with no wait of its own, so the notice and the menu come up together. On Autumn Ring Mini Reverse
+  m(1) is at 1,290.7 m, 47.5 m before the control line (lap 1,338.2 m), so both come about 2 s before the car crosses the line.
+  ✔ The original's Spec II B-spec Sunday Cup there (English and French): the menu and the notice together, and in the first
+  frame after the line the notice still up with the lap's time ("0'59.268", posted at the line) waiting behind it in the event
+  queue: the notice was posted first. `RaceWorld::pitted`. Here the lap's and the sections' lines and the notices share that
+  queue (`step_event_line`): the lap's time posted at the line under the pit notice shows when the notice ends, for its 3 s.
+- **START out of the pits** (0x3A06B0, information event 6) shows START for the displayed car (vf40, 1.0 s including its
+  0.15 s fade) and plays the start sound when the player takes control in A-spec. At the pit exit, 0x35ADF0 checks the
+  current driver (F +0x466), including a change made in the pit menu. It skips event 6 for B-spec and computer opponents.
+  `RaceWorld::left_pits`.
 
 ## B-spec
 
@@ -852,8 +916,15 @@ key "P", and the word of what is asked under them (`key_pace1` .. `key_pace5`: S
 Steady, Fast, Push; `key_overtake` Overtake; `key_pitin` Pit Stop); it is down while the car is in
 the pits (strobe.md). **The strip** (RaceTooltipDisplay::vf5 0x3AE138): a black plate 640 x 42 at
 the bottom, the line centered, its baseline 22 down, squeezed sideways into 15/16 of the width.
-❓ Which part of the program sets display mode 1 for B-spec, and the plate's place (its bottom at 431
-as measured), are not read. The commands: Left / Right the pace, Triangle overtake,
+**The panel's lift.** In display mode 1 (the display's mode word +0x20 = 1) the setup 0x39BBE0 sets the display + 0x6C
+(through 0x3A2270: h − min(0.3 h, 12) of h = 42, the strip's height) to 30, so the panel, its steering picture and the status
+line (0x228C) are drawn 30 units above layout 2's places (the projection moved up, 0x39F698): the plate's bottom at 433, the
+status line's baseline at 370 (the online public test the same: 0x1C1424 through 0x1C8480). ✔ The original's Spec II B-spec
+race at Autumn Ring Mini Reverse: "SPEED LIMIT" leaving the pits with its baseline at about 372, the speed's digits at about
+426 (B − 8 = 425). Here `race::panel_lift`. A status line set with its flag (the record's +0x24, 0x3A4D80: RaceDisplay::vf28's codes 7 .. 9, 11
+and 12, the penalty's seconds) is drawn with the text renderer's drop shadow at 1.2 (0x3A4C20 -> 0x44DFA0: the renderer + 0x70,
+each glyph first 1.2 frame pixels right and down in the shadow color, 0x4925DC; the color black, its alpha from the text's a
+(0 .. 1) as 2a − 0.25 times 4/3 within 0 .. 1, 0x44DE80 -> 0x44DEE8), not larger. Here `HudState::status_shadow`. The commands: Left / Right the pace, Triangle overtake,
 Cross the view, R2 the display; the race opens in the low view from the car's nose.
 
 **The display's car (Select Car).** The display shows one car, its member +0x2E; +0x2F is its own (the
@@ -873,15 +944,27 @@ the followed car, no pace panel, no tire diagram, the name on the strip for abou
 `display_car()` (B-spec live: the followed car; else the player's, a replay keeping its own), `fill`, `update_panel`;
 the name over the help line, the help line faded under it (❓ the two lines' blend judged).
 
-**The gap's car picture** (RaceCarIconDisplay 0x2D14, set by 0x3A1098 for a time gap, 0x3A0E40 for a lap gap): the other car's
-picture from the front at an angle (RaceDisplay +0x8 + 8 x the car, from RaceDisplay::vf51 0x3A1030: in the race kinds 1, 2, 17,
-18 the car in place 1 when the gap is behind, in place 2 when it is a lead; shown when that car's state is 3; RaceCarIconDisplay::vf5
-0x3A6678 draws the picture's texels 0 .. 96 x 0 .. 64 into a box of 64 x 32 units: the maker's kind 0, 128 x 64; ours draws kind
-0's car at half its scale, ❓ judged against the original's picture, the car whole and clear of the gap's words), the box's left 89 units (a lap gap 82) left of the event line and its
-middle 22 below it, 2.85 s with fades of 0.15 s. ✔ The original's section time following the Peugeot (the same reference). Here
-(`screen_race.cpp`, after the display): beside a section time's or a lap line's gap, the car first through that split or line
-on that lap, every car's picture made once into a texture of the box's size on the screen as the race loads (`RaceWorld::prepare_gap_pictures`), with the gap's own fades and, like the line's words, not under the display's fade at the finish (✔ the original's
-chase race: the Beetle's picture by "+ 0'14.384" at lap 1 and by "+ 0'25.374" over FINISH); ❓ the car's state test is not made.
+**The gap's car picture** (RaceCarIconDisplay 0x2D14, set by 0x3A1098 for a time gap, 0x3A0E40 for a lap gap).
+RaceDisplay::vf51 (0x3A1030) picks the other car's front view (RaceDisplay +0x8 + 8 × the car). In race kinds 1, 2, 17
+and 18 it picks first place for a deficit and second place for a lead, shown when that car's state is 3.
+
+- CarIconMaker (0x393D20, PAL 0x394018) reads the entry's fitted parts. Length and height are the physical millimeters
+  in `CHASSIS` +0x00 and +0x02 (0x445D90, 0x445DC0), width in `RACINGMODIFY` +0x06 (0x445DF0). The catalog dimensions
+  can be blank, including the height of the Impreza Rally Car Prototype '01 on the PAL disc.
+- The gap and the Race Monitor's followed car use the same front view (kind 0, 0x394100). At 30 units per meter on
+  the 128 × 64 picture plane, the maker fits the car's length and width across the picture. It multiplies the fitting
+  yaw by 1.05 and keeps at least 158° (22° from head-on). It looks down 2°. The small results icons use a side view.
+- The maker draws the car's own shadow under the tires in black at full strength (0x394394, RaceCarModel::vf25 →
+  0x451D18 → 0x452660, body model 2). The course's light, thrown shadow and headlamp pools play no part.
+- RaceCarIconDisplay::vf5 (0x3A6678) maps the 96 × 64 picture to a 64 × 32 box. Its left edge is 89 units left of
+  the event line (82 for a lap gap) and its middle 22 below it. It lasts 2.85 s with fades of 0.15 s.
+
+Here the front view keeps the original scale unless the bottom corner nearest the camera would fall outside
+the picture. On tall cars such as the Ram, we fit that corner to the bottom edge so the tires and shadow show.
+`RaceWorld::prepare_gap_pictures` renders each car at the box's screen resolution as the race loads.
+After a resize, the next use of each picture renders it at the new size. The picture fades with the gap and stays
+visible with the time over FINISH (✔ the original's chase race, the Beetle by "+ 0'14.384" at lap 1 and
+"+ 0'25.374" over FINISH). The car comes from the crossing order at that split or line. ❓ The state test is not made.
 
 ## The two-player halves
 
@@ -905,7 +988,9 @@ whatever the option says; on a wider one a half's display keeps to the screen's 
 ## License tests
 
 The original's B-1 (reference `05-gtmode/37_license_test_b1_driving.png`): the laps "1/1", the map,
-the lap's time and the best lap as the single race's, no place, and in place of the last lap the
+the lap's time and the best lap as the single race's (the word over it "Best Lap", `JP/best_time`, on retail; the 2006 build's
+program, which Spec II's is, names `JP/best` there, RaceLicenseDisplay::vf37 0x284FB0, a picture its pack does not hold, so
+the time stands alone: ✔ Spec II's B-1; ours reads which name the program holds, `race_hud.cpp`), no place, and in place of the last lap the
 test's three target times (its RACE row's gold, silver and bronze) each by its trophy (`mark_1st`,
 `mark_2nd`, `mark_3rd`; RaceLicenseDisplay::vf9 names them and `pylon`). Each is a `RaceTimeDisplay` (members 0x3F30,
 0x3FA0, 0x4010; set up by vf9 0x3BD150: its picture the trophy, +0x44 / +0x45 = -15, 8; `hn_20R`) placed by vf34 (0x3BD808,
@@ -932,7 +1017,8 @@ coffee break on a console: "3/100" under a cone.
 lap), so a retry shows the visit's best; Arcade's 1, the free practice's 12, an event's 13 and a championship's 14 the car's
 own best lap in this run (car +0x71C). The section times' and the lap line's gaps in those tests are to the same recorder's
 times (its split times at +0x928 + 4 x the split, 0x35E6B0; its lap, 0x35E740), none while it has none: never to another
-car, a pace car included.
+car, a pace car included. On Spec II 1.10 a loaded full license run supplies the ghost. The player's Best Lap
+stays blank until a graded run sets it (B-1 with a best run loaded from the card).
 
 ### The endurance words
 

@@ -25,6 +25,8 @@ BSpecSkillResult run_bspec_skill(Disc& disc, bool print, const std::vector<std::
     for (const std::string& car : cars) {
         Ee ee;
         boot(ee, disc, sdb);
+        // (the course's start code, v1.01's conductor +0xCBE6 ..: the online public test's at +0x20A38)
+        const u32 course_flag = running_release() == sim::Release::OnlineTest ? 0x20A39 : cond_off(0xCBE7);
         OrigRace o;
         std::string err;
         if (!setup_race(ee, disc, sdb, "tsukuba", {car}, 1, o, err)) {
@@ -32,7 +34,7 @@ BSpecSkillResult run_bspec_skill(Disc& disc, bool print, const std::vector<std::
             return r;
         }
         const u32 C = o.car(0), D = C + 0x14;
-        const gt3r::ee::F rating = gt3r::ee::F::raw(ee.r32(ee.r32(C + 0x10) + 0xFE0));
+        const gt3r::ee::F rating = gt3r::ee::F::raw(ee.r32(ee.r32(C + 0x10) + block_off(0xFE0)));
         for (int n = 0; n < records; ++n) {
             u8 rec[0x40];
             for (u32 k = 0; k < 0x40; k += 2) {
@@ -41,10 +43,10 @@ BSpecSkillResult run_bspec_skill(Disc& disc, bool print, const std::vector<std::
                 rec[k] = u8(v), rec[k + 1] = u8(v >> 8);
             }
             const bool flag = n % 2 == 1;
-            ee.w8(o.cond + 0xCBE7, flag ? 1 : 0);
+            ee.w8(o.cond + course_flag, flag ? 1 : 0);
             for (u32 k = 0; k < 0x40; ++k) ee.w8(C + 0x8C + k, rec[k]);
             ee.w32(D + 0xB8, 0), ee.w32(D + 0xBC, 0), ee.w32(D + 0xC0, 0);
-            ee.call(0x468C50, {Arg::ptr(C)});
+            ee.call(pa(0x468C50), {Arg::ptr(C)});
             const auto mine = sim::ai::bspec_skill(tables, sim::ai::BSpecRecord::from_bytes(rec), rating, flag);
             ++r.calls;
             const bool same = mine && mine->corner.bits == ee.r32(D + 0xB8) && mine->brake.bits == ee.r32(D + 0xBC) && mine->alongside.bits == ee.r32(D + 0xC0);

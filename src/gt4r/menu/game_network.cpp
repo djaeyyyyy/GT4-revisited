@@ -3,11 +3,14 @@
 
 #include "gt4r/menu/game_network.h"
 
+#include "base/config.h"
+#include "gt4r/formats/db/car_parts.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/game_settings.h"
 #include "gt4r/menu/no_card.h"
 #include "gt4r/menu/native.h"
 #include "gt4r/menu/runtime.h"
+#include "gt4r/menu/spec_ii.h"
 
 #include <algorithm>
 
@@ -52,6 +55,8 @@ std::vector<GarageChoice> garage_choices(Runtime& rt) {
         std::copy_n(rec.active(), c.choice.equipment.bytes.size(), c.choice.equipment.bytes.begin());
         std::copy_n(rec.bytes.begin() + 0x498, c.choice.condition.size(), c.choice.condition.begin());
         c.choice.paint = u8(std::max<int>(0, gt3r::s8(rec.active()[0x18])));
+        const db::PartId wheel = c.choice.equipment.part(sim::Equipment::Wheel);
+        if (db::part_table(wheel) == u32(db::PartTable::Wheel)) c.wheel = n->db().label(u64(wheel));
         driving_aids(g, c.choice);
         out.push_back(std::move(c));
     }
@@ -63,11 +68,31 @@ void driving_aids(const GameState& g, net::CarChoice& c) {
     c.driver = s.steering_assist_kind(), c.wheel_aid = s.active_steering;
 }
 
+net::SpecIIAssists spec_ii_assists(const GameState& g) {
+    net::SpecIIAssists assists{};
+    const std::string options = g.option_text("entrance_addr");
+    for (std::string_view field : gt3r::split(options, ';')) {
+        if (field.size() < 3 || field[1] != '=') continue;
+        const size_t i = std::string_view("out").find(field[0]); // o, u, t. The separate "as" is the A-spec reward.
+        if (i == std::string_view::npos) continue;
+        const std::string_view v = field.substr(2);
+        if (v == "0") assists[i] = net::Assist::Off;
+        else if (v == "1") assists[i] = net::Assist::On;
+        else if (v == "-1") assists[i] = net::Assist::Car;
+    }
+    return assists;
+}
+
 void ask_for_lan_battle(Runtime& rt) {
     // The boot project's onLoad as at power on: a new game's open cars, courses and favorites (its initCourse, initAvailable,
     // initFavorite from InitData); then the saved game over them, as the boot loads it.
     rt.start_project(rt.first_project());
     if (!rt.config().console_card) load_saved_game(rt);
+    // Spec II's script applies the saved camera, gauge and sound settings at the end of the opening movie.
+    // The shortcut skips the movie. finish() discards the page change the script queues.
+    if (is_spec_ii(rt)) {
+        if (const auto boot = rt.project_value().as<LiveWidget>()) rt.call_now(*boot, "endBoot", {rt.context()});
+    }
     GameState& g = rt.game();
     g.menu_stack.clear();
     g.major_menu_project = "arcade", g.major_menu_page.clear(), g.major_menu_widget.clear();

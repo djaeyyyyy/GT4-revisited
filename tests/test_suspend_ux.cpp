@@ -142,7 +142,8 @@ TEST(suspend_gbrn_and_ggho_roundtrip_and_large_chunk) {
     const ss::RaceSnapshot solo = minimal_snapshot();
     const Bytes solo_bytes = ss::encode_snapshot(solo, 0, ss::snapshot_hash(solo), 0);
 
-    ss::GhostChunk gh;
+    ss::GhostChunk visit;
+    ss::GhostLapChunk& gh = visit.best.emplace();
     gh.seed_snapshot = solo_bytes;
     gh.ms = 61234;
     gh.sections = {15000, 30000};
@@ -151,6 +152,7 @@ TEST(suspend_gbrn_and_ggho_roundtrip_and_large_chunk) {
     gh.moment.frame = 42;
     gh.moment.share = 0x3E800000u; // 0.25f bits
     gh.record = Bytes{1, 2, 3, 4};
+    gh.license_run = Bytes{9, 8, 7};
     gh.from_line = 1;
     gh.release_at = 0;
     // 36000 frames * 32 bytes = 1.152 MiB raw (> 1 MiB cap if GGHO were not in kGt4LargeChunks).
@@ -174,10 +176,21 @@ TEST(suspend_gbrn_and_ggho_roundtrip_and_large_chunk) {
     CHECK(std::isnan(held_in.steer_angle));
     gh.held.push_back(held_in);
 
-    const Bytes gh_bytes = ss::encode_ghost(gh);
+    visit.current.emplace().seed_snapshot = solo_bytes;
+    visit.current->frames.resize(11);
+    visit.at = 11, visit.playing = solo_bytes;
+    visit.counter = 3, visit.counter_at_start = 2, visit.start_v = 0.25f;
+    visit.shown = false, visit.pit_flags = 3;
+    const Bytes gh_bytes = ss::encode_ghost(visit);
     CHECK(gh_bytes.size() > (1u << 20));
-    const ss::GhostChunk gh_back = ss::parse_ghost(gh_bytes);
+    const ss::GhostChunk back = ss::parse_ghost(gh_bytes);
+    CHECK(back.best && back.current && back.current->ms == -1 && back.current->frames.size() == 11);
+    CHECK(back.playing == solo_bytes && back.at == 11 && !back.shown && back.pit_flags == 3);
+    CHECK(back.counter == 3 && back.counter_at_start == 2 && back.start_v == 0.25f);
+    if (!back.best) return;
+    const ss::GhostLapChunk& gh_back = *back.best;
     CHECK(gh_back.ms == gh.ms && gh_back.sections == gh.sections && gh_back.record == gh.record);
+    CHECK(gh_back.license_run == gh.license_run);
     CHECK(gh_back.moment.units == 2 && gh_back.moment.remainder == 1 && gh_back.moment.frame == 42 &&
           gh_back.moment.share == 0x3E800000u);
     CHECK(gh_back.from_line == 1 && gh_back.release_at == 0);
@@ -188,6 +201,17 @@ TEST(suspend_gbrn_and_ggho_roundtrip_and_large_chunk) {
     CHECK(gh_back.held.size() == 1 && gh_back.held[0].handbrake && gh_back.held[0].reverse &&
           !gh_back.held[0].computer && std::isnan(gh_back.held[0].steer_angle) &&
           gh_back.held[0].shift_lock == 3 && gh_back.held[0].control == 1);
+
+    ss::GhostChunk current;
+    current.current = visit.current;
+    CHECK(ss::parse_ghost(ss::encode_ghost(current)).current.has_value());
+    current.playing = solo_bytes;
+    CHECK(throws([&] { (void)ss::encode_ghost(current); }));
+    visit.at = 36001;
+    CHECK(throws([&] { (void)ss::encode_ghost(visit); }));
+    Bytes bad_ghost = gh_bytes;
+    bad_ghost.at(bad_ghost.size() - 1) = 2; // Invalid held flag at the end of GGHO.
+    CHECK(throws([&] { (void)ss::parse_ghost(bad_ghost); }));
 
     // Full GT4SUSP1 checkpoint carrying GBRN + >1 MiB GGHO + GSNP feature flags.
     rs::WriteMetadata meta = minimal_meta();

@@ -5,12 +5,14 @@
 
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/formats/db/specdb.h"
+#include "gt4r/formats/model/mdls.h"
 #include "gt4r/race/car_pose.h"
 #include "gt4r/race/car_spec.h"
 #include "gt4r/race/car_visual.h"
 #include "gt4r/race/rail_simulation.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/session.h"
+#include "render/cinema_pass.h"
 
 #include <algorithm>
 #include <cmath>
@@ -267,6 +269,74 @@ TEST(drawn_car_keeps_its_tires_under_the_arches) {
                 tops.top[0], tops.top[1], over, worst_given, worst_drawn);
     CHECK(over > 0);
     CHECK(worst_drawn < 1e-4);
+}
+
+// Full lighting reads the emission and brake ramp on a body's additive lamps. The same blend on
+// a rotor or exhaust draws a glow. A glTF body and its moving parts skip the depth pre-pass.
+TEST(drawn_car_glb_lamps_use_body_lighting) {
+    using namespace gt3r::render;
+    const auto* caster = reinterpret_cast<const GpuModel*>(uintptr_t(0x1000));
+    const Mat4 body = translate({1, 2, 3}), prev = translate({1, 2, 4});
+    for (bool shadows : {false, true}) {
+        // Scenery, a fitted wing, the body and its moving band, a rotor glow.
+        std::vector<DrawItem> items(5);
+        items[2].transform = items[3].transform = body;
+        items[2].lamp = items[3].lamp = 0.25f;
+        const race::CarVisual::BodyItems meshes{2, 4, true, caster};
+        meshes.mark_for_lighting(items, 1, body, &prev, shadows);
+        CHECK(items[0].cinema_class == 0 && !items[0].prev_transform);
+        CHECK(items[1].cinema_class == 3 && items[4].cinema_class == 3);
+        for (size_t i : {2, 3}) {
+            CHECK(items[i].cinema_class == 1 && items[i].lamp == 0.25f);
+            CHECK(!items[i].model_order && !items[i].depth_prepass);
+            CHECK(items[i].prev_transform && items[i].prev_transform->m == prev.m);
+        }
+        CHECK(items.size() == (shadows ? 6 : 5));
+        if (shadows) CHECK(items.back().cinema_class == 2 && items.back().model == caster && items.back().transform.m == body.m);
+    }
+    // Without a shadow mesh, a glTF body's lamps still follow the brake. A disc body casts its own shadow.
+    for (bool glb : {false, true}) {
+        std::vector<DrawItem> items(1);
+        items[0].model_order = items[0].depth_prepass = !glb;
+        const race::CarVisual::BodyItems meshes{0, 1, glb, nullptr};
+        meshes.mark_for_lighting(items, 0, body, nullptr, true);
+        CHECK(items.size() == 1 && items[0].cinema_class == (glb ? 1 : 3));
+    }
+}
+
+// Full lighting with per-triangle reflections: a rim's additive highlights share the
+// rotor glow's draw class, but only the rotor should light up.
+TEST(drawn_car_wheel_highlights_do_not_glow_disc) {
+    using namespace gt3r::render;
+    std::vector<DrawItem> items(2); // body, wheel
+    race::CarVisual::BodyItems{0, 1}.mark_for_lighting(items, 0, Mat4{}, nullptr, false);
+    CHECK(items[1].cinema_class == 3);
+    mdls::Scene scene;
+    scene.resolve_callbacks = true;
+    scene.outside_sets[mdls::kWheelFaceSlot] = mdls::kWheelFaceSet;
+    gt3r::gtm1::Options opt;
+    opt.weighted_reflection = true;
+    opt.program_alpha_test = opt.program_cull = opt.gs_mip_levels = true;
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        ran = true;
+        for (const char* path : {"wheel/lod/hond0010", "wheel/menu/acra0012"}) {
+            const auto* entry = disc->volume().find(path);
+            CHECK(entry);
+            if (!entry) continue;
+            const Bytes file = disc->volume().read(*entry);
+            int highlights = 0;
+            for (const auto& mesh : mdls::build_model(file, opt, scene, "wheel").meshes)
+                for (const auto& p : mesh.primitives) {
+                    if (!p.index_count || !(p.flags & gt3r::scene::kAdditive) || !p.material.specular_local) continue;
+                    ++highlights;
+                    for (bool rt : {false, true}) CHECK(car_emission(items[1], p, rt).mode == CarEmission::None);
+                }
+            CHECK(highlights > 0);
+        }
+    }
+    if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
 }
 
 // Brake parts and rotor glow draw in one in-order run: the opaque rotor and caliper back write

@@ -40,19 +40,25 @@ struct NoCard : Flow {
     bool title() {
         rt->boot();
         rt->start_project(rt->first_project());
-        for (int i = 0; i < 400 && page() != "MovieRoot" && !rt->finished(); ++i) rt->update(), see();
+        for (int i = 0; i < 600 && page() != "MovieRoot"; ++i) {
+            if (test::spec_ii(disc) && page() == "LanguageRoot" && rt->idle()) press({menu::Key::Accept}); // (asked at every start)
+            if (rt->finished() && (rt->wanted_project() != "boot" || !rt->advance())) break;
+            rt->update(), see();
+        }
         rt->settle();
+        if (page() != "MovieRoot" && !rt->finished()) std::printf("  at page %s, wants %s\n", page().c_str(), rt->wanted_project().c_str());
         if (page() == "MovieRoot") press({menu::Key::Start});
-        if (!rt->finished() || rt->wanted_project() != "arcade" || !rt->advance()) return false;
+        // (Spec II goes on in Gran Turismo mode when the game was left there.)
+        const bool to_map = test::spec_ii(disc) && rt->wanted_project() == "gtmode";
+        if (!rt->finished() || (rt->wanted_project() != "arcade" && !to_map) || !rt->advance()) return false;
         rt->settle();
+        if (page() != "TopRoot" || !dialogs.empty()) std::printf("  at page %s, %zu dialogs: %s\n", page().c_str(), dialogs.size(), dialogs.empty() ? "" : dialogs[0].c_str());
         return page() == "TopRoot" && dialogs.empty();
     }
     // A first boot (no game yet): no card question, the game's name entry at once; a name entered, the game made, the title.
     bool first_boot() {
-        rt->boot();
-        rt->start_project(rt->first_project());
-        for (int i = 0; i < 400 && page() != "EntryRoot" && !rt->finished(); ++i) rt->update(), see();
-        rt->settle();
+        boot_to_name_entry();
+        see();
         return dialogs.empty() && enter_name() && rt->game().valid_game_data;
     }
     // The same, then Gran Turismo mode's map.
@@ -62,13 +68,13 @@ struct NoCard : Flow {
         press({menu::Key::Accept});
         if (!rt->finished() || rt->wanted_project() != "gtmode" || !rt->advance()) return false;
         rt->settle();
+        past_messages();
         return page() == "TopRoot";
     }
     // A name of one letter entered, to the title again.
     bool enter_name() {
         if (page() != "EntryRoot") return false;
-        press({menu::Key::Up, menu::Key::Left, menu::Key::Accept, menu::Key::Right, menu::Key::Down});
-        if (focus() != "key_enter") return false;
+        if (!type_p()) return false;
         rt->key(menu::Key::Accept);
         rt->settle();
         see(); // "The name entered is": the game's own question
@@ -101,10 +107,7 @@ TEST(disc_menu_no_card_new_game) {
     const fs::path dir = fresh("gt4r-test-nocard");
     {
         NoCard f(*disc, dir);
-        f.rt->boot();
-        f.rt->start_project(f.rt->first_project());
-        for (int i = 0; i < 400 && f.page() != "EntryRoot" && !f.rt->finished(); ++i) f.rt->update(), f.see();
-        f.rt->settle();
+        f.boot_to_name_entry(), f.see();
         // A first boot: no card question, the game's name entry.
         CHECK(f.page() == "EntryRoot" && f.dialogs.empty());
         // No way back from it, as in the original: Cancel deletes a letter, an empty name is told, No at the question stays.
@@ -124,13 +127,15 @@ TEST(disc_menu_no_card_new_game) {
         if (!named)
             for (const auto& line : f.rt->log()) std::printf("  %s\n", line.c_str());
         // The name's question, then the game's own introduction; the title with the game made.
+        std::printf("  named %d, project %s, page %s, \"%s\"\n", named, f.rt->project()->name().c_str(), f.page().c_str(), f.rt->game().username.c_str());
         CHECK(named && f.rt->project()->name() == "arcade" && f.rt->game().username == "P");
-        CHECK(fs::exists(dir / "memorycard" / "BASCUS-97328GAMEDATA" / "BASCUS-97328GAMEDATA") && f.rt->game().valid_game_data);
+        CHECK(fs::exists(dir / "memorycard" / (disc->info().product + "GAMEDATA") / (disc->info().product + "GAMEDATA")) && f.rt->game().valid_game_data);
         // Gran Turismo mode: its map at once, no name asked again.
         for (int i = 0; i < 6 && f.focus() != "GTmode"; ++i) f.press({menu::Key::Down});
         f.press({menu::Key::Accept});
         CHECK(f.rt->finished() && f.rt->wanted_project() == "gtmode" && f.rt->advance());
         f.rt->settle();
+        f.past_messages();
         CHECK(f.page() == "TopRoot" && f.rt->project()->name() == "gtmode");
         CHECK(f.clean());
     }
@@ -212,8 +217,8 @@ TEST(disc_menu_no_card_arcade_kept) {
     fs::remove_all(dir);
 }
 
-// With a game: loaded at the boot, Gran Turismo mode at once; saved by itself when it has changed; a second game beside it; the
-// other loaded; the title's Save Game is the saved games' page.
+// With a game: loaded at the boot, Gran Turismo mode at once; saved by itself when it has changed and is left; a second game
+// beside it; the other loaded; the title's Save Game is the saved games' page.
 TEST(disc_menu_no_card_games) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
@@ -222,7 +227,7 @@ TEST(disc_menu_no_card_games) {
         NoCard f(*disc, dir);
         CHECK(f.first_boot() && f.rt->game().username == "P");
     }
-    save::SaveLibrary lib(dir.string(), "BASCUS-97328");
+    save::SaveLibrary lib(dir.string(), disc->info().product);
     const std::string first = lib.current();
     save::Codes codes;
     {
@@ -239,10 +244,13 @@ TEST(disc_menu_no_card_games) {
         CHECK(f.rt->finished() && f.rt->wanted_project() == "gtmode" && f.rt->advance());
         f.rt->settle();
         CHECK(f.page() == "TopRoot" && f.dialogs.empty());
-        // A change, then the next page: saved, with no question.
+        // A change, then the next page: not saved (the scripts save where the program does); left: saved, with no question.
         const u64 mark = lib.change_mark(first);
         f.rt->game().money = 123456;
         f.press({menu::Key::Accept});
+        f.rt->settle(), f.see();
+        CHECK(lib.change_mark(first) == mark);
+        menu::autosave(*f.rt);
         f.rt->settle(), f.see();
         CHECK(lib.change_mark(first) != mark && f.dialogs.empty());
         for (const auto& line : f.rt->log())
@@ -268,7 +276,8 @@ TEST(disc_menu_no_card_games) {
         f.rt->game().next_menu_arg = "EntryRoot";
         f.rt->start_project("boot");
         f.rt->settle();
-        CHECK(f.enter_name() && f.rt->game().valid_game_data && f.rt->game().money == 10000);
+        f.past_messages();
+        CHECK(f.enter_name() && f.rt->game().valid_game_data && f.rt->game().money == test::starting_money(*disc));
         CHECK(lib.current() == second && second != first && lib.cards().size() == 2 && lib.change_mark(first) == mark);
         // The other one is what slot 2 is.
         script::Vm& vm = f.rt->vm();
@@ -285,7 +294,7 @@ TEST(disc_menu_no_card_games) {
     CHECK(lib.set_current(first));
     NoCard f(*disc, dir);
     f.title(); // (saved on Gran Turismo mode's map: the boot leads there, as the program's does)
-    CHECK(f.dialogs.empty() && f.rt->wanted_project() == "gtmode" && f.rt->game().money == 123456);
+    CHECK(f.dialogs.empty() && (f.rt->wanted_project() == "gtmode" || f.rt->project()->name() == "gtmode") && f.rt->game().money == 123456);
     fs::remove_all(dir);
 }
 
@@ -297,7 +306,7 @@ TEST(disc_menu_no_card_no_autosave_in_a_championship) {
     const fs::path dir = fresh("gt4r-test-nocard6");
     NoCard f(*disc, dir);
     CHECK(f.first_boot_to_gt_mode());
-    save::SaveLibrary lib(dir.string(), "BASCUS-97328");
+    save::SaveLibrary lib(dir.string(), disc->info().product);
     const std::string game = lib.current();
     menu::GameState& s = f.rt->game();
     menu::autosave(*f.rt); // (the game as saved, known)
@@ -327,7 +336,7 @@ TEST(disc_menu_no_card_no_autosave_in_a_race) {
     const fs::path dir = fresh("gt4r-test-nocard7");
     NoCard f(*disc, dir);
     CHECK(f.first_boot_to_gt_mode());
-    save::SaveLibrary lib(dir.string(), "BASCUS-97328");
+    save::SaveLibrary lib(dir.string(), disc->info().product);
     const std::string game = lib.current();
     menu::GameState& s = f.rt->game();
     menu::autosave(*f.rt); // (the game as saved, known)
@@ -339,12 +348,14 @@ TEST(disc_menu_no_card_no_autosave_in_a_race) {
     menu::autosave(*f.rt);
     CHECK(lib.change_mark(game) == mark);
     s.during_quick_menu = false; // back on the map
+    s.need_save = true;           // (a race's day in the diary: the map's own save comes)
     menu::autosave(*f.rt);
     CHECK(lib.change_mark(game) != mark && f.clean());
+    CHECK(s.need_save); // (left for the map's save, which names the map)
     fs::remove_all(dir);
 }
 
-// A folder that cannot be written: said once, with the folder; a game that cannot be read: said once at the boot, which goes on
+// A folder that cannot be written: said once (the game left twice), with the folder; a game that cannot be read: said once at the boot, which goes on
 // to the name entry as with no game, and stays as it is when the new one is made.
 TEST(disc_menu_no_card_failures) {
     Disc* disc = gt4_disc();
@@ -352,12 +363,12 @@ TEST(disc_menu_no_card_failures) {
     const fs::path dir = fresh("gt4r-test-nocard3");
     {
         NoCard f(*disc, dir);
-        CHECK(f.first_boot());
-        f.press({menu::Key::Down, menu::Key::Accept});
+        CHECK(f.first_boot() && test::title_item(*f.rt, "GTmode"));
+        f.press({menu::Key::Accept});
         for (int i = 0; i < 6 && !f.rt->finished(); ++i) f.press({menu::Key::Down, menu::Key::Accept});
         CHECK(f.rt->finished() && f.rt->advance());
         f.rt->settle();
-        const fs::path folder = dir / "memorycard" / "BASCUS-97328GAMEDATA";
+        const fs::path folder = dir / "memorycard" / (disc->info().product + "GAMEDATA");
         fs::permissions(folder, fs::perms::owner_read | fs::perms::owner_exec);
 #if defined(_WIN32)
         // (Windows writes into a read-only folder: its files read-only too, which a save cannot replace.)
@@ -366,21 +377,25 @@ TEST(disc_menu_no_card_failures) {
         f.dialogs.clear();
         f.rt->game().money = 5;
         f.press({menu::Key::Accept});
+        menu::autosave(*f.rt); // (left)
         f.rt->settle(), f.see();
         CHECK(f.dialogs.size() == 1);
         if (!f.dialogs.empty()) std::printf("  shown: %s\n", f.dialogs[0].c_str());
         f.press({menu::Key::Accept});
         f.rt->game().money = 6;
+        menu::autosave(*f.rt);
         f.press({menu::Key::Cancel});
         f.rt->settle();
-        CHECK(f.page() != "ConfirmDialog");
+        f.see();
+        // (Spec II asks before it leaves the map.)
+        CHECK(f.page() != "ConfirmDialog" || (test::spec_ii(*disc) && f.dialogs.back().find("want to quit") != std::string::npos));
         fs::permissions(folder, fs::perms::owner_all);
 #if defined(_WIN32)
         for (const auto& e : fs::directory_iterator(folder)) fs::permissions(e.path(), fs::perms::owner_all);
 #endif
     }
     // The file cut short.
-    const fs::path file = dir / "memorycard" / "BASCUS-97328GAMEDATA" / "BASCUS-97328GAMEDATA";
+    const fs::path file = dir / "memorycard" / (disc->info().product + "GAMEDATA") / (disc->info().product + "GAMEDATA");
     std::ofstream(file, std::ios::binary | std::ios::trunc) << "no game";
     {
         NoCard f(*disc, dir);
@@ -394,11 +409,13 @@ TEST(disc_menu_no_card_failures) {
         if (!f.dialogs.empty()) std::printf("  shown: %s\n", f.dialogs[0].c_str());
         f.press({menu::Key::Accept});
         // Then as with no game: the name entry, and the new game in a folder of its own.
-        for (int i = 0; i < 400 && f.page() != "EntryRoot" && !f.rt->finished(); ++i) f.rt->update();
+        if (test::spec_ii(*disc)) f.to_name_entry();
+        else for (int i = 0; i < 400 && f.page() != "EntryRoot" && !f.rt->finished(); ++i) f.rt->update();
         f.rt->settle();
+        if (f.page() != "EntryRoot") std::printf("  then: page %s, finished %d, wants %s\n", f.page().c_str(), f.rt->finished(), f.rt->wanted_project().c_str());
         CHECK(f.page() == "EntryRoot" && !f.rt->game().valid_game_data);
         CHECK(f.enter_name() && f.rt->game().valid_game_data && fs::file_size(file) == 7);
-        const save::SaveLibrary lib(dir.string(), "BASCUS-97328");
+        const save::SaveLibrary lib(dir.string(), disc->info().product);
         CHECK(lib.cards().size() == 2 && lib.current() != (dir / "memorycard").string());
         CHECK(f.clean());
     }

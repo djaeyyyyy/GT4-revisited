@@ -94,7 +94,11 @@ TEST(disc_car_database_spec_sheet) {
     // The curve: the showroom car's, its peak the catalog's power (within the unit's rounding).
     const auto cv = cdb.curve(move->label);
     CHECK(cv && cv->rpm.size() >= 6);
-    if (cv) CHECK(cv->peak_power > 55 && cv->peak_power < 70 && cv->rev_limit > 6400);
+    if (cv) {
+        CHECK(cv->peak_power > 55 && cv->peak_power < 70 && cv->rev_limit > 6400);
+        CHECK(cv->power_rpm > 0 && cv->power_rpm <= cv->rev_limit);
+        CHECK(cv->torque_rpm > 0 && cv->torque_rpm <= cv->rev_limit);
+    }
 }
 
 // The tune shop's parts and the events, by the game's scripts.
@@ -137,6 +141,51 @@ TEST(disc_car_database_parts_and_events) {
     }
 }
 
+// Every full disc's event check is the disc's own script: the Sunday Cup takes the Ka, the FF Challenge refuses a front-engined
+// rear-drive car for its drivetrain, and the British lightweight event refuses the Ford GT for its weight but not the Elise '00
+// (the online public test's and Spec II's scripts mark it limit_weight, retail's weight).
+TEST(disc_car_database_events_judged_by_the_disc) {
+    int discs = 0;
+    for (const std::unique_ptr<Disc>& d : test::discs()) {
+        if (d->info().game == Game::Prologue) continue;
+        ++discs;
+        menu::CarDatabase cdb(reader(*d), config(*d));
+        std::string fr;
+        for (const menu::CarDatabase::Car& c : cdb.cars())
+            if (c.drivetrain == "FR" && c.power > 400 && fr.empty()) fr = c.label;
+        auto find = [](const std::vector<menu::CarDatabase::Event>& events, const std::string& code) -> const menu::CarDatabase::Event* {
+            for (const menu::CarDatabase::Event& e : events)
+                if (e.code == code) return &e;
+            return nullptr;
+        };
+        const auto ka_events = cdb.events("ka_01");
+        const menu::CarDatabase::Event* sunday = find(ka_events, "am_sunday_0000");
+        CHECK(sunday && sunday->allowed);
+        const auto fr_events = cdb.events(fr);
+        const menu::CarDatabase::Event* ff = find(fr_events, "am_ff_0000");
+        CHECK(ff && !ff->allowed);
+        bool drivetrain = false;
+        if (ff)
+            for (const menu::CarDatabase::Row& r : ff->rules) drivetrain = drivetrain || (r.bad && r.label == "Drivetrain");
+        if (!drivetrain) std::printf("  %s: %s not refused for its drivetrain\n", d->info().serial.c_str(), fr.c_str());
+        CHECK(drivetrain);
+        bool weight = false;
+        for (const menu::CarDatabase::Event& e : cdb.events("ford_gt_05"))
+            if (e.code.rfind("eurbritish_light", 0) == 0)
+                for (const menu::CarDatabase::Row& r : e.rules) weight = weight || (r.bad && r.label.find("Weight") != std::string::npos); // ("Weight Limit")
+        if (!weight) std::printf("  %s: the Ford GT not refused for its weight\n", d->info().serial.c_str());
+        CHECK(weight);
+        bool light = false, light_bad = false;
+        for (const menu::CarDatabase::Event& e : cdb.events("elise2000_00"))
+            if (e.code.rfind("eurbritish_light", 0) == 0)
+                for (const menu::CarDatabase::Row& r : e.rules)
+                    if (r.label.find("Weight") != std::string::npos) light = true, light_bad = r.bad;
+        if (light_bad) std::printf("  %s: the Elise refused for its weight\n", d->info().serial.c_str());
+        CHECK(light && !light_bad);
+    }
+    if (!discs) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
+}
+
 // Prologue: the cars and their sheets from the database and the program alone; no tune shops, no events.
 TEST(disc_car_database_prologue) {
     Disc* disc = find_disc(true);
@@ -149,7 +198,16 @@ TEST(disc_car_database_prologue) {
     for (const menu::CarDatabase::Car& c : cdb.cars()) {
         CHECK(menu::CarDatabase::drawable(c.name));
         CHECK(row(cdb.specs(c.label), "Power") != "(none)");
-        curves += cdb.curve(c.label).has_value();
+        if (const auto cv = cdb.curve(c.label)) {
+            ++curves;
+            // Prologue uses the engine table's own points. A dealer's
+            // printed rpm can differ or be absent.
+            const auto at_peak = [&](const std::vector<float>& values) {
+                return cv->rpm.at(size_t(std::max_element(values.begin(), values.end()) - values.begin()));
+            };
+            if (cv->peak_power > 0) CHECK(cv->power_rpm == at_peak(cv->power));
+            if (cv->peak_torque > 0) CHECK(cv->torque_rpm == at_peak(cv->torque));
+        }
     }
     CHECK(curves >= cdb.cars().size() / 2);
     CHECK(cdb.upgrades(cdb.cars()[0].label).empty() && cdb.events(cdb.cars()[0].label).empty());
@@ -184,4 +242,49 @@ TEST(disc_car_database_each_release) {
         std::printf("  %s: %zu cars, %zu events\n", d->info().product.c_str(), cdb.cars().size(), events.size());
     }
     if (!seen) SKIP("no Gran Turismo 4 disc");
+}
+
+// Gran Turismo 4 Spec II's own event rules (textdata/raw/CustomRegulations/): the Sunday Cup under 30,000 credits, the four
+// cylinder cup's engines, El Capitan's rally cars, the Premium series' price, Trial Mountain's power.
+TEST(disc_spec_ii_event_rules) {
+    Disc* disc = nullptr;
+    for (const std::unique_ptr<Disc>& d : test::discs())
+        if (test::spec_ii(*d)) disc = d.get();
+    if (!disc) SKIP("set GT4R_DISC to Gran Turismo 4 Spec II's disc");
+    menu::CarDatabase cdb(reader(*disc), config(*disc));
+    auto judge = [&](const std::string& car, const std::string& code, const std::string& label, bool bad) {
+        for (const menu::CarDatabase::Event& e : cdb.events(car)) {
+            if (e.code != code + "_0000" && e.code != code + "_0500" && e.code != code + "_0001") continue;
+            for (const menu::CarDatabase::Row& r : e.rules)
+                if (r.label == label) {
+                    std::printf("  %s, %s: %s %s%s\n", car.c_str(), e.name.c_str(), r.label.c_str(), r.value.c_str(), r.bad ? " (broken)" : "");
+                    if (r.bad == bad && (!bad || !e.allowed)) return true;
+                }
+        }
+        return false;
+    };
+    CHECK(judge("ka_01", "am_sunday", "Price", false) && judge("ford_gt_05", "am_sunday", "Price", true));
+    CHECK(judge("ka_01", "am_fourcyl", "Engine type", false) && judge("ford_gt_05", "am_fourcyl", "Engine type", true));
+    CHECK(judge("_206_wrc_99", "en_capitan200", "Car type", false) && judge("ka_01", "en_capitan200", "Car type", true));
+    CHECK(judge("ford_gt_05", "ex_premium", "Price", false) && judge("ka_01", "ex_premium", "Price", true));
+    CHECK(judge("ka_01", "en_trialmt", "Power", false) && judge("ford_gt_05", "en_trialmt", "Power", true));
+
+    // Several rules: each shown, the last alone deciding (the Sunday Cup's price rule broken, then a power rule kept).
+    const menu::FileReader disc_files = reader(*disc);
+    menu::CarDatabase two([disc_files](const std::string& path) -> std::optional<Bytes> {
+        if (path != "textdata/raw/CustomRegulations/am_sunday") return disc_files(path);
+        const std::string t = "Price;Below;30000#Power;Below;2000";
+        return Bytes(t.begin(), t.end());
+    }, config(*disc));
+    bool seen = false;
+    for (const menu::CarDatabase::Event& e : two.events("ford_gt_05"))
+        if (e.code.rfind("am_sunday_", 0) == 0) {
+            seen = true;
+            CHECK(e.rules.size() >= 2);
+            bool price_broken = false;
+            for (const menu::CarDatabase::Row& r : e.rules) price_broken = price_broken || (r.label == "Price" && r.bad);
+            CHECK(price_broken);
+            CHECK(e.allowed);
+        }
+    CHECK(seen);
 }

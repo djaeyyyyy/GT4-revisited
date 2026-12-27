@@ -23,7 +23,7 @@
 //       then a full-throttle launch; a line every quarter second (gear, speed, rpm, the reverse request).
 //   gt4tool sweep <disc> wall [course=tsukuba] [car=integra_r_98] [event=<label>] [run=6] [after=10] [steer=1]
 //       a wall hit under an event's rules (the penalty and its speed cap) and the speed after it.
-//   gt4tool sweep <disc> grid [filter] [cars=6]
+//   gt4tool sweep <disc> grid [filter] [cars=6 (1..32)]
 //       where every course's grid places stand along the course (m from the line, negative behind it / the session's
 //       lap there) and how many are past the line.
 //
@@ -39,11 +39,13 @@
 #include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/ai/run.h"
 #include "gt4r/sim/car_spec.h"
+#include "gt4r/sim/ground.h"
 #include "gt4r/sim/line_driver.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/race_rules.h"
 #include "gt4r/sim/rules_input.h"
 #include "gt4r/sim/session.h"
+#include "gt4r/sim/start_grid.h"
 
 #include <algorithm>
 #include <chrono>
@@ -487,19 +489,43 @@ int sweep_wall(Disc& disc, const Args& a) {
 int sweep_grid(Disc& disc, const Args& a) {
     db::SpecDb db = sim::ai::open_specdb(disc);
     const sim::Program program = sim::Program::load(disc);
-    const int ncars = std::clamp(int(option(a, "cars", 6)), 1, 16);
+    const int ncars = std::clamp(int(option(a, "cars", 6)), 1, 32);
     const std::string wanted = filter_of(a);
+    const std::string car = option_str(a, "car", "nsx_r_02");
+    sim::Equipment equipment;
+    const bool car_known = sim::stock_car(db, program, car, equipment);
+    const std::span<const sim::Equipment> one(&equipment, 1);
+    const sim::GridCarSize size = car_known ? sim::grid_car_size(db, program, one)
+                                            : sim::GridCarSize{sim::kGridCapacityCarHalfWidth, sim::kGridCapacityCarLength};
     std::printf("#course\tlap_m\tcars\tpast_line\tplaces_m\n");
     for (const std::string& name : disc.volume().list_dir("crs/")) {
         if (name.find('.') != std::string::npos || name.find('/') != std::string::npos) continue;
         if (!wanted.empty() && name.find(wanted) == std::string::npos) continue;
         try {
             std::shared_ptr<const course::Runway> road = load_road(disc, name);
-            std::vector<sim::Entry> entries{size_t(ncars)};
+            const std::optional<sim::CourseRow> row = sim::course_row(db, name);
+            sim::RoadGround ground(*road);
+            sim::GroundHit hit;
+            int material = 0;
+            bool have = false;
+            for (const auto& p : road->grid)
+                if (ground.at_place(p.pos, hit)) {
+                    material = hit.material;
+                    have = true;
+                    break;
+                }
+            int cars = ncars;
+            if (have) {
+                const sim::StartGridResult fit = sim::build_start_grid(
+                    {&ground, road.get(), material, row ? row->way : 0, ncars, size.half_width, size.length});
+                cars = std::min(ncars, int(fit.places.size()));
+            }
+            if (cars <= 0) throw std::runtime_error("no safe grid place");
+            std::vector<sim::Entry> entries{size_t(cars)};
             for (sim::Entry& e : entries)
-                if (!sim::stock_car(db, program, option_str(a, "car", "nsx_r_02"), e.equipment)) throw std::runtime_error("no car");
-            sim::Session session(db, program, road, entries);
-            std::vector<race::CarInput> in{size_t(ncars)};
+                if (!sim::stock_car(db, program, car, e.equipment)) throw std::runtime_error("no car");
+            sim::Session session(db, program, road, entries, row);
+            std::vector<race::CarInput> in{size_t(cars)};
             session.hold_once(in);
             std::string places;
             int past = 0;
@@ -510,7 +536,7 @@ int sweep_grid(Disc& disc, const Args& a) {
                 std::snprintf(b, sizeof b, "%s%.1f/%d", places.empty() ? "" : ",", double(behind ? c.course_v - road->length : c.course_v), c.lap);
                 places += b;
             }
-            std::printf("%s\t%.0f\t%d\t%d\t%s\n", name.c_str(), double(road->length), ncars, past, places.c_str());
+            std::printf("%s\t%.0f\t%d\t%d\t%s\n", name.c_str(), double(road->length), cars, past, places.c_str());
         } catch (const std::exception& e) {
             std::printf("%s\t-\t-\t-\t%s\n", name.c_str(), e.what());
         }

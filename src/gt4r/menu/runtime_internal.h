@@ -111,7 +111,11 @@ void widget_children_changed(Runtime& rt, LiveWidget& w);
 // The class's own step when a widget takes the focus (a scale bar's, 0x238790).
 void widget_focus_entered(Runtime& rt, LiveWidget& w);
 // Sizes and places a page's widgets that are packed by their boxes (packing.cpp).
-void pack_page(LiveWidget& page);
+// `by_sides`: as the online public test packs them.
+void pack_page(LiveWidget& page, bool by_sides = false);
+// Whether a layout is packed by sides: its widgets say `packable`, a name no other release's layouts have.
+bool packs_by_sides(const Widget& layout);
+void keep_asked_size(LiveWidget& w); // by sides: its own size noted before only its rectangle changes (widget_classes.cpp)
 void note_face_sizes(LiveWidget& w); // the faces under it: their parents' sizes they are fractions of
 void faces_follow(LiveWidget& w);    // its faces sized anew after its own size changed
 // One frame of the widgets' own movement (scrolling, a list's rows).
@@ -131,6 +135,10 @@ struct FocusCandidate {
 std::vector<FocusCandidate> focus_candidates(LiveWidget& page, bool clipped);
 // The visible flag and the layout's visible condition against the widget's state (0x265DC8).
 bool condition_holds(const LiveWidget& w);
+// Whether a widget is updated this picture: the program updates a page's widgets from its root (0x2072E8, 0x263A68), and a
+// widget that fails its shown check (0x265DC8) is not updated, nor is anything in it. Its actors (0x263A68 steps the widget's
+// own) stand still, and a box's scrolling, rows and arrows wait, until it shows again.
+bool widget_updated(const LiveWidget& w);
 // Text measured as the page's font draws it: the runtime has no fonts, so the app gives one.
 struct TextMeasure {
     std::function<void(const LiveWidget& text, float& w, float& h)> measure;

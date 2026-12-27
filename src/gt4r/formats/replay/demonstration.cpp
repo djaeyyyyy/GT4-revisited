@@ -2,10 +2,12 @@
 
 #include "base/ee_float.h"
 #include "gt4r/save/codec.h"
+#include "gt4r/sim/online_layout.h"
 #include "gt4r/sim/program.h"
 
 #include <algorithm>
 #include <cstring>
+#include <stdexcept>
 
 namespace gt4r::replay {
 
@@ -15,10 +17,38 @@ namespace {
 constexpr u32 kCipherPerm = 0x655C90, kCipherFactors = 0x655888;
 // The delta's bases (0x620218).
 constexpr u32 kDeltaBases = 0x620218;
-// The race header's size (RaceBase's virtual 27), its entries' place, size and room.
-constexpr size_t kHeader = 0x1AA4, kEntries = 0x960, kEntrySize = 0x228, kMaxEntries = 8;
-// A recorder's own header in a several-recorder save (0x346CA0: 0x14E0 + 0x14 bytes).
-constexpr size_t kRecorderHeader = 0x14F4;
+// The race header's entries' place and room (the header's size and an entry's: Layout).
+constexpr size_t kEntries = 0x960;
+constexpr Layout kLayout4{4, 0x40000, 0x1AA4, 0x228, 0x178, 0x178, 0x178, 0x198, 0x19C, 0x1A0, 0x1AA0, 0x14F4};
+constexpr Layout kLayout5{5, 0x40010, 0x1A24, 0x218, 0x190, 0x169, 0x190, 0x1B0, 0x1C0, 0x1B4, 0x1A20, 0x4994};
+
+// The cipher's step on PCSX2's arithmetic, as that emulator runs the EE's multiply and divide by default: the multiply
+// rounded toward zero, the divide to nearest (ties to even), a result past the largest float held at the largest float
+// (0x7F7FFFFF), one below the least normal 0. Positive floats only (every operand of the cipher's is).
+u32 emulator_float(int e, u64 m) { return e >= 255 ? 0x7F7FFFFFu : e <= 0 ? 0u : u32(e) << 23 | u32(m & 0x7FFFFF); }
+u32 emulator_mul(u32 x, u32 y) {
+    if (!(x >> 23) || !(y >> 23)) return 0;
+    u64 m = ((x & 0x7FFFFF) | 0x800000ull) * ((y & 0x7FFFFF) | 0x800000ull);
+    int e = int(x >> 23) + int(y >> 23) - 127;
+    if (m >> 47) m >>= 24, ++e;
+    else m >>= 23;
+    return emulator_float(e, m);
+}
+u32 emulator_div(u32 x, u32 y) {
+    if (!(x >> 23)) return 0;
+    u64 mx = (x & 0x7FFFFF) | 0x800000ull;
+    const u64 my = (y & 0x7FFFFF) | 0x800000ull;
+    int e = int(x >> 23) - int(y >> 23) + 127;
+    if (mx < my) mx <<= 1, --e;
+    u64 q = (mx << 23) / my;
+    const u64 rem = (mx << 23) % my;
+    if (rem * 2 > my || (rem * 2 == my && (q & 1))) ++q;
+    if (q >> 24) q >>= 1, ++e;
+    return emulator_float(e, q);
+}
+u32 cipher_step(u32 factor, u32 a, u32 g, CipherMath math) {
+    return math == CipherMath::Console ? gt3r::ee::div(gt3r::ee::mul(factor, a), g) : emulator_div(emulator_mul(factor, a), g);
+}
 
 // The recorder's bit reader (PDISTD::BitStreamBuffer 0x57AD58): most significant bit first, zeros past the end.
 class BitReader {
@@ -208,7 +238,7 @@ Bytes encode_stream(const std::vector<PadRecord>& frames, const std::optional<Pa
     return out;
 }
 
-Bytes encipher_body(ByteSpan plain, u32& key, const sim::Program& program) {
+Bytes encipher_body(ByteSpan plain, u32& key, const sim::Program& program, CipherMath math) {
     key = 0;
     if (!program.known()) return {}; // (the cipher's tables are Gran Turismo 4's)
     key = (save::crc32(plain) & 0xFFFFFFu) | (plain.empty() ? 0u : u32(plain[0]) << 24);
@@ -218,20 +248,22 @@ Bytes encipher_body(ByteSpan plain, u32& key, const sim::Program& program) {
         const u8 c = u8(plain[i] ^ (a >> 8) ^ (a ^ (a >> 16)));
         out[i] = c;
         const u32 g = 0x3F000000u | (u32(program.b(kCipherPerm + (a & 0xFF))) << 16) | (u32(program.b(kCipherPerm + ((a >> 8) & 0xFF))) << 8) | program.b(kCipherPerm + ((a >> 16) & 0xFF));
-        a = gt3r::ee::div(gt3r::ee::mul(program.w(kCipherFactors + 4 * u32(c)), a), g);
+        a = cipher_step(program.w(kCipherFactors + 4 * u32(c)), a, g, math);
     }
     return out;
 }
 
 Bytes Demonstration::encode(const sim::Program& program) const {
     if (!program.known()) return {};
+    if (entries.size() > kMaxEntries) throw std::runtime_error("a GT4 recording holds at most 8 entries");
+    const Layout& L = layout_of(layout);
     Bytes b = header;
-    b.resize(kHeader);
+    b.resize(L.header);
     auto w32 = [](Bytes& to, size_t at, u32 v) {
         for (int k = 0; k < 4; ++k) to[at + size_t(k)] = u8(v >> (8 * k));
     };
     std::memcpy(&b[4], "GT4M", 4);
-    w32(b, 8, version ? version : 0x40000), w32(b, 0xC, race_mode);
+    w32(b, 8, version ? version : L.race_version), w32(b, 0xC, race_mode);
     std::fill(b.begin() + 0x10, b.begin() + 0x50, u8(0));
     std::copy_n(race_class.begin(), std::min<size_t>(race_class.size(), 0x3F), b.begin() + 0x10);
     std::copy(information.begin(), information.end(), b.begin() + 0x50);
@@ -239,18 +271,24 @@ Bytes Demonstration::encode(const sim::Program& program) const {
     w32(b, 0xC0, u32(time_ms)), w32(b, 0xC4, u32(time2_ms));
     w32(b, 0x958, u32(entries.size()));
     for (size_t i = 0; i < entries.size() && i < kMaxEntries; ++i) {
+
         const DemoEntry& en = entries[i];
-        const size_t e = kEntries + kEntrySize * i;
-        std::copy(en.equipment.bytes.begin(), en.equipment.bytes.end(), b.begin() + std::ptrdiff_t(e));
-        std::copy(en.condition.begin(), en.condition.end(), b.begin() + std::ptrdiff_t(e + 0x178));
-        w32(b, e + 0x198, en.x198), w32(b, e + 0x19C, u32(en.grid_place));
-        b[e + 0x1A0] = en.pedal_style, b[e + 0x1A1] = en.driver_kind;
-        std::copy(en.aids.begin(), en.aids.end(), b.begin() + std::ptrdiff_t(e + 0x1A2));
+        const size_t e = kEntries + L.entry_size * i;
+        if (en.raw.size() == L.entry_size) std::copy(en.raw.begin(), en.raw.end(), b.begin() + std::ptrdiff_t(e));
+        else std::fill_n(b.begin() + std::ptrdiff_t(e), L.entry_size, u8(0));
+        std::copy_n(en.equipment.bytes.begin(), L.shared, b.begin() + std::ptrdiff_t(e));
+        if (en.raw.size() != L.entry_size && L.shared < L.equipment) b[e + L.shared] = 0xFF; // (version 5's own part: none, as reset)
+        std::copy(en.condition.begin(), en.condition.end(), b.begin() + std::ptrdiff_t(e + L.condition));
+        w32(b, e + L.after, en.x198);
+        if (L.version == 4) w32(b, e + L.grid, u32(en.grid_place));
+        else b[e + L.grid] = u8(en.grid_place), b[e + L.grid + 1] = u8(u32(en.grid_place) >> 8);
+        b[e + L.pedal] = en.pedal_style, b[e + L.pedal + 1] = en.driver_kind;
+        std::copy(en.aids.begin(), en.aids.end(), b.begin() + std::ptrdiff_t(e + L.pedal + 2));
     }
-    w32(b, 0x1AA0, 1);
+    w32(b, L.controls_flag, 1);
     const bool several = !streams.empty() && !streams[0].state.empty();
-    b.resize(kHeader + 4);
-    w32(b, kHeader, several ? u32(streams.size()) : 0);
+    b.resize(L.header + 4);
+    w32(b, L.header, several ? u32(streams.size()) : 0);
     for (const ControlStream& s : streams) {
         if (several) b.insert(b.end(), s.state.begin(), s.state.end());
         const Bytes bits = encode_stream(s.frames, s.last);
@@ -258,34 +296,39 @@ Bytes Demonstration::encode(const sim::Program& program) const {
     }
     w32(b, 0, u32(b.size()));
     u32 k = 0;
-    const Bytes cipher = encipher_body(b, k, program);
+    const Bytes cipher = encipher_body(b, k, program, cipher_math);
     Bytes out(0x40);
-    w32(out, 0, 0x40), w32(out, 4, u32(b.size())), out[0xA] = 4, w32(out, 0xC, k);
+    w32(out, 0, 0x40), w32(out, 4, u32(b.size())), out[0xA] = u8(L.version), w32(out, 0xC, k);
     std::memcpy(&out[0x10], "Base", 4);
     out.insert(out.end(), cipher.begin(), cipher.end());
     return out;
 }
 
-std::optional<Bytes> decipher_body(ByteSpan cipher, u32 key, const sim::Program& program) {
+std::optional<Bytes> decipher_body(ByteSpan cipher, u32 key, const sim::Program& program, CipherMath* used) {
     if (!program.known()) return std::nullopt;
     std::array<u8, 256> perm{};
     std::array<u32, 256> factor{};
     for (u32 i = 0; i < 256; ++i) perm[i] = program.b(kCipherPerm + i), factor[i] = program.w(kCipherFactors + 4 * i);
     Bytes out(cipher.size());
-    // The state: a float of the console's, its bits (key & 0xFFFFFF) | 0x3F000000 at first; each byte is the cipher's
-    // byte XOR its bits 8..15 XOR (bits 0..7 XOR bits 16..23); then the state x the factor of the cipher's byte, over the
-    // float made of 0x3F and the permuted bytes of the state (EE multiply and divide).
-    u32 a = (key & 0xFFFFFFu) | 0x3F000000u;
-    for (size_t i = 0; i < cipher.size(); ++i) {
-        const u8 c = cipher[i];
-        out[i] = u8(c ^ (a >> 8) ^ (a ^ (a >> 16)));
-        const u32 g = 0x3F000000u | (u32(perm[a & 0xFF]) << 16) | (u32(perm[(a >> 8) & 0xFF]) << 8) | perm[(a >> 16) & 0xFF];
-        a = gt3r::ee::div(gt3r::ee::mul(factor[c], a), g);
+    // The state: a float, its bits (key & 0xFFFFFF) | 0x3F000000 at first; each byte is the cipher's byte XOR its bits
+    // 8..15 XOR (bits 0..7 XOR bits 16..23); then the state x the factor of the cipher's byte, over the float made of 0x3F
+    // and the permuted bytes of the state. The console's multiply and divide first, then PCSX2's.
+    for (const CipherMath math : {CipherMath::Console, CipherMath::Emulator}) {
+        u32 a = (key & 0xFFFFFFu) | 0x3F000000u;
+        for (size_t i = 0; i < cipher.size(); ++i) {
+            const u8 c = cipher[i];
+            out[i] = u8(c ^ (a >> 8) ^ (a ^ (a >> 16)));
+            const u32 g = 0x3F000000u | (u32(perm[a & 0xFF]) << 16) | (u32(perm[(a >> 8) & 0xFF]) << 8) | perm[(a >> 16) & 0xFF];
+            a = cipher_step(factor[c], a, g, math);
+        }
+        const u32 crc = save::crc32(out);
+        const u32 check = (crc & 0xFFFFFFu) | (out.empty() ? 0u : u32(out[0]) << 24);
+        if (out.empty() || check == key) {
+            if (used) *used = math;
+            return out;
+        }
     }
-    const u32 crc = save::crc32(out);
-    const u32 check = (crc & 0xFFFFFFu) | (out.empty() ? 0u : u32(out[0]) << 24);
-    if (!out.empty() && check != key) return std::nullopt;
-    return out;
+    return std::nullopt;
 }
 
 std::optional<Demonstration> Demonstration::parse(ByteSpan file, const sim::Program& program, std::string* error) {
@@ -296,16 +339,20 @@ std::optional<Demonstration> Demonstration::parse(ByteSpan file, const sim::Prog
     if (file.size() < 0x40) return fail("too small");
     const u32 hdr = rd32(file, 0), len = rd32(file, 4);
     if (hdr < 0x10 || hdr > file.size() || len > file.size() - hdr) return fail("bad Serialize header");
-    if (rd16(file, 0xA) != 4) return fail("not the Serialize layout of version 4");
+    // (each program reads its own version only, 0x44D140 / 0x2E3BB0; ours reads both)
+    const u16 ver = rd16(file, 0xA);
+    if (ver != 4 && ver != 5) return fail("not a ReplayData of version 4 or 5");
+    const Layout& L = layout_of(ver);
     if (!program.known()) return fail("the cipher's tables need the mapped program");
     Demonstration d;
+    d.layout = ver;
     d.key = rd32(file, 0xC);
-    const std::optional<Bytes> body = decipher_body(file.subspan(hdr, len), d.key, program);
+    const std::optional<Bytes> body = decipher_body(file.subspan(hdr, len), d.key, program, &d.cipher_math);
     if (!body) return fail("the body does not decipher to its key");
     const Bytes& b = *body;
-    if (b.size() < kHeader + 4 || std::memcmp(&b[4], "GT4M", 4) != 0) return fail("not a race header (GT4M)");
+    if (b.size() < L.header + 4 || std::memcmp(&b[4], "GT4M", 4) != 0) return fail("not a race header (GT4M)");
     d.version = rd32(b, 8);
-    d.header.assign(b.begin(), b.begin() + std::ptrdiff_t(kHeader));
+    d.header.assign(b.begin(), b.begin() + std::ptrdiff_t(L.header));
     d.race_mode = rd32(b, 0xC);
     d.race_class.assign(reinterpret_cast<const char*>(&b[0x10]), strnlen(reinterpret_cast<const char*>(&b[0x10]), 0x40));
     std::memcpy(d.information.data(), &b[0x50], d.information.size());
@@ -314,28 +361,32 @@ std::optional<Demonstration> Demonstration::parse(ByteSpan file, const sim::Prog
     d.time_ms = s32(rd32(b, 0xC0));
     d.time2_ms = s32(rd32(b, 0xC4));
     const u32 count = rd32(b, 0x958);
-    if (count > kMaxEntries) return fail("bad entry count");
+    if (count > Demonstration::kMaxEntries) return fail("bad entry count");
     for (u32 i = 0; i < count; ++i) {
-        const size_t e = kEntries + kEntrySize * i;
+        const size_t e = kEntries + L.entry_size * i;
         DemoEntry en;
-        std::memcpy(en.equipment.bytes.data(), &b[e], sim::Equipment::kSize);
-        std::memcpy(en.condition.data(), &b[e + 0x178], en.condition.size());
-        en.x198 = rd32(b, e + 0x198);
-        en.grid_place = s32(rd32(b, e + 0x19C));
-        en.pedal_style = b[e + 0x1A0], en.driver_kind = b[e + 0x1A1];
-        std::memcpy(en.aids.data(), &b[e + 0x1A2], 4);
+        en.raw.assign(b.begin() + std::ptrdiff_t(e), b.begin() + std::ptrdiff_t(e + L.entry_size));
+        std::memcpy(en.equipment.bytes.data(), &b[e], L.shared);
+        std::memcpy(en.condition.data(), &b[e + L.condition], en.condition.size());
+        en.x198 = rd32(b, e + L.after);
+        en.grid_place = L.version == 4 ? s32(rd32(b, e + L.grid)) : s32(s16(rd16(b, e + L.grid)));
+        en.pedal_style = b[e + L.pedal], en.driver_kind = b[e + L.pedal + 1];
+        std::memcpy(en.aids.data(), &b[e + L.pedal + 2], 4);
         d.entries.push_back(en);
     }
-    d.controls_flag = rd32(b, 0x1AA0);
+    d.controls_flag = rd32(b, L.controls_flag);
     std::array<s32, 8> base{};
     for (u32 k = 0; k < 8; ++k) base[k] = s32(program.w(kDeltaBases + 4 * k));
-    // The controls (0x346BB8): u32 n; 0: one stream (recorder 0); else n recorders, each its own header then its stream.
-    const u32 n = rd32(b, kHeader);
-    size_t at = kHeader + 4;
+    // The controls (0x346BB8): u32 n; 0: one stream (recorder 0); else n recorders, each its own header then its stream. The
+    // writer (0x346DA0) puts the count only when its manager is in none of its three modes (0 one stream, 1 every recorder, 2
+    // one): a body that ends after the count holds no stream (the program's reader would take one from past it).
+    const u32 n = rd32(b, L.header);
+    size_t at = L.header + 4;
+    if (n == 0 && at == b.size()) return d;
     const ByteSpan bs(b);
     for (u32 i = 0; i < std::max<u32>(n, 1); ++i) {
         const size_t header = at;
-        if (n != 0) at += kRecorderHeader;
+        if (n != 0) at += L.recorder;
         if (at > b.size()) return fail("a recorder past the body's end");
         size_t used = 0;
         std::optional<ControlStream> s = read_stream(bs.subspan(at), base, &used);
@@ -348,14 +399,20 @@ std::optional<Demonstration> Demonstration::parse(ByteSpan file, const sim::Prog
 }
 
 std::optional<RecorderState> recorder_state(const ControlStream& s) {
-    if (s.state.size() < kRecorderHeader) return std::nullopt;
+    const bool online = s.state.size() >= kLayout5.recorder;
+    if (s.state.size() < kLayout4.recorder) return std::nullopt;
     RecorderState r;
     r.units = s.state[2], r.remainder = s.state[3];
     r.frame = rd32(s.state, 4), r.share = rd32(s.state, 0xC);
-    r.car = std::span<const u8>(s.state).subspan(0x54, 0x10A0);
-    r.body = std::span<const u8>(s.state).subspan(0x10F4, 0x400);
+    const auto at = [&](size_t o, size_t n) { return std::span<const u8>(s.state).subspan(o, n); };
+    if (online) r.car = sim::online_test_car_as_ours(at(0x54, sim::kOnlineTestCarSize)), r.body.assign(at(0x4594, 0x400).begin(), at(0x4594, 0x400).end());
+    else r.car.assign(at(0x54, 0x10A0).begin(), at(0x54, 0x10A0).end()), r.body.assign(at(0x10F4, 0x400).begin(), at(0x10F4, 0x400).end());
     return r;
 }
+
+const Layout& layout_of(u16 version) { return version == 5 ? kLayout5 : kLayout4; }
+
+u16 replay_version(const sim::Program& program) { return program.release() == sim::Release::OnlineTest ? 5 : 4; }
 
 std::string demonstration_path(const std::string& event_label) { return "replay/license/" + event_label; }
 

@@ -78,6 +78,7 @@ struct Equipment {
         WeightPct = 0x162, PowerPct = 0x163,
         NosSetting = 0x167,
         GripAdd = 0x168,
+        PlaceNumber = 0x169, // the online public test's number of a race's place (sim::ai::grid_equipment; 0xFF none)
     };
 
     Equipment();

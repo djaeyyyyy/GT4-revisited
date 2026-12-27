@@ -28,10 +28,11 @@ NetRace::NetRace(gt3r::net::Session& net, OnlineRace race) : net_(&net), race_(s
     for (size_t w = 0; w < seats_.size(); ++w) {
         const RaceCar& c = race_.cars[seats_[w]];
         Standing s;
-        s.car = w, s.id = c.id, s.player = c.player, s.label = c.label, s.ours = w == 0;
+        s.car = w, s.id = c.id, s.player = c.player, s.label = c.label, s.ours = w == 0, s.cpu = c.cpu;
         standing_.push_back(s);
     }
     hit_logged_.assign(seats_.size(), -1 << 30), seen_.assign(seats_.size(), -1), claimed_.assign(seats_.size(), false);
+    service_.resize(std::max<size_t>(seats_.size(), 1));
     lost_ = !net.joined();
 }
 
@@ -40,11 +41,13 @@ void NetRace::attach(sim::Session& race) {
     std::vector<NetField::CarInfo> info;
     for (size_t w = 0; w < seats_.size(); ++w) {
         const RaceCar& c = race_.cars[seats_[w]];
-        info.push_back({c.id, c.player, c.asm_on, c.tcs_on, w < race.cars().size() ? race.record(w).p.top_speed.host() : 0.0f});
+        info.push_back({c.id, c.player, c.asm_on, c.tcs_on, w < race.cars().size() ? race.record(w).p.top_speed.host() : 0.0f, w > 0 && run_here(w)});
+        if (c.stand_in) info.back().top_speed = 0; // (the car it stands for is another)
     }
-    const u32 tick = field_ ? field_->tick() : 0;
+    std::vector<u32> ticks;
+    for (size_t w = 0; field_ && w < seats_.size(); ++w) ticks.push_back(field_->tick(w));
     field_ = std::make_unique<NetField>(race, std::move(info), 0);
-    field_->set_tick(tick);
+    for (size_t w = 0; w < ticks.size(); ++w) field_->set_tick(w, ticks[w]);
     if (tire_change_) field_->set_tire_change(tire_change_);
     for (size_t w = 0; w < standing_.size(); ++w)
         if (standing_[w].retired && !standing_[w].ours) field_->set_gone(w);
@@ -57,7 +60,7 @@ void NetRace::set_tire_change(std::function<void(sim::Session& solo, RemoteCar& 
 }
 
 void NetRace::take_service(size_t car) {
-    if (!field_ || car == 0 || car >= standing_.size()) return;
+    if (!field_ || car >= standing_.size() || run_here(car)) return;
     const Bytes* block = net_->car_info(standing_[car].id);
     if (!block) return;
     const std::optional<CarService> s = service_of(*block);
@@ -69,12 +72,14 @@ void NetRace::take_service(size_t car) {
                  double(s->events.back().clock) / kUnits, double(clock_) / kUnits);
 }
 
-void NetRace::publish_service(s64 clock) {
+void NetRace::publish_service(size_t car, s64 clock) {
     if (lost_ || !net_->joined() || net_->my_id() < 0) return;
-    const Bytes* now = net_->car_info(u8(net_->my_id()));
-    const std::vector<ServiceEvent> recent = service_.recent(clock);
-    net_->set_car_info(with_service(now ? ByteSpan(*now) : ByteSpan(), {race_.round, recent}));
-    if (!recent.empty())
+    const Bytes* now = net_->car_info(car ? standing_[car].id : u8(net_->my_id()));
+    const std::vector<ServiceEvent> recent = service_[car].recent(clock);
+    const Bytes block = with_service(now ? ByteSpan(*now) : ByteSpan(), {race_.round, recent});
+    if (car) net_->set_cpu_car_info(int(standing_[car].id) - int(gt3r::net::kCpuId), block);
+    else net_->set_car_info(block);
+    if (!recent.empty() && car == 0)
         LOG_INFO("Online: our car's service sent at %.2f s: %zu events, the newest kind %d at %.2f s", double(clock) / kUnits, recent.size(), int(recent.back().kind), double(recent.back().clock) / kUnits);
 }
 
@@ -93,7 +98,7 @@ void NetRace::handle(const gt3r::net::Event& e) {
         if (phase_ == Phase::Loading) phase_ = Phase::Ready;
         break;
     case K::Finish:
-        if (w > 0 && !standing_[size_t(w)].finished) {
+        if (w > 0 && !run_here(size_t(w)) && !standing_[size_t(w)].finished) {
             Standing& s = standing_[size_t(w)];
             s.finished = true;
             s.time_units = s64(std::llround(e.time * kUnits)), s.best_units = e.best >= 0 ? s64(std::llround(e.best * kUnits)) : -1;
@@ -103,7 +108,7 @@ void NetRace::handle(const gt3r::net::Event& e) {
         }
         break;
     case K::Contact:
-        if (w > 0 && field_ && int(e.target) == int(standing_[0].id)) field_->take_hit(size_t(w), e.contact, clock_);
+        if (const int on = world_of(e.target); w > 0 && field_ && on >= 0 && run_here(size_t(on))) field_->take_hit(size_t(w), e.contact, clock_, size_t(on));
         break;
     case K::Flag: { // (the host: a warning about a player)
         const int by = world_of(e.flag.reporter);
@@ -125,6 +130,7 @@ void NetRace::handle(const gt3r::net::Event& e) {
         lost_ = true;
         why_ = e.text;
         for (size_t k = 1; k < standing_.size(); ++k) {
+            if (run_here(k)) continue;
             if (!standing_[k].finished) standing_[k].retired = true;
             if (field_) field_->set_gone(k);
         }
@@ -172,6 +178,7 @@ void NetRace::frame(double dt) {
     if (phase_ == Phase::Ready && net_->now() >= start_at_) phase_ = Phase::Racing, pace_.reset(), steps_done_ = 0;
     if (!field_) return;
     for (size_t w = 1; w < standing_.size(); ++w) {
+        if (run_here(w)) continue;
         const gt3r::net::Link l = net_->link(standing_[w].id);
         Standing& s = standing_[w];
         s.linked = l.known, s.direct = l.direct, s.rtt_ms = l.known ? l.rtt_ms : 0;
@@ -203,9 +210,19 @@ void NetRace::after_step(s64 clock, const race::CarInput& ours, int laps) {
     clock_ = clock;
     if (!field_) return;
     field_->after_step(clock);
-    service_.end_step(s32(clock));
-    if (service_.take_changed()) publish_service(clock);
+    for (size_t w = 0; w < service_.size(); ++w) {
+        if (!run_here(w)) continue;
+        service_[w].end_step(s32(clock));
+        if (service_[w].take_changed()) publish_service(w, clock);
+    }
     const CarSnapshot s = field_->state(ours, clock, laps);
+    // The CPU cars' states, 30 a second each: half of them each step.
+    std::vector<CarSnapshot> cpu;
+    for (size_t w = 1; w < standing_.size(); ++w) {
+        if (!run_here(w)) continue;
+        CarSnapshot c = field_->state(w, {}, clock, w < laps_.size() ? laps_[w] : 0);
+        if ((s.tick + w) % 2 == 0) cpu.push_back(std::move(c));
+    }
     // GT4R_NET_DEBUG=1: every half second where every car is here, by the race's clock (two machines' logs compare).
     static const bool debug = std::getenv("GT4R_NET_DEBUG") != nullptr;
     if (debug && sim_ && clock % (30 * kClockPerStep) == 0)
@@ -218,13 +235,19 @@ void NetRace::after_step(s64 clock, const race::CarInput& ours, int laps) {
     if (!lost_ && net_->joined() && !retired_) {
         net_->send_state(s);
         ++states_sent_;
+        for (const CarSnapshot& c : cpu) net_->send_cpu_state(c);
         for (const NetField::Sent& h : field_->hits()) {
-            net_->send_contact(standing_[h.car].id, h.hit);
+            net_->send_contact(standing_[h.car].id, h.hit, h.from ? int(standing_[h.from].id) : -1);
+            if (h.from) continue;
             s64& last = hit_logged_[h.car];
             if (clock - last > 3000) LOG_INFO("Online: our car hit %s's (%.0f N s) at %.2f s", standing_[h.car].player.c_str(), std::hypot(h.hit.jx, h.hit.jz), double(clock) / kUnits);
             last = clock;
         }
-        for (const NetField::Flag& f : field_->take_flags()) net_->report_flag(standing_[f.car].id, f.kind, f.value);
+        for (const NetField::Flag& f : field_->take_flags()) {
+            // (a CPU car's or a stand-in's: nobody to warn about)
+            if (standing_[f.car].cpu || race_.cars[seats_[f.car]].stand_in) LOG_DEBUG("Online: %s %s (%.2f)", standing_[f.car].player.c_str(), gt3r::net::flag_text(f.kind), double(f.value));
+            else net_->report_flag(standing_[f.car].id, f.kind, f.value);
+        }
         net_->poll(); // (out at once)
     }
     // A finish claimed against our own sight of it.
@@ -247,6 +270,15 @@ void NetRace::finished(s64 units, s64 best_units) {
     for (size_t w = 1; field_ && w < standing_.size(); ++w)
         LOG_INFO("Online: %s: %u states, last error %.3f m, round trip %.1f ms; %zu service events, %u runs again", standing_[w].player.c_str(), field_->remote(w).states(), double(field_->remote(w).last_error()),
                  standing_[w].rtt_ms, field_->remote(w).service().size(), field_->remote(w).reruns());
+}
+
+void NetRace::cpu_finished(size_t car, s64 units, s64 best_units) {
+    if (car == 0 || car >= standing_.size() || !run_here(car) || standing_[car].finished) return;
+    Standing& s = standing_[car];
+    s.finished = true, s.time_units = units, s.best_units = best_units;
+    if (field_) field_->set_finished(car);
+    if (!lost_ && net_->joined()) net_->send_cpu_finish(s.id, double(units) / kUnits, best_units >= 0 ? double(best_units) / kUnits : -1.0);
+    LOG_INFO("Online: %s (CPU car) finished in %.3f s", s.player.c_str(), double(units) / kUnits);
 }
 
 void NetRace::observed_finish(size_t car, s64 units) {

@@ -19,7 +19,9 @@ namespace {
 using gt3r::ee::F;
 namespace rules = sim::rules;
 
-constexpr u32 kEmitReturn = 0x3668BC, kSprayReturn = 0x3668D8; // (0x3667A8's calls of 0x395C70 / 0x395C98)
+// (0x3667A8's calls of 0x395C70 / 0x395C98: the same distance into it in every release)
+u32 emit_return() { return pa(0x3667A8) + 0x114; }
+u32 spray_return() { return pa(0x3667A8) + 0x130; }
 
 // Each car's emits handed on in the current call of 0x3668F0.
 std::map<int, int>& emitted() {
@@ -63,9 +65,9 @@ void add_branch_counts(Taps& taps) {
     if (!once) once = true, std::atexit(print_branches);
     taps.add({0x35D248, "(branches)", [](Ee& e) {
                   const u32 car = u32(e.a(0)), P = e.r32(car + 0x10);
-                  const u8 sit = e.r8(car + 0x788);
-                  if (e.r8(P + 0x32) == 1 && sit != 0) {
-                      const int i = e.r8(car + sim::layout::kState + 0x440), w = int(e.a(1));
+                  const u8 sit = e.r8(car + car_off(0x788));
+                  if (e.r8(P + block_off(0x32)) == 1 && sit != 0) {
+                      const int i = e.r8(car + car_off(sim::layout::kState + 0x440)), w = int(e.a(1));
                       int m = (w + i) % 4;
                       if ((i & 7) >= 4) m = 3 - m;
                       ++branches()[sit < 7 * m ? "spring: sitting, before its turn" : sit == 7 * m ? "spring: sitting, at its turn" : "spring: sitting, past its turn"];
@@ -92,14 +94,14 @@ void add_taps_parts(Taps& taps) {
                   const u32 car = u32(e.a(0));
                   static const char* spray = std::getenv("GT4R_STEP_SPRAY");
                   for (u32 w = 0; spray && *spray == '1' && w < 4; ++w) {
-                      const u32 at = car + sim::layout::kGround0 + sim::layout::kGroundSize * w + 0x33;
+                      const u32 at = car + car_off(sim::layout::kGround0 + sim::layout::kGroundSize * w + 0x33);
                       e.w8(at, u8(e.r8(at) | 0x20));
                   }
                   return car;
               },
               [](TapCall& t) { emitted()[t.car_index] = 0; }});
     // (at 0x395C70 the car is 0x3667A8's $s0, the velocity its $s2, the record its $a1)
-    taps.add({0x395C70, "parts: tire emit", [](Ee& e) { return e.g32(31) == kEmitReturn ? e.g32(16) : 0; }, [](TapCall& t) {
+    taps.add({0x395C70, "parts: tire emit", [](Ee& e) { return e.g32(31) == emit_return() ? e.g32(16) : 0; }, [](TapCall& t) {
                   rules::TireEmit e;
                   const int n = emitted()[t.car_index]++;
                   if (!ours(t, n, e)) {
@@ -109,7 +111,7 @@ void add_taps_parts(Taps& taps) {
                   compare(t, e, u32(t.ee.a(1)), t.ee.g32(18));
               }});
     if (std::getenv("GT4R_STEP_SPRAY") || std::getenv("GT4R_PARTS_BRANCHES")) // (no ground of the runs' courses has the flag)
-    taps.add({0x395C98, "parts: tire spray", [](Ee& e) { return e.g32(31) == kSprayReturn ? e.g32(16) : 0; }, [](TapCall& t) {
+    taps.add({0x395C98, "parts: tire spray", [](Ee& e) { return e.g32(31) == spray_return() ? e.g32(16) : 0; }, [](TapCall& t) {
                   rules::TireEmit e;
                   if (!ours(t, emitted()[t.car_index] - 1, e) || !e.spray) {
                       t.mem_i("spray not ours", u32(t.ee.a(1)), 0xFFFFFFFFu);
@@ -123,7 +125,7 @@ void parts_before_run(Ee& ee, const OrigRace& o) {
     // GT4R_STEP_CATEGORY=k: the first car's category (P + 0x32) made k before the race's first step (no car of the disc is of
     // category 1 or 6: the pod's sitting spring rates, the paired wheels' emits).
     if (const char* k = std::getenv("GT4R_STEP_CATEGORY")) {
-        ee.w8(o.params(0) + 0x32, u8(std::atoi(k)));
+        ee.w8(o.params(0) + block_off(0x32), u8(std::atoi(k)));
         std::printf("  the first car's category made %d\n", std::atoi(k));
     }
 }

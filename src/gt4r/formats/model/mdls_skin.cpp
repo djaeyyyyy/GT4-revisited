@@ -29,6 +29,56 @@ void need(ByteSpan d, size_t at, size_t n) {
     if (at > d.size() || d.size() - at < n) throw FormatError("MDLS skin: data out of range");
 }
 
+// A packed block stored as VIF unpacks (docs/formats/model.md "The unpacks' block"): f32 scale, u8 vertices, u8 the normals'
+// place, u8 vertices, u8 0xFD; +0x10 a DMA tag with the quadwords after +0x20; from +0x18 VIF codes: for each batch of up to 32
+// vertices, s16 position[3], s8 normal[3], 5-bit weights (of 16) and u8 bone[3], four rows of the palette each, 0xFF none.
+SkinBlock read_unpacked_block(ByteSpan d, size_t at) {
+    need(d, at, 0x20);
+    SkinBlock b;
+    const float scale = f32_at(d, at);
+    const u32 n = d[at + 4];
+    b.dest = d[at + 5];
+    const size_t end = at + 0x20 + size_t(rd16(d, at + 0x10)) * 16;
+    need(d, at, end - at);
+    b.vertices.resize(n);
+    size_t base = 0, placed = 0;
+    for (size_t p = at + 0x18; p + 4 <= end;) {
+        const u32 code = rd32(d, p), cmd = code >> 24 & 0x7F, num = code >> 16 & 0xFF;
+        p += 4;
+        if (cmd < 0x60) { // (STCYCL, NOP)
+            if (cmd > 1) throw FormatError("MDLS skin: an unknown VIF code");
+            continue;
+        }
+        const bool positions = cmd == 0x69, bytes = cmd == 0x6A, weights = cmd == 0x6F;
+        if (!positions && !bytes && !weights) throw FormatError("MDLS skin: an unknown unpack");
+        if (positions) base = placed, placed += num;
+        if (!num || base + num > n || placed != base + num) throw FormatError("MDLS skin: batch past the vertex count");
+        const size_t each = positions ? 6 : bytes ? 3 : 2;
+        need(d, p, each * num);
+        for (u32 i = 0; i < num; ++i) {
+            SkinVertex& v = b.vertices[base + i];
+            const size_t o = p + each * i;
+            if (positions) {
+                v.packed = true, v.scale = scale, v.weight_unit = 0x3C000000u; // (a weight of 16 unpacks to 128)
+                for (int k = 0; k < 3; ++k) v.ipos[k] = s16(rd16(d, o + 2 * size_t(k))), v.pos[k] = float(v.ipos[k]) * scale;
+            } else if (weights) {
+                for (int k = 0; k < 3; ++k) {
+                    v.iweight[k] = s32(rd16(d, o) >> (5 * k) & 0x1F) << 3;
+                    v.weights[size_t(k)] = float(v.iweight[k]) / 128.0f;
+                }
+            } else if (code & 0x4000) { // (unsigned: the bones)
+                for (int k = 0; k < 3; ++k) v.bones[size_t(k)] = d[o + size_t(k)] == 0xFF ? u8(0) : u8(d[o + size_t(k)] / 4);
+            } else {
+                for (int k = 0; k < 3; ++k) v.inormal[k] = std::int8_t(d[o + size_t(k)]), v.normal[k] = float(v.inormal[k]) / 127.0f;
+            }
+        }
+        p += (each * num + 3) & ~size_t(3);
+    }
+    if (placed != n) throw FormatError("MDLS skin: fewer vertices than counted");
+    b.end = end;
+    return b;
+}
+
 } // namespace
 
 std::vector<Bone> read_bones(ByteSpan d) {
@@ -68,7 +118,8 @@ SkinBlock read_skin_block(ByteSpan d, size_t at, bool packed) {
         // f32 scale, u8 vertices, u8 the normals' place; groups: u8 count (| 0x80: another
         // follows), u8 4, u8 bone[4], then per vertex s16 position[3] x scale, (s8 normal[3] / 127
         // when they have a place), s8 weight[4] / 127.
-        need(d, at, 6);
+        need(d, at, 8);
+        if (d[at + 7] != 4) return read_unpacked_block(d, at); // (a group's second byte is always 4)
         const float scale = f32_at(d, at);
         const u32 n = d[at + 4];
         b.dest = d[at + 5];
@@ -186,7 +237,7 @@ void blend(const SkinVertex& v, const Palette& palette, float pos[3], float norm
     auto e = [&](int k, int r, int i) { return F(m[k]->at(r, i)); };
     F w[4], p[3], n[3];
     for (int k = 0; k < 4; ++k)
-        w[k] = v.packed ? gt3r::ee::int_to_f(v.iweight[k]) * F::raw(0x3C010204u) : F(v.weights[size_t(k)]);
+        w[k] = v.packed ? gt3r::ee::int_to_f(v.iweight[k]) * F::raw(v.weight_unit) : F(v.weights[size_t(k)]);
     const F scale = v.packed ? F(v.scale) : F::raw(0x3F800000u);
     for (int i = 0; i < 3; ++i) {
         p[i] = (v.packed ? gt3r::ee::int_to_f(v.ipos[i]) : F(v.pos[i])) * scale;
@@ -259,7 +310,7 @@ BoundSkin::BoundSkin(const std::vector<gt3r::scene::Mesh>& bind, const SkinTable
                 Skinned k;
                 for (int j = 0; j < 4; ++j) {
                     k.bones[size_t(j)] = s->bones[size_t(j)];
-                    k.w[j] = (s->packed ? gt3r::ee::int_to_f(s->iweight[j]) * F::raw(0x3C010204u) : F(s->weights[size_t(j)])).host();
+                    k.w[j] = (s->packed ? gt3r::ee::int_to_f(s->iweight[j]) * F::raw(s->weight_unit) : F(s->weights[size_t(j)])).host();
                 }
                 const F scale = s->packed ? F(s->scale) : F::raw(0x3F800000u);
                 for (int i = 0; i < 3; ++i) {

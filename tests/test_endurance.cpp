@@ -123,7 +123,7 @@ TEST(endurance_total_time_display) {
     CHECK(race::total_time_display(10, 0) && race::total_time_display(0, 60000) && !race::total_time_display(9, 0) && !race::total_time_display(0, 0));
     int ran = 0;
     for (const std::unique_ptr<Disc>& d : test::discs()) {
-        if (d->info().game != Game::GT4) continue;
+        if (d->info().game != Game::GT4 || test::online_test(*d)) continue;
         ++ran;
         const std::shared_ptr<const gt3r::CoreImage> image = d->program_image();
         const race::DisplayLayout l = race::read_total_race_layout(image->program, image->load_address);
@@ -221,6 +221,16 @@ TEST(endurance_free_practice_flow) {
     // Places by the bests: car 1 (fastest), car 0, then car 2 with no time yet.
     CHECK(flow.car(2).best_lap_ms < 0);
     CHECK(flow.place(1) == 1 && flow.place(0) == 2 && flow.place(2) == 3);
+
+    // Rolled in from behind the line (a course without pits): the clock runs from the first step, the lap from the line.
+    Field in({2.0f, 2.5f, 1.0f}, 100);
+    s.start = race::StartType::Rolling, s.back = {0, 0, 0};
+    race::RaceFlow rolled(s, in.cars);
+    CHECK(rolled.clock_running());
+    while (rolled.car(0).counter == 0) in.step(), rolled.step(in.cars);
+    CHECK(rolled.car(0).base_ms > 0);
+    for (int i = 0; i < 60; ++i) in.step(), rolled.step(in.cars);
+    CHECK(std::llabs(rolled.lap_ms(0) - 1000) <= 34);
 }
 
 // Power & Speed (DynamicsConductorMachineTest): the goal and split points by the test's kind from the program's distances

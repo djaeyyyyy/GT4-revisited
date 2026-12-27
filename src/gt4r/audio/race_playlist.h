@@ -37,7 +37,8 @@ public:
     // A round under way at place `p` of the order: the places before it played.
     void resume(int p);
     bool shuffle() const { return shuffle_; }
-    void set_shuffle(bool s, u16 seed) { shuffle_ = s, seed_ = seed; }
+    // `online_test`: the order as the online public test draws it (ProgramRandom).
+    void set_shuffle(bool s, u16 seed, bool online_test = false) { shuffle_ = s, seed_ = seed, online_test_ = online_test; }
     u16 seed() const { return seed_; }
 
     // The order made again (0x437EB8): in the rows' own order (0x437EF0), or shuffled (0x437F58).
@@ -48,10 +49,6 @@ public:
     // round; when the round is through, a new one starts. -1 when no row is enabled.
     int next();
 
-    // The program's random numbers (0x579330, 0x578598): a state stepped as s = 17 s + 17, the
-    // result s ^ (s rotated by 16), made a float of 0..1 by its own normalisation.
-    static u32 random_step(u32& state);
-    static float random_float(u32 bits);
 
 private:
     std::vector<Row> rows_;
@@ -59,6 +56,7 @@ private:
     bool shuffle_ = false;
     bool none_ = false; // no row enabled
     u16 seed_ = 0;
+    bool online_test_ = false;
 };
 
 } // namespace gt4r::audio

@@ -62,11 +62,13 @@ TEST(disc_menu_championship_grid_race_two) {
         kg.push_back(fig ? s32(fig->weight) : 0), ps.push_back(fig ? gt3r::ee::to_int(fig->power) : 0);
         std::printf("  %-20s %d kg %d PS\n", race1[i], kg.back(), ps.back());
     }
-    CHECK((menu::championship_grid_places(kg, ps) == std::vector<int>{5, 3, 0, 1, 2, 4}));
+    // (Spec II's own parts: the BTR of 375 PS is in the second class, the RGT's and the RX-7's)
+    const std::vector<int> places = test::spec_ii(*disc) ? std::vector<int>{5, 2, 0, 3, 1, 4} : std::vector<int>{5, 3, 0, 1, 2, 4};
+    CHECK(menu::championship_grid_places(kg, ps) == places);
     // The race side's call: each entry's car and equipment (the player's as sold).
     std::vector<std::pair<std::string, std::optional<sim::Equipment>>> entries;
     for (size_t i = 0; i < grid.size(); ++i) entries.emplace_back(race1[i], i == 0 ? std::nullopt : std::optional<sim::Equipment>(eq[i]));
-    CHECK((menu::championship_grid_places(*f.rt, entries) == std::vector<int>{5, 3, 0, 1, 2, 4}));
+    CHECK(menu::championship_grid_places(*f.rt, entries) == places);
 }
 
 // A Tuning Car Grand Prix left with Exit before its first race and taken up again (the original on the US disc, PCSX2): drawn,
@@ -114,6 +116,7 @@ TEST(disc_menu_championship_grid_taken_up_again) {
         for (int p : places) std::printf(" %d", p);
         std::printf("\n");
         // RUF 1st, Opera 2nd, Spoon 3rd, NISMO 4th, Mine's 5th, the player 6th.
-        CHECK((places == std::vector<int>{5, 3, 0, 1, 4, 2}));
+        // (Spec II's weights and powers: quotients 3 3 2 3 2, so Opera, Spoon, NISMO, RUF, Mine's, the player)
+        CHECK(places == (test::spec_ii(*disc) ? std::vector<int>{5, 2, 3, 0, 4, 1} : std::vector<int>{5, 3, 0, 1, 4, 2}));
     }
 }

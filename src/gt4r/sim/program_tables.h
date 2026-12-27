@@ -11,10 +11,12 @@
 // of SCUS-97328 v1.01's with the release's own values written over them, every table still named by its v1.01 address. A
 // release's table may lack bytes v1.01's has (a gap: served as 0, absent in that program) and may hold step counts at its
 // own step rate (Europe's 50 a second: served at 60 a second, the same in seconds, and checked so). The Simplified Chinese program has some
-// tables' parts at places of their own, each part checked where it is.
+// tables' parts at places of their own, each part checked where it is. The online public test's own values are read from
+// its program (release_values): stretches of v1.01's tables at their places there.
 
 #include "gt4r/base/types.h"
 
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -28,6 +30,7 @@ enum class Release : u8 {
     Europe, // SCES-51719 v1.00 (PAL; its program steps 50 times a second)
     Japan,  // SCPS-17001 v1.05 (NTSC-J), and SCAJ-30007 v1.01 (Traditional Chinese): another build of it, the same rules and values
     SimplifiedChinese, // SCCS-60002 v1.00 (NTSC)
+    OnlineTest, // SCUS-97436 v1.00 (the online public test; its values read from its program: release_values)
 };
 const char* release_name(Release r); // "SCUS-97328 v1.01"
 // The release whose program `image` (loaded at `load`) is, by its code (the routines reference_build recognizes, as each
@@ -38,10 +41,13 @@ bool traditional_chinese_build(ByteSpan image, u32 load);
 
 struct ProgramTable {
     const char* what; // "the static physics block"
-    u32 address;      // its place in SCUS-97328 v1.01
+    u32 address;      // its place in SCUS-97328 v1.01 or the release that introduced it
     ByteSpan bytes;   // ours
     bool contains(u32 a) const { return a >= address && a - address < bytes.size(); }
 };
+// Online uses two controller settings for the view in place of the retail heading follower.
+// Its ten bytes are compared with the retail defaults expressed in the Online layout.
+const ProgramTable& online_view_settings();
 // Every table of a release, by address (none overlaps the next).
 std::span<const ProgramTable> gt4_tables(Release r = Release::Us);
 // The table holding v1.01 address `a` (null: none).
@@ -50,6 +56,21 @@ const ProgramTable* gt4_table_at(u32 a, Release r = Release::Us);
 u64 gt4_tables_hash(Release r = Release::Us);
 // How many bytes of a release's tables are its own (differ from v1.01's).
 size_t gt4_release_bytes(Release r);
+
+// A release whose own values are read from its program (the online public test): its tables (v1.01's, each named by its
+// v1.01 address) with the release's stretches read from `image` at their places there; an address word stays v1.01's.
+// Null for a release whose values are written out (gt4_tables).
+struct ReleaseValues {
+    std::vector<std::vector<u8>> bytes;
+    std::vector<ProgramTable> tables;
+    size_t read = 0; // bytes read from the program
+    size_t own = 0;  // of them, unlike v1.01's
+    const ProgramTable* table_at(u32 a) const;
+};
+std::shared_ptr<const ReleaseValues> release_values(Release r, ByteSpan image, u32 load);
+// The place in a release's program of v1.01 address `a` inside one of the release's own stretches (release_values); 0
+// outside them.
+u32 release_place(Release r, u32 a);
 
 // A disc's program against our tables.
 struct TableCheck {

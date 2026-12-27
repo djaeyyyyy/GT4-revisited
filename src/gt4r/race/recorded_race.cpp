@@ -96,7 +96,8 @@ RecordedRace::RecordedRace(Disc& disc, db::SpecDb& sdb, sim::ai::DemoRun run) : 
         std::optional<CarStart> rolling;
         float distance = 0;
         if (start == StartType::Rolling && speed > 0) {
-            distance = float(sim::rules::rolling_start_distance(-int(std::lround(back)), int(std::lround(cs.spacing_m)), int(entries.size()), e.grid_place));
+            distance = float(sim::rules::rolling_start_distance(-int(std::lround(back)), int(std::lround(cs.spacing_m)),
+                                                                      program.release() == sim::Release::OnlineTest ? std::max(0, entries[0].grid_place) + 1 : int(entries.size()), e.grid_place));
             rolling.emplace();
             rolling->kind = start_kind ? start_kind : distance < 0 ? 2 : 1;
             rolling->distance = int(distance), rolling->speed = int(std::lround(speed * 3.6f));
@@ -126,7 +127,7 @@ RecordedRace::RecordedRace(Disc& disc, db::SpecDb& sdb, sim::ai::DemoRun run) : 
     }
     if (ad) {
         sim::ai::Pace pace = sim::ai::pace_for(*ev);
-        pace.solo = solo, pace.random_spread = true, pace.strip = cs.strip, pace.start_look = u8(std::max(0, start_code_digit(cs.code, 3)));
+        pace.solo = solo, pace.random_spread = true, pace.strip = cs.strip, pace.way = u8(cs.way), pace.start_look = u8(std::max(0, start_code_digit(cs.code, 3)));
         std::vector<size_t> cars(entries.size());
         for (size_t i = 0; i < cars.size(); ++i) cars[i] = i;
         p.field = std::make_unique<sim::ai::Field>(session, *ad, program, cars, pace);
@@ -178,8 +179,7 @@ RecordedRace::RecordedRace(Disc& disc, db::SpecDb& sdb, sim::ai::DemoRun run) : 
     // A free run's recording starts at its lap's line: the car's record as the recorder kept it, the clock two steps on, its times
     // from the line (0x359D40).
     if (const std::optional<replay::RecorderState> st = replay::recorder_state(d.streams[0]); solo && st) {
-        sim::Record r;
-        r.car = session.record(0), r.x = session.gt4_record(0), r.layout = session.wheel_layout(0);
+        sim::Record r = session.whole_record(0);
         sim::load_car_record(r, st->car);
         if (p.field) p.field->release_rolling(0);
         session.load_moment(0, r.car, r.x);
@@ -220,6 +220,17 @@ void RecordedRace::step() {
         for (const size_t i : e.finished) p.field->finish_run(session, i);
     if (e.lap_done(0)) laps_.push_back(flow_.car(0).last_lap_ms), laps_in_run_ = run_.over(at_) ? laps_in_run_ : laps_.size();
     ++at_;
+}
+
+void GhostLap::step(sim::Session& car, sim::ai::Field* planner, size_t k) const {
+    if (k < given.size()) car.give(0, given[k]);
+    else if (from_line) car.set_pit_flags(0, recorded_lap_flags(k));
+    const PadRecord& f = frames[k];
+    CarInput in = k < held.size() ? held[k] : sim::ai::pad_input(replay::PadRecord{f.bytes});
+    in.pad = &f;
+    if (planner) planner->step(car, std::span<CarInput>(&in, 1), -1, 0);
+    else car.step_once(std::span<const CarInput>(&in, 1));
+    if (s64(k) == release_at && car.cars()[0].rolling && (!planner || planner->release_rolling(0))) car.release_start(0);
 }
 
 std::unique_ptr<sim::Session> recorded_lap_car(Disc& disc, db::SpecDb& db, const replay::Demonstration& lap) {

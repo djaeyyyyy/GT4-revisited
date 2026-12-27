@@ -51,7 +51,8 @@ TEST(disc_gt_mode_progress_saved_and_exported) {
         CHECK(done >= 250 && done < 400);
         script::Vm& vm = f.rt->vm();
         auto can = [&vm](const char* fn) { return vm.call(vm.lookup(std::string("GTmodeProject::") + fn), {}).truthy(); };
-        CHECK(can("canEntryEndurance") && can("canEntryGTWorldChamp") && !can("canEntryExtreme"));
+        // (Spec II's Extreme Hall asks for the International B license alone, and the game played forward has it.)
+        CHECK(can("canEntryEndurance") && can("canEntryGTWorldChamp") && can("canEntryExtreme") == test::spec_ii(*disc));
         // Photo travel's places: the ones open (the courses the weeks gone by have given).
         int photo = 0, places = 0;
         if (const std::vector<Value>* list = vm.lookup("GTmodeProject::EventData::PhotoStageList").items())
@@ -89,15 +90,16 @@ TEST(disc_gt_mode_progress_saved_and_exported) {
         CHECK(best == "0'10.050");
     }
     // On a card image and back: the same four files.
+    const std::string product = disc->info().product;
     const std::filesystem::path card = dir / "memorycard";
     std::string why;
-    const Bytes image = save::export_card(card.string(), std::nullopt, &why);
+    const Bytes image = save::export_card(card.string(), std::nullopt, &why, product);
     CHECK(!image.empty());
     const std::filesystem::path back = dir / "back";
     std::filesystem::create_directories(back);
-    CHECK(save::import_card(image, back.string()).ok);
-    for (const char* name : {"BASCUS-97328GAMEDATA", "garage", "icon.sys", "icon0.ico"}) {
-        const Bytes a = file_bytes(card / "BASCUS-97328GAMEDATA" / name), b = file_bytes(back / "BASCUS-97328GAMEDATA" / name);
+    CHECK(save::import_card(image, back.string(), product).ok);
+    for (const std::string& name : {product + "GAMEDATA", std::string("garage"), std::string("icon.sys"), std::string("icon0.ico")}) {
+        const Bytes a = file_bytes(card / (product + "GAMEDATA") / name), b = file_bytes(back / (product + "GAMEDATA") / name);
         CHECK(!a.empty() && a == b);
     }
 }

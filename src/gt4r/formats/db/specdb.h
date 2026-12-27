@@ -110,6 +110,11 @@ public:
     SpecDb(Reader read, const Lister& list, std::string language = "american");
 
     const std::string& folder() const { return folder_; } // "specdb/GT4_US2560/"
+    // The language the names are read in: the one asked for, else (a set without its CAR_NAME_<language>) the set's Japanese
+    // ones, as the program (0x303968 in SCUS-97436 looks it up in its list, japanese and american, and takes the list's first
+    // when it is not there). Gran Turismo 4 Spec II's menus are in five languages; its names, in either table, are English.
+    const std::string& language() const { return language_; }
+    std::string names_of(const std::string& language) const;
     // Gran Turismo 4 Prologue's set, read in Gran Turismo 4's layout (specdb_prologue.h).
     bool prologue() const { return prologue_; }
     std::vector<std::string> table_names() const { return names_; }
@@ -121,6 +126,8 @@ public:
     // Whether the disc (with the mods' files) has a file at `path`.
     bool has_file(const std::string& path) const { return read_(path).has_value(); }
 
+    // The name of the files of a car whose paints are rows `group` of VARIATION<language> (car/lod/<name>); empty when there are none.
+    std::string paint_model(const std::string& language, u32 group);
     std::vector<CarEntry> cars();
     // The row of table `table_id` among the parts a car has as sold (DEFAULT_PARTS, the row
     // labelled "df_pt_<car label>": pairs of u32 row id, u32 table id); nullopt when it has none.

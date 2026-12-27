@@ -9,6 +9,7 @@
 #include "gt4r/race/posture_solver.h"
 
 #include <array>
+#include <vector>
 
 namespace gt4r::race::posture {
 
@@ -34,12 +35,24 @@ struct Cockpit {
     F lever_scale{};
     V3 place_7c{};               // +0x7C, scale +0x78
     F scale_78{};
+    V3 place_third{f(0.512999952f), f(1.02199996f), f(-0.104999997f)}; // the third lever place of a style 3 lever (0x3B1DB0)
     bool handlebars = false;
     V3 grip[2]{}, grip_axis[2]{};
     bool no_heave = false;       // vtable slot 47
 };
 // Throws FormatError on a car file without an info or a parts block. `co_driver`: the other seat's.
 Cockpit read_posture_cockpit(ByteSpan car_file, bool co_driver);
+
+// A seat moved to the car's other side (a mod car's own body with its driver on the other side, mod_car_body.h): the seat,
+// steering wheel and pedals moved straight across, by twice the seat's distance from the centerline, as the program moves a
+// co-driver; the levers' places mirrored across the centerline, so a lever on a center console stays on it and one beside
+// the seat goes beside the new seat. The hand that changes gear follows the lever's side (set_places). A lever's throw (its
+// pivot, place_7c) stays as it is: a car's gate is the same with the driver on either side.
+void move_to_other_side(Cockpit& c);
+// The car's seats (the driver's first, then a co-driver's) moved to the other side when the driver's is not on the side
+// wanted (`left`: the car's x < 0). A centered seat (a single-seater, the handlebar cockpits) has no side and stays.
+// Returns whether they moved.
+bool seat_driver(std::vector<Cockpit>& seats, bool left);
 
 // What the driver does in a step: the program's 64 floats (0x402320 makes them, 0x403260 moves them on), by byte offset.
 // Those the posture reads: +0x00 head roll, +0x04 head pitch, +0x08 lean, +0x0C the body's pitch, +0x10 .. +0x18 heave,

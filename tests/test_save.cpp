@@ -212,8 +212,9 @@ TEST(save_game_data_round_trip) {
 }
 
 // A card's folder: a new save, saved over, loaded into another game; the garage's cars come
-// back from their slots and the credits from the garage file's header; a garage file of another
-// save is refused.
+// back from their slots and the credits from the garage file's header. An older game data file of
+// the same game is loaded as the program loads it, taking the garage file's serial and credits;
+// a garage file of another save is refused.
 TEST(save_card_folder) {
     const std::string dir = (std::filesystem::temp_directory_path() / "gt4r-save-test-card").string();
     std::filesystem::remove_all(dir);
@@ -235,7 +236,24 @@ TEST(save_card_folder) {
     t.money = 6'000;
     CHECK(other.save(t) == save::Result::Ok);
     menu::GameState u;
-    CHECK(save::GameSave(dir, made_up_codes()).load(u) == save::Result::Ok && u.money == 6'000);
+    CHECK(save::GameSave(dir, made_up_codes()).load(u) == save::Result::Ok && u.money == 6'000 && u.garage_serial == 2); // garage {2, 3}
+    // This game data (serial 2) kept; three saves more make the garage file's serials {4, 5}. The kept game data beside it is
+    // loaded with the file's first serial, and its next save is one with the file.
+    const std::string data = card.folder() + "BASCUS-97328GAMEDATA";
+    const std::string older = dir + "-older";
+    std::filesystem::copy_file(data, older, std::filesystem::copy_options::overwrite_existing);
+    u.money = 6'500;
+    save::GameSave again(dir, made_up_codes());
+    CHECK(again.save(u) == save::Result::Ok && u.garage_serial == 3); // {2, 3}
+    CHECK(again.save(u) == save::Result::Ok && u.garage_serial == 4); // {4, 3}
+    CHECK(again.save(u) == save::Result::Ok && u.garage_serial == 5); // {4, 5}
+    std::filesystem::copy_file(older, data, std::filesystem::copy_options::overwrite_existing);
+    menu::GameState w;
+    save::GameSave kept(dir, made_up_codes());
+    CHECK(kept.load(w) == save::Result::Ok && w.garage_serial == 4 && w.money == 6'500 && w.username == "Driver");
+    CHECK(kept.save(w) == save::Result::Ok && w.garage_serial == 5);
+    CHECK(save::GameSave(dir, made_up_codes()).load(w) == save::Result::Ok && w.garage_serial == 4);
+    std::filesystem::remove(older);
     // A game data file of another save beside this garage file.
     menu::GameState stranger = a_game();
     stranger.garage_key = 0x1111;

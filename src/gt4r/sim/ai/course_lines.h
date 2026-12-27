@@ -63,6 +63,9 @@ public:
     // 0x46B480 in the program's arithmetic: line k's place at course distance s (any lap), from the span around point `hint`;
     // false (the outputs kept) where the line has none.
     bool place(int line, int hint, gt3r::ee::F s, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h) const;
+    // The online public test's 0x2DE920: the place `along` meters on along the line from its place at course distance s (the
+    // stop line: at course distance s + along).
+    bool place_along(int line, int hint, gt3r::ee::F s, gt3r::ee::F along, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h) const;
     // 0x46ADE8: where a car that starts on a driving line stands: the line (its fallback) at course distance s, the road
     // under it there (its triangle the car's hint), facing the line's place 10 m on. `one_way`: a course without a lap (the
     // distance no less than the line's last point's less a lap). False without the line.
@@ -91,6 +94,7 @@ public:
     const RoadGround* ground() const { return ground_; }
 
 private:
+    bool place_at(int line, int hint, gt3r::ee::F s, const gt3r::ee::F* along, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h) const;
     void prepare(int k);
     int span(int k, int hint, float s, int& from, int& to) const;
 
@@ -100,6 +104,9 @@ private:
     std::array<std::vector<LinePoint>, 8> lines_;
     std::array<std::array<s8, 6>, 8> fallback_{};
     bool japan_ = false; // SCPS-17001 v1.05 (no stretch lengths, rises, pitches or crests)
+    bool online_test_ = false; // SCUS-97436 v1.00 (a place's fraction corrected by the course's distance there)
+    // How far above a height the road under a point is sought (0x395760): 5 m; the online public test's 2 m.
+    gt3r::ee::F road_lift() const { return gt3r::ee::F::raw(online_test_ ? 0x40000000 : 0x40A00000); }
 };
 
 } // namespace gt4r::sim::ai

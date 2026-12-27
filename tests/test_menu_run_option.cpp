@@ -126,6 +126,30 @@ TEST(menu_option_menu_places_its_list) {
     CHECK(std::fabs(end - 456) < 0.5f);
 }
 
+// A menu whose index no script sets shows its chosen row alone from the first picture, not its list; where the layout packs
+// by sides, the list and its rows open as wide as the menu though the layout gives them another width (Spec II's Event
+// Synthesizer: a list of 160 in a menu of 187).
+TEST(menu_option_menu_unset_and_by_sides) {
+    for (const bool sides : {false, true}) {
+        std::string text = layout();
+        if (sides) text.insert(text.find("has_script"), "packable digit {1} ");
+        for (size_t at = 0; (at = text.find("geometry rectangle {0 0 150 24}", at)) != std::string::npos; ++at) text.replace(at, 31, "geometry rectangle {0 0 120 24}");
+        menu::Runtime rt(no_files());
+        const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(text))->child("Top");
+        rt.open_page(top, true);
+        rt.update();
+        const std::shared_ptr<menu::LiveWidget> mid = top->child("Mid"), list = mid->child("popup")->child("vbox"), shadow = mid->child("popup")->child("shadow");
+        CHECK(rt.by_sides() == sides && !shadow->visible() && !list->children[0]->visible());
+        CHECK(list->children[1]->visible() && !list->children[2]->visible() && !list->children[5]->visible());
+        rt.set_focus(*top, mid);
+        rt.key(menu::Key::Accept);
+        rt.settle();
+        const float wide = sides ? 150.0f : 120.0f;
+        CHECK(shadow->visible() && list->children[5]->visible() && list->data.rect("geometry")->w == wide && shadow->data.rect("geometry")->w == wide);
+        if (sides) CHECK(list->children[3]->data.rect("geometry")->w == wide);
+    }
+}
+
 // Prologue's page takes Start as Accept and makes its activate event on itself (0x230548): a page without a focus hears
 // onActivate from either (its opening movie is skipped so); Gran Turismo 4's page takes neither without a focus.
 TEST(menu_prologue_start_activates_the_page) {

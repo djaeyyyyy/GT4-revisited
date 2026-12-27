@@ -13,6 +13,9 @@
 
 namespace gt4r {
 
+// The disc is the online public test's, Gran Turismo 4 Spec II's too (its own rules, docs/specs/physics.md "The releases").
+bool online_test_disc(App& app);
+
 // The screen settings of the racing views and of the replays and B-spec races, kept while the app runs.
 race::PictureSettings& picture_settings(bool replay);
 // The screen settings from the game's options at a race's start, and what the pause changed back into them after it.

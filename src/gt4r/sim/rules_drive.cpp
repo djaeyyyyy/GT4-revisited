@@ -223,8 +223,11 @@ s32 down_speed(const ex::Car& c, const DriveExtra& x, u16 v) { return c.control 
 int shift_auto(ex::Car& c, const DriveExtra& x, const WheelLayout& l, const TireExtra& tires, const DriveTables& t, bool kickdown) {
     const DrivelineBlock& d = x.d;
     const int g = c.gear;
-    if (c.antihunt != 0) c.antihunt = u16(c.antihunt - 1);
-    if (kickdown) kickdown_level(c);
+    // (the online public test's, 0x230468, keeps neither an anti-hunt count nor a kick-down level: its kick-down takes the
+    // gear for the speed; rolling back off the throttle in reverse it goes on to the mode's shifts)
+    const bool beta = t.online_test;
+    if (!beta && c.antihunt != 0) c.antihunt = u16(c.antihunt - 1);
+    if (!beta && kickdown) kickdown_level(c);
     if (c.shift_lockout != 0) {
         c.shift_lockout = u8(c.shift_lockout - 1);
         if (t.gears.mode == 2 && c.shift_lockout == 0 && c.shift_req != 0) c.shift_lockout = 1;
@@ -235,7 +238,10 @@ int shift_auto(ex::Car& c, const DriveExtra& x, const WheelLayout& l, const Tire
     if (kKmh1 < v && g == 0) return 1;
     if (k0 < c.throttle) {
         if (v < kKmh1) return g != 1 ? 1 : -1;
-    } else if (v < -kKmh1) return g != 0 ? 0 : -1;
+    } else if (v < -kKmh1) {
+        if (g != 0) return 0;
+        if (!beta) return -1;
+    }
     if (g > 0 && g < d.gears) { // over-rev
         const F top = (int_to_f(s32(x.e.rev_limit) + 500) * kRpm) / d.gear_speed[size_t(g)];
         if (top < v) return g + 1;
@@ -244,19 +250,21 @@ int shift_auto(ex::Car& c, const DriveExtra& x, const WheelLayout& l, const Tire
         if (c.shift_req != 0) return -1;
     } else if (t.gears.mode == 2) {
         if (c.shift_req > 0 && g < d.gears) {
-            c.shift_lockout = 1, c.antihunt = StepRate::current().steps(240, 200);
+            c.shift_lockout = 1;
+            if (!beta) c.antihunt = StepRate::current().steps(240, 200);
             return g + 1;
         }
         if (c.shift_req < 0 && !(g < 2)) {
-            c.antihunt = StepRate::current().steps(240, 200), c.shift_lockout = 1;
+            if (!beta) c.antihunt = StepRate::current().steps(240, 200);
+            c.shift_lockout = 1;
             return g - 1;
         }
-        if (c.antihunt != 0) return -1;
+        if (!beta && c.antihunt != 0) return -1;
     }
     if (c.clutch != 1) return -1;
     if (kickdown) {
         if (g == 0) return -1;
-        int n = gear_for_speed(c, x, v) + c.kickdown;
+        int n = gear_for_speed(c, x, v) + (beta ? 0 : int(c.kickdown));
         if (d.gears < n) n = d.gears;
         return g == n ? -1 : n;
     }
@@ -378,6 +386,7 @@ DriveTables drive_tables(const Program& program) {
     DriveTables r = drive_tables_bytes(program);
     r.motors = motor_tables(program);
     r.hybrid = hybrid_tables(program);
+    r.online_test = program.known() && program.release() == Release::OnlineTest;
     return r;
 }
 
@@ -961,7 +970,10 @@ void engine_speed(ex::Car& c, DriveExtra& x, const WheelLayout& l, const DriveTa
             }
         }
         if (s == 3 && c.clutch_wheel <= int_to_f(e.idle) * kRpm) c.clutch = 0, s = 0;
-        if (s == 2 && F::raw(0x3F400000) < c.brake_pedal) {
+        // (the online public test's 0x214650: also under the start's or a pit stop's hold, and by a rear-driven car's handbrake)
+        const bool let_go = F::raw(0x3F400000) < c.brake_pedal ||
+                            (tables && tables->online_test && (c.race_hold != 0 || c.hold != 0 || (d.driven_axle == 1 && F::raw(0x3E800000) < c.handbrake)));
+        if (s == 2 && let_go) {
             if (w < int_to_f(s32(e.idle) + 500) * kRpm) c.clutch = 0;
             else if (c.speed < kKmh10 && -kKmh10 < c.speed) c.clutch = 0;
         }

@@ -8,6 +8,8 @@
 #include "gt4r/menu/runtime.h"
 
 #include <memory>
+#include <span>
+#include <utility>
 
 namespace gt4r {
 
@@ -25,6 +27,9 @@ public:
 };
 std::unique_ptr<MenuPainter> make_menu_painter(App& app);
 
+// The pad's buttons that are keys of the menus, as the program's port has them (docs/formats/menu.md): Cross and Circle accept,
+// Triangle and Square cancel.
+std::span<const std::pair<PadButton, menu::Key>> menu_button_keys();
 // The running menus' keys from the pad as the menu viewer gives them.
 void send_menu_keys(menu::Runtime& menus, const MenuInput& m);
 // Its directions alone; `on` false: they are taken by something else.

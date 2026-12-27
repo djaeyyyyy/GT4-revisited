@@ -9,7 +9,8 @@ namespace gt4r::race {
 
 replay::Demonstration make_recording(const RecordingSetup& s, const std::vector<sim::Entry>& entries, const std::vector<replay::PadRecord>& records) {
     replay::Demonstration d;
-    d.version = 0x40000;
+    d.layout = s.layout;
+    d.version = replay::layout_of(s.layout).race_version;
     d.race_mode = s.bspec ? 1 : 0;
     d.race_class = s.race_class;
     auto put = [&](size_t at, u32 v) { std::memcpy(d.information.data() + at, &v, 4); };
@@ -18,7 +19,7 @@ replay::Demonstration make_recording(const RecordingSetup& s, const std::vector<
     std::copy(s.driver.begin(), s.driver.end(), d.information.begin() + 0x20);
     d.code_b0 = s.event, d.code_b8 = s.course;
     d.time_ms = s32(s.time_ms), d.time2_ms = s32(s.best_ms);
-    d.header.assign(0x1AA4, 0);
+    d.header.assign(replay::layout_of(s.layout).header, 0);
     std::copy_n(s.playlist.begin(), std::min<size_t>(s.playlist.size(), 0x810), d.header.begin() + 0x148);
     for (size_t i = 0; i < entries.size(); ++i) {
         const sim::Entry& e = entries[i];
@@ -40,7 +41,8 @@ replay::Demonstration make_recording(const RecordingSetup& s, const std::vector<
 
 Bytes recording_file(const replay::Demonstration& d, const sim::Program& program, u32 random) {
     const Bytes file = d.encode(program);
-    return file.empty() ? Bytes{} : save::scramble(file, 0, random, save::FileKind::Replay);
+    return file.empty() ? Bytes{} : save::scramble(file, 0, random, save::FileKind::Replay,
+                                                        program.release() == sim::Release::OnlineTest ? save::Coding::OnlineTest : save::Coding::Retail);
 }
 
 replay::PadRecord mail_record(const RecordMail& m) {

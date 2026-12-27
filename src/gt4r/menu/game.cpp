@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iomanip>
 #include <sstream>
 
 namespace gt4r::menu {
@@ -68,6 +69,7 @@ std::string dealer_lists_file(const std::string& region) {
 
 void GameState::option_defaults(const std::string& region) {
     options.clear();
+    monitor_params.clear();
     for (const Default& d : kDefaults) options[d.name] = d.value;
     // MOption::setGameZoneDefault (0x435D48): the zone by the program's region, by its name
     // (0 UNDEF, 1 JP, 2 US, 3 UK, 4 EU, 5 KR; table 0x622DA8; the Simplified Chinese program
@@ -141,7 +143,7 @@ std::string GameState::option_text(const std::string& name) const {
     return b;
 }
 
-GameState::Unit velocity_unit_of(const std::string& u) { return u == "MPH" ? GameState::Unit{0.621371f, "mph"} : GameState::Unit{1.0f, "km/h"}; }
+GameState::Unit velocity_unit_of(const std::string& u) { return u == "MPH" ? GameState::Unit{std::bit_cast<float>(u32(0x3F1F136A)), "mph"} : GameState::Unit{1.0f, "km/h"}; }
 
 GameState::Unit power_unit_of(const std::string& u) {
     // The factors as the program's conversions load them (0x4729A0's table at 0x6AD460: 0x4729D0 for HP and BHP, 0x4729E8
@@ -170,7 +172,13 @@ std::string GameState::options_text() const {
     std::string out;
     for (const auto& [name, value] : options) {
         out += name + " = ";
-        if (const std::string* s = std::get_if<std::string>(&value)) {
+        if (name == "physical_monitor_size" && monitor_params.size() == 0x2C) {
+            // The Monitor page's flag and ten floats, including the fractions its sliders don't display.
+            std::ostringstream values;
+            values << rd32(monitor_params, 0) << std::setprecision(9);
+            for (size_t i = 4; i < monitor_params.size(); i += 4) values << ' ' << std::bit_cast<float>(rd32(monitor_params, i));
+            out += values.str();
+        } else if (const std::string* s = std::get_if<std::string>(&value)) {
             out += '"';
             for (char c : *s) {
                 if (c == '"' || c == '\\') out += '\\';
@@ -201,7 +209,20 @@ void GameState::options_from_text(const std::string& text) {
         };
         const std::string name = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
         if (name.empty() || value.empty()) continue;
-        if (value[0] == '"') {
+        if (name == "physical_monitor_size") {
+            // A single 0 in older files leaves the program's preset in effect.
+            std::istringstream values(value);
+            u32 flag;
+            if (!(values >> flag)) continue;
+            Bytes params(0x2C);
+            gt3r::wr32(params, 0, flag);
+            for (size_t i = 4; i < params.size(); i += 4) {
+                float v;
+                if (!(values >> v)) break;
+                gt3r::wr32(params, i, std::bit_cast<u32>(v));
+            }
+            if (values) monitor_params = std::move(params);
+        } else if (value[0] == '"') {
             std::string s;
             for (size_t i = 1; i < value.size() && value[i] != '"'; ++i) {
                 if (value[i] == '\\' && i + 1 < value.size()) ++i;
@@ -325,6 +346,7 @@ void GameState::new_game() {
     money = 0, username.clear(), password.clear(), last_entry_name.clear();
     score = 0, total_prize_money = 0, total_prize_cars = 0, rank_counts = {}, aspec_distance = 0, bspec_distance = 0, bspec_book = {};
     withdrawn = 0, withdrawn_gt4p = 0, met_type = 0;
+    withdrawn_gt4 = 0, account.clear();
     today = kFirstDay, diary.clear();
     garage.clear(), riding_car = -1, garage_key = 0, garage_serial = 0, garage_kept = {};
     race_units.fill(0x0000FFF0u); // type none, the three results none, score 0
@@ -341,7 +363,7 @@ void GameState::new_game() {
     suspended_racecode.clear(), suspended = 0, suspended_session = 0;
     championship_rest.assign(0x88 - 0x22, 0);
     saved_menu_depth = -1, saved_menu_stack.assign(0x100, 0);
-    saved_image.clear();
+    saved_image.clear(), release_image.clear();
 }
 
 void GameState::put_day(const DayEvent& e) {

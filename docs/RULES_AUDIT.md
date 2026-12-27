@@ -64,10 +64,7 @@ from the seed; the missing passed over, as many as the list holds end it); ✔ b
 PlayList folder has no capture; the time trial's `ranking` project **not met**: the
 sequence goes there after a run (0x108354) only when `MGame.last_record` (Status +0x3A43C) holds a time, and the program only
 ever sets it to no time (359,999,999 at 0x111504, 0x112688; no script writes it), so it never opens (it is a show machine's
-online leaderboard: `svo::LoginE3`); the event Preview: `race_view` (0x10BB80) runs 0x10BA28 with no demo arguments, a
-RaceArcadeDemo, which is RaceArcade with vf93 answering 0 (RaceBase's reads the information's +0x70 byte +0x43) and the
-game's options copied in and out (+0xD6C, RacePS2Base vf103 / vf104); no length or camera of its own (❓ what +0x43 decides);
-ours the event's field driven by the computer in the TV view; a free run's pause Exit (RaceFreeRun::vf77 0x3BA260 -> 0x3BA3E8):
+online leaderboard: `svo::LoginE3`); the event Preview: `race_view` (0x10BB80) **ported** (race_flow.md "An event's Preview": the row's course and whole grid from its pool, no player's car, mode 4, the replay's buttons, Start or the race's end, a day after it; ❓ whose finish ends it); a free run's pause Exit (RaceFreeRun::vf77 0x3BA260 -> 0x3BA3E8):
 ends the run with code 2 at once like the other races, except once the car has a lap counted (0x343B50 >= 2, or the flag
 +0x24694 already set) when it first sets that flag, hands the car to the computer (0x343D78 with 4) and runs 0x3B76F0,
 0x346498, 0x426C78 (❓ what they keep) before the same end; ours ends with code 2 either way.
@@ -102,7 +99,7 @@ EXIT; quick-practice START REPLAY SAVE_REPLAY SETTINGS OPTION EXIT; quick-missio
 | `online_p2p_race`, `online_rally_race`, `online_bspec_race` | 0x10D2E0, 0x10ED60, 0x10D520 | the official service's races; only the project `online` names them and nothing on the US disc starts that project | not offered (our online races are the LAN race over a relay) | ours by design |
 | `autodemo` | 0x10BE20 | gap 14 | the movie, the card's play list's replays, the disc's recordings (`autodemo_step`) | ported ✔ |
 | `load_replay`, `demonstration` | 0x10CA50 (`MODE_LOAD_REPLAY`, `MODE_DEMONSTRATION`) | the Replay Theater's replay (RaceReplayInformation 0x3DD838) | `replay_file.*`, the card's replay files, `load_recorded_race` | ported; our own file by design |
-| `race_view` | 0x10BB80 → 0x10BA28 | an event's Preview: a RaceArcadeDemo of the event | the field driven by the computer, the TV view | judged |
+| `race_view` | 0x10BB80 → 0x10BA28 | an event's Preview: a RaceArcadeDemo of the event's row (its course, its whole grid from its pool, no player's car) in mode 4 (race_flow.md "An event's Preview") | `preview_field`, `Race::begin_demonstration` | ported ✔ (❓ the end's car) |
 | `photo_shoot`, `photo_labo` | 0x1C79A8 (a day, kind 5), 0x1C7A88 | Photo Travel, Photo Lab | `screen_photo.cpp`, `game_photos.cpp` | ported ✔ (photo.md); films gap 13 |
 
 Every race: the pause's rows by the race's class (strobe.md), Retry (end code 4) running the race again at once in the license

@@ -103,6 +103,65 @@ TEST(race_license_judge) {
     }
 }
 
+// The online public test's own rules of a license test: a limit of 0 is none, a wall's contact under the limit fails once it has
+// lasted, and so does going the wrong way for five seconds in all.
+TEST(race_license_online_test_rules) {
+    std::vector<u8> row(151);
+    row[0x44] = 3, row[0x8A] = 0, row[0x8B] = 40;
+    const race::LicenseRules retail = race::LicenseRules::from_row(row), test = race::LicenseRules::from_row(row, true);
+    CHECK(retail.wall_limit == 0 && retail.car_limit == 40 && test.wall_limit == 0xFF && test.car_limit == 40);
+    race::LicenseStep wall, clear, back;
+    wall.wall_hit = 0.5f, back.backward = true;
+    CHECK(race::LicenseJudge(retail).step(wall) == race::LicenseFail::Hit);
+    // Held against the wall: the 20th step of it fails.
+    {
+        race::LicenseJudge j(test);
+        int steps = 1;
+        while (steps < 100 && j.step(wall) == race::LicenseFail::None) ++steps;
+        CHECK(steps == 20 && j.fail() == race::LicenseFail::Hit);
+    }
+    // A touch every 11 steps is one contact, every 12 steps a new one each time.
+    for (const int gap : {11, 12}) {
+        race::LicenseJudge j(test);
+        for (int i = 0; i < 200; ++i) j.step(i % gap == 0 ? wall : clear);
+        CHECK(j.failed() == (gap == 11));
+    }
+    // The wrong way: 300 steps in all, with steps the right way between them; before a hit of the same step.
+    {
+        race::LicenseJudge j(test), old(retail);
+        for (int i = 0; i < 299; ++i) j.step(back), j.step(clear), old.step(back);
+        CHECK(!j.failed());
+        race::LicenseStep both = back;
+        both.car_hit = 1;
+        CHECK(j.step(both) == race::LicenseFail::WrongWay);
+        old.step(back), old.step(back);
+        CHECK(!old.failed());
+    }
+    CHECK(race::license_fail_mode(test, race::LicenseFail::WrongWay) == 2);
+    // A pit surface counts strictly inside the pit line. Without pits, the same
+    // four road hits fail as off-course. Open areas also skip the wrong-way count.
+    race::LicenseRoad road;
+    road.lap = 1000, road.pit_from = 900, road.pit_to = 1100;
+    const auto pit = [&](float v) {
+        race::LicenseStep s;
+        s.wheels_pit = s.wheels;
+        road.online_step(s, -1, v);
+        return race::LicenseJudge(test).step(s);
+    };
+    CHECK(pit(900) == race::LicenseFail::None && pit(100) == race::LicenseFail::None);
+    CHECK(pit(901) == race::LicenseFail::PitLane && pit(99) == race::LicenseFail::PitLane);
+    CHECK(pit(500) == race::LicenseFail::None);
+    road.has_pits = false;
+    CHECK(pit(901) == race::LicenseFail::OffCourse);
+    road.online_step(clear, 10, 9);
+    CHECK(clear.backward);
+    road.has_distance = false;
+    road.online_step(clear, 10, 9);
+    CHECK(!clear.backward);
+    road.has_pits = true;
+    CHECK(pit(901) == race::LicenseFail::OffCourse);
+}
+
 TEST(race_license_end_modes) {
     // 0x3F8818 / 0x3F8980: how the player's car ends (1 coasts down, 2 brakes to a stop, 3 drives on).
     race::LicenseRules stop = rules(1, 0, 0, 0); // B-1: a stop in the box

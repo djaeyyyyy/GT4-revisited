@@ -21,6 +21,13 @@ constexpr std::array<xs::ChunkTag, 3> kOptionalChunks = {
     xs::tag("GPNT"), xs::tag("GBRN"), xs::tag("GGHO"),
 };
 
+constexpr u16 kLaunchVersion = 3;
+
+constexpr u16 chunk_version(xs::ChunkTag tag) {
+    if (tag == xs::tag("GLCH")) return kLaunchVersion;
+    return tag == xs::tag("GGHO") ? 2 : 1;
+}
+
 bool is_known_chunk(xs::ChunkTag t) {
     for (xs::ChunkTag x : kRequiredChunks)
         if (x == t) return true;
@@ -29,11 +36,17 @@ bool is_known_chunk(xs::ChunkTag t) {
     return false;
 }
 
-template <class ChunkLike> void validate_envelope(const std::vector<ChunkLike>& chunks) {
+// Only the slot list inspects older launch headers. A race and its ghost always restore together, at the current versions.
+template <class ChunkLike> void validate_envelope(const std::vector<ChunkLike>& chunks, u16 launch_version = kLaunchVersion) {
     for (const ChunkLike& chunk : chunks) {
         const bool known = is_known_chunk(chunk.type);
         need(!chunk.mandatory || known, "unknown mandatory checkpoint chunk");
-        if (known) need(chunk.version == 1, "unsupported checkpoint chunk schema");
+        if (!known) continue;
+        const u16 expected = chunk.type == xs::tag("GLCH") ? launch_version : chunk_version(chunk.type);
+        // GLCH 1 had the first ghost format. GLCH 2 was used with both.
+        if (launch_version < kLaunchVersion && chunk.type == xs::tag("GGHO")) {
+            need(chunk.version == 1 || (launch_version == 2 && chunk.version == 2), "unsupported checkpoint ghost schema");
+        } else need(chunk.version == expected, "unsupported checkpoint chunk schema");
     }
     for (xs::ChunkTag tag : kRequiredChunks) {
         unsigned count = 0;
@@ -111,9 +124,10 @@ Bytes write_checkpoint(const sim::suspend::RaceSnapshot& snapshot_state, u64 che
         if (meta.launch.best_run_ms > 0) need(br.total_ms == meta.launch.best_run_ms, "GBRN total time disagrees with GLCH");
         feature_flags |= sim::suspend::kFeatureGhost;
     }
+    need(meta.launch.ghost_ms <= 0 || !meta.ghost.empty(), "missing GGHO");
     if (!meta.ghost.empty()) {
         const sim::suspend::GhostChunk gh = sim::suspend::parse_ghost(meta.ghost);
-        if (meta.launch.ghost_ms > 0) need(gh.ms == meta.launch.ghost_ms, "GGHO lap time disagrees with GLCH");
+        need((gh.best ? gh.best->ms : -1) == meta.launch.ghost_ms, "GGHO lap time disagrees with GLCH");
         feature_flags |= sim::suspend::kFeatureGhost;
     }
     need((feature_flags & ~sim::suspend::kKnownFeatureFlags) == 0, "unknown snapshot feature flag");
@@ -125,6 +139,7 @@ Bytes write_checkpoint(const sim::suspend::RaceSnapshot& snapshot_state, u64 che
     auto put = [&](xs::ChunkTag tag, Bytes payload, bool compress, bool mandatory = true) {
         xs::WriteChunk c;
         c.type = tag;
+        c.version = chunk_version(tag);
         c.compress = compress;
         c.mandatory = mandatory;
         c.decoded = std::move(payload);
@@ -151,13 +166,14 @@ Bytes write_checkpoint(const sim::suspend::RaceSnapshot& snapshot_state, u64 che
 }
 
 Checkpoint parse_checkpoint(ByteSpan file) {
-    const xs::Container container = xs::parse_container(file, sim::suspend::kGt4Container);
+    xs::Container container = xs::parse_container(file, sim::suspend::kGt4Container);
     validate_envelope(container.chunks);
     Checkpoint out;
     out.identity = xs::parse_identity(container.require(xs::tag("GTID")).payload);
     out.context = xs::parse_context(container.require(xs::tag("GCTX")).payload);
     validate_context(out.context);
-    out.record = container.require(xs::tag("GRCP")).payload;
+    for (xs::ReadChunk& c : container.chunks) // (moved: a long race's log is large; the envelope holds exactly one)
+        if (c.type == xs::tag("GRCP")) out.record = std::move(c.payload);
     need(!out.record.empty(), "canonical record empty");
     out.snapshot = sim::suspend::parse_snapshot(container.require(xs::tag("GSNP")).payload);
     {
@@ -174,9 +190,10 @@ Checkpoint parse_checkpoint(ByteSpan file) {
         if (out.launch.best_run_ms > 0) need(br.total_ms == out.launch.best_run_ms, "GBRN total time mismatch");
         out.best_run = c->payload;
     }
+    need(out.launch.ghost_ms <= 0 || container.find(xs::tag("GGHO")), "missing GGHO");
     if (const xs::ReadChunk* c = container.find(xs::tag("GGHO"))) {
         const sim::suspend::GhostChunk gh = sim::suspend::parse_ghost(c->payload);
-        if (out.launch.ghost_ms > 0) need(gh.ms == out.launch.ghost_ms, "GGHO lap time mismatch");
+        need((gh.best ? gh.best->ms : -1) == out.launch.ghost_ms, "GGHO lap time mismatch");
         out.ghost = c->payload;
     }
     need((out.snapshot.feature_flags & ~sim::suspend::kKnownFeatureFlags) == 0, "unknown snapshot feature flag");
@@ -201,9 +218,12 @@ gt3r::race::suspend::CheckpointProbe probe_checkpoint(ByteSpan file) {
     // store can still floor the next generation.
     gt3r::race::suspend::CheckpointProbe probe;
     std::vector<xs::DirectoryEntry> directory;
+    u16 version = kLaunchVersion;
     try {
         directory = xs::parse_container_directory(file, sim::suspend::kGt4Container);
-        validate_envelope(directory);
+        for (const auto& entry : directory)
+            if (entry.type == xs::tag("GLCH") && (entry.version == 1 || entry.version == 2)) version = entry.version;
+        validate_envelope(directory, version);
     } catch (const std::exception& e) {
         probe.state = gt3r::race::suspend::CheckpointFileState::Invalid;
         probe.error = e.what();
@@ -237,7 +257,12 @@ gt3r::race::suspend::CheckpointProbe probe_checkpoint(ByteSpan file) {
                 need(!run_id.empty(), "run id empty");
                 have_tx = true;
             } else {
-                launch = sim::suspend::parse_launch_shell(payload);
+                if (version == kLaunchVersion) launch = sim::suspend::parse_launch_shell(payload);
+                else {
+                    // The five leading labels are common to all three layouts. No older race state is reconstructed.
+                    xs::Reader r(payload);
+                    launch.sequence = r.str32(), launch.course = r.str32(), launch.race = r.str32(), launch.game = r.str32(), launch.car = r.str32();
+                }
                 have_launch = true;
             }
         } catch (const std::exception& e) {
@@ -257,6 +282,15 @@ gt3r::race::suspend::CheckpointProbe probe_checkpoint(ByteSpan file) {
     if (probe.identity->tick_hz != 0 && probe.identity->tick_hz != probe.context->steps_per_second) {
         probe.state = gt3r::race::suspend::CheckpointFileState::Invalid;
         probe.error = "GT4SUSP1: identity tick rate mismatch";
+        return probe;
+    }
+    if (version != kLaunchVersion) {
+        // A readable summary lets the player identify an old save and protects it from unprompted replacement.
+        // Keep it invalid for recovery so even a newer generation cannot displace a usable backup.
+        probe.state = gt3r::race::suspend::CheckpointFileState::Invalid;
+        probe.error = "GT4SUSP1: unsupported checkpoint chunk schema";
+        if (parse_run_id_hex(run_id) && launch.course == probe.context->course_label && launch.car == probe.context->player_car_label)
+            probe.resume = make_resume(display, run_id, launch, probe.context->creation_reason);
         return probe;
     }
     probe.resume = make_resume(display, run_id, launch, probe.context->creation_reason);

@@ -209,6 +209,61 @@ TEST(save_edit_write_backup_refusals) {
     CHECK(save::SaveDocument::open(place, made_up_codes(), "BASCUS-97328", &why).has_value());
 }
 
+// Damage in a still-empty slot must not be mistaken for a complete garage of the
+// other layout. A write would leave the last slot missing or rebuild the wrong file.
+TEST(save_incomplete_garage_refused_before_write) {
+    const fs::path dir = fs::temp_directory_path() / "gt4r-test-incomplete-garage";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    for (const std::string product : {"BASCUS-97328", "BISCPS-17001", "BASCUS-97436"}) {
+        save::GameSave card(dir.string(), made_up_codes(), {}, product);
+        menu::GameState state;
+        state.username = "Driver", state.money = 12345;
+        CHECK(card.save_new(state, "Game Data") == save::Result::Ok);
+        const fs::path folder(card.folder());
+        const Bytes game = file_bytes(folder / (product + "GAMEDATA"));
+        Bytes garage = file_bytes(folder / "garage");
+        menu::GameState loaded;
+        CHECK(card.load_for_resume(loaded) == save::Result::Ok && loaded.money == 12345);
+        CHECK(save::SaveDocument::from_files({game, garage}, made_up_codes(), product));
+        if (garage.empty()) return;
+        garage.pop_back();
+        put_file(folder / "garage", garage);
+        loaded.username = "Unchanged";
+        CHECK(card.load_for_resume(loaded) == save::Result::InvalidFile && loaded.username == "Unchanged");
+        CHECK(!save::SaveDocument::from_files({game, garage}, made_up_codes(), product));
+        ++state.money;
+        CHECK(card.save(state) == save::Result::InvalidFile);
+        CHECK(file_bytes(folder / "garage") == garage && file_bytes(folder / (product + "GAMEDATA")) == game);
+    }
+    fs::remove_all(dir);
+}
+
+// Older builds kept Online games in the retail layout. A full legacy garage must
+// still load, expand on save, and keep the parked car's settings.
+TEST(save_online_complete_legacy_garage) {
+    const fs::path dir = a_saved_game("gt4r-test-legacy-garage");
+    CHECK(!dir.empty());
+    if (dir.empty()) return;
+    const fs::path old = dir / "card" / kName;
+    save::GameSave card((dir / "new").string(), made_up_codes(), {}, "BASCUS-97436");
+    const fs::path folder(card.folder());
+    fs::create_directories(folder);
+    put_file(folder / "BASCUS-97436GAMEDATA", file_bytes(old / kName));
+    put_file(folder / "garage", file_bytes(old / "garage"));
+    auto kept = [](const menu::GameState& s) {
+        return s.garage.size() >= 2 && s.garage[0].record && s.garage[0].record->odometer() == 5000 &&
+               s.garage[1].record && s.garage[1].record->odometer() == 7000;
+    };
+    menu::GameState state;
+    CHECK(card.load_for_resume(state) == save::Result::Ok && kept(state));
+    CHECK(card.save(state) == save::Result::Ok);
+    CHECK(fs::file_size(folder / "garage") == 0x40 + 1000 * 0x540);
+    menu::GameState back;
+    CHECK(card.load_for_resume(back) == save::Result::Ok && kept(back));
+    fs::remove_all(dir);
+}
+
 TEST(save_edit_card_image) {
     const fs::path dir = a_saved_game("gt4r-test-save-edit3");
     // The card's root entries ("." and "..") take the time the card is made at (the engine's make_card) and replace_in_card keeps

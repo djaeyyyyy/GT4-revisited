@@ -15,7 +15,6 @@ namespace xs = gt3r::sim::exact::suspend;
 using menu::CarRecord;
 using menu::DayEvent;
 using menu::GameState;
-using save::kPayloadSize;
 
 // Payload offsets matching src/gt4r/save/game_data.cpp (canonical Layout::Us 0x3A080).
 constexpr size_t kProfile = 0x10;
@@ -27,7 +26,6 @@ constexpr size_t kDiary = 0x234;
 constexpr size_t kToday = 0xB8D4;
 constexpr size_t kGarageList = 0xB8E0;
 constexpr size_t kGarageTail = 0x135E0;
-constexpr size_t kRidingRecord = 0x135FC;
 constexpr size_t kRaceUnits = 0x13AC0;
 constexpr size_t kCourseRecord = 0x146C0;
 constexpr size_t kMachineRecord = 0x262C0;
@@ -113,20 +111,6 @@ std::optional<CarRecord> record_for_slot(const GameState& state, int slot) {
     return state.garage[size_t(slot)].record;
 }
 
-std::optional<CarRecord> base_record_for_slot(const save::GameSave& save, ByteSpan base_payload, u32 garage_key, int slot) {
-    if (slot < 0 || size_t(slot) >= GameState::kGarageSize) return std::nullopt;
-    const size_t entry = kGarageList + 0x20 * size_t(slot);
-    const u64 flags = get64(base_payload, entry + 8);
-    if ((flags & 2) == 0) return std::nullopt;
-    const int riding = s32(get32(base_payload, kGarageTail));
-    if (slot == riding) {
-        CarRecord rec;
-        std::memcpy(rec.bytes.data(), base_payload.data() + kRidingRecord, CarRecord::kSize);
-        return rec;
-    }
-    return save.read_garage_record(slot, garage_key);
-}
-
 bool same_record(const std::optional<CarRecord>& a, const std::optional<CarRecord>& b) {
     if (a.has_value() != b.has_value()) return false;
     return !a || a->bytes == b->bytes;
@@ -153,15 +137,15 @@ bool same_series(const GameState::Series& a, const GameState::Series& b) {
     return true;
 }
 
-Bytes build_career_delta(const GameState& base, const Bytes& base_payload, s64 base_money,
-                         const std::optional<CarRecord>& base_rec, std::optional<u32> base_mod_unit,
-                         const GameState& live, const Bytes& live_payload, int garage_slot, const std::string& mod_race_code) {
+Bytes build_career_delta(const GameState& base, const GameState& live, ByteSpan live_payload, int garage_slot,
+                         const std::string& mod_race_code) {
+    const Bytes& base_payload = base.saved_image;
     xs::Writer w;
     w.bytes(kDeltaMagic);
     w.u32v(kDeltaVersion);
 
     // 1. Profile scalars + money.
-    if (live.money != base_money || live.score != base.score || live.total_prize_money != base.total_prize_money ||
+    if (live.money != base.money || live.score != base.score || live.total_prize_money != base.total_prize_money ||
         live.total_prize_cars != base.total_prize_cars || live.rank_counts != base.rank_counts ||
         live.aspec_distance != base.aspec_distance || live.bspec_distance != base.bspec_distance ||
         live.withdrawn != base.withdrawn || live.withdrawn_gt4p != base.withdrawn_gt4p || live.met_type != base.met_type) {
@@ -224,7 +208,7 @@ Bytes build_career_delta(const GameState& base, const Bytes& base_payload, s64 b
     // 5. Suspended race's garage_slot CarRecord.
     if (garage_slot >= 0) {
         const std::optional<CarRecord> live_rec = record_for_slot(live, garage_slot);
-        if (!same_record(live_rec, base_rec)) {
+        if (!same_record(live_rec, record_for_slot(base, garage_slot))) {
             w.u8v(kTagGarageRecord);
             w.s32v(garage_slot);
             w.u8v(live_rec ? 1 : 0);
@@ -245,7 +229,7 @@ Bytes build_career_delta(const GameState& base, const Bytes& base_payload, s64 b
     // 7. mod_race_units entry for this race.
     if (!mod_race_code.empty()) {
         const std::optional<u32> live_mod = find_mod_unit(live, mod_race_code);
-        if (live_mod != base_mod_unit) {
+        if (live_mod != find_mod_unit(base, mod_race_code)) {
             w.u8v(kTagModRaceUnit);
             w.str32(mod_race_code);
             w.u8v(live_mod ? 1 : 0);
@@ -333,42 +317,39 @@ Bytes build_career_delta(const GameState& base, const Bytes& base_payload, s64 b
     return out;
 }
 
-bool load_base_state(const save::GameSave& save, const save::Codes& codes, int garage_slot, const std::string& mod_race_code,
-                     Bytes& out_payload, s64& out_money, std::optional<CarRecord>& out_garage_rec, std::optional<u32>& out_mod_unit,
-                     GameState& out_state, std::string* error) {
-    const std::optional<Bytes> norm = save.read_normalized_game();
-    if (!norm) {
-        set_err(error, "no valid saved game on the memory card");
+// The hash deliberately excludes unrelated records. Read the whole current save, including those records and
+// release-specific options, so applying the career delta cannot undo another car's settings or progress.
+bool load_base_state(save::GameSave& save, GameState& base, std::string* error) {
+    if (save.load_for_resume(base) != save::Result::Ok) {
+        set_err(error, "saved game or garage could not be read from the memory card");
         return false;
     }
-    const u32 garage_key = get32(*norm, kGarageTail + 4);
-    const std::optional<s64> money = save.read_garage_money(garage_key);
-    if (!money) {
-        set_err(error, "garage file missing or does not match the saved game");
+    return true;
+}
+
+std::array<u8, 32> base_hash(const GameState& base, const sim::suspend::LaunchShell& launch) {
+    return career_sha256(base.saved_image, base.money, launch.garage_slot, record_for_slot(base, launch.garage_slot),
+                         launch.race, find_mod_unit(base, launch.race));
+}
+
+bool checked_base(const sim::suspend::LaunchShell& launch, save::GameSave& save, GameState& base, std::string* error) {
+    if (!launch.base_save_existed) {
+        set_err(error, "checkpoint has no base saved game");
         return false;
     }
-    GameState base;
-    if (!save::read_game(*norm, base, codes)) {
-        set_err(error, "saved game failed to decode");
+    if (launch.save_layout != u8(save.layout())) {
+        set_err(error, "saved game layout does not match the suspended race");
         return false;
     }
-    base.money = *money;
-    std::optional<CarRecord> rec = base_record_for_slot(save, *norm, garage_key, garage_slot);
-    if (garage_slot >= 0) {
-        const u64 flags = size_t(garage_slot) < GameState::kGarageSize ? get64(*norm, kGarageList + 0x20 * size_t(garage_slot) + 8) : 0;
-        if ((flags & 2) != 0 && !rec) {
-            set_err(error, "garage car record could not be read from the memory card");
-            return false;
-        }
-        if (size_t(garage_slot) < base.garage.size() && rec) base.garage[size_t(garage_slot)].record = rec;
+    if (!load_base_state(save, base, error)) return false;
+    if (base.garage_key != launch.garage_key) {
+        set_err(error, "saved game belongs to a different profile");
+        return false;
     }
-    std::optional<u32> mod_unit = save.read_mod_race_unit(garage_key, mod_race_code);
-    if (mod_unit) base.mod_race_units[mod_race_code] = *mod_unit;
-    out_payload = *norm;
-    out_money = *money;
-    out_garage_rec = std::move(rec);
-    out_mod_unit = mod_unit;
-    out_state = std::move(base);
+    if (base_hash(base, launch) != launch.base_career_sha256) {
+        set_err(error, "saved career has changed since this race was suspended");
+        return false;
+    }
     return true;
 }
 
@@ -484,7 +465,7 @@ bool fill_career_capture(sim::suspend::LaunchShell& launch, const menu::RaceRequ
         return true;
     }
     launch.career_linked = 1;
-    launch.save_layout = save.layout() == save::Layout::Japan ? 1 : 0;
+    launch.save_layout = u8(save.layout());
     launch.garage_slot = request.garage_slot;
     launch.race = request.race;
     if (!save.connected()) {
@@ -492,13 +473,9 @@ bool fill_career_capture(sim::suspend::LaunchShell& launch, const menu::RaceRequ
         set_err(error, "career suspend requires a saved game on a connected memory card");
         return false;
     }
-    Bytes base_payload;
-    s64 base_money = 0;
-    std::optional<CarRecord> base_rec;
-    std::optional<u32> base_mod_unit;
     GameState base_state;
-    if (!load_base_state(save, codes, request.garage_slot, request.race, base_payload, base_money, base_rec, base_mod_unit, base_state,
-                         error)) {
+    auto reader = save; // a probe must not change the active game's stamp
+    if (!load_base_state(reader, base_state, error)) {
         launch.base_save_existed = 0;
         return false;
     }
@@ -509,12 +486,10 @@ bool fill_career_capture(sim::suspend::LaunchShell& launch, const menu::RaceRequ
     const Bytes live_payload = save::write_game(live, codes);
     const std::optional<CarRecord> live_rec = record_for_slot(live, request.garage_slot);
     const std::optional<u32> live_mod_unit = find_mod_unit(live, request.race);
-    const std::array<u8, 32> base_hash = career_sha256(base_payload, base_money, request.garage_slot, base_rec, request.race, base_mod_unit);
     const std::array<u8, 32> live_hash = career_sha256(live_payload, live.money, request.garage_slot, live_rec, request.race, live_mod_unit);
     Bytes delta;
     try {
-        delta = build_career_delta(base_state, base_payload, base_money, base_rec, base_mod_unit, live, live_payload, request.garage_slot,
-                                   request.race);
+        delta = build_career_delta(base_state, live, live_payload, request.garage_slot, request.race);
         // Self-proof: reconstructing from base + delta must reproduce capture_live_career_sha256 exactly.
         GameState check = base_state;
         apply_career_delta(check, delta);
@@ -533,72 +508,26 @@ bool fill_career_capture(sim::suspend::LaunchShell& launch, const menu::RaceRequ
     launch.base_save_existed = 1;
     launch.garage_key = base_state.garage_key;
     launch.garage_serial = live.garage_serial;
-    launch.base_career_sha256 = base_hash;
+    launch.base_career_sha256 = base_hash(base_state, launch);
     launch.capture_live_career_sha256 = live_hash;
     launch.career_delta = std::move(delta);
     fill_career_launch_fields(launch, live, codes);
     return true;
 }
 
-bool career_unchanged(const sim::suspend::LaunchShell& launch, const save::GameSave& save, const save::Codes& codes, std::string* error) {
+bool career_unchanged(const sim::suspend::LaunchShell& launch, const save::GameSave& save, std::string* error) {
     if (!launch.career_linked) return true;
-    if (!launch.base_save_existed) {
-        set_err(error, "checkpoint has no base saved game");
-        return false;
-    }
-    const save::Layout expected_layout = launch.save_layout == 1 ? save::Layout::Japan : save::Layout::Us;
-    if (save.layout() != expected_layout) {
-        set_err(error, "saved game layout does not match the suspended race");
-        return false;
-    }
-    Bytes base_payload;
-    s64 base_money = 0;
-    std::optional<CarRecord> base_rec;
-    std::optional<u32> base_mod_unit;
-    GameState base_state;
-    if (!load_base_state(save, codes, launch.garage_slot, launch.race, base_payload, base_money, base_rec, base_mod_unit, base_state,
-                         error))
-        return false;
-    if (base_state.garage_key != launch.garage_key) {
-        set_err(error, "saved game belongs to a different profile");
-        return false;
-    }
-    const std::array<u8, 32> now_hash = career_sha256(base_payload, base_money, launch.garage_slot, base_rec, launch.race, base_mod_unit);
-    if (now_hash != launch.base_career_sha256) {
-        set_err(error, "saved career has changed since this race was suspended");
-        return false;
-    }
-    return true;
+    GameState base;
+    auto reader = save;
+    return checked_base(launch, reader, base, error);
 }
 
-bool restore_career(const sim::suspend::LaunchShell& launch, const save::GameSave& save, const save::Codes& codes, GameState& live,
+bool restore_career(const sim::suspend::LaunchShell& launch, save::GameSave& save, const save::Codes& codes, GameState& live,
                     std::string* error) {
     if (!launch.career_linked) return true;
-    if (!launch.base_save_existed) {
-        set_err(error, "checkpoint has no base saved game");
-        return false;
-    }
-    const save::Layout expected_layout = launch.save_layout == 1 ? save::Layout::Japan : save::Layout::Us;
-    if (save.layout() != expected_layout) {
-        set_err(error, "saved game layout does not match the suspended race");
-        return false;
-    }
-    Bytes base_payload;
-    s64 base_money = 0;
-    std::optional<CarRecord> base_rec;
-    std::optional<u32> base_mod_unit;
     GameState temp;
-    if (!load_base_state(save, codes, launch.garage_slot, launch.race, base_payload, base_money, base_rec, base_mod_unit, temp, error))
-        return false;
-    if (temp.garage_key != launch.garage_key) {
-        set_err(error, "saved game belongs to a different profile");
-        return false;
-    }
-    const std::array<u8, 32> disk_hash = career_sha256(base_payload, base_money, launch.garage_slot, base_rec, launch.race, base_mod_unit);
-    if (disk_hash != launch.base_career_sha256) {
-        set_err(error, "saved career has changed since this race was suspended");
-        return false;
-    }
+    auto reader = save;
+    if (!checked_base(launch, reader, temp, error)) return false;
     try {
         apply_career_delta(temp, launch.career_delta);
         const Bytes recon_payload = save::write_game(temp, codes);
@@ -614,12 +543,14 @@ bool restore_career(const sim::suspend::LaunchShell& launch, const save::GameSav
         return false;
     }
     // Keep non-career runtime state (card status, options already loaded if missing in save).
+    for (const auto& [name, value] : live.options) temp.options.try_emplace(name, value);
     temp.card = live.card;
     temp.valid_game_data = true;
     temp.race.bspec_course_marks = launch.bspec_course_marks;
     temp.race.bspec_course_known = launch.bspec_course_known != 0;
     temp.race.bspec_book = temp.bspec_book;
     live = std::move(temp);
+    save = std::move(reader); // the next write must check the garage stamp this load saw
     return true;
 }
 

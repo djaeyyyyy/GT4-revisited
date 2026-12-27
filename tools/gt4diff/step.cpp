@@ -47,49 +47,65 @@ sim::rules::WearRules wear_rules_of(TapCall& t) {
 // The race's per-surface tables as the program's race start left them.
 sim::rules::RoadTables road_tables(Ee& ee) {
     sim::rules::RoadTables r;
-    r.rolling_curve.n = s16(ee.r16(sim::rules::kRollingCurve));
-    const u32 xs = ee.r32(sim::rules::kRollingCurve + 4), ys = ee.r32(sim::rules::kRollingCurve + 8);
+    r.rolling_curve.n = s16(ee.r16(da(sim::rules::kRollingCurve)));
+    const u32 xs = ee.r32(da(sim::rules::kRollingCurve) + 4), ys = ee.r32(da(sim::rules::kRollingCurve) + 8);
     for (u32 k = 0; k < 8; ++k) r.rolling_curve.x[k] = gt3r::ee::F::raw(ee.r32(xs + 4 * k)), r.rolling_curve.y[k] = gt3r::ee::F::raw(ee.r32(ys + 4 * k));
-    for (u32 s = 0; s < 24; ++s) r.rolling_mu[s] = gt3r::ee::F::raw(ee.r32(sim::rules::kRollingMu + 4 * s));
+    for (u32 s = 0; s < 24; ++s) r.rolling_mu[s] = gt3r::ee::F::raw(ee.r32(da(sim::rules::kRollingMu) + 4 * s));
     return r;
 }
 
 sim::rules::SlipForceGlobals slip_globals(Ee& ee) {
     using namespace sim::rules;
     SlipForceGlobals g;
-    g.steer_mode = ee.r32(kSteerMode), g.camber_ref = gt3r::ee::F::raw(ee.r32(kCamberRef));
-    g.camber_gain = gt3r::ee::F::raw(ee.r32(kCamberGain)), g.mean_on = ee.r8(kMeanSlipOn);
+    g.steer_mode = ee.r32(da(kSteerMode)), g.mean_on = ee.r8(da(kMeanSlipOn));
+    g.online_test = running_release() == sim::Release::OnlineTest;
+    if (!g.online_test) // (the online public test's has no camber thrust: no constants of it read)
+        g.camber_ref = gt3r::ee::F::raw(ee.r32(da(kCamberRef))), g.camber_gain = gt3r::ee::F::raw(ee.r32(da(kCamberGain)));
     return g;
 }
 
 // The driveline's tables as the program's race set-up left them.
 sim::rules::DriveTables drive_tables(Ee& ee) {
     u8 a[14], st[14], g[12];
-    ee.read_bytes(sim::rules::kAwdFade, a, 14), ee.read_bytes(sim::rules::kSteplessBytes, st, 14), ee.read_bytes(sim::rules::kControllerSettings, g, 12);
+    ee.read_bytes(da(sim::rules::kAwdFade), a, 14), ee.read_bytes(da(sim::rules::kSteplessBytes), st, 14), ee.read_bytes(da(sim::rules::kControllerSettings), g, 12);
+    // (the online public test's gearbox reads its mode and down-shift bytes from the settings' +0x10 .. +0x13; its +0x08 is
+    // the pad's alone)
+    if (running_release() == sim::Release::OnlineTest) ee.read_bytes(da(sim::rules::kControllerSettings) + 0x10, g + 8, 4);
     sim::rules::DriveTables r = sim::rules::drive_tables(a, st, g);
     if (g_program) r.hybrid = sim::rules::hybrid_tables(*g_program);
     u8 m[0x1B];
-    ee.read_bytes(sim::rules::kMotorBytes, m, sizeof m);
+    ee.read_bytes(da(sim::rules::kMotorBytes), m, sizeof m);
     r.motors = sim::rules::motor_tables(m);
+    r.online_test = running_release() == sim::Release::OnlineTest; // (the running program's rules)
     return r;
 }
 
 // A computer driver's grip by tire class (0x467470: control source 1 / 2 or a driver kind; its parameter block +0xA8).
 std::optional<std::array<gt3r::ee::F, 3>> driver_grip_of(TapCall& t) {
-    const u32 car = t.race.car(t.car_index), F = car + kF;
-    const gt3r::s8 control = gt3r::s8(t.ee.r8(F + 0x466));
-    if (control != 1 && control != 2 && t.ee.r8(F + 0x467) == 0) return std::nullopt;
+    const u32 car = t.race.car(t.car_index);
+    const gt3r::s8 control = gt3r::s8(t.ee.r8(car + car_off(kF + 0x466)));
+    if (control != 1 && control != 2 && t.ee.r8(car + car_off(kF + 0x467)) == 0) return std::nullopt;
     const u32 d = car + 0x14, v0 = t.ee.r32(d + 0xE8), a1 = t.ee.r32(d + 0xE4);
-    const u32 pb = t.ee.r32(a1 + 4 * u32(t.ee.r8(v0 + 0x544)) + 0x10024);
+    const u32 pb = t.ee.r32(a1 + 4 * u32(t.ee.r8(v0 + car_off(0x544))) + cond_off(0x10024));
     std::array<gt3r::ee::F, 3> g;
     for (u32 k = 0; k < 3; ++k) g[k] = gt3r::ee::F::raw(t.ee.r32(pb + 0xA8 + 4 * k));
     return g;
 }
 
 sim::rules::BodyGlobals body_globals(Ee& ee) {
-    auto at = [](u32 a) { const u32 j = pa_or_0(a); return j ? j : a; };
-    sim::rules::BodyGlobals g = sim::rules::body_globals([&](u32 a) { return ee.r32(at(a)); }, [&](u32 a) { return ee.r8(at(a)); });
+    // (a global the online public test's tables do not place, its in-line layout's roll terms: 0, as a four-wheeled car never
+    // reads them)
+    auto at = [](u32 a) -> u32 {
+        try {
+            return da(a);
+        } catch (const std::exception&) {
+            return 0;
+        }
+    };
+    sim::rules::BodyGlobals g = sim::rules::body_globals([&](u32 a) { const u32 j = at(a); return j ? ee.r32(j) : 0u; },
+                                                         [&](u32 a) { const u32 j = at(a); return j ? ee.r8(j) : u8(0); });
     g.japan = japan();
+    g.online_test = running_release() == sim::Release::OnlineTest;
     return g;
 }
 
@@ -100,39 +116,58 @@ void add_taps(Taps& taps) {
                   std::array<u8, 4> surface{}, material{};
                   for (size_t w = 0; w < 4; ++w)
                       material[w] = t.car.g[w].material, surface[w] = u8(sim::surface_index(t.car.g[w].material, t.car.g[w].flags));
-                  const BumpTables b = bump_tables([&](u32 a) { return t.ee.r32(a); }, [&](u32 a) { return t.ee.r8(a); });
+                  // (the soft materials' words in a row from the table's place, as the program indexes them: the online
+                  // public test has 24 there, what follows its own)
+                  BumpTables b = with_tables(t.ee, [](auto w, auto b) {
+                      BumpTables x;
+                      for (u32 s = 0; s < 24; ++s) {
+                          x.amp[s] = gt3r::ee::F::raw(w(kBumpAmp + 4 * s)), x.freq[s] = gt3r::ee::F::raw(w(kBumpFreq + 4 * s));
+                          x.scaled[s] = b(kBumpScaled + s), x.mode[s] = b(kBumpMode + s);
+                      }
+                      return x;
+                  });
+                  for (u32 m = 0; m < 32; ++m) b.soft[m] = t.ee.r32(da(kSoftMaterials) + 4 * m);
                   road_bumps(t.car, t.rec.layout, b, surface, material);
                   course_out(t.car, t.rec.x, t.rec.layout, b.soft);
               },
-              {"w.ground", "w.surface", "w.x25", "w.surface_flags", "road_seg", "flags", "x535", "aids."}});
+              // (a course left calls the conductor's judge, whose verdict, F +0x4B3 and +0x4B6, is the race layer's)
+              {"w.ground", "w.surface", "w.x25", "w.surface_flags", "road_seg", "flags", "x535", "aids.", "phases.failed", "start.x4b6"}});
     taps.add({0x3F3090, "aero", car_a0, [](TapCall& t) {
                   aero(t.car, t.rec.x.chassis, t.rec.x.body.speed_part_kind, t.rec.x.body.speed_part_lift,
-                       {gt3r::ee::F::raw(t.ee.r32(kAeroGlobals - 4)), gt3r::ee::F::raw(t.ee.r32(kAeroGlobals)), gt3r::ee::F::raw(t.ee.r32(kAeroGlobals + 4)),
-                        gt3r::ee::F::raw(t.ee.r32(kAeroGlobals + 8)), gt3r::ee::F::raw(t.ee.r32(kAeroGlobals + 12))});
+                       {gt3r::ee::F::raw(t.ee.r32(da(kAeroGlobals) - 4)), gt3r::ee::F::raw(t.ee.r32(da(kAeroGlobals))), gt3r::ee::F::raw(t.ee.r32(da(kAeroGlobals) + 4)),
+                        gt3r::ee::F::raw(t.ee.r32(da(kAeroGlobals) + 8)), gt3r::ee::F::raw(t.ee.r32(da(kAeroGlobals) + 12))});
               }});
     taps.add({0x3458D0, "hub offsets xy", car_a0, [](TapCall& t) { sim::rules::hub_offsets_xy(t.car, t.rec.layout); }});
     // (0x35DE20 itself: the interpreter never stops at its entry; its parts are tapped, and gt4r_diff ai's whole step
     // compares all of it)
-    taps.add({0x35A678, "flaps", car_a0, [](TapCall& t) {
-                  u32 state = t.ee.r32(sim::rules::kRandomState);
-                  sim::rules::flaps(t.car, t.rec.layout, state);
-                  t.mem_i("random state", sim::rules::kRandomState, state);
-              }});
+    // (the online public test's random numbers, 0x52E290, take the hardware timer's count each time: its flaps follow the
+    // console's clock, and are not compared there)
+    if (running_release() == sim::Release::OnlineTest)
+        taps.add({0x35A678, "flaps", car_a0, [](TapCall&) {}, {"w.flap", "random state"}});
+    else
+        taps.add({0x35A678, "flaps", car_a0, [](TapCall& t) {
+                      u32 state = t.ee.r32(da(sim::rules::kRandomState));
+                      sim::rules::flaps(t.car, t.rec.layout, state);
+                      t.mem_i("random state", da(sim::rules::kRandomState), state);
+                  }});
     taps.add({0x367148, "sliding measures", car_a0, [](TapCall& t) {
                   u8 b[0x210];
-                  t.ee.read_bytes(sim::rules::kSlideBytes, b, sizeof b);
+                  t.ee.read_bytes(da(sim::rules::kSlideBytes), b, sizeof b);
+                  // (the online public test's cue pairs before the end take 0x14 bytes more: v1.01's last 0x14 bytes, the loose
+                  // surfaces' among them, are 0x14 later there)
+                  if (running_release() == sim::Release::OnlineTest) t.ee.read_bytes(da(sim::rules::kSlideBytes) + 0x210, b + 0x1FC, 0x14);
                   const sim::rules::SlideTables k = sim::rules::slide_tables(b);
-                  const u8 kind = t.ee.r8(t.ee.r32(t.race.car(t.car_index) + 4) + 0x10000 - 0x3423);
+                  const u8 kind = t.ee.r8(t.ee.r32(t.race.car(t.car_index) + 4) + cond_off(0x10000 - 0x3423));
                   sim::rules::slide_effects(t.car, t.rec.layout, k, kind);
               }});
     taps.add({0x352EA0, "tire wear", car_a0, [](TapCall& t) {
-                  sim::rules::tire_wear(t.car, t.rec.x.wear, t.rec.x.tires, t.rec.layout, wear_rules_of(t));
+                  sim::rules::tire_wear(t.car, t.rec.x.wear, t.rec.x.tires, t.rec.layout, wear_rules_of(t), running_release() == sim::Release::OnlineTest);
               }});
     // The views' and the pad's blocks in the conductor (cond + 0xCAB8 / + 0xCA58, by the car's index F + 0x440).
     struct ViewAt {
         static u32 block(TapCall& t, u32 base, u32 size) {
             const u32 car = t.race.car(t.car_index);
-            return t.ee.r32(car + 4) + base + size * t.ee.r8(car + kF + 0x440);
+            return t.ee.r32(car + 4) + cond_off(base) + size * t.ee.r8(car + car_off(kF + 0x440));
         }
         static sim::rules::ViewState read(TapCall& t) {
             const u32 b = block(t, sim::rules::kViewBlock, sim::rules::kViewSize);
@@ -144,10 +179,18 @@ void add_taps(Taps& taps) {
         }
         static sim::rules::FeelTables tables(TapCall& t) {
             sim::rules::FeelTables k;
-            k.view_heading_gain = gt3r::ee::F::raw(t.ee.r32(0x69F4C8)), k.view_heading_damp = gt3r::ee::F::raw(t.ee.r32(0x69F4D0));
-            k.sway_pitch_on = t.ee.r8(sim::rules::kSwayBytes), k.sway_roll_on = t.ee.r8(sim::rules::kSwayBytes + 5);
+            k.view_heading_gain = gt3r::ee::F::raw(t.ee.r32(da(0x69F4C8))), k.view_heading_damp = gt3r::ee::F::raw(t.ee.r32(da(0x69F4D0)));
+            k.sway_pitch_on = t.ee.r8(da(sim::rules::kSwayBytes)), k.sway_roll_on = t.ee.r8(da(sim::rules::kSwayBytes) + 5);
+            if (running_release() == sim::Release::OnlineTest) {
+                k.sway_roll_on = 0; // (its roll sway returns at once)
+                // (its view follower's settings and the gains its race start made: 0x6635D8, 0x73CFE8 / 0x73CFF8)
+                k.online_test = true;
+                for (u32 j = 0; j < 2; ++j) k.view_mode[j] = t.ee.r8(0x6635D8 + j);
+                for (u32 j = 0; j < 4; ++j)
+                    k.view_gain[j] = gt3r::ee::F::raw(t.ee.r32(0x73CFE8 + 4 * j)), k.view_damp[j] = gt3r::ee::F::raw(t.ee.r32(0x73CFF8 + 4 * j));
+            }
             for (u32 j = 0; j < 4; ++j)
-                k.sway_pitch[j] = gt3r::ee::F::raw(t.ee.r32(0x6202C8 + 4 * j)), k.sway_roll[j] = gt3r::ee::F::raw(t.ee.r32(0x6202D8 + 4 * j));
+                k.sway_pitch[j] = gt3r::ee::F::raw(t.ee.r32(da(0x6202C8) + 4 * j)), k.sway_roll[j] = gt3r::ee::F::raw(t.ee.r32(da(0x6202D8) + 4 * j));
             return k;
         }
     };
@@ -177,20 +220,25 @@ void add_taps(Taps& taps) {
     taps.add({0x36CEE8, "pad rumble", car_a0, [](TapCall& t) {
                   const u32 b = ViewAt::block(t, sim::rules::kPadBlock, sim::rules::kPadSize);
                   std::array<u8, 2> pad{t.ee.r8(b), t.ee.r8(b + 1)};
-                  sim::rules::pad_rumble(t.car, t.rec.layout, pad);
+                  sim::rules::pad_rumble(t.car, t.rec.layout, pad, running_release() == sim::Release::OnlineTest);
                   t.mem_i("pad +0", b, pad[0], 1), t.mem_i("pad level", b + 1, pad[1], 1);
               }});
     taps.add({0x350080, "engine sound", car_a0, [](TapCall& t) {
                   const u32 car = t.race.car(t.car_index), info = t.ee.r32(car);
                   const u32 e0 = t.ee.r32(info + 0xE0), ghost = e0 ? 0 : t.ee.r32(t.ee.r32(info + 0x84) + 0x10000 - 0xFB0);
                   sim::rules::FeelTables k;
-                  for (u32 j = 0; j < 32; ++j) k.cue[j] = gt3r::ee::F::raw(t.ee.r32(sim::rules::kCueTable + 4 * j));
-                  sim::rules::engine_sound(t.car, k, t.rec.x.drive.d.kind, sim::rules::draw_mode(t.car, t.ee.r8(car + kF + 0x4B2), e0, ghost));
+                  // (the online public test's table at 0x73D128 has a word of its own at +0x18: v1.01's from its sixth on are a word
+                  // later)
+                  const bool beta = running_release() == sim::Release::OnlineTest;
+                  const u32 cue = beta ? 0x73D128u : da(sim::rules::kCueTable);
+                  for (u32 j = 0; j < 32; ++j) k.cue[j] = gt3r::ee::F::raw(t.ee.r32(cue + 4 * (beta && j >= 6 ? j + 1 : j)));
+                  k.online_test = beta;
+                  sim::rules::engine_sound(t.car, k, t.rec.x.drive.d.kind, sim::rules::draw_mode(t.car, t.ee.r8(car + car_off(kF + 0x4B2)), e0, ghost));
               }});
     taps.add({0x366718, "effects reset", car_a0, [](TapCall& t) {
                   const u32 car = t.race.car(t.car_index), info = t.ee.r32(car);
                   const u32 e0 = t.ee.r32(info + 0xE0), ghost = e0 ? 0 : t.ee.r32(t.ee.r32(info + 0x84) + 0x10000 - 0xFB0);
-                  sim::rules::effects_reset(t.car, t.rec.layout, sim::rules::draw_mode(t.car, t.ee.r8(car + kF + 0x4B2), e0, ghost));
+                  sim::rules::effects_reset(t.car, t.rec.layout, sim::rules::draw_mode(t.car, t.ee.r8(car + car_off(kF + 0x4B2)), e0, ghost));
               }});
     taps.add({0x354AC0, "masses", car_a0, [](TapCall& t) { sim::rules::masses(t.car, t.rec.x.drive.fuel, t.rec.x.chassis.mass, t.rec.x.body.sprung_mass); }});
     taps.add({0x35D920, "hub velocities", car_a0, [](TapCall& t) {
@@ -206,7 +254,7 @@ void add_taps(Taps& taps) {
               }});
     taps.add({0x35D350, "ground frame", car_a0, [](TapCall& t) { ground_frame(t.car, t.rec.layout); }});
     taps.add({0x3697A8, "query points", car_a0, [](TapCall& t) { query_points(t.car, t.rec.x.body, t.rec.layout); }});
-    taps.add({0x36A490, "terrain", car_a0, [](TapCall& t) { terrain(t.car, t.rec.x.body, t.rec.layout); }});
+    taps.add({0x36A490, "terrain", car_a0, [](TapCall& t) { terrain(t.car, t.rec.x.body, t.rec.layout, body_globals(t.ee)); }});
     taps.add({0x36A758, "suspension", car_a0, [](TapCall& t) {
                   suspension(t.car, t.rec.x.body, t.rec.x.chassis, t.rec.layout, body_globals(t.ee),
                              {t.rec.x.steer.axle_load, t.rec.x.wear.category, t.rec.x.phases.special[0]});
@@ -216,7 +264,7 @@ void add_taps(Taps& taps) {
                   if (!attitude_hold(t.car, t.rec.x.body, gt3r::ee::F()))
                       attitude(t.car, t.rec.x.body, t.rec.x.chassis, t.rec.x.tires, t.rec.layout, body_globals(t.ee));
               }});
-    taps.add({0x36BA88, "bump nudge", car_a0, [](TapCall& t) { bump_nudge(t.car, t.rec.x.body, t.rec.layout); }});
+    taps.add({0x36BA88, "bump nudge", car_a0, [](TapCall& t) { bump_nudge(t.car, t.rec.x.body, t.rec.layout, body_globals(t.ee)); }});
     taps.add({0x3511A0, "brakes and clutch", car_a0, [](TapCall& t) { brakes_and_clutch(t.car, t.rec.x.drive, t.rec.layout); }});
     taps.add({0x36D230, "wheel torques", car_a0, [](TapCall& t) { wheel_torques(t.car, t.rec.x.drive, t.rec.layout); }});
     // Layout 7's motors' routines (only the Acura DN-X calls them).
@@ -252,8 +300,8 @@ void add_taps(Taps& taps) {
     taps.add({0x351DC8, "gear", car_a0, [](TapCall& t) { gear_step(t.car, t.rec.x.drive, t.rec.layout, t.rec.x.tires, drive_tables(t.ee)); }});
     taps.add({0x3F38D8, "brake heat", car_a0, [](TapCall& t) {
                   ex::BrakeHeatConsts k;
-                  k.c0 = gt3r::ee::F::raw(t.ee.r32(kBrakeHeatConsts)), k.c1 = gt3r::ee::F::raw(t.ee.r32(kBrakeHeatConsts + 4));
-                  k.c2 = gt3r::ee::F::raw(t.ee.r32(kBrakeHeatConsts + 8)), k.c3 = gt3r::ee::F::raw(t.ee.r32(kBrakeHeatConsts + 12));
+                  k.c0 = gt3r::ee::F::raw(t.ee.r32(da(kBrakeHeatConsts))), k.c1 = gt3r::ee::F::raw(t.ee.r32(da(kBrakeHeatConsts) + 4));
+                  k.c2 = gt3r::ee::F::raw(t.ee.r32(da(kBrakeHeatConsts) + 8)), k.c3 = gt3r::ee::F::raw(t.ee.r32(da(kBrakeHeatConsts) + 12));
                   brake_heat(t.car, t.rec.layout, k, t.rec.x.drive.d.tire_radius);
               }});
     taps.add({0x3554A0, "engine torque", car_a0, [](TapCall& t) { t.ret_f("returns", engine_torque(t.car, t.rec.x.drive, gt3r::ee::F::raw(t.ee.fpr[12]))); }});
@@ -268,13 +316,13 @@ void add_taps(Taps& taps) {
               }});
     taps.add({0x351778, "slip ratios", car_a0, [](TapCall& t) {
                   u8 b[8];
-                  t.ee.read_bytes(kSlipBytes, b, 8);
+                  t.ee.read_bytes(da(kSlipBytes), b, 8);
                   slip_ratios(t.car, t.rec.x.tires, t.rec.layout, slip_bytes(b));
               }});
     taps.add({0x351850, "tire curves", car_a0, [](TapCall& t) { tire_curves(t.car, t.rec.x.tires, t.rec.layout); }});
     taps.add({0x3518E8, "tire long force", car_a0, [](TapCall& t) {
                   u8 b[8];
-                  t.ee.read_bytes(kSlipBytes, b, 8);
+                  t.ee.read_bytes(da(kSlipBytes), b, 8);
                   tire_long_force(t.car, t.rec.layout, slip_bytes(b));
               }});
     taps.add({0x352408, "tire slip force", car_a0, [](TapCall& t) { tire_slip_force(t.car, t.rec.x.tires, t.rec.layout, slip_globals(t.ee)); }});
@@ -421,9 +469,9 @@ StepResult run_step(Disc& disc, bool print, const std::string& course_label, con
     // The race's wear switches (the conductor + 4 + 0x68 / 0x69), to run the wear's branches: bit 0 the tread wear, bit 1 the second.
     { // The wear rules as the configuration made them (conductor + 4) against ours from the same rule block.
         u8 rb[0x80], prog[0x6C];
-        ee.read_bytes(o.cond + 0xF818, rb, sizeof rb);
+        ee.read_bytes(o.cond + cond_off(0xF818), rb, sizeof rb);
         ee.read_bytes(o.cond + 4, prog, sizeof prog);
-        const bool second = ee.r8(o.cond + 0x10000 - 0x3420) == 1 && ee.r8(o.cond + 0x10000 - 0x3423) == 0;
+        const bool second = ee.r8(o.cond + cond_off(0xCBE0)) == 1 && ee.r8(o.cond + cond_off(0xCBDD)) == 0;
         const auto ours = sim::rules::wear_rules_block(rb, second, program);
         size_t off = 0;
         for (u32 i = 0; i < 0x6C; ++i) off += prog[i] != ours[i];
@@ -496,7 +544,7 @@ StepResult run_step(Disc& disc, bool print, const std::string& course_label, con
             }
         }
         u8 sb[8];
-        ee.read_bytes(sim::rules::kSlipBytes, sb, 8);
+        ee.read_bytes(da(sim::rules::kSlipBytes), sb, 8);
         const sim::rules::SlipBytes theirs_slip = sim::rules::slip_bytes(sb);
         same = same && theirs_slip.fade == mine.slip.fade && theirs_slip.gain_on == mine.slip.gain_on && theirs_slip.gain_base == mine.slip.gain_base &&
                theirs_slip.gain_knee == mine.slip.gain_knee;
@@ -510,7 +558,7 @@ StepResult run_step(Disc& disc, bool print, const std::string& course_label, con
                         g.camber_ref.bits, mine.globals.camber_ref.bits, g.camber_gain.bits, mine.globals.camber_gain.bits, g.mean_on, mine.globals.mean_on,
                         ee.r32(o.car(0) + kF + 0x4D4), ee.r32(o.params(0) + 0x48));
         for (u32 k = 0; k < 4; ++k) {
-            const u32 theirs_k = ee.r32(sim::rules::kBrakeHeatConsts + 4 * k);
+            const u32 theirs_k = ee.r32(da(sim::rules::kBrakeHeatConsts) + 4 * k);
             const u32 ours_k = (k == 0 ? mine.brake_heat.c0 : k == 1 ? mine.brake_heat.c1 : k == 2 ? mine.brake_heat.c2 : mine.brake_heat.c3).bits;
             if (theirs_k != ours_k) {
                 same = false;
@@ -551,13 +599,13 @@ StepResult run_step(Disc& disc, bool print, const std::string& course_label, con
             }
         { // the sway's constants (0x34A4B8)
             u8 sb[10];
-            ee.read_bytes(sim::rules::kSwayBytes, sb, 10);
+            ee.read_bytes(da(sim::rules::kSwayBytes), sb, 10);
             const std::array<gt3r::ee::F, 8> sk = sim::rules::sway_constants(sb);
-            for (u32 j = 0; j < 8; ++j) cmp(0x6202C8 + 4 * j, sk[j], "sway", 0, 0, j);
+            for (u32 j = 0; j < 8; ++j) cmp(da(0x6202C8) + 4 * j, sk[j], "sway", 0, 0, j);
         }
         { // the cues' table (0x34F6A0)
-            const sim::rules::FeelTables ft = sim::rules::feel_tables(program);
-            for (u32 j = 0; j < 32; ++j) cmp(sim::rules::kCueTable + 4 * j, ft.cue[j], "cue", 0, 0, j);
+            const sim::rules::FeelTables ft = sim::rules::feel_tables(program.without_module());
+            for (u32 j = 0; j < 32; ++j) cmp(da(sim::rules::kCueTable) + 4 * j, ft.cue[j], "cue", 0, 0, j);
         }
         { // layout 7's motors' constants (0x355978, which the converter runs for every car of four wheel drive system 5)
             const sim::rules::MotorTables m = sim::rules::drive_tables(program).motors;
@@ -565,11 +613,11 @@ StepResult run_step(Disc& disc, bool print, const std::string& course_label, con
                                        m.front_charge_cap, m.rear_charge_cap, m.idle_rpm, m.idle_gain, m.idle_share, m.idle_power, m.low, m.high,
                                        m.reserve, m.front_share, m.drive_accel, m.drive_lat, m.drive_dead, m.regen_accel, m.regen_lat,
                                        m.regen_dead, m.flow_scale};
-            if (ee.r32(sim::rules::kMotorTables) != 0)
-                for (u32 j = 0; j < 25; ++j) cmp(sim::rules::kMotorTables + 4 * j, w[j], "motors", 0, 0, j);
+            if (ee.r32(da(sim::rules::kMotorTables)) != 0)
+                for (u32 j = 0; j < 25; ++j) cmp(da(sim::rules::kMotorTables) + 4 * j, w[j], "motors", 0, 0, j);
         }
         const gt3r::ee::F loose[5] = {k.loose_scale, k.loose_x0, k.loose_y0, k.loose_x1, k.loose_y1};
-        for (u32 j = 0; j < 5; ++j) cmp(sim::rules::kSlideLoose + 4 * j, loose[j], "loose", 0, 0, j);
+        for (u32 j = 0; j < 5; ++j) cmp(da(sim::rules::kSlideLoose) + 4 * j, loose[j], "loose", 0, 0, j);
         st.equal = off ? 0 : 1;
         result.taps.push_back(st);
         if (print) std::printf("  %-28s %s\n", st.name.c_str(), off ? "differ" : "equal");

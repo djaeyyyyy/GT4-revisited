@@ -7,6 +7,7 @@
 
 #include "gt4r/formats/model/mdls.h"
 #include "gt4r/race/display_mode_prologue.h"
+#include "gt4r/race/race_display.h"
 #include "gt4r/race/glow_filter.h"
 #include "gt4r/race/light_model.h"
 #include "gt4r/race/picture_settings.h"
@@ -48,6 +49,23 @@ TEST(prologue_best_last_lines_for_eight_seconds) {
     CHECK(prologue_times_opacity(1, 0) == 0.0f);
     CHECK(std::fabs(prologue_times_opacity(5, 0) - 4.0f / 9) < 1e-4f);
     CHECK(prologue_times_opacity(10, 0) == 1.0f && prologue_times_opacity(480, 0) == 1.0f && prologue_times_opacity(490, 0) == 0.0f);
+}
+
+// The option "Position/Timing Display" off (race_display_config): the place and the Best and Last lines go out 8 s after START
+// and come back at a lap's line, the place for 2.85 s, the times for 8; a section's end brings back the place alone.
+TEST(race_place_and_times_called_up) {
+    using gt4r::race::called_up;
+    CHECK(called_up(-1, -1, -1).place == 1 && called_up(-1, -1, -1).times == 1); // (before START)
+    CHECK(called_up(400, -1, -1).place == 1 && called_up(400, -1, -1).times == 1);
+    CHECK(called_up(600, -1, -1).place == 0 && called_up(600, -1, -1).times == 0);
+    const auto lap = called_up(6000, 100, 2000);
+    CHECK(lap.place == 1 && lap.times == 1);
+    const auto after = called_up(6000, 300, 2000);
+    CHECK(after.place == 0 && after.times == 1);
+    CHECK(called_up(6000, 600, 2000).times == 0);
+    const auto section = called_up(6000, 1500, 60);
+    CHECK(section.place == 1 && section.times == 0);
+    CHECK(called_up(6000, 1500, 200).place == 0);
 }
 
 // The sheen's exponent (kind 4, 0x49EB90): 8 below a shininess of 12, never 4. The converted sets give the engine (which picks

@@ -65,6 +65,7 @@ Checkpoint parse_checkpoint(ByteSpan file);
 
 // The probe for the slot store (race/suspend_saves.cpp): the summary a directory scan needs without decompressing the
 // large chunks — identity, context, resume metadata, the display line and the launch's mode facts from GLCH.
+// An older launch may have a checked display summary (resume) with state Invalid. Never restore from that summary.
 gt3r::race::suspend::CheckpointProbe probe_checkpoint(ByteSpan file);
 
 // Reads only GLCH from a checkpoint container without inflating GRCP/GSNP/GBRN/GGHO (nullopt on any error).

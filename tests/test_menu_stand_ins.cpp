@@ -98,10 +98,14 @@ Inventory run_flows(Disc& disc) {
         if (f.page() == "MovieRoot") f.press({menu::Key::Start});
         CHECK(f.rt->finished() && f.rt->advance());
         f.rt->settle();
+        // (the online public test's title comes up on Online, its network pages: Arcade is below it)
+        if (test::online_test(disc) && f.focus() == "Online") f.press({menu::Key::Down});
         CHECK(f.page() == "TopRoot" && f.focus() == "Arcade");
         CHECK(has_widget(f, "Save")); // (the title's Save Game: the app's saves page without a console's card, runtime.cpp)
-        for (int i = 0; i < 16 && !f.rt->race_request(); ++i) {
+        for (int i = 0; i < 24 && !f.rt->race_request(); ++i) {
+            const bool refused = f.page() == "ConfirmDialog"; // (a car the course does not take: the next one)
             f.press({menu::Key::Accept});
+            if (refused && f.page() == "CarRoot") f.press({menu::Key::Right});
             if (f.rt->finished() && !f.rt->race_request()) f.rt->advance(), f.rt->settle();
         }
         CHECK(f.rt->race_request().has_value());
@@ -119,7 +123,7 @@ Inventory run_flows(Disc& disc) {
             visit(f, place, {menu::Key::Accept, menu::Key::Down, menu::Key::Accept});
         // The camera is connected and sees the T-shirt: the USA dealers offer Nike, whose page gives the Nike One 2022 once
         // nothing has been pressed for a while (EyetoyRoot's onGTShirtRecognized), and its OK goes back.
-        if (f.page() == "TopRoot") {
+        if (f.page() == "TopRoot" && !test::spec_ii(disc)) { // (Spec II sells that car as any other: no camera page)
             f.map_focus("DealerUSA");
             f.press({menu::Key::Accept});
             CHECK(f.page() == "NationRoot" && f.focus_on("nike"));
@@ -187,14 +191,22 @@ Inventory run_flows(Disc& disc) {
             }
             f.rt->settle();
         }
-        std::printf("    no card: %s [%s]", f.page().c_str(), f.focus().c_str());
-        for (menu::Key k : {menu::Key::Up, menu::Key::Left, menu::Key::Accept, menu::Key::Right, menu::Key::Down}) {
-            f.press({k});
-            std::printf(" -> %s [%s]", f.page().c_str(), f.focus().c_str());
+        if (test::spec_ii(disc)) { // (its welcome and what the name is for, and its keys in another order)
+            for (int i = 0; i < 4 && f.page() == "ConfirmDialog"; ++i) f.press({menu::Key::Accept});
+            CHECK(f.focus_on("key_1_8"));
+            f.press({menu::Key::Accept});
+            CHECK(f.focus_on("key_enter"));
+            f.press({menu::Key::Accept});
+        } else {
+            std::printf("    no card: %s [%s]", f.page().c_str(), f.focus().c_str());
+            for (menu::Key k : {menu::Key::Up, menu::Key::Left, menu::Key::Accept, menu::Key::Right, menu::Key::Down}) {
+                f.press({k});
+                std::printf(" -> %s [%s]", f.page().c_str(), f.focus().c_str());
+            }
+            for (int i = 0; i < 8 && f.focus() != "key_enter"; ++i) f.press({menu::Key::Right});
+            f.press({menu::Key::Accept});
+            std::printf(" => %s [%s]", f.page().c_str(), f.focus().c_str());
         }
-        for (int i = 0; i < 8 && f.focus() != "key_enter"; ++i) f.press({menu::Key::Right});
-        f.press({menu::Key::Accept});
-        std::printf(" => %s [%s]", f.page().c_str(), f.focus().c_str());
         f.press({menu::Key::Accept});
         for (int i = 0; i < 40 && !f.rt->finished() && f.page() != "MovieRoot"; ++i) f.rt->settle(), f.press({menu::Key::Accept});
         if (f.page() == "MovieRoot") f.press({menu::Key::Start});
@@ -265,9 +277,19 @@ TEST(disc_menu_script_names_we_use_are_on_each_disc) {
             f.rt->settle();
             for (const char* path : p.paths) {
                 // Defined: a static the scripts leave nil is there too.
-                const std::string whole = path, up = whole.rfind("::") == std::string::npos ? std::string() : whole.substr(0, whole.rfind("::"));
-                const std::shared_ptr<script::Module> in = up.empty() ? f.rt->vm().root() : f.rt->vm().lookup(up).as<script::Module>();
-                const bool there = !f.rt->vm().lookup(path).is_nil() || (in && in->find(whole.substr(up.empty() ? 0 : up.size() + 2)));
+                const std::string whole = path;
+                // (the online public test's own names where ours ask for another first: car_database.cpp, screen_quick_race.cpp)
+                static const std::map<std::string, std::string> kOnlineTest = {
+                    {"GTmodeProject::getViolatedRegulatoin", "GTmodeProject::getViolatedRegulation"},
+                    {"ArcadeProject::CarRoot::current_col", "ArcadeProject::CarRoot::last_color_index"},
+                };
+                const auto has = [&](const std::string& w) {
+                    const std::string u = w.rfind("::") == std::string::npos ? std::string() : w.substr(0, w.rfind("::"));
+                    const std::shared_ptr<script::Module> m = u.empty() ? f.rt->vm().root() : f.rt->vm().lookup(u).as<script::Module>();
+                    return !f.rt->vm().lookup(w).is_nil() || (m && m->find(w.substr(u.empty() ? 0 : u.size() + 2)));
+                };
+                const auto alt = kOnlineTest.find(whole);
+                const bool there = has(whole) || (test::online_test(*d) && alt != kOnlineTest.end() && has(alt->second));
                 if (!there) std::printf("  %s: no %s\n", d->info().serial.c_str(), path);
                 CHECK(there);
             }

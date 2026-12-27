@@ -66,9 +66,11 @@ void choose_paints(db::SpecDb& db, std::vector<Equipment>& grid, const std::func
 
 // Every grid entry's equipment in grid order (entry_equipment), the player's entry `player`'s when given (else the car as
 // sold), then the race's paint choice drawn from `random` (after grid_for's draw from the same generator, as the race's
-// set-up runs them).
+// set-up runs them). With `drawn` (grid_for's grid before the scripts' opponents): the choice runs on that grid, inside
+// the pool's draw (0x40AA48 from RaceInformation::vf15), and the places the scripts took then get their cars and paints
+// (0x110938 with 0x305208); a script's car without a paint is chosen for after them.
 std::vector<Equipment> grid_equipment(db::SpecDb& db, const Program& program, const db::RaceEvents& events, const std::vector<GridEntry>& grid,
-                                      RaceRandom& random, const Equipment* player = nullptr);
+                                      RaceRandom& random, const Equipment* player = nullptr, const std::vector<GridEntry>* drawn = nullptr);
 // The same from a generator word of `seed` (0: the program's start).
 std::vector<Equipment> grid_equipment(db::SpecDb& db, const Program& program, const db::RaceEvents& events, const std::vector<GridEntry>& grid,
                                       u32 seed, const Equipment* player = nullptr);

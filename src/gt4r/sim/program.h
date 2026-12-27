@@ -46,6 +46,15 @@ public:
     // Whether the program is one of the releases told apart (else v1.01's tables serve it).
     bool release_known() const { return release_known_; }
 
+    // The disc is Gran Turismo 4 Spec II, whose module changes the program as it starts (docs/formats/spec_ii.md).
+    bool spec_ii() const { return spec_ii_; }
+    // The program as its file has it, before the module's changes (tools/gt4diff runs that).
+    Program without_module() const {
+        Program p = *this;
+        p.spec_ii_ = false;
+        return p;
+    }
+
     // The image as loaded at base() (kept for a build that is not known too: program_prologue.h).
     ByteSpan image() const { return core_ ? ByteSpan(core_->program) : ByteSpan{}; }
     u32 base() const { return base_; }
@@ -75,9 +84,11 @@ private:
     static Program from_core(std::shared_ptr<const gt3r::CoreImage> core, bool prologue_disc);
     std::shared_ptr<const gt3r::CoreImage> core_; // (shared: every Program of a disc holds the one image)
     std::shared_ptr<const TableCheck> check_;     // (shared likewise: made once per image)
+    std::shared_ptr<const ReleaseValues> values_; // (a release whose values are read from its program; shared likewise)
     u32 base_ = 0;
     bool known_ = false, ours_ = false, release_known_ = false, prologue_ = false;
     bool scaj20066_ = false; // Prologue's Traditional Chinese build: a read outside our tables is at its own place
+    bool spec_ii_ = false;
     Release release_ = Release::Us;
     std::string issue_ = "no program";
 };

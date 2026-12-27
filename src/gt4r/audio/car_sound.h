@@ -17,6 +17,7 @@
 //
 // Which banks a car plays comes from the car database as the game reads it:
 //   sound/engine/<id>           id: the car's ENGINE row, u16 at +0x18
+//   sound/exh<n>/<id>           on Gran Turismo 4 Spec II's disc, in place of the next: n the MUFFLER row's byte
 //   sound/<variant>/<id>        variant: "normal" or "turbo" (the car's TURBINEKIT row has a
 //                               non-zero byte at +9) and the MUFFLER row's byte at +6 (0..3)
 
@@ -54,6 +55,8 @@ struct CarSoundFiles {
     static std::string variant_name(int index); // index: muffler + 4 for a turbo
     std::string engine;  // "sound/engine/00123"; empty when the car is not in the database
     std::string exhaust; // "sound/normal0/00123"
+    // Where Spec II's program has a car's exhaust, with a turbo or without: "sound/exh0/00123".
+    static std::string shared_exhaust(int id, int index);
     int variant_index() const { return muffler + (turbo ? 4 : 0); }
 };
 CarSoundFiles car_sound_files(db::SpecDb& db, const std::string& car_label); // as sold

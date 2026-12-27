@@ -448,6 +448,33 @@ race's generator (0x621AE8), the next undrawn one from there, skipping cars the 
 entry min(i, the last), entry 0 the player's, -1 for a paint gives paint 0 (0x445880), and the others stand on the first places in
 that order, the player on the last (0x3ECC70). ✔ Mission 21's six Cubes as `31-progress6/state_mission21_*`.
 
+**The places and the scripts' opponents.** The race's cars, the player's included: a Gran Turismo mode event the row's grid
+(+0x3E) and at most the most cars of the course it runs on (COURSE +0x11); Arcade's race and practice the row's grid and at
+most the scripts' `max_entry` (the online public test's program: 0x10FD40, 0x10E100, 0x1129A0). No row's grid passes its own
+course's most on the US disc, the online public test's or Spec II's; the bound counts when the scripts choose the course
+(Spec II's Event Synthesizer: Las Vegas two cars). The race's set-up (RaceSinglePlayerInformation / RaceGTmodeInformation
+vf14) draws the pool for every opponent place (slots 1 on, the player's slot 0 moved to the last place), whatever the scripts
+chose; the scripts' opponents then take slots 1 to min(`overwrite_enemy_num` + 1, the cars) - 1 with their cars and paints
+(0x110938 with 0x305208; 0x10D448 in the online public test's): the first places. Places past them keep the pool's cars. A
+place drawn from an empty pool spends its number and has no entry (0x306DD8 answers -1): Spec II's `eventgen_0000` has no
+pool, so its races run the scripts' opponents only. The paint choice (0x40AA48) runs inside the draw, on the pool's cars,
+before the scripts' replace them. Ours: `sim::ai::grid_places`, `grid_for` (`drawn`: the pool's grid), `grid_equipment`.
+
+**The online public test's draw** (and so Spec II's, whose program it is): before the draw, every pool entry of the player's
+car counts as drawn (RaceInformation::vf15 0x282E90 compares each entry's car with the race's slot 0); after the paint choice
+(0x2C8908) each drawn place whose byte +0x1141 is unset gets a number trunc(5 + 95 x the generator's), 5 the program's word
+0x6F28BC, drawn again while another place has it (0x2C8A58). That byte is the place's car record's +0x169 (the record sits at
+the place's +0xFD8), which this program's cleared record (0x303BF8) sets to 0xFF; a place the scripts' car then takes is
+cleared again, so only the pool's places keep their number (✔ the map's Event Synthesizer at Tsukuba, five chosen: every
+place 0xFF). The race shows it with "%c%d" (0x26B3C0; 101 .. 104 as 1 .. 4 in another style). ✔ Spec II on PCSX2, the generator's word set before the race's
+set-up and read after it: the MR Challenge's first race in the Honda NSX Type R '02 (in its pool of ten) from 0x22222222,
+the pre-race page's Opel Speedster, MR2 GT-S, Clio V6, VX220 and Esprit Turbo HC and 0x29CF3742 (32 numbers: 5 places, 22
+for the paints, 5 numbered); the map's Event Synthesizer at Circuit de la Sarthe (five chosen) from 0x12345678, 0x27D4C1F2
+(10); at Las Vegas (one), 0x8D159EAA (2). The MR Challenge's five cars as the race built them (the records read from the
+original's memory on the pre-race page) equal ours in every byte of the record but +0x166 (0 in all six of the original's
+places, the player's too; 1 in ours, the cleared record's value, which no part of ours reads): parts, settings, output
+factor, the paints 6, 3, 2, 3, 1 and the numbers 80, 10, 93, 43, 16. Ours the same (`ai_disc_spec_ii_grid_drawn_as_the_original`).
+
 **A place's car** (0x4474B0 → 0x444440 → 0x444690 for an `ENEMY_CARS` id, table 0x26; any other id
 0x444480, the car as sold): the record cleared, the row's car at +0x00, **the `ENEMY_CARS` id itself
 at +0x08** (-1 for a car as sold), the row's `DEFAULT_PARTS` set's 26 parts in their places, each
@@ -593,6 +620,63 @@ Facts of the step our drivers keep:
 - **The grid's first lines** (0x620AD8 by the grid place; 1 and 2 changed by the side the grid's first place is on); a pad car on a
   grid takes line 7, a car placed on a line the main line.
 
+### 9.1 The online public test's drivers (SCUS-97436 v1.00)
+
+Its drivers are v1.01's, their data moved, but for these (`Tables::online_test`; the checks under them):
+
+- **The race's generator** (0x60B600, its step 0x52E220): the word steps as v1.01's (x 17 + 0x11), and the number is made from
+  the word's four bytes, lowest first, through its 256-word table at 0x731DB0 (m = (m >> 8) ^ table[(m ^ byte) & 0xFF] from
+  m = 0), where v1.01's turns the word by 16 bits.
+- **The road under a line's point** (0x395760's lift there): sought from 2 m above, v1.01's 5 m.
+- **A place along a line** (0x2DE718): the span's fraction as v1.01's, then corrected once (0x2DE5F0): the course's distance
+  at that place (0x3955E8 at (x, height, −y), the road under it), the wanted distance less it within half a lap, over the
+  span, added, clamped to [0, 1]; the place again at that fraction.
+- **An arc's speed** (0x2DA3D0) and **the braking** (0x2D6BA0): each axle's share x its grip, P +0xFD0 / +0xFD4.
+- **The targets** (0x2D7560): with no look ahead the line's place at the car's own distance only (v1.01's steps on a meter
+  at a time to 5 m). With the course set's byte 0x1E on (the block +0xC0, set at 0x2D9A90 beside +0xC1 from byte 0x2A) the
+  look ahead is measured along the line (0x2DE920): from the place at the car's distance, the rest of its span in the
+  line's meters (the stretch's length x the course distance left over the span's); past it, on through the following
+  stretches (the last point's to the first), each its stretch's length long; the place at the fraction it ends in.
+- **The contact records** the recovery and the pits read: conductor +0x218D0 + 0xC, 0x4F4 apart, a word of its own first
+  (every v1.01 member 4 bytes later: the front and rear hits and the two contacts at +0x438 .. +0x444).
+- **The cars near each other** (0x2B36D8): a pair apart also has each car let go of the other when it follows it
+  (0x2DC7B8: the driver's +0x51, the followed car's index, made −1), as v1.01 does only on closing (the session's near pass and
+  `Field::proximity`); the pairs' slipstream
+  and position tables at conductor +0x20A70 / +0x20B00. ✔ Every near tap equals its program's on its license files.
+- **The driver lines' count** (0x20F188) answers 0 in a race without pit stops (conductor +0x20A28, v1.01 +0xCBE0, not
+  1), the count otherwise (+0x218B8, v1.01 +0xDA5C); the pits' pass reads it.
+- **The pits** (0x21DF00, ✔ every pass, request, race state and stop timing call equal beside its program at Tsukuba,
+  Seattle and Suzuka with a car sent in at 20 s): the messages' table (0x662184) has one more, 1 (shown for 1 step), so
+  v1.01's codes from 1 on are one more; and a car leaves the stop line with the backing message also while its speed
+  message (F +0x5C3) is 1. At Tsukuba its stop line's first marker lies inside the lap, so a car sent in there drives
+  back out of the lane unserved, as ours does.
+- **A held speed** (kind 5, and kind 6's count; §5.5): the road's load in it is the step's own, whose slope term is each wheel's load
+  on its own ground's slope (0x21A2D8, physics.md); v1.01's the car's weight on one slope (`Field::hold_speed`).
+- **The stop after a run** (0x2D79D0 with kind 6): the whole decision is made first and keeps its steering; at its end the throttle is
+  held to at most the stop's and the brake to at least the stop's, and a car at rest has the brake off and kind 8. v1.01's stop driver
+  stands in the decision's place (`Field::stop_over`).
+- **The end of a run on a course without a lap** (0x2048B0, COURSE +0x12 = 1, conductor +0x20A26): modes 0 and 3 both become 1, so the
+  cars coast down and stop. v1.01 changes mode 0 alone, and its cars cruise on after 3 (`Field::finish`, `Pace::way`).
+
+Two rules are the same in v1.01's program (0x343D78, 0x363FA0) and run in ours for this disc only (`Field::finish`, `Field::setup`):
+
+- **The end of a run on the pit lane** (kinds 2 .. 4): the driver is kept the first time (F +0x4D2, v1.01 +0x4B2, clear); asked again with
+  the mark set, as the pits' pass does when the car leaves the lane, it is ended like any other car.
+- **The event's percents** (0x2DA020; v1.01 0x467148): given at the set-up to the computer's cars (control source 2) alone; a pad's
+  car (0) takes them as its run ends, a B-spec driver (1) never.
+
+✔ **Compared with its program** (`gt4r_diff <online public test> ai`, §10; tests `ai_online_test_*`), every output and state byte of every
+decision, every pairs pass, end of a run, pit call and B-spec command equal:
+
+- laps: `tsukuba` (200 s), `seattle` (220 s), `suzuka_east` (240 s, wear, fuel and the rubber band on), `newyork`, `hongkong`, `motegi`,
+  `testcourse`, `nurburgring` (420 s), `yosemite_dirt`, `ss_snow`, `icerace`, `r_capri`, `r_trialmt`, with light, high-power, rear-engined,
+  four-wheel-drive, hybrid, pickup and pre-war cars;
+- the ends of a run: each mode, one after another, for the computer's, a B-spec and a pad's car, above 200 km/h, on the pit lane, with
+  cars turned around, rolling back, reversing and pushed into each other; on the drag strip;
+- the pits: cars sent in, cars asking for fuel themselves, a B-spec car's and a pad's car's stop, tire kinds 2 .. 5, refueling;
+- tanks run dry; tires worn; event percents with the grid's spread on and off; the pace and passing commands with and without a tank; a
+  B-spec driver alone; the suggested gear; the B-spec skill on made-up records.
+
 ## 10. Checks
 
 `gt4tool ai <disc> <course> [cars] [laps] [rolling=<km/h>] [trace=<car>]` runs a field and prints
@@ -611,8 +695,22 @@ every second, the math routines, and **at every call** the decision (0x465078: i
 state byte, ours from the driver object and the cars as they are at the call's entry) and the pairs pass
 (0x3F4638), against ours, bit for bit; with `GT4R_AI_BAND=1` every car's time scale every step.
 `GT4R_AI_BSPEC=<car>[,<level>,<s>]`: that car's driver B-spec's in both races, a pace command at <s>;
-`GT4R_AI_FINISH=<mode>,<s>`: every run ended so at <s>; `GT4R_AI_SECONDS=<s>` a set length;
-`GT4R_AI_DECISION=1` prints the first decisions that differ. `gt4r_diff <disc> demo <label>`: a demonstration's
+`GT4R_AI_FINISH=<mode>,<s>[,<car>][;...]`: every car's run, or one's, ended so at <s>; `GT4R_AI_SECONDS=<s>` a set length;
+`GT4R_AI_TUNED=<build>` the cars with parts that fit them (0 the last of each kind, else a mix);
+`GT4R_AI_COMMAND=<4|5>,<value>,<s>[;...]` B-spec's pace (0 .. 4) and passing commands; `GT4R_AI_PIT=<car>,<s>[;...]` a pit request;
+`GT4R_AI_FUEL=<car>,<s>,<share>[;...]` a tank left with that share (with `GT4R_STEP_FUEL`); `GT4R_AI_TURN=<car>,<s>,<degrees>[,<speed
+share>][;...]` a car turned on the spot; `GT4R_AI_EVENT=<throttle>,<braking>,<arcs>` the event's percents; `GT4R_AI_NOSPREAD` the
+spread by draws off; the lines `met: ...` count the decisions made in each situation;
+`GT4R_AI_DECISION=1` prints the first decisions that differ.
+
+To run two independent grids, set `GT4R_AI_WHOLESTEP=0 GT4R_AI_WHOLEFREE=2`. With `GT4R_AI_BSPEC=0` the
+program sets up the player in B-spec mode. Both grids start with the same event percentages, course and
+driver record. Each computes its own pace, passing, shift points and time scales from that point on.
+The program stores the next time scale at the end of a step. The session computes it at the beginning,
+so the comparison uses the scale each car drove with. A mismatch or an empty comparison fails the command.
+`ai_program_whole_race_bspec_event` exercises five commands with fuel and the rubber band enabled.
+
+`gt4r_diff <disc> demo <label>`: a demonstration's
 recording played on the program's race step (car 0's distance and speed each step); `gt4tool ai <disc> demo-run
 <label> [hold=480]` the same on our session. Results at Tsukuba (US disc):
 
@@ -699,7 +797,8 @@ change done), +0x4BA the hold counter, +0x5C2 a tire past its wear, +0x5C3 the p
   last four stops shifted along (cond + 0xD9F0 + 8 i: the lap, 0x343B50: the car's lap, less one with F +0x4B2, at least
   1; cond + 0xDA20 + 8 i: the tires, −1, then at the stop's 645th step from its end the tires fitted: the car's own kind
   (cond + 0xFB20 + 2 i) for a choice of 0xFE, the kind chosen); and the race display's event 1 (0x35E000); out of the lane
-  (0x35ADF0) its event 6 (not for a car whose +0x56A is 1 or 2 ❓). `PitStops::stops`, `stop_record`, `PitHooks::display_event`.
+  (0x35ADF0) its event 6 unless the car's control source at the exit (car +0x56A, F +0x466) is 1 (B-spec) or 2 (a computer
+  opponent). ✔ Both US releases, Europe, Japan and Korea. `PitStops::stops`, `stop_record`, `PitHooks::display_event`.
 - **The race state** (0x343C20): 0 while the car has backward crossings of the line still to take back (F +0x4B0, counted by
   the lap step 0x358608: +1 over the line backwards, at most 250, a forward crossing taking one back instead of a lap; here
   `Session::back_crossings` from the race flow); 1 once the race's time limit (cond + 0xF850,

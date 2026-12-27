@@ -19,8 +19,12 @@ bool safe_disc_key(const std::string& disc_key) {
 
 u64 run_of(const CheckpointProbe& p) { return p.resume ? p.resume->run_id : 0; }
 
-const CheckpointProbe* best_probe(const SlotScan& scan, SlotSource* source = nullptr) {
-    const std::optional<SlotSource> best = scan.best();
+const CheckpointProbe* best_probe(const SlotScan& scan, RunList list, SlotSource* source = nullptr) {
+    std::optional<SlotSource> best = scan.best();
+    if (!best && list == RunList::IncludeOlder) {
+        if (scan.main.resume) best = SlotSource::Main;
+        else if (scan.backup.resume) best = SlotSource::Backup;
+    }
     if (!best) return nullptr;
     if (source) *source = *best;
     return *best == SlotSource::Main ? &scan.main : &scan.backup;
@@ -46,44 +50,47 @@ SuspendSaves::SuspendSaves(const std::string& user_data_dir, const std::string& 
     : manual_(gt4r::race::suspend::suspend_slot_paths(user_data_dir, disc_key, SaveKind::Manual), ops, probe_checkpoint),
       background_(gt4r::race::suspend::suspend_slot_paths(user_data_dir, disc_key, SaveKind::Background), ops, probe_checkpoint) {}
 
-std::vector<SuspendedRun> SuspendSaves::runs() const {
+std::vector<SuspendedRun> SuspendSaves::runs(RunList list) const {
     std::vector<SuspendedRun> out;
     for (SaveKind kind : {SaveKind::Manual, SaveKind::Background}) {
         SuspendedRun r;
         r.kind = kind;
         const SlotScan scan = store(kind).scan();
-        // probe_checkpoint validates GLCH before returning StructurallyValid, so identity/context/resume suffice here.
-        if (const CheckpointProbe* p = best_probe(scan, &r.source); p && p->identity && p->context && p->resume) {
+        if (const CheckpointProbe* p = best_probe(scan, list, &r.source); p && p->identity && p->context && p->resume) {
             r.probe = *p;
             out.push_back(std::move(r));
         }
     }
     std::stable_sort(out.begin(), out.end(), [](const SuspendedRun& a, const SuspendedRun& b) {
+        if (a.older_format() != b.older_format()) return !a.older_format();
         return a.probe.identity->created_unix_seconds > b.probe.identity->created_unix_seconds;
     });
     if (out.size() == 2 && run_of(out[0].probe) != 0 && run_of(out[0].probe) == run_of(out[1].probe)) out.pop_back();
     return out;
 }
 
-bool SuspendSaves::manual_holds_other(u64 run_id) const {
+ManualSaveTarget SuspendSaves::manual_target(u64 run_id) const {
     const SlotScan scan = manual_.scan();
-    const CheckpointProbe* p = best_probe(scan);
-    return p && (run_id == 0 || run_of(*p) != run_id);
+    ManualSaveTarget target{CheckpointStore::next_generation(scan), std::nullopt};
+    const CheckpointProbe* p = best_probe(scan, RunList::IncludeOlder);
+    if (p && (p->state == gt3r::race::suspend::CheckpointFileState::Invalid || run_id == 0 || run_of(*p) != run_id))
+        target.replacing_run = run_of(*p);
+    return target;
 }
 
-bool SuspendSaves::remove_run(u64 run_id) const {
+bool SuspendSaves::remove_run(u64 run_id, RunList list) const {
     bool ok = true;
     for (SaveKind kind : {SaveKind::Manual, SaveKind::Background}) {
         const SlotScan scan = store(kind).scan();
         // The slot's backup goes with it: an earlier moment of this run, or a race the player chose to replace.
-        if (const CheckpointProbe* p = best_probe(scan); p && run_of(*p) == run_id) ok = store(kind).remove() && ok;
+        if (const CheckpointProbe* p = best_probe(scan, list); p && run_of(*p) == run_id) ok = store(kind).remove() && ok;
     }
     return ok;
 }
 
 void SuspendSaves::remove_background_of(u64 run_id) const {
     const SlotScan scan = background_.scan();
-    if (const CheckpointProbe* p = best_probe(scan); p && run_of(*p) == run_id) background_.remove();
+    if (const CheckpointProbe* p = best_probe(scan, RunList::Current); p && run_of(*p) == run_id) background_.remove();
 }
 
 std::string SuspendSaves::stamp() const {

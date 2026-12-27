@@ -146,8 +146,11 @@ public:
     void set_animation_state(const AnimationState& s);
 
     // The road reflection's sets (slots 9 and 13 with their lists 10 and 14) as a course file in
-    // the shared engine's layout, for its own reflection pass; empty when the course has no slot 9.
+    // the shared engine's layout, for its own reflection pass; empty when the course has neither slot 9 nor slot 50
+    // (race::road_reflection_course).
     ByteSpan reflection_course() const { return reflection_course_; }
+    // False: the course has no slot 9, its reflection is the sky's (slot 50) and the cars'.
+    bool reflection_scenery() const { return reflection_scenery_; }
     // The reflection buffer's sky (slot 50), round the camera.
     void add_reflection_sky_items(std::vector<render::DrawItem>& items, const render::Vec3& eye) const;
     // The reflection's strength on the road: the environment's color and gain (Env0 +0xC10..+0xC1C).
@@ -241,6 +244,7 @@ private:
     AnimatedSet animated_sky_;     // the sky's (aeroplanes and their trails)
     gt3r::race::ClutAnimations clut_animations_; // the scenery's, the backdrop's, the sky's and the reflection picture's
     Bytes reflection_course_;
+    bool reflection_scenery_ = true;
     float reflection_gain_ = 1;
     std::unique_ptr<render::GpuModel> reflection_sky_;
     std::unique_ptr<render::GpuModel> scenery_, line_, after_, backdrop_, sky_, mirror_sky_, env_scenery_, env_sky_;

@@ -50,11 +50,15 @@ struct Tuning {
     Ramp brake_lo, brake_hi;   // T+0xDC / +0xE8: the same for braking
     gt3r::ee::F brake_global{1.0f};    // T+0xF4: every set's braking factor
     std::array<u8, 4> class_bonus{}; // 0x623FD8: the straight bonus's percent per driveline class (0 or 100: none)
+    // The online public test's look ahead by speed (0x664048, read from its image): its defaults (m) at rest, 100 and
+    // 200 km/h, for a driver set whose bytes 0x27 .. 0x29 are 0.
+    std::array<u8, 3> look_default{};
 };
 
 struct Tables {
     bool known = false;        // the program's own values (false: the neutral ones)
     bool japan = false;        // SCPS-17001 v1.05's program (its own rules where they differ)
+    bool online_test = false;  // SCUS-97436 v1.00's program (its own rules where they differ)
     Tuning tuning;
     // 0x623DC0: the built-in driver sets, for a course without them (0: paved, 1: loose courses).
     std::array<std::array<u8, 0x40>, 2> builtin{};

@@ -53,6 +53,7 @@ struct HudState {
     std::string status;               // the status line over the panel ("FULL THROTTLE"); UTF-8
     float status_opacity = 0;
     bool status_red = false;          // (a penalty's seconds)
+    bool status_shadow = false;       // drawn over its drop shadow (the status record's flag +0x24: the penalty, pit messages 7 .. 9, 11, 12)
     bool wrong_way = false;           // the wrong-way no-entry sign on status line 0x228C (RaceDisplay::vf28)
     std::string points_title, points_line; // the A-spec points' two lines (0x39C570, 0x39C6D0)
     float points_opacity = 0;
@@ -123,6 +124,12 @@ struct HudState {
     bool event_gap_lead = false; // the gap is a lead (blue), not behind (red)
     // The display's parts the options leave on (race_display_*).
     bool show_map = true, show_time = true, show_lap = true, show_position = true, show_meter = true, show_car_name = true;
+    float position_opacity = 1, times_opacity = 1; // the place's and the Best and Last lines' own faders (race::called_up)
+    bool show_suggested_gear = true, show_g_meter = true; // (parts of the panel: neither without show_meter)
+    // The steering display (race_display_steering): the player's steering wheel at the bottom middle, turned as he turns his
+    // own (+-1, + to the left). Only with a steering wheel; the small panel then in every view, without its G meter.
+    bool steering_shown = false;
+    float steering = 0;
     // Ours, touch screens: the on-screen controls showing (UI units of the game's picture); the meters at the bottom right move
     // left just clear of them (App::touch_control_bounds).
     std::vector<SDL_FRect> touch_controls;
@@ -149,6 +156,10 @@ public:
     // The menus' language (the options' `language`: Europe's player's choice): its pictures' pack
     // (race_display/gt4/<language>/display.gpb) and words (rtext/race<language>.rt2) where the disc has them.
     void set_language(App& app, const std::string& language);
+    void draw_pace(const race::StrobeMovie& movie, const race::StrobePlayer& player);
+    // Keep the monitor movie, its live icons, map and labels in the same space.
+    static void fit_monitor(const std::vector<SDL_FRect>& controls, const std::function<void()>& draw);
+
     // A race movie (the pause menu, the results) as its player shows it now, over the whole canvas:
     // its shapes, pictures and texts (the texts' words looked up in the race's text table).
     // `externals`: the pictures the program supplies (the results' car icons), where they go on the
@@ -158,6 +169,7 @@ public:
         float x = 0, y = 0; // the canvas (640 x 480)
         float scale = 1;    // the placed picture's scale
         float opacity = 1;
+        float x0 = 0, y0 = 0, w = 0, h = 0; // its box on the canvas
     };
     // `on_externals`, if set, is called with the movie's external pictures (such as the result rows' car icons) at its
     // last external's place in the draw list: what the movie draws after it (its fade-out) is drawn over them.
@@ -166,11 +178,11 @@ public:
     // A movie's text field whose words are cut to its box's width with "..." (the Race Monitor's car names: 0x3DA668
     // fits them with 0x48F790 to the field's width).
     void fit_field(const race::StrobeMovie::TextField* field) { fitted_fields_.insert(field); }
-    // The course map fitted in a box `size` canvas units across centred on (cx, cy), each car's letter at its
-    // place (`lit` the one drawn orange): the Race Monitor's MAP_PANEL.
+    // The course map in a box of the canvas (race::CourseMap::fit), each car's letter at its place (`grid` 0 .. 5: A .. F; the
+    // car `lit` in orange, over the others; places past six are target/rival dots): the Race Monitor's MAP_PANEL.
     struct Letter {
         float x = 0, z = 0;
-        char letter = 'A';
+        int grid = 0;
     };
     // A paint's chip (its words' colors in bands, the gloss over them) at a place of the canvas.
     void draw_chip(float x, float y, float w, float h, const std::array<u32, 4>& words);
@@ -178,7 +190,7 @@ public:
     void draw_box(float x, float y, float w, float h, u32 color, float opacity);
     // The help strip with its line (a movie's page).
     void draw_strip(const std::string& words);
-    void draw_map_box(float cx, float cy, float size, std::span<const Letter> cars, size_t lit);
+    void draw_map_box(float x0, float y0, float w, float h, std::span<const Letter> cars, size_t lit, float opacity);
     // The course map at a place of the screen, its picture's top left at (x, y), `k` screen pixels a picture pixel, with the
     // marks point_target (`rival` false) or point_rival at course places (the Analyzer's course map, 0x11FF98).
     struct Mark {
@@ -197,8 +209,9 @@ public:
     // edges; 0 the middle's)
     static SDL_FRect canvas(float edge = 0);
     // The pointer's hovers and taps (UI units) on a movie's buttons drawn on the canvas (StrobePlayer::point):
-    // a hover or a tap on a button focuses it, a tap on the focused one chooses it. True when one was tapped.
-    static bool point_movie(const App& app, race::StrobePlayer& player);
+    // a hover or a tap on a button focuses it, a tap on the focused one chooses it. True when one was tapped. `mouse` false:
+    // only fingers count (the mouse steers: InputManager::mouse_steering).
+    static bool point_movie(const App& app, race::StrobePlayer& player, bool mouse = true);
     // Whether one of a movie's buttons drawn on the canvas is under (x, y), UI units.
     static bool movie_button_at(const race::StrobePlayer& player, float x, float y);
     // The event line's place on the canvas in the display `s` draws (false: none).

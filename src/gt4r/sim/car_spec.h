@@ -25,6 +25,9 @@ struct Spec {
     int weight_kg() const { return sh(0x20); }
     int gears() const { return b(0x155); }
     int drive() const { return b(0x128); }
+    // The engine's low-end power factor (+0x10C, percent): a byte that SCUS-97328 v1.01's builder keeps to 8 bits, a
+    // halfword the online public test's builder keeps whole (+0x10D, never written otherwise, is 0).
+    int low_factor() const { return h(0x10C); }
     // The tire blocks: front 0 .. 2, rear 3 .. 5 (0xA8 bytes each).
     static constexpr u32 kTireBlock = 0xA8;
     static constexpr u32 tire_block(int k) { return k < 3 ? 0x210 + kTireBlock * u32(k) : 0x408 + kTireBlock * u32(k - 3); }

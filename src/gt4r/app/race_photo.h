@@ -87,7 +87,6 @@ private:
     race::photo::ShotCamera camera_;
     int filter_ = 0, blink_ = -1, leaving_ = 0;
     float saturation_option_ = 0;
-    bool wide_ = false;
     bool focus_told_ = false; // ISFOCUSTRIGGER: the focus taken this step
     double time_ = 0;
     int repeat_dir_[2] = {}; double repeat_time_[2] = {};

@@ -227,8 +227,74 @@ std::vector<Equipment> grid_equipment(db::SpecDb& db, const Program& program, co
     return grid_equipment(db, program, events, grid, r, player);
 }
 
+// The online public test's program, after the paint choice (0x2C8A58 from RaceInformation::vf15): each drawn place whose
+// number is unset gets one, trunc(5 + (100 - 5) x the generator's) (5: the program's word 0x6F28BC), drawn again while
+// another place has it. The number is the place's record byte +0x169 (the race's slot +0x1141), which that program's cleared
+// record (0x303BF8) sets to 0xFF; a place the scripts' car replaces is cleared again. The race shows it with "%c%d"
+// (0x26B3C0; 101 .. 104 as 1 .. 4 in another style). Answers the numbers in the places' order (none for another program).
+static std::vector<u8> number_places(RaceRandom& random, size_t places) {
+    std::vector<u8> taken;
+    if (!random.online_test()) return taken;
+    const gt3r::ee::F low = gt3r::ee::int_to_f(5), high = gt3r::ee::int_to_f(100);
+    for (size_t k = 0; k < places; ++k) {
+        s32 v = 0;
+        do v = gt3r::ee::to_int((high - low) * random.next() + low);
+        while (std::find(taken.begin(), taken.end(), u8(v)) != taken.end());
+        taken.push_back(u8(v));
+    }
+    return taken;
+}
+
+// (the online public test's cleared record: no number)
+static void clear_numbers(const RaceRandom& random, std::vector<Equipment>& cars) {
+    if (random.online_test())
+        for (Equipment& e : cars) e.set_b(Equipment::PlaceNumber, 0xFF);
+}
+
 std::vector<Equipment> grid_equipment(db::SpecDb& db, const Program& program, const db::RaceEvents& events, const std::vector<GridEntry>& grid,
-                                      RaceRandom& random, const Equipment* player) {
+                                      RaceRandom& random, const Equipment* player, const std::vector<GridEntry>* drawn) {
+    // The pool's grid first, its paints chosen and its places numbered; then the scripts' cars over the first places, the
+    // others kept. (A place an empty pool left without a car has nothing to choose a paint for.)
+    const bool scripted = std::any_of(grid.begin(), grid.end(), [](const GridEntry& g) { return g.scripted; });
+    const bool empty_places = drawn && std::any_of(drawn->begin(), drawn->end(), [](const GridEntry& g) { return g.car.empty(); });
+    if (drawn && (scripted || empty_places)) {
+        std::vector<GridEntry> cars;
+        size_t places = 0;
+        for (const GridEntry& g : *drawn) {
+            if (!g.car.empty()) cars.push_back(g);
+            places += !g.player;
+        }
+        std::vector<Equipment> pool(cars.size());
+        for (size_t i = 0; i < cars.size(); ++i) {
+            if (cars[i].player && player) pool[i] = *player;
+            else entry_equipment(db, program, events, cars[i], pool[i]);
+        }
+        choose_paints(db, pool, [&random]() { return random.next().host(); });
+        const std::vector<u8> numbers = number_places(random, places);
+        std::vector<Equipment> out(grid.size());
+        clear_numbers(random, pool);
+        size_t opponents = 0;
+        for (size_t i = 0; i < grid.size(); ++i) {
+            if (grid[i].player) {
+                if (!cars.empty() && cars.back().player) out[i] = pool.back();
+                else if (player) out[i] = *player;
+                else entry_equipment(db, program, events, grid[i], out[i]);
+                if (random.online_test()) out[i].set_b(Equipment::PlaceNumber, 0xFF);
+                continue;
+            }
+            const size_t at = opponents++;
+            if (!grid[i].scripted && at < drawn->size() && !(*drawn)[at].player && !(*drawn)[at].car.empty()) {
+                out[i] = pool[at];
+                if (at < numbers.size()) out[i].set_b(Equipment::PlaceNumber, numbers[at]);
+                continue;
+            }
+            entry_equipment(db, program, events, grid[i], out[i]);
+            if (random.online_test()) out[i].set_b(Equipment::PlaceNumber, 0xFF);
+            if (grid[i].enemy.empty() && grid[i].paint < 0 && paint_count(db, out[i]) > 0) out[i].set_b(0x18, 0xFF);
+        }
+        choose_paints(db, out, [&random]() { return random.next().host(); });
+        return out;
+    }
     std::vector<Equipment> out(grid.size());
     for (size_t i = 0; i < grid.size(); ++i) {
         if (grid[i].player && player) out[i] = *player;
@@ -237,6 +303,13 @@ std::vector<Equipment> grid_equipment(db::SpecDb& db, const Program& program, co
         if (!grid[i].player && grid[i].enemy.empty() && grid[i].paint < 0 && paint_count(db, out[i]) > 0) out[i].set_b(0x18, 0xFF);
     }
     choose_paints(db, out, [&random]() { return random.next().host(); });
+    // (the drawn places: every opponent when the scripts chose none)
+    clear_numbers(random, out);
+    if (drawn) {
+        const std::vector<u8> numbers = number_places(random, size_t(std::count_if(drawn->begin(), drawn->end(), [](const GridEntry& g) { return !g.player; })));
+        for (size_t i = 0, at = 0; i < out.size() && at < numbers.size(); ++i)
+            if (!grid[i].player) out[i].set_b(Equipment::PlaceNumber, numbers[at++]);
+    }
     return out;
 }
 

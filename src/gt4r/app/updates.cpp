@@ -3,6 +3,7 @@
 #include "gt4r/app/app.h"
 #include "gt4r/app/online.h"
 
+#include "app/landscape.h"
 #include "base/log.h"
 #include "base/config.h"
 #include "net/session.h"
@@ -102,6 +103,19 @@ void Updates::set_answer(App& app, const net::VersionAnswer& a) {
     update_due();
 }
 
+void Updates::note_required(App& app, const rv::UpdateRequired& u) {
+    if (u.latest.known()) latest_ = u.latest, latest_.suffix.clear();
+    if (web_url(u.url)) url_ = u.url;
+    if (rv::meets_minimum(ours(), min_online_)) { // (it does not say which version it needs: at least the next patch)
+        net::GameVersion next = ours();
+        next.suffix.clear();
+        ++next.patch;
+        min_online_ = u.latest.known() && rv::compare_core(u.latest, next) > 0 ? latest_ : next;
+    }
+    checked_ = utc_now();
+    store(app);
+}
+
 // The startup prompt: once per release (not after Later for it, not twice in one run).
 void Updates::update_due() {
     const net::GameVersion v = rv::prompt_version(latest_, min_online_);
@@ -129,15 +143,15 @@ gt3r::net::UpdateLinks Updates::links() const { return rv::update_links(url_, ne
 
 std::string Updates::status_text() const {
     switch (state_) {
-    case State::Checking: return "checking...";
-    case State::Failed: return "could not check (" + error_ + ")";
+    case State::Checking: return "Checking...";
+    case State::Failed: return "Check failed (" + error_ + ")";
     default: break;
     }
-    if (!known()) return checked_.empty() ? "not checked yet" : "no release announced";
-    if (required()) return "update required to play online: version " + latest_.number();
-    if (started_by_launcher()) return "up to date for online play";
-    if (available()) return "version " + latest_.number() + " is available";
-    return "up to date";
+    if (!known()) return checked_.empty() ? "Not checked yet" : "No release information available";
+    if (required()) return "Update required for online play";
+    if (started_by_launcher()) return "Up to date for online play";
+    if (available()) return "Version " + latest_.number() + " is available";
+    return "Up to date";
 }
 
 namespace {
@@ -173,6 +187,8 @@ void Updates::open_dialog() {
     if (kind == Prompt::None) return;
     if (!dialog_.open) dialog_.focus = 0; // Download update
     dialog_.open = true;
+    dialog_.ready = false;
+    for (auto& r : dialog_.items) r = {};
     dialog_.kind = kind;
     shown_ = rv::prompt_version(latest_, min_online_);
     startup_due_ = false;
@@ -214,6 +230,7 @@ void Updates::dialog_update(App& app) {
         if (!held) dialog_.wait_release = false;
         return;
     }
+    if (!dialog_.ready) return; // the input that opened the prompt belongs to the previous page
     const gt3r::net::UpdateLinks l = links();
     const bool launcher = started_by_launcher(); // (OK alone)
     const bool notes = !launcher && !l.notes.empty() && l.notes != l.download;
@@ -247,43 +264,8 @@ void Updates::dialog_render(Ui& ui) {
     const bool launcher = started_by_launcher(); // (a launcher installs the releases: OK alone)
     const bool notes = !launcher && !l.notes.empty() && l.notes != l.download;
 
-    ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 160}); // modal: the screen behind dims
-    const float w = std::floor(std::min(ui.width() - 32, 340.0f));
-    const float pad = 14, bh = 24, lh = 16;
-    const std::vector<std::string> lines = Ui::wrap(body, w - 2 * pad);
-    const float h = pad + 2 * Ui::kTitleCap + 12 + 11 * float(lines.size()) + 12 + bh + (notes ? 8 + lh : 0) + pad;
-    const float x = std::floor((ui.width() - w) / 2), y = std::floor((ui.height() - h) / 2);
-    ui.fill_round(x, y, w, h, 6, colors::kPanel);
-    ui.frame_round(x, y, w, h, 6, 1, req ? colors::kBad : colors::kOutline);
-    float ty = y + pad;
-    ui.text_big(x + pad, ty, title, 2, req ? colors::kBad : colors::kAccent);
-    ty += 2 * Ui::kTitleCap + 12;
-    for (const std::string& line : lines) {
-        ui.text(x + pad, ty, line, colors::kText);
-        ty += 11;
-    }
-    ty += 12 - 11 + Ui::kChar;
-    if (launcher) {
-        dialog_.items[0] = {x + pad, ty, w - 2 * pad, bh};
-        ui.button(dialog_.items[0], "OK", true, false, true);
-        return;
-    }
-    const float bw = std::floor((w - 2 * pad - 8) / 2);
-    dialog_.items[0] = {x + pad, ty, bw, bh};
-    dialog_.items[1] = {x + pad + bw + 8, ty, bw, bh};
-    ui.button(dialog_.items[0], "Download update", dialog_.focus == 0, false, true);
-    ui.button(dialog_.items[1], "Later", dialog_.focus == 1, false);
-    if (notes) {
-        const char* label = "Release notes";
-        const float tw = Ui::text_width(label) + 16;
-        dialog_.items[2] = {std::floor(x + (w - tw) / 2), ty + bh + 8, tw, lh};
-        const gt3r::UiRect& r = dialog_.items[2];
-        const bool f = dialog_.focus == 2;
-        if (f) ui.fill_round(r.x, r.y, r.w, r.h, 4, colors::kHighlight);
-        const float cy = std::floor(r.y + (r.h - Ui::kChar) / 2);
-        ui.text_center_in(r.x, r.w, cy, label, f ? colors::kAccent : colors::kDim);
-        ui.fill(r.x + 8, cy + Ui::kChar + 2, r.w - 16, 1, f ? colors::kAccent : colors::kDim); // a link
-    }
+    gt3r::menu_update_prompt(ui, title, body, notes, launcher ? 0 : -1, dialog_.focus, dialog_.items);
+    dialog_.ready = true;
 }
 
 std::string Updates::badge_text() const {

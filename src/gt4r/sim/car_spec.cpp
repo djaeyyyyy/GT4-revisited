@@ -49,8 +49,13 @@ int interp(int steps, int lo, int hi, int index) {
 // A percentage of a spec word, truncated (the builder's v = v x b / 100).
 void scale_h(Spec& s, u32 o, int pct, bool is_signed = false) { s.set_h(o, u32((is_signed ? int(s.sh(o)) : int(s.h(o))) * pct / 100)); }
 void scale_b(Spec& s, u32 o, int pct) { s.set_b(o, u32(int(s.b(o)) * pct / 100)); }
-// The two engine factors: +0x10A (per mille, the top of the curve) and +0x10C (percent, its start).
-void power_factors(Spec& s, int high, int low) { scale_h(s, 0x10A, high), scale_b(s, 0x10C, low); }
+// The two engine factors: +0x10A (per mille, the top of the curve) and +0x10C (percent, its start: a byte, a halfword
+// in the online public test's builder, `wide`).
+void power_factors(Spec& s, int high, int low, bool wide) {
+    scale_h(s, 0x10A, high);
+    if (wide) scale_h(s, 0x10C, low);
+    else scale_b(s, 0x10C, low);
+}
 
 // 0x442490: a tire block from a compound row C and a force-volume row V.
 void tire_block(Spec& s, u32 t, const Row& c, const Row& v) {
@@ -89,6 +94,8 @@ void tires(db::SpecDb& db, Spec& s, const Row& r, int axle, db::PartId grip) {
 void builder(db::SpecDb& db, const Program& program, const Equipment& eq, Spec& s) {
     auto row = [&](u32 slot) { return Row(db, eq.part(slot)); };
     auto has = [&](u32 slot) { return eq.part(slot) != db::kNoPart; };
+    const bool wide = program.release() == Release::OnlineTest; // (its +0x10C a halfword: 0x300D00 and its part routines)
+    auto power_factors = [&](Spec& sp, int high, int low) { sim::power_factors(sp, high, low, wide); };
     s.set_b(0x10C, 100), s.set_h(0x10A, 1000), s.set_b(0x113, 0);
     { // 0x441950 BRAKE
         const Row r = row(E::Brake);
@@ -275,7 +282,11 @@ void builder(db::SpecDb& db, const Program& program, const Equipment& eq, Spec& 
             };
             auto mm = [&](u32 o) { return u32(f(o) < 0 ? 0 : s64(f(o))); };
             s.set_h(0x16, mm(0x14)), s.set_h(0x18, mm(0x10)), s.set_h(0x12, mm(0x18)), s.set_h(0x14, mm(0x1C));
-            s.set_h(0x40, u32(s32(f(0x20) * 10000.0f)));
+            { // (cut as the console multiplies)
+                u32 bits = 0;
+                if (0x24 <= r.size()) std::memcpy(&bits, r.data() + 0x20, 4);
+                s.set_h(0x40, u32(gt3r::ee::to_int(gt3r::ee::F::raw(bits) * gt3r::ee::F::raw(0x461C4000))));
+            }
         }
     }
     s.set_b(0x25, s.b(0x24)), s.set_b(0x26, s.b(0x24) >> 1);
@@ -390,8 +401,9 @@ void build_spec(db::SpecDb& db, const Program& program, const Equipment& eq, int
 // (+0x150, x 0.001) and the driven tire's radius, and the slider x 10 (km/h): the top gear's ratio from the speed the slider
 // gives at the rev byte's rpm; each gear below by the steps of the program's table 0x620448 (6 bytes a row, the rows of 5, 6
 // and 7 gears and more), eased between a row's pairs by (slider x 10 - 150) / 250; first gear once more by the third pair;
-// reverse (3 first + second) / 4.
-void gear_ratios(const Spec& s, const Program& program, int slider10, gt3r::s16 out[8]) {
+// reverse (3 first + second) / 4. The online public test's (0x217B78) has a second reduction on every gear (kind 1) in the final
+// drive: the speed the slider gives is the car's own. No made gearbox of its disc has one; Gran Turismo 4 Spec II's have.
+void gear_ratios(const Spec& s, const Program& program, int slider10, gt3r::s16 out[12]) {
     using gt3r::ee::F;
     using gt3r::ee::int_to_f;
     const int n = s.b(0x155);
@@ -402,7 +414,9 @@ void gear_ratios(const Spec& s, const Program& program, int slider10, gt3r::s16 
     F r = int_to_f(100 * s32(s.b(0xBD))) * F::raw(0x3DD6774E); // (rpm to rad/s)
     r = r * driven_tire_radius(s, program);
     r = r / (int_to_f(slider10) * F::raw(0x3E8E38E3)); // (km/h to m/s)
-    r = r / (int_to_f(gt3r::s16(s.h(0x150))) * F::raw(0x3A83126E));
+    F final_drive = int_to_f(gt3r::s16(s.h(0x150))) * F::raw(0x3A83126E);
+    if (program.release() == Release::OnlineTest && s.b(0x154) == 1) final_drive = final_drive * (int_to_f(s.sh(0x152)) * F::raw(0x3A83126E)); // (0x217B78)
+    r = r / final_drive;
     auto eased = [&](u32 a, u32 b) {
         const F lo = step(b);
         return lo + t * (step(a) - lo);
@@ -413,7 +427,7 @@ void gear_ratios(const Spec& s, const Program& program, int slider10, gt3r::s16 
         if (i == 1) r = r * q3;
         const F v = r * F::raw(0x447A0000);
         r = r * q1, q1 = q1 * q2;
-        if (i < 8) out[i] = gt3r::s16(u16(u32(gt3r::ee::to_int(v)))); // (truncated and saturated, the low 16 bits kept)
+        if (i < 12) out[i] = gt3r::s16(u16(u32(gt3r::ee::to_int(v)))); // (truncated and saturated, the low 16 bits kept)
     }
     const int rev = 3 * int(out[1]) + int(out[2]);
     out[0] = gt3r::s16(rev / 4); // (toward zero)
@@ -425,8 +439,8 @@ bool computed_gears(db::SpecDb& db, const Program& program, Equipment& eq) {
     Spec s;
     build_spec(db, program, eq, 0, s);
     const int n = s.gears();
-    if (n < 1 || n > 7) return false;
-    gt3r::s16 out[8] = {};
+    if (n < 1 || n > (program.known() ? 11 : 7)) return false; // (an eight-speed box: the Skyline 350GT-8)
+    gt3r::s16 out[12] = {};
     if (program.known()) gear_ratios(s, program, 10 * int(eq.b(E::GearSlider)), out);
     else if (program.prologue_values()) { // (Prologue's 0x406190: its generator 0x3E0BE0 on the inner builder's spec)
         gt3r::sim::exact::Spec core{};
@@ -440,6 +454,8 @@ bool computed_gears(db::SpecDb& db, const Program& program, Equipment& eq) {
 
 bool stock_car(db::SpecDb& db, const Program& program, const std::string& car_label, Equipment& out) {
     if (!stock_equipment(db, car_label, out)) return false;
+    // Online's set-car leaves the car unnumbered until a grid assigns it a place.
+    if (program.release() == Release::OnlineTest) out.set_b(Equipment::PlaceNumber, 0xFF);
     computed_gears(db, program, out);
     return true;
 }
@@ -449,7 +465,7 @@ SpecFigures spec_figures(const Spec& s) {
     const int n = s.b(0xBF) <= 24 ? s.b(0xBF) : 24;
     f.rev_limit_rpm = (s.b(0xBD) ? s.b(0xBD) : n ? s.b(0xC0 + u32(n) - 1) : 0) * 100;
     const float out = (s.h(0x108) ? float(s.h(0x108)) : 1000.0f) * 0.001f * (s.b(0x07) ? float(s.b(0x07)) * 0.01f : 1.0f);
-    const float lo = s.b(0x10C) ? float(s.b(0x10C)) * 0.01f : 1.0f, hi = s.h(0x10A) ? float(s.h(0x10A)) * 0.001f : 1.0f;
+    const float lo = s.low_factor() ? float(s.low_factor()) * 0.01f : 1.0f, hi = s.h(0x10A) ? float(s.h(0x10A)) * 0.001f : 1.0f;
     const float w0 = n ? float(s.b(0xC0)) : 0, w1 = n ? float(s.b(0xC0 + u32(n) - 1)) : 0;
     for (int i = 0; i < n; ++i) {
         const float w = float(s.b(0xC0 + u32(i)));

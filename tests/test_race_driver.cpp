@@ -3,12 +3,21 @@
 #include "test_framework.h"
 #include "gt4r/formats/model/car_model.h"
 #include "gt4r/formats/model/mdls.h"
+#include "gt4r/race/car_spec.h"
 #include "gt4r/race/driver_figure.h"
 #include "gt4r/race/driver_state.h"
 #include "gt4r/formats/db/car_parts.h"
 #include "gt4r/sim/ai/run.h"
+#include "base/file.h"
+#include "vfs/vfs.h"
 
 #include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <initializer_list>
+#include <random>
+#include <utility>
+#include <vector>
 
 using namespace gt4r;
 namespace render = gt3r::render;
@@ -22,6 +31,64 @@ TEST(driver_character_files) {
     CHECK(race::character_driver_file(2, false, 0) == "character/driver4.mdl");
     CHECK(race::character_driver_file(0xF, true, 0) == "character/driver_mtr.mdl");
     CHECK(race::character_driver_file(0xF, false, 0) == "character/driver_nike.mdl");
+}
+
+TEST(disc_spec_ii_tank_car_driver) {
+    namespace rp = race::posture;
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Spec II (GT4R_DISC)");
+    gt3r::Vfs vfs(&disc->volume());
+    const std::string path = "car/open/jay_0001";
+    auto raw = vfs.read(path);
+    const auto body = race::read_race_body(vfs, path, true);
+    CHECK(raw && body);
+    if (!raw || !body) return;
+    CHECK(raw == vfs.read("car/lod/jay_0001"));
+    CHECK(race::read_race_body(vfs, "car/lod/jay_0001", true) == raw);
+    CHECK(race::read_race_body(vfs, path, false) == raw);
+    const car::CarFile c = car::CarFile::parse(*raw);
+    CHECK(!c.driver && race::read_cockpit_bytes(*raw).kind == 0);
+    (*raw)[c.info + 2] = 6;
+    CHECK(*body == *raw);
+    const race::CockpitBytes cp = race::read_cockpit_bytes(*body);
+    const std::string driver = race::character_driver_file(cp.kind, cp.co_driver, race::kCharacterFigure);
+    CHECK(driver == "character/classic2.mdl" && vfs.exists(driver));
+    const auto cockpit = rp::read_posture_cockpit(*body, false);
+    CHECK(cockpit.kind == cp.kind && rp::figure_class(cockpit.kind) == rp::FigureClass::Whole);
+    db::SpecDb db = sim::ai::open_specdb(*disc);
+    const auto parts = db::car_parts(db, "tank_car_03");
+    CHECK(parts);
+    if (!parts) return;
+    const auto layout = rp::gear_layout(db::part_row(db, parts->part(db::PartTable::Gear)));
+    CHECK(layout.kind == 4);
+    const auto motion = [&](int gear) {
+        rp::DriverState state;
+        state.reset(cockpit, layout, gear);
+        state.after.at(0x34) = rp::f(0.5f); // wheel angle
+        return rp::model_block(cockpit, state.after, false);
+    };
+    const auto forward = motion(1), reverse = motion(0);
+    CHECK(forward.wheel_angle.host() == 0.5f && forward.lever && reverse.lever);
+    CHECK(forward.lever_matrix[9].host() < 0 && reverse.lever_matrix[9].host() > 0);
+}
+
+TEST(spec_ii_tank_car_keeps_mod_cockpit) {
+    namespace fs = std::filesystem;
+    const fs::path mods = fs::temp_directory_path() / ("gt4r-test-driver-mods-" + std::to_string(std::random_device{}()));
+    const std::string path = "car/open/jay_0001";
+    const fs::path file = mods / "replacement/files" / path;
+    fs::create_directories(file.parent_path());
+    // A mod can deliberately leave the seat empty. Only the car header and model signature are needed here.
+    Bytes body(0x100);
+    std::memcpy(body.data(), "CAR4", 4);
+    body[0x10] = 0x40;
+    body[0x18] = 0x80;
+    std::memcpy(body.data() + 0x80, "MDLS", 4);
+    CHECK(gt3r::write_host_file(file.string(), body));
+    gt3r::Vfs vfs(nullptr);
+    vfs.scan_mods(mods.string(), nullptr);
+    CHECK(race::read_race_body(vfs, path, true) == body);
+    fs::remove_all(mods);
 }
 
 // The posture's arithmetic against the host's.
@@ -260,6 +327,114 @@ TEST(driver_gear_layouts_disc) {
         std::printf("    lever kinds 0..5: %d %d %d %d %d %d; of the moving drivers' cars %d %d %d %d %d %d:%s\n", kinds[0], kinds[1], kinds[2], kinds[3], kinds[4],
                     kinds[5], moving[0], moving[1], moving[2], moving[3], moving[4], moving[5], shown.c_str());
         CHECK(kinds[1] > 0 && moving[1] + moving[4] > 0);
+        ++ran;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 disc");
+}
+
+// A seat moved to the car's other side (a mod car's [model] driver): seat, wheel and pedals across, the levers mirrored, the
+// hand that changes gear the one on the lever's side; a co-driver swaps seats; a centered seat stays.
+TEST(driver_other_side) {
+    namespace rp = race::posture;
+    const auto v = [](float x, float y, float z) { return rp::V3{rp::f(x), rp::f(y), rp::f(z)}; };
+    const auto near = [](rp::F a, float b) { return std::fabs(a.host() - b) < 1e-6f; };
+    rp::Cockpit c; // a right-hand drive car's seat: x > 0 is right
+    c.kind = 1;
+    c.seat = v(0.37f, 0.2f, 0.1f), c.wheel = v(0.38f, 0.6f, -0.3f), c.pedal[0] = v(0.3f, 0.1f, -0.8f), c.pedal[1] = v(0.45f, 0.1f, -0.8f);
+    c.lever = c.place_6c = v(0.05f, 0.3f, -0.2f); // on the center console
+    c.lever_pivot = v(0.01f, 0.2f, 0.03f);
+    const int before = rp::still_posture(c).places.shift_hand;
+    CHECK(before == 1); // the left hand
+    std::vector<rp::Cockpit> seats{c};
+    CHECK(!rp::seat_driver(seats, false)); // (already on the right)
+    CHECK(rp::seat_driver(seats, true));
+    const rp::Cockpit& m = seats[0];
+    CHECK(near(m.seat.x, -0.37f) && near(m.wheel.x, 0.38f - 0.74f) && near(m.pedal[0].x, 0.3f - 0.74f) && near(m.pedal[1].x, 0.45f - 0.74f));
+    CHECK(m.pedal[0].x < m.pedal[1].x); // (the feet keep their pedals)
+    CHECK(near(m.seat.y, 0.2f) && near(m.wheel.z, -0.3f) && near(m.lever.y, 0.3f));
+    CHECK(near(m.lever.x, -0.05f) && near(m.place_6c.x, -0.05f) && near(m.lever_pivot.x, 0.01f)); // (the gate as it was)
+    CHECK(rp::still_posture(m).places.shift_hand == 2); // the right hand, on the console's side
+    CHECK(!rp::seat_driver(seats, true));
+    // A lever beside the seat, outboard: the outboard hand on either side.
+    rp::Cockpit o = c;
+    o.lever = o.place_6c = v(0.7f, 0.3f, -0.1f);
+    CHECK(rp::still_posture(o).places.shift_hand == 2);
+    rp::move_to_other_side(o);
+    CHECK(near(o.lever.x, -0.7f) && rp::still_posture(o).places.shift_hand == 1);
+    // A style 3 lever's third place mirrored with the others.
+    rp::Cockpit t = c;
+    t.style = 3;
+    const rp::DriverRecord r;
+    const float third = rp::driving_posture(t, r, {}, {}, false).places.lever[2].x.host();
+    rp::move_to_other_side(t);
+    CHECK(std::fabs(rp::driving_posture(t, r, {}, {}, false).places.lever[2].x.host() + third) < 1e-6f && std::fabs(third) > 0.5f);
+    // A co-driver: the two seats swap sides.
+    rp::Cockpit co = c;
+    rp::move_to_other_side(co); // (as the program seats one)
+    std::vector<rp::Cockpit> pair{c, co};
+    CHECK(rp::seat_driver(pair, true));
+    CHECK(near(pair[0].seat.x, -0.37f) && near(pair[1].seat.x, 0.37f) && near(pair[1].wheel.x, 0.38f));
+    // No side to change: a centered seat, the handlebar cockpits.
+    rp::Cockpit mid = c;
+    mid.seat.x = rp::f(0);
+    std::vector<rp::Cockpit> one{mid};
+    CHECK(!rp::seat_driver(one, true) && !rp::seat_driver(one, false));
+    rp::Cockpit bars = c;
+    bars.handlebars = true;
+    std::vector<rp::Cockpit> ride{bars};
+    CHECK(!rp::seat_driver(ride, true) && near(ride[0].seat.x, 0.37f));
+    std::vector<rp::Cockpit> none;
+    CHECK(!rp::seat_driver(none, true));
+}
+
+// Every car of the disc with a side to its seat moved to the other: the driver's places as they were against the seat, the
+// shifting hand on the same side of the wheel as the lever, a co-driver on the driver's old side.
+TEST(driver_other_side_disc) {
+    namespace rp = race::posture;
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        gt3r::Volume& vol = disc->volume();
+        size_t moved = 0, left = 0, centered = 0, hands = 0, hands_checked = 0;
+        for (const std::string& name : vol.list_dir("car/lod")) {
+            const gt3r::Volume::Entry* e = vol.find("car/lod/" + name);
+            if (!e) continue;
+            const Bytes file = vol.read(*e);
+            if (!car::CarFile::is_car(file)) continue;
+            const rp::Cockpit c = rp::read_posture_cockpit(file, false);
+            if (rp::figure_class(c.kind) == rp::FigureClass::None) continue;
+            const rp::Cockpit co = rp::read_posture_cockpit(file, true);
+            std::vector<rp::Cockpit> seats{c, co};
+            const bool on_left = c.seat.x < rp::f(0);
+            left += on_left;
+            if (!rp::seat_driver(seats, !on_left)) {
+                centered += 1;
+                CHECK(c.handlebars || c.seat.x == rp::f(0));
+                continue;
+            }
+            ++moved;
+            const rp::Cockpit& m = seats[0];
+            const float s = c.seat.x.host();
+            CHECK(std::fabs(m.seat.x.host() + s) < 1e-6f && (m.seat.x < rp::f(0)) != on_left);
+            for (const auto& [a, b] : std::initializer_list<std::pair<rp::V3, rp::V3>>{{m.wheel, c.wheel}, {m.pedal[0], c.pedal[0]}, {m.pedal[1], c.pedal[1]}})
+                CHECK(std::fabs((a.x - m.seat.x).host() - (b.x - c.seat.x).host()) < 1e-5f && a.y == b.y && a.z == b.z);
+            CHECK(m.lever.x.host() == -c.lever.x.host() && m.lever.y == c.lever.y && m.lever.z == c.lever.z);
+            // The co-driver's seat (the program's other one, its own place on some cars) mirrored too: on the driver's old side.
+            CHECK(std::fabs(seats[1].seat.x.host() + co.seat.x.host()) < 1e-6f);
+            CHECK(co.seat.x == rp::f(0) || (seats[1].seat.x < rp::f(0)) == (c.seat.x < rp::f(0)) || (co.seat.x < rp::f(0)) == (c.seat.x < rp::f(0)));
+            // The hand toward the lever: the same one relative to the seat's side wherever the wheel's small offset cannot decide.
+            const float lw = c.lever.x.host() - c.wheel.x.host(), ws = c.wheel.x.host() - s;
+            if (std::fabs(lw) > 2 * std::fabs(ws) + 1e-4f) {
+                ++hands_checked;
+                const bool inboard = (rp::still_posture(c).places.shift_hand == 1) == (s > 0);
+                const bool inboard_now = (rp::still_posture(m).places.shift_hand == 1) == (m.seat.x.host() > 0);
+                hands += inboard == inboard_now;
+            }
+        }
+        std::printf("    %zu seats moved (%zu were on the left), %zu without a side; the shifting hand kept on %zu of %zu\n", moved, left,
+                    centered, hands, hands_checked);
+        CHECK(moved > 700 && centered < 40 && hands == hands_checked && hands_checked > moved / 2);
         ++ran;
     }
     if (!ran) SKIP("no Gran Turismo 4 disc");

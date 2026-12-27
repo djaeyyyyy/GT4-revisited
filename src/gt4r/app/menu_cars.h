@@ -8,9 +8,11 @@
 #include "gt4r/menu/faces_car.h"
 #include "gt4r/menu/model_motion.h"
 #include "gt4r/menu/model_stream_prologue.h"
+#include "gt4r/menu/prize_roulette.h"
 #include "gt4r/menu/project.h"
 #include "gt4r/menu/stage_motion.h"
 #include "gt4r/race/car_visual.h"
+#include "gt4r/race/mod_car_body.h"
 #include "render/view3d.h"
 
 #include <SDL3/SDL_render.h>
@@ -79,6 +81,7 @@ private:
         // Waiting for a worker (start): what it was asked for, read and built once a worker is free.
         bool waiting = false;
         std::string code, wing, wheel;
+        race::AxleWheels wheels; // each axle's rim (wheel: the front's)
         int color = 0;
         bool per_pixel = false; // the reflections per pixel (App::per_pixel_reflections)
         race::CarVisual::Shadow shadow;                         // the shadow's look last set
@@ -116,6 +119,13 @@ private:
     // Lets go of the cars no face draws and not asked for in this picture, past the few last asked for, and starts the
     // waiting ones, the last asked for first, while workers are free (end_frame).
     void keep_cars();
+    // The prize cars' roulette in a car face's place (menu/prize_roulette.h): the cars black on their carousel, a light on the
+    // floor under the one it is on.
+    void draw_roulette(menu::PrizeRoulette& roulette, const menu::Rect& at, const SDL_FRect& dst, float opacity);
+    // The light on the floor (page_rect: the page on the screen; to_page: the camera), brightest in its middle.
+    void roulette_light(const gt3r::render::Mat4& to_page, const SDL_FRect& page_rect, float x, float z, float half, float alpha);
+    std::unique_ptr<gt3r::render::View3D> roulette_views_[2]; // the other cars', the lit car's (kept while one runs)
+    u64 roulette_drawn_ = 0; // the shown picture (shown_) one was last drawn in
     // The face's camera and lights by its model stream; false: it has none.
     bool stream_view(const menu::LiveWidget& face, menu::CarFaceSettings& s);
     SDL_GPUTexture* env_texture(menu::Project* project, const std::string& page, const std::string& path);
@@ -148,6 +158,7 @@ private:
     std::map<const menu::LiveWidget*, Face> faces_;
     u64 frame_ = 0, motion_frame_ = 0;
     u64 shown_ = 0; // the pictures shown (begin_frame calls): a menu frame can be shown more than once
+    u32 mods_seen_ = 0;
     std::map<std::string, std::string> models_; // car label -> model file name
     std::map<u64, SDL_GPUTexture*> env_; // by image_key
     std::vector<gt3r::render::DrawItem> items_;

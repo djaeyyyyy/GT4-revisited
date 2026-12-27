@@ -104,7 +104,7 @@ void LogWriter::step(std::span<const CarInput> inputs, bool hold, bool player_by
 
 LogOp LogReader::next(ByteReader& payload) {
     const u8 kind = r_.u8v();
-    if (kind < u8(LogOp::Step) || kind > u8(LogOp::SetBspecBook)) throw FormatError("race log: an operation not known");
+    if (kind < u8(LogOp::Step) || kind > u8(LogOp::SetGearbox)) throw FormatError("race log: an operation not known");
     const u16 n = r_.u16v();
     payload = ByteReader{r_.bytes(n)};
     return LogOp(kind);

@@ -13,6 +13,7 @@
 #include "gt4r/save/codec.h"
 #include "gt4r/sim/program.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -25,36 +26,9 @@ namespace gt4r::diff {
 namespace {
 
 u32 get32(const u8* p) { return u32(p[0]) | u32(p[1]) << 8 | u32(p[2]) << 16 | u32(p[3]) << 24; }
-void put32(u8* p, u32 v) { p[0] = u8(v), p[1] = u8(v >> 8), p[2] = u8(v >> 16), p[3] = u8(v >> 24); }
-void swap4(u8* buf, size_t a, size_t b) {
-    for (int k = 0; k < 4; ++k) std::swap(buf[a + size_t(k)], buf[b + size_t(k)]);
-}
-// The whole part of n x the single-precision constant (the console's toward-zero product is the exact one's).
-u32 times(u32 n, u32 bits) {
-    float f;
-    std::memcpy(&f, &bits, 4);
-    return u32(double(n) * double(f));
-}
 
-// The memory card's data file unscrambled (save.md) with its class's two swap factors: FileGT4Replay's (0x1CFFF8 hands
-// 0x1D4E60 0x3F322311 for the first word and 0x3E6B3EF8 for the second; the game data's are codec.cpp's), key 0.
-std::optional<Bytes> unscramble_replay(ByteSpan file) {
-    const size_t size = file.size();
-    if (size < 0x40 || size % 0x40) return std::nullopt;
-    Bytes buf(file.begin(), file.end());
-    swap4(buf.data(), 0, times(u32(size - 4), 0x3F322311));
-    swap4(buf.data(), 4, 4 + times(u32(size - 8), 0x3E6B3EF8));
-    const u32 random = get32(buf.data()), check = get32(buf.data() + 4);
-    save::Mt19937 mt(check + random);
-    save::Lcg lcg(check ^ random);
-    for (size_t k = 8; k + 4 <= size; k += 4) {
-        const u32 w = get32(buf.data() + k);
-        const u32 a = mt.next(), b = lcg.next();
-        put32(buf.data() + k, (w + b) ^ a);
-    }
-    if (save::crc32(ByteSpan(buf.data() + 8, size - 8)) != check) return std::nullopt;
-    return Bytes(buf.begin() + 8, buf.end());
-}
+// Use the same card reader as the app for both retail and Online replays.
+std::optional<Bytes> unscramble_replay(ByteSpan file) { return save::unscramble(file, 0, save::FileKind::Replay); }
 
 } // namespace
 
@@ -224,14 +198,20 @@ int run_demo_beside(Disc& disc, const std::string& label) {
     std::vector<std::vector<Image>> kept;
     opt.on_step = [&](Ee& ee, OrigRace& o, int) { kept.push_back(images(ee, o)); };
     const DemoScore s = run_float_demo(disc, label, opt);
-    if (!s.ran) return std::printf("%s: %s\n", label.c_str(), s.error.c_str()), 1;
+    if (!s.ran || !s.error.empty()) return std::printf("%s: %s\n", label.c_str(), s.error.c_str()), 1;
     Beside beside;
     db::SpecDb sdb = open_db(disc);
     race::DemonstrationOptions ro;
+    size_t compared = 0;
     ro.on_step = [&](size_t step, const sim::Session& session) {
-        if (step < kept.size()) beside.compare(kept[step], int(step), session, nullptr);
+        if (step >= kept.size() || kept[step].empty() || kept[step].size() != session.cars().size()) return;
+        beside.compare(kept[step], int(step), session, nullptr);
+        ++compared;
     };
     const race::DemonstrationRun r = race::run_demonstration(disc, sdb, label, ro);
+    if (!r.ran || !r.error.empty()) return std::printf("%s: %s\n", label.c_str(), r.error.c_str()), 1;
+    if (!compared || compared != std::min(kept.size(), size_t(r.steps)))
+        return std::printf("%s: incomplete comparison (%zu shared steps checked)\n", label.c_str(), compared), 1;
     std::printf("%-12s recorded %d ms, the program's %d, ours %d: first bit apart at step %d, 1 mm at %d, worst %.6f m (car %d)\n", label.c_str(), s.recorded_ms, s.ended_ms, r.ended_ms, beside.first_bits,
                 beside.first_apart, beside.worst, beside.worst_car);
     return 0;
@@ -261,16 +241,19 @@ ReplayBeside run_replay_beside(Disc& disc, const std::string& name) {
 int run_floats_replays(Disc& disc, const std::vector<std::string>& args) {
     const sim::Program program = sim::Program::load(disc);
     std::vector<std::string> names = theater_replays(disc);
-    if (!args.empty() && args[0].find('/') != args[0].npos) names = {args[0]};
+    if (!args.empty()) names = {args[0]};
     for (const std::string& n : names) {
-        if (!args.empty() && args[0] != n) continue;
         const std::optional<Bytes> found = replay_bytes(disc, n);
-        if (!found) continue;
+        if (!found) {
+            if (!args.empty()) return std::fprintf(stderr, "No recording in %s\n", n.c_str()), 1;
+            continue;
+        }
         const Bytes& file = *found;
         std::string err;
         const auto d = theater_replay(disc, program, n, &err);
         if (!d) {
             std::printf("%-10s %zu bytes: %s\n", n.c_str(), file.size(), err.c_str());
+            if (!args.empty()) return 1;
             continue;
         }
         std::printf("%-10s %zu bytes: %s, mode %u, time %d ms (%d), codes %llx %llx, %zu entries, %zu streams, frames", n.c_str(), file.size(),
@@ -283,6 +266,8 @@ int run_floats_replays(Disc& disc, const std::vector<std::string>& args) {
             std::printf(" [%u grid %d kind %u aids %u%u%u%u]", unsigned(u32(u64(en.equipment.part(sim::Equipment::Car)))), en.grid_place, en.driver_kind, en.aids[0], en.aids[1],
                         en.aids[2], en.aids[3]);
         std::printf("\n");
+        if (args.size() > 1 && (args[1] == "frames" || args[1] == "run") && d->streams.empty())
+            return std::fprintf(stderr, "No control stream in %s\n", n.c_str()), 1;
         if (args.size() > 1 && args[1] == "frames") { // the first records that change
             const replay::PadRecord* last = nullptr;
             int shown = 0;
@@ -365,7 +350,7 @@ int run_floats_replays(Disc& disc, const std::vector<std::string>& args) {
             }
             const DemoScore s = run_recording(disc, *d, n, opt, true);
             if (alone) alone->report(n);
-            if (!s.ran) std::printf("%s: %s\n", n.c_str(), s.error.c_str());
+            if (!s.ran) return std::fprintf(stderr, "%s: %s\n", n.c_str(), s.error.c_str()), 1;
             if (s.ours_ran)
                 std::printf("%s ours: first bit apart at step %d, 1 mm apart at %d, worst %.6f m\n", n.c_str(), s.ours_first_bits, s.ours_first_apart, s.ours_worst);
         }

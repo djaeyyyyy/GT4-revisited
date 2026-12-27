@@ -56,7 +56,9 @@ Runway Runway::parse(ByteSpan d) {
     for (u32 i = 0; i < lookups; ++i) r.checkpoint_lookup.push_back(u16(rd16(d, lookup_at + 2 * size_t(i))));
     for (u32 i = 0; i < vertices; ++i) {
         const size_t o = vertex_at + 0x10 * size_t(i);
-        r.vertices.push_back({vec(d, o), s16(rd16(d, o + 12)), d[o + 14], d[o + 15]});
+        const Vec3 v = vec(d, o);
+        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) throw FormatError("RNW4: invalid vertex");
+        r.vertices.push_back({v, s16(rd16(d, o + 12)), d[o + 14], d[o + 15]});
     }
     for (u32 i = 0; i < triangles; ++i) {
         const size_t o = triangle_at + 0x0C * size_t(i);
@@ -68,12 +70,15 @@ Runway Runway::parse(ByteSpan d) {
         t.bits = d[o + 6], t.kind = d[o + 7], t.flags = rd32(d, o + 8);
         r.triangles.push_back(t);
     }
+    size_t references = 0;
     for (u32 i = 0; i < clusters; ++i) {
         const size_t o = cluster_at + 0x10 * size_t(i);
         Cluster c;
         const u32 n = rd16(d, o), at = rd32(d, o + 8);
         c.checkpoint_count = u16(rd16(d, o + 2)), c.checkpoint_first = u16(rd16(d, o + 4));
         need(at, u64(n) * 2);
+        references += n;
+        if (references > d.size()) throw FormatError("RNW4: too many cluster references");
         for (u32 k = 0; k < n; ++k) {
             const u16 t = u16(rd16(d, at + 2 * size_t(k)));
             if (t >= triangles) throw FormatError("RNW4: cluster triangle out of range");
@@ -125,8 +130,11 @@ void Runway::index_triangles() {
         }
     };
     c.start.assign(size_t(c.nx) * size_t(c.nz) + 1, 0);
+    size_t entries = 0;
     each([&](size_t i, int x0, int x1, int z0, int z1) {
         if (x0 < 0) return c.thin.push_back(u16(i));
+        entries += size_t(x1 - x0 + 1) * size_t(z1 - z0 + 1);
+        if (entries > 16u << 20) throw FormatError("RNW4: too many grid entries");
         for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x) ++c.start[size_t(z) * size_t(c.nx) + size_t(x) + 1];
     });
@@ -142,16 +150,17 @@ void Runway::index_triangles() {
     cells = std::move(c);
 }
 
-int Runway::cluster_at(float x, float z) const {
+int Runway::cluster_at(float x, float z, std::optional<float> y) const {
     if (tree.empty() || clusters.empty()) return -1;
     float lo[3] = {min.x, min.y, min.z}, hi[3] = {max.x, max.y, max.z};
-    const float p[3] = {x, (min.y + max.y) * 0.5f, z};
+    const float p[3] = {x, y.value_or(0), z};
     size_t node = 0, leaf = 0;
     // A subtree of depth d holds 2^d - 1 nodes: the left child is the next byte, the right one
     // comes after the left subtree.
     for (u32 depth = tree_depth; depth > 0; --depth) {
         const u8 b = tree[node];
         const u32 axis = b >> 6;
+        if (axis == 1 && !y) return -1;
         const size_t below = (size_t(1) << (depth - 1)) - 1; // nodes of each child's subtree
         bool right = false;
         if (axis < 3) {
@@ -200,6 +209,8 @@ bool Runway::height_at(float x, float z, float y_max, float& y, int* triangle) c
         found = true, y = h;
         if (triangle) *triangle = ti;
     };
+    // A vertical search can cross a split on Y. In that case the ground cell below covers
+    // every level, so a tunnel can't hide the sunlit road above it.
     const int c = cluster_at(x, z);
     if (c >= 0)
         for (u16 t : clusters[size_t(c)].triangles) test(int(t));

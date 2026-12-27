@@ -8,8 +8,10 @@
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/formats/course/runway_gtrw.h"
 #include "gt4r/formats/db/specdb.h"
+#include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/game_settings.h"
 #include "gt4r/race/rail_simulation.h"
+#include "gt4r/save/game_data.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/session.h"
 
@@ -43,6 +45,7 @@ TEST(disc_menu_option_copy_and_commit) {
     menu::GameState& g = f.rt->game();
     script::Vm& vm = f.rt->vm();
     const Value game = vm.lookup("game");
+    f.rt->console_wide_mode = true; // Inspect the original option as in gt4tool menu-run.
     g.options["wide_mode"] = 0, g.options["menu_bgm_volume_raw"] = 128;
     const Value copy = call(vm, game, "getOption");
     auto set = [&](const Value& o, const char* name, const Value& v) { o.p->member(vm, o, name)->set(vm, v); };
@@ -66,6 +69,18 @@ TEST(disc_menu_option_copy_and_commit) {
     CHECK(g.option_int("wide_mode") == 1);
     set(vm.attribute(game, "option"), "wide_mode", Value::integer(0));
     CHECK(g.option_int("wide_mode") == 0 && f.clean());
+    // Pages drawn 4:3 (the app's): the scripts read 16:9 as off, in the game's options and in a copy; what they write, and a
+    // saved game's own value, stays the player's and is saved.
+    f.rt->console_wide_mode = false;
+    set(vm.attribute(game, "option"), "wide_mode", Value::integer(1));
+    CHECK(g.option_int("wide_mode") == 1 && vm.attribute(vm.attribute(game, "option"), "wide_mode").i == 0);
+    const Value shown = call(vm, game, "getOption");
+    CHECK(vm.attribute(shown, "wide_mode").i == 0);
+    call(vm, game, "setOption", {shown});
+    CHECK(g.option_int("wide_mode") == 1);
+    const save::Codes codes = menu::natives_of(*f.rt)->codes();
+    menu::GameState back;
+    CHECK(save::read_game(save::write_game(g, codes), back, codes) && back.option_int("wide_mode") == 1);
 }
 
 // Prologue's options (project option2): the Screen pane's slider previews on a copy (applyOption: getOption, the
@@ -257,6 +272,20 @@ TEST(disc_menu_title_demonstrations) {
     menu::GameState& g = f.rt->game();
     menu::GameState::Demonstration& d = g.demonstration;
     std::printf("  initialized: count %d, replay time %d, tries %d, movie in %d\n", d.count, d.replay_time, d.repeat, d.movie_left);
+    if (test::online_test(*disc)) {
+        // No recorded races: the opening movie alone, as often as the option says, and never a race.
+        CHECK(d.count == 0 && d.replay_time == 90 && d.repeat == 4 && d.movie_left == 0);
+        int movies = 0;
+        for (int t = 0; t < 6; ++t)
+            for (auto step = menu::autodemo_step(*f.rt, true); step; step = menu::autodemo_step(*f.rt, false)) {
+                CHECK(step->replay.empty() && step->project == "demo_movie" && step->arg == "opening");
+                ++movies, g.menu_result.clear();
+                if (movies > 60) break;
+            }
+        std::printf("  %d movies in six time-outs\n", movies);
+        CHECK(movies > 0 && movies <= 24 && f.clean());
+        return;
+    }
     CHECK(d.count == 13 && d.replay_time == 150 && d.repeat == 3 && d.movie_left == 2);
     // The movies each time-out plays (and the recorded races: the rest of its three).
     int races = 0;
@@ -325,4 +354,20 @@ TEST(disc_menu_options_back_to_last_project) {
     CHECK(f.rt->finished() && f.rt->wanted_project() == "arcade" && g.last_menu_project == "option" && f.rt->advance());
     f.rt->settle();
     CHECK(f.page() == "TopRoot" && f.clean());
+}
+
+// getElapsedWeek / getElapsedDate (0x1331A0, 0x133288): the weeks (days) since the first, and given n the remainder by n,
+// C's, whatever n's sign (Spec II's weekly discounts ask the remainder by 100).
+TEST(disc_menu_calendar_elapsed_remainders) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc);
+    CHECK(f.boot_to_title());
+    menu::GameState& g = f.rt->game();
+    script::Vm& vm = f.rt->vm();
+    g.today = menu::GameState::kFirstDay + 7 * 123 + 3;
+    const Value calendar = vm.attribute(vm.lookup("game"), "calendar");
+    CHECK(call(vm, calendar, "getElapsedWeek").i == 123 && call(vm, calendar, "getElapsedWeek", {Value::integer(100)}).i == 23);
+    CHECK(call(vm, calendar, "getElapsedWeek", {Value::integer(-100)}).i == 23);
+    CHECK(call(vm, calendar, "getElapsedDate").i == 864 && call(vm, calendar, "getElapsedDate", {Value::integer(7)}).i == 3);
 }

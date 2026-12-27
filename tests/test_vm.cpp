@@ -6,6 +6,8 @@
 #include "gt4r/script/vm.h"
 
 #include <bit>
+#include <cstdio>
+#include <filesystem>
 #include <tuple>
 
 using namespace gt4r;
@@ -147,6 +149,25 @@ TEST(vm_runs_a_block) {
     CHECK(vm.call(vm.attribute(vm.lookup("demo::p"), "sum"), {}).i == 7);
 }
 
+// Version 7's reads: VARIABLE_EVAL and ATTRIBUTE_EVAL are the push and EVAL in one; SOURCE_FILE does nothing.
+// module demo { static list = [1, 2, 3]; static count = list.size; static twice = count * 2; }
+TEST(vm_runs_version_7_reads) {
+    auto as = [](script::Instruction i, Op op) {
+        i.op = op;
+        return i;
+    };
+    script::Vm vm;
+    vm.run(block(4, {module({"demo"}), in(Op::SourceFile, "../share/util.ad"),
+                     in(Op::StaticDefine, "list"), name(0, "list"), in(Op::IntConst, 1), in(Op::IntConst, 2), in(Op::IntConst, 3),
+                     in(Op::ArrayPush, 3), in(Op::Assign), in(Op::Pop),
+                     in(Op::StaticDefine, "count"), name(1, "count"), as(name(0, "list"), Op::VariableEval), in(Op::AttributeEval, "size"),
+                     in(Op::Assign), in(Op::Pop),
+                     in(Op::StaticDefine, "twice"), name(2, "twice"), as(name(1, "count"), Op::VariableEval), in(Op::IntConst, 2),
+                     in(Op::BinaryOperator, "*"), in(Op::Assign), in(Op::Pop), in(Op::SetState, 0)}));
+    CHECK(vm.lookup("demo::count").kind == script::Kind::Int && vm.lookup("demo::count").i == 3);
+    CHECK(vm.lookup("demo::twice").i == 6);
+}
+
 TEST(vm_operators_and_builtins) {
     script::Vm vm;
     using V = script::Value;
@@ -171,11 +192,29 @@ TEST(vm_operators_and_builtins) {
     CHECK(call(V::string("%.1t%%"), "format", {V::integer(123)}).as_string() == "12.3%" && call(V::string("%.2t"), "format", {V::integer(-5)}).as_string() == "-0.05");
     CHECK(call(V::string("%t|%.3t"), "format", {V::integer(42), V::integer(1234567)}).as_string() == "42|1234.567");
     CHECK(call(V::string("a,b,c"), "split", {V::string(",")}).items()->size() == 3);
+    // The program's String methods (0x313338, 0x313E20, 0x3131B8): substr's length unsigned, at() nil outside the text,
+    // split over a C string.
+    CHECK(call(V::string("r_tsukuba"), "substr", {V::integer(2), V::integer(-1)}).as_string() == "tsukuba");
+    CHECK(call(V::string(""), "substr", {V::integer(0), V::integer(3)}).as_string().empty());
+    CHECK(call(V::string("ab"), "at", {V::integer(2)}).is_nil() && call(V::string("ab"), "at", {V::integer(-1)}).is_nil());
+    CHECK(call(V::string("ab"), "at", {}).is_nil());
+    CHECK(call(V::string(std::string("a,b\0,c", 7)), "split", {V::string(",")}).items()->size() == 2);
+    CHECK(call(V::string("a%cb%d"), "format", {V::integer(0x41), V::integer(5)}).as_string() == "aAb5");
+    CHECK(call(V::string("a%cb%d"), "format", {V::integer(0), V::integer(5)}).as_string() == "a"); // ends at the NUL
     CHECK(call(V::integer(12), "toString", {}).as_string() == "12" && call(V::string("42"), "toInt", {}).i == 42);
     const V list = V::array({V::integer(3), V::integer(1), V::integer(2)});
     call(list, "sort", {});
     CHECK(call(list, "join", {V::string("-")}).as_string() == "1-2-3" && call(list, "pop", {}).i == 3 && call(list, "shift", {}).i == 1);
     CHECK(vm.attribute(list, "size").i == 1);
+    // sort() with no function and bsearch go by the items' texts, an array's by its items in turn.
+    const V codes = V::array({V::integer(9), V::integer(100), V::integer(10)});
+    call(codes, "sort", {});
+    CHECK(call(codes, "join", {V::string("-")}).as_string() == "10-100-9");
+    CHECK(call(codes, "bsearch", {V::integer(100)}).i == 1 && call(codes, "bsearch", {V::string("9")}).i == 2 && call(codes, "bsearch", {V::integer(1)}).i == -1);
+    const V pairs = V::array({V::array({V::string("V8"), V::integer(1)}), V::array({V::string("L4"), V::integer(2)}), V::array({V::string("R2"), V::integer(3)})});
+    CHECK((*pairs.items())[0].to_string() == "(Array: [2]{V8,1})");
+    call(pairs, "sort", {});
+    CHECK((*(*pairs.items())[0].items())[1].i == 2 && (*(*pairs.items())[1].items())[1].i == 3 && (*(*pairs.items())[2].items())[1].i == 1);
     // A module's own: defineStatic, defined, name.
     const V root = V::of(script::Kind::Module, vm.root());
     call(root, "defineStatic", {V::string("answer"), V::integer(42)});
@@ -260,17 +299,50 @@ TEST(vm_mixed_operators_as_the_program) {
     CHECK(!V::number(0.5f).truthy() && V::number(-1.0f).truthy() && !V::string("abc").truthy() && V::string("2").truthy());
     CHECK(!V::array({V::integer(1)}).truthy() && !V{}.truthy() && V::integer(-1).truthy());
     CHECK(vm.unary("!", V::number(0.25f)).i == 1);
-    // What the program has no operator for stops the script.
-    for (const auto& [op, a, b] : std::vector<std::tuple<const char*, V, V>>{
-             {"&", V::number(1), V::integer(1)}, {"*", V::string("a"), V::integer(2)}, {"<", V::integer(1), V{}}, {"+", V{}, V::integer(1)}}) {
-        bool threw = false;
-        try {
-            vm.binary(op, a, b);
-        } catch (const script::ScriptError&) {
-            threw = true;
-        }
-        CHECK(threw);
+    // An operator the left value's class does not have, or a nil on the right: hObject's, a member named after the
+    // operator, and with none a nil.
+    for (const auto& [op, a, b] : std::vector<std::tuple<const char*, V, V>>{{"&", V::number(1), V::integer(1)},
+                                                                            {"*", V::string("a"), V::integer(2)},
+                                                                            {"<", V::integer(1), V{}},
+                                                                            {"+", V::string("a"), V{}},
+                                                                            {"<", V::array({}), V::array({})},
+                                                                            {"%", V::string("7"), V::integer(2)}})
+        CHECK(vm.binary(op, a, b).is_nil());
+    CHECK(vm.unary("!", V::string("0")).is_nil() && vm.unary("-@", V::string("5")).is_nil() && vm.unary("~", V::number(1)).is_nil());
+    CHECK(vm.unary("!", V::integer(0)).i == 1 && vm.unary("+@", V::number(2)).f == 2.0f);
+    // With a nil on the left the console asks through nothing: here the script stops.
+    bool threw = false;
+    try {
+        vm.binary("+", V{}, V::integer(1));
+    } catch (const script::ScriptError&) {
+        threw = true;
     }
+    CHECK(threw);
+}
+
+// A text's integer: decimal on US v1.01; the online public test's program also reads "0x" and a hexadecimal digit.
+TEST(vm_text_integers_by_program) {
+    using V = script::Value;
+    script::Vm us, online;
+    online.hex_texts = true;
+    CHECK(us.integer(V::string("0x10")) == 0 && online.integer(V::string("0x10")) == 16 && online.integer(V::string("0X1p3")) == 1);
+    CHECK(online.integer(V::string("0xg1")) == 0 && online.integer(V::string("-0x10")) == 0 && online.integer(V::string("0xFFFFFFFF")) == -1);
+    CHECK(online.integer(V::string("42")) == 42 && us.integer(V::string("12abc")) == 12);
+    CHECK(online.binary("+", V::integer(1), V::string("0x1F")).i == 32 && us.binary("+", V::integer(1), V::string("0x1F")).i == 1);
+    // A text's float: a zero is +0 whatever its sign (the program's atof).
+    CHECK(std::bit_cast<u32>(us.binary("*", V::number(1), V::string("-0")).f) == 0u);
+}
+
+// STRING_PUSH: each value's text from the empty text, a nil adding nothing; STRING_PUSH 0 is the empty text.
+TEST(vm_string_push_as_the_program) {
+    using script::Kind;
+    script::Vm vm;
+    vm.run(block(3, {module({"demo"}),
+                     in(Op::StaticDefine, "empty"), name(0, "empty"), in(Op::StringPush, 0), in(Op::Assign), in(Op::Pop),
+                     in(Op::StaticDefine, "text"), name(1, "text"), in(Op::StringConst, "a"), in(Op::NilConst), in(Op::IntConst, 7),
+                     in(Op::StringPush, 3), in(Op::Assign), in(Op::Pop), in(Op::SetState, 0), in(Op::SetState, 0)}));
+    CHECK(vm.lookup("demo::empty").kind == Kind::String && vm.lookup("demo::empty").as_string().empty());
+    CHECK(vm.lookup("demo::text").as_string() == "a7");
 }
 
 // A call that waits is left and gone on with later, at any depth of calls:
@@ -358,6 +430,22 @@ TEST(vm_variables_passed_as_themselves) {
     CHECK(seen.kind == script::Kind::Int && seen.i == 7);
 }
 
+// [a, b] = value: a value that is no list goes to the first name, a longer list's rest to the last one, as a list.
+TEST(vm_list_assignment_of_other_lengths) {
+    script::Vm vm;
+    const auto names = [](const char* a, const char* b) {
+        return std::vector<script::Instruction>{in(Op::StaticDefine, a), in(Op::StaticDefine, b)};
+    };
+    std::vector<script::Instruction> body;
+    const auto add = [&](std::vector<script::Instruction> more) { body.insert(body.end(), more.begin(), more.end()); };
+    add(names("one", "none")), add(names("head", "rest"));
+    add({name(1, "one"), name(2, "none"), in(Op::IntConst, 1), in(Op::ListAssign, 2), in(Op::Pop)});
+    add({name(3, "head"), name(4, "rest"), in(Op::IntConst, 5), in(Op::IntConst, 6), in(Op::IntConst, 7), in(Op::ArrayPush, 3), in(Op::ListAssign, 2), in(Op::Pop), in(Op::SetState, 0)});
+    vm.run(block(5, body));
+    CHECK(vm.lookup("one").i == 1 && vm.lookup("none").is_nil());
+    CHECK(vm.lookup("head").i == 5 && vm.lookup("rest").items() && vm.lookup("rest").items()->size() == 2 && (*vm.lookup("rest").items())[1].i == 7);
+}
+
 // Every script of the discs runs its top level (the program's own classes stood in for), and
 // the boot project's course list is what its script builds.
 TEST(disc_scripts_run) {
@@ -412,4 +500,33 @@ TEST(vm_float_texts_as_the_program) {
     auto call = [&](const script::Value& of, const char* method, std::vector<script::Value> args) { return vm.call(vm.attribute(of, method), args); };
     CHECK(call(script::Value::number(1.25f), "toString", {}).as_string() == "1.249999");
     CHECK(call(script::Value::string("%.2f"), "format", {script::Value::number(0.75f)}).as_string() == "0.74");
+}
+
+// The coverage marks (script::Coverage): functions named by their modules and classes, a name defined again kept apart,
+// and the marks of a file merged with what it holds.
+TEST(vm_coverage_names_and_marks) {
+    using I = script::Instruction;
+    I cls;
+    cls.op = Op::ClassDefine, cls.text = "Point", cls.symbols = {"Object"};
+    const std::vector<I> inner = {in(Op::IntConst, 1), in(Op::Pop), in(Op::SetState, 1)};
+    const auto top = block(0, {module({"demo"}), cls, function(Op::MethodDefine, "sum", {}, 1, inner), in(Op::SetState, 0),
+                               function(Op::FunctionDefine, "twice", {"v"}, 1, {function(Op::FunctionDefine, "inner", {}, 0, inner), in(Op::SetState, 1)}),
+                               function(Op::FunctionDefine, "twice", {"v"}, 1, inner), in(Op::SetState, 0)});
+    std::vector<std::string> names;
+    script::Coverage::walk(*top, [&](const std::string& n, const script::Code&) { names.push_back(n); });
+    const std::vector<std::string> want = {"(top)", "demo::Point::sum", "demo::twice", "demo::twice::inner", "demo::twice#2"};
+    CHECK(names == want);
+
+    const std::string path = (std::filesystem::temp_directory_path() / "gt4r-test-vm-coverage.txt").string();
+    std::remove(path.c_str());
+    script::Coverage a, b, both;
+    a.merge("/f@00000001", "demo::twice", {1, 0, 0});
+    b.merge("/f@00000001", "demo::twice", {0, 0, 1});
+    b.merge("/f@00000001", "demo::twice#2", {0, 0});
+    CHECK(a.write(path) && b.write(path) && both.read(path));
+    CHECK(both.files.size() == 1);
+    CHECK((both.files["/f@00000001"]["demo::twice"] == std::vector<u8>{1, 0, 1}));
+    CHECK((both.files["/f@00000001"]["demo::twice#2"] == std::vector<u8>{0, 0}));
+    std::remove(path.c_str());
+    CHECK(script::Coverage::file_key("/f", ByteSpan()) == "/f@811c9dc5");
 }

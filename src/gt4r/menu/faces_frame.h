@@ -18,6 +18,10 @@ struct FramePart {
 };
 // In the order drawn (0x298288): the middle, the top, bottom, left and right sides, the four corners.
 std::array<FramePart, 9> frame_parts(const Widget& face, float w, float h);
+// The online public test's (0x400970): a side has its width or height only when one of its three parts has a picture, and the
+// parts without one are not drawn. A left, middle and right picture alone are as high as the face. Empty for a face with no
+// picture at all (it is filled whole).
+std::vector<FramePart> pictured_frame_parts(const Widget& face, float w, float h);
 
 // A part's colours: the face's one as it is; of its four (corners clockwise from the top left) the colours at the part's
 // corners, between the face's along both axes (0x2979A8).

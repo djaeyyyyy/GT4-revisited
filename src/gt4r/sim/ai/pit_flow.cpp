@@ -33,10 +33,23 @@ F PitLine::box_heading(int box) const { return box >= 0 && size_t(box) < heading
 
 PitFlow::PitFlow(const Program& program) {
     if (!program.known()) return;
+    if (program.release() == Release::OnlineTest) {
+        // (its own table at 0x662184, read from its image: one message more, at 1)
+        online_test_ = true;
+        const ByteSpan im = program.image();
+        constexpr u32 kTimes = 0x662184;
+        if (kTimes < program.base())
+            return;
+        const u32 at = kTimes - program.base();
+        for (u32 k = 0; k < message_time.size() && at + 8 * k < im.size(); ++k) message_time[k] = im[at + 8 * k];
+        return;
+    }
     for (u32 k = 0; k < message_time.size(); ++k) message_time[k] = u8(program.w(0x6207E4 + 8 * k));
 }
 
 void PitFlow::message(PitCar& c, int code) const {
+    // (the online public test's codes from 1 on are one more: its own 1 put before them)
+    if (online_test_ && code >= 1) ++code;
     const u8 t = code >= 0 && size_t(code) < message_time.size() ? message_time[size_t(code)] : 0;
     if (t != 0 || c.status_time == 0) c.status_time = t, c.status = u8(code);
 }
@@ -81,7 +94,8 @@ void PitFlow::pass(PitCar& c, const PitInputs& in, const PitLine& line, std::vec
         if (k40kmh < in.speed) c.speeding = 2;
         else if (k10kmh < in.speed) c.speeding = 1;
         const F m = line.marker(-3);
-        if (m < dp && d <= m) {
+        // (the online public test's 0x21DF00: off the stop line too with the speed message 1)
+        if ((m < dp && d <= m) || (online_test_ && c.speeding == 1)) {
             act(PitAction::Leave);
             return message(c, 0xC);
         }

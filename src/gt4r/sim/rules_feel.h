@@ -50,7 +50,19 @@ struct FeelTables {
     std::array<F, 32> cue{}; // 0x843630 ..
     // 0x6202BA .. 0x6202C0: the hits' record for the in-car view (view_jolt): on, the speeds' bytes (km/h).
     std::array<u8, 7> jolt_bytes{};
+    // The online public test's view follower (0x2063D8): per pad (the race's pad is 0, 0x21CFC0) its view setting (the
+    // controller settings' +0x00 + pad: 1 follows the velocity's heading, 2 holds the heading), and its gain and damping
+    // toward the target and away from it (index 2 pad + 1 away; +0x02 / +0x04 / +0x06 / +0x08 + pad, as 0x2062D0 makes them
+    // at the race's start).
+    bool online_test = false;
+    std::array<u8, 2> view_mode{};
+    std::array<F, 4> view_gain{}, view_damp{};
+    // Spec II's module (docs/formats/spec_ii.md "The program's module: races"): no pitch sway (0x20B590 returns), no hit's
+    // jolt (0x20B718 answers 0), the engine sound's levels as engine_sound says.
+    bool spec_ii = false;
 };
+// The gain and damping the module writes over the view follower's at every start (0x6635DA ..): the loose chase view's or not.
+void set_loose_chase(FeelTables& t, bool loose);
 // 0x34A4B8's last part (0x6202E8 .. 0x6202F8, at the race's start): a hit's change of velocity counts past `floor` (byte
 // 0x6202BB km/h; 2.78 m/s), is held to `cap` (0x6202BC, 55.6; one more than the floor where they are equal), both raised by
 // 0x6202C0 on a course of kind 2 and 0x6202BF on kind 3 (K + 0xCBDD); it is kept as `base` (0x6202BD, 0.278 m/s) at the
@@ -77,7 +89,10 @@ std::array<F, 8> sway_constants(const u8* bytes);
 // 0x3455F0: the view block at a car's set-up.
 void view_start(const ex::Car& c, ViewState& v);
 // 0x345658: the heading's follower (a = gain x (heading - lag) - damping x rate, its rate moved by the mean of this and
-// the last acceleration) and the pitch's (20, 10); F + 0x5FC / + 0x600 the angles less their lags.
+// the last acceleration) and the pitch's (20, 10); F + 0x5FC / + 0x600 the angles less their lags. The online public test's
+// (0x2063D8): the gains by the pad and by whether the view moves away from its target, the rate moved by this step's
+// acceleration alone, the pitch's target eased: x 6 / pi, at most 1, over 0.8 to 0.96 - (1 - it)^2, x pi / 6 (its sign
+// kept); with view setting 1 a car over 5 km/h is followed along its velocity, with 2 the heading is not followed.
 void view_follow(ex::Car& c, ViewState& v, const FeelTables& t);
 // 0x34A668 / 0x34A788: the body's pitch (roll) against the ground's at the step's blend (`blend`, car + 0x554), held within
 // the limit, followed by a spring.
@@ -86,13 +101,17 @@ void sway(const ex::Car& c, ViewState& v, const FeelTables& t, F blend);
 // 0x350080 (phase 19): the engine sound's levels (F + 0x604 the engine's: the load's distance from the friction's share plus
 // that share, half with the clutch not locked; + 0x605 the intake's: 1 - (1 - the load over the friction's rest)^16 x 0.6 +
 // 0.4; each x 127 x its scale, averaged with the last step's; a hybrid's halved and both 0 while its engine is below idle;
-// + 0x606 the turbo's spool and F + 0x504 the blow-off each times its scale; all 0 for a car not drawn as one in the race.
+// + 0x606 the turbo's spool and F + 0x504 the blow-off each times its scale; all 0 for a car not drawn as one in the race
+// (draw mode 3; the online public test's 0x212CD8: 3 or more). Spec II's (its module's 0x212D68 .. 0x212DC0): a hybrid's engine
+// is not silenced under its idle, and a load under 0.105 counts as 0.5 with the exhaust's last level forgotten, so an engine off
+// the throttle stays heard.
 void engine_sound(ex::Car& c, const FeelTables& t, u8 gearbox_kind, int draw_mode);
 
 // 0x36CEE8: the pad's vibration into `pad` (cond + 0xCA58 + 0x10 k: +0x01 the level 0 .. 127; a car a computer drives both
 // bytes 0): the strongest of the driving force at the wheels ahead of the center of gravity (x their mean squared slip
 // ratio + 0.1), the braking force there, a wall's hit (F + 0x610) and the bumps (the dampers' forces) and kerb strips under
-// the wheels ahead (surfaces 1, 10, 11, 21: the load times the speed) while the start does not hold the car.
-void pad_rumble(const ex::Car& c, const WheelLayout& l, std::array<u8, 2>& pad);
+// the wheels ahead (surfaces 1, 10, 11, 21: the load times the speed) while the start does not hold the car. The online
+// public test's (0x2311A8, `online_test`) leaves a wheel ahead without load out of the forces, the slip and their count.
+void pad_rumble(const ex::Car& c, const WheelLayout& l, std::array<u8, 2>& pad, bool online_test = false);
 
 } // namespace gt4r::sim::rules

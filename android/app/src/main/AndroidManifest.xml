@@ -29,12 +29,12 @@
         android:isGame="true"
         android:appCategory="game">
 
-        <!-- The engine's activity code (engine/gt3r/android), under the game's own name -->
+        <!-- Keep one game for join links, and let Files open in its task for a result. -->
         <activity
             android:name="org.gt4revisited.gt4r.GT4Activity"
             android:label="@string/app_name"
             android:alwaysRetainTaskState="true"
-            android:launchMode="singleInstance"
+            android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:preferMinimalPostProcessing="true"

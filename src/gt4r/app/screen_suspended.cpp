@@ -2,7 +2,7 @@
 
 #include "base/build_info.h"
 #include "base/log.h"
-#include "gt4r/app/page.h"
+#include "app/launcher.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/race/suspend_ux.h"
 #include "gt4r_version.h"
@@ -49,98 +49,49 @@ public:
 
     bool menu_input_any_device() const override { return true; }
 
-    void update(App& app, double) override {
-        refresh(app, false);
-        const MenuInput& m = app.menu();
-        if (m.pressed(PadButton::Triangle)) {
-            if (confirm_delete_) confirm_delete_ = false;
-            else app.pop();
-            return;
-        }
-        if (runs_.empty()) return;
-        const int prev = sel_;
-        sel_ = std::clamp(sel_ + m.vertical(), 0, int(runs_.size()) - 1);
-        if (sel_ != prev) confirm_delete_ = false, error_.clear();
-
-        if (m.horizontal() != 0 && !confirm_delete_) action_ = action_ == 0 ? 1 : 0;
-
-        bool activate = m.pressed(PadButton::Cross);
-        for (const RowPointer::Hit& h : mouse_.read(app)) {
-            if (h.row >= 0 && h.row < int(runs_.size())) {
-                if (sel_ != h.row) confirm_delete_ = false, error_.clear();
-                sel_ = h.row;
-                if (h.click) activate = true;
-            }
-        }
-        if (!activate) return;
-        const rs::SuspendedRun& run = runs_[size_t(sel_)];
-        const u64 run_id = run.probe.resume ? run.probe.resume->run_id : 0;
-        if (action_ == 1 || confirm_delete_) {
-            if (!confirm_delete_) {
-                confirm_delete_ = true;
-                return;
-            }
-            confirm_delete_ = false;
-            suspend_saves_of(app).remove_run(run_id);
-            error_.clear();
-            refresh(app, true);
-            return;
-        }
-        resume_selected(app, run);
+    bool landscape_ui() const override { return true; }
+    void update(App& app, double dt) override {
+        if (refresh(app, false)) return;
+        using Result = gt3r::ResumeMenu::Result;
+        const int before = menu_.index();
+        const Result result = menu_.update(app.menu(), app.pointer(), dt);
+        if (menu_.index() != before) error_.clear();
+        if (result == Result::Back) return app.pop();
+        if (result == Result::Wait) return;
+        const auto& run = runs_[size_t(menu_.index())];
+        if (result == Result::Remove) {
+            const auto filter = run.older_format() ? rs::RunList::IncludeOlder : rs::RunList::Current;
+            if (!suspend_saves_of(app).remove_run(run.probe.resume->run_id, filter))
+                error_ = "Could not delete the suspended race.";
+            else refresh(app, true);
+        } else if (!run.older_format()) resume_selected(app, run);
     }
 
-    void render(App& app, Ui& ui) override {
-        page_header(app, ui, "RESUME RACE", GT4R_VERSION);
-        mouse_.begin();
-        if (runs_.empty()) {
-            ui.text_center(140, "No suspended races.", colors::kText);
-            ui.text_center(160, "Pause a race and choose Exit, then SUSPEND & EXIT.", colors::kDim);
-            ui.footer("{Triangle}: back");
-            return;
-        }
-        const float row_h = 38.0f;
-        for (size_t i = 0; i < runs_.size(); ++i) {
-            const float y = 52.0f + float(i) * row_h;
-            const bool on = int(i) == sel_;
-            ui.fill_round(20, y, 360, row_h - 4, 4, on ? colors::kHighlight : colors::kPanel);
-            ui.text(30, y + 6, Ui::elide(rs::run_title(runs_[i]), 340), on ? colors::kText : colors::kDim);
-            ui.text(30, y + 20, Ui::elide(rs::run_detail(runs_[i]), 340), colors::kDim);
-        }
-        mouse_.rows(0, 0, int(runs_.size()), 20, 52, 360, row_h);
-
-        const rs::SuspendedRun& cur = runs_[size_t(sel_)];
-        const float rx = 400.0f;
-        float y = 58.0f;
-        ui.text(rx, y, Ui::elide(rs::run_title(cur), 216), colors::kAccent);
-        y += 18.0f;
-        for (const std::string& line : Ui::wrap(rs::run_detail(cur), 216)) {
-            ui.text(rx, y, line, colors::kDim);
-            y += 12.0f;
-        }
-        y += 12.0f;
-        const gt3r::UiRect b_resume{rx, y, 98, 22};
-        const gt3r::UiRect b_delete{rx + 108, y, 108, 22};
-        ui.button(b_resume, "Resume", action_ == 0 && !confirm_delete_, false, action_ == 0 && !confirm_delete_);
-        ui.button(b_delete, confirm_delete_ ? "Confirm delete" : "Delete", action_ == 1 || confirm_delete_, false,
-                  action_ == 1 || confirm_delete_);
-        y += 34.0f;
-        if (!error_.empty()) {
-            for (const std::string& line : Ui::wrap(error_, 216)) {
-                ui.text(rx, y, line, colors::kBad);
-                y += 12.0f;
-            }
-        }
-        ui.footer("{Up/Down}: select  {Left/Right}: action  {Cross}: confirm  {Triangle}: back");
+    void render(App&, Ui& ui) override {
+        menu_.render(ui, error_, "No suspended races. Pause a race and choose SUSPEND.");
     }
 
 private:
-    void refresh(App& app, bool force) {
+    bool refresh(App& app, bool force) {
         const rs::SuspendSaves saves = suspend_saves_of(app);
         const std::string now = saves.stamp();
-        if (!force && now == stamp_) return;
+        if (!force && now == stamp_) return false;
         stamp_ = now;
-        runs_ = saves.runs();
-        sel_ = runs_.empty() ? 0 : std::clamp(sel_, 0, int(runs_.size()) - 1);
+        error_.clear();
+        runs_ = saves.runs(rs::RunList::IncludeOlder);
+        std::vector<gt3r::ResumeMenu::Item> items;
+        for (const auto& run : runs_) {
+            std::string warning;
+            if (run.older_format()) {
+                const std::string& version = run.probe.identity->app_version;
+                warning = !version.empty() && version.size() <= 24 && version.find_first_not_of("0123456789.") == std::string::npos
+                              ? "Saved by GT4 Revisited " + version + ". Use that build to resume this race."
+                              : rs::failure_message(rs::FailureKind::IncompatibleBuild);
+            }
+            items.push_back({run.probe.resume->run_id, rs::run_title(run), rs::run_detail(run), warning});
+        }
+        menu_.assign(std::move(items));
+        return true;
     }
 
     void resume_selected(App& app, const rs::SuspendedRun& run) {
@@ -187,11 +138,8 @@ private:
 
     std::vector<rs::SuspendedRun> runs_;
     std::string stamp_;
-    int sel_ = 0;
-    int action_ = 0;
-    bool confirm_delete_ = false;
+    gt3r::ResumeMenu menu_;
     std::string error_;
-    RowPointer mouse_;
 };
 
 } // namespace
@@ -258,6 +206,8 @@ std::unique_ptr<Screen> make_suspended_screen(App& app) { return std::make_uniqu
 
 void SuspendPrompt::open(const rs::SuspendedRun& run) {
     active = true;
+    hits.clear();
+    released = false;
     selected = 0;
     title = rs::run_title(run);
     detail = rs::run_detail(run);
@@ -266,21 +216,22 @@ void SuspendPrompt::open(const rs::SuspendedRun& run) {
 
 SuspendPrompt::Choice SuspendPrompt::update(App& app, const MenuInput& m) {
     if (!active) return Choice::None;
-    if (m.pressed(PadButton::Triangle)) {
+    if (!released) released = !m.held(PadButton::Cross) && !m.held(PadButton::Start) && !m.held(PadButton::Circle);
+    if (m.pressed(PadButton::Triangle) || (released && m.pressed(PadButton::Circle))) {
         active = false;
         return Choice::Cancel;
     }
-    selected = std::clamp(selected + m.vertical(), 0, 2);
-    bool press = m.pressed(PadButton::Cross);
-    const float px = (ui_w - 320.0f) * 0.5f;
-    for (const gt3r::PointerInput::Action& a : app.pointer()) {
-        if (a.kind != gt3r::PointerInput::Action::Kind::Click) continue;
-        for (int i = 0; i < 3; ++i) {
-            const gt3r::UiRect r{px + 20.0f, 178.0f + float(i) * 26.0f, 280.0f, 22.0f};
-            if (r.contains(a.x, a.y)) {
-                selected = i;
-                press = true;
-            }
+    selected = std::clamp(selected + (m.horizontal() ? m.horizontal() : m.vertical()), 0, 2);
+    bool press = released && m.pressed(PadButton::Cross);
+    for (const auto& a : app.pointer()) {
+        if (a.kind == gt3r::MenuAction::Kind::Back) {
+            active = false;
+            return Choice::Cancel;
+        }
+        if (a.kind != gt3r::MenuAction::Kind::Click) continue;
+        if (const auto* item = hits.at(a.x, a.y)) {
+            selected = item->id;
+            press = true;
         }
     }
     if (!press) return Choice::None;
@@ -290,20 +241,8 @@ SuspendPrompt::Choice SuspendPrompt::update(App& app, const MenuInput& m) {
 
 void SuspendPrompt::render(App&, Ui& ui) const {
     if (!active) return;
-    ui_w = ui.width();
-    ui.fill(0, 0, ui.width(), Ui::kHeight, Color{0, 0, 0, 180});
-    const float pw = 320, ph = 162, px = (ui.width() - pw) * 0.5f, py = 104;
-    ui.fill_round(px, py, pw, ph, 6, colors::kPanel);
-    ui.frame_round(px, py, pw, ph, 6, 1, Color{255, 255, 255, 60});
-    ui.text_center_in(px, pw, py + 12, "You have a suspended race", colors::kAccent);
-    ui.text_center_in(px + 10, pw - 20, py + 30, Ui::elide(title, pw - 20), colors::kText);
-    ui.text_center_in(px + 10, pw - 20, py + 44, Ui::elide(detail, pw - 20), colors::kDim);
-    ui.text_center_in(px + 10, pw - 20, py + 58, "Starting a new race deletes it.", colors::kDim);
-    const char* labels[3] = {"Resume", "Start new race", "Cancel"};
-    for (int i = 0; i < 3; ++i) {
-        const gt3r::UiRect r{px + 20, py + 74 + float(i) * 26, pw - 40, 22};
-        ui.button(r, labels[i], selected == i, false, selected == i);
-    }
+    const std::string details[]{title, detail};
+    gt3r::resume_prompt(ui, details, "Starting a new race deletes this suspended race.", false, "Delete & start", selected, hits);
 }
 
 } // namespace gt4r

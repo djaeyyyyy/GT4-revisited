@@ -101,36 +101,46 @@ TEST(disc_gt_mode_loop_event) {
     s64 money = 0;
     u32 today = 0;
     std::string car;
+    int slot = 0, cars = 0;
     {
         Flow f(*disc, "US", dir);
         CHECK(f.boot_to_title());
         CHECK(!f.new_game().empty());
         menu::GameState& g = f.rt->game();
-        CHECK(g.money == 10'000 && g.garage_count() == 0);
-        // A used car: the lot's first, its price paid, driven from now on.
+        const s64 starting = test::starting_money(*disc);
+        const int owned = test::starting_cars(*disc);
+        CHECK(g.money == starting && g.garage_count() == owned);
+        // A used car: the lot's first, its price paid, driven from now on (on Spec II one that the Sunday Cup takes, with a
+        // little more than a new game has).
+        if (test::spec_ii(*disc)) g.money += 10000;
+        const s64 before = g.money;
         f.map_focus("UsedCarAsia");
         f.press({menu::Key::Accept});
-        CHECK(f.page() == "UsedCarRoot");
+        if (f.page() == "ConfirmDialog") f.press({menu::Key::Accept}); // "Used car line-up has been updated"
+        CHECK(f.page() == "UsedCarRoot" && f.used_car_for_the_sunday_cup());
         f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Right, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
         for (int i = 0; i < 4 && f.page() != "TopRoot"; ++i) f.press({menu::Key::Cancel});
-        CHECK(f.page() == "TopRoot" && g.garage_count() == 1 && g.riding_car == 0 && g.money < 10'000);
-        if (g.garage_count() != 1) return;
-        car = g.garage[0].car;
+        CHECK(f.page() == "TopRoot" && g.garage_count() == owned + 1 && g.riding_car == owned && g.money < before);
+        if (g.garage_count() != owned + 1 || g.riding_car < 0) return;
+        car = g.garage[size_t(g.riding_car)].car;
         // A car got in Gran Turismo mode is open in Arcade from now on.
         CHECK(g.available_cars.count(car) == 1);
         std::printf("  bought %s, %lld credits left\n", car.c_str(), static_cast<long long>(g.money));
         // The Sunday Cup's first race with that car.
+        slot = g.riding_car, cars = g.garage_count();
+        car = g.garage[size_t(slot)].car;
         const std::optional<menu::RaceRequest> race = enter_sunday_cup(f);
-        CHECK(race && race->sequence == "solo_event" && race->race == "am_sunday_0001" && race->car == car && race->garage_slot == 0);
+        CHECK(race && race->sequence == "solo_event" && race->race == "am_sunday_0001" && race->car == car && race->garage_slot == slot);
         if (!race) return;
         CHECK(menu::race_equipment(g, race->garage_slot).has_value());
         Sequence q(f, *race);
         q.fill();
         CHECK(q.menus({menu::Key::Accept}) == "COMMAND_START");
         money = g.money, today = g.today;
-        CHECK(q.ran(q.result(0)) == 600 && q.work().get("prize") == 600 && q.work().get("playerGridNumber") == 0);
+        const s64 prize = test::spec_ii(*disc) ? 3000 : 600;
+        CHECK(q.ran(q.result(0)) == prize && q.work().get("prize") == prize && q.work().get("playerGridNumber") == 0);
         CHECK(after_race(f, q));
-        CHECK(g.money == money + 600 && g.today == today + 1 && g.diary.back().type == 3 && g.rank_counts[1] == 1);
+        CHECK(g.money == money + prize && g.today == today + 1 && g.diary.back().type == 3 && g.rank_counts[1] == 1);
         // Back in Gran Turismo mode.
         CHECK(q.leave() && f.rt->project()->name() == "gtmode");
         std::printf("  back at %s, %lld credits, day %u\n", f.page().c_str(), static_cast<long long>(g.money), g.today);
@@ -150,7 +160,7 @@ TEST(disc_gt_mode_loop_event) {
         f.rt->settle();
         for (int i = 0; i < 6 && !f.rt->finished(); ++i) f.press({f.page() == "MovieRoot" ? menu::Key::Start : menu::Key::Accept});
         menu::GameState& g = f.rt->game();
-        CHECK(f.rt->finished() && g.money == money && g.today == today && g.garage_count() == 1 && g.rank_counts[1] == 1);
+        CHECK(f.rt->finished() && g.money == money && g.today == today && g.garage_count() == cars && g.rank_counts[1] == 1);
         CHECK(g.available_cars.count(car) == 1);
         // A game saved in Gran Turismo mode starts there again (the boot project's endBoot).
         CHECK(f.rt->advance());
@@ -161,7 +171,7 @@ TEST(disc_gt_mode_loop_event) {
         CHECK(vm.attribute(vm.call(vm.attribute(vm.attribute(vm.lookup("game"), "race_record"), "getUnit"), label), "result").as_string() == "1");
         // The cup's second race.
         const std::optional<menu::RaceRequest> race = enter_sunday_cup(f, 1);
-        CHECK(race && race->race == "am_sunday_0002" && race->car == car && race->garage_slot == 0);
+        CHECK(race && race->race == "am_sunday_0002" && race->car == car && race->garage_slot == slot);
         if (race) std::printf("  next: %s at %s\n", race->race.c_str(), race->course.c_str());
         CHECK(f.clean());
     }
@@ -183,7 +193,7 @@ s64 race_event(Flow& f, const menu::RaceRequest& race, int place) {
 
 } // namespace
 
-// The Sunday Cup's five races won: back on Gran Turismo mode's map the present page gives the
+// The Sunday Cup's races won (five; Spec II's has three): back on Gran Turismo mode's map the present page gives the
 // cup's prize car, and the garage has it.
 TEST(disc_gt_mode_loop_prize_car) {
     Disc* disc = gt4_disc();
@@ -193,7 +203,10 @@ TEST(disc_gt_mode_loop_prize_car) {
     CHECK(f.gt_mode_with_a_car());
     if (f.page() != "TopRoot") return;
     menu::GameState& g = f.rt->game();
-    for (int race = 0; race < 5; ++race) {
+    f.drive_a_cheap_car();
+    const int owned = g.garage_count();
+    const int races = test::spec_ii(*disc) ? 3 : 5;
+    for (int race = 0; race < races; ++race) {
         for (int i = 0; i < 4 && f.page() != "TopRoot"; ++i) f.press({menu::Key::Cancel});
         const std::optional<menu::RaceRequest> r = enter_sunday_cup(f, race);
         CHECK(r && r->race == "am_sunday_000" + std::to_string(race + 1));
@@ -202,14 +215,14 @@ TEST(disc_gt_mode_loop_prize_car) {
         std::printf("  %s won: %s\n", r->race.c_str(), pages(f).c_str());
     }
     // The last win's way back opens the present page: the car is the garage's.
-    CHECK(f.page() == "PresentRoot" && g.garage_count() == 2);
-    if (g.garage.size() >= 2) {
+    CHECK(f.page() == "PresentRoot" && g.garage_count() == owned + 1);
+    if (int(g.garage.size()) > owned) {
         const menu::DayEvent& got = g.diary.back();
-        std::printf("  prize car %s (paint %d); prize cars counted %u; the day: kind %d, how %d\n", g.garage[1].car.c_str(), g.garage[1].paint, g.total_prize_cars, got.type, got.b2);
-        CHECK(!g.garage[1].car.empty() && got.type == 1 && got.b2 == 4);
+        std::printf("  prize car %s (paint %d); prize cars counted %u; the day: kind %d, how %d\n", g.garage.back().car.c_str(), g.garage.back().paint, g.total_prize_cars, got.type, got.b2);
+        CHECK(!g.garage.back().car.empty() && got.type == 1 && got.b2 == 4);
     }
     f.press({menu::Key::Accept});
-    CHECK(f.page() == "EventCourseRoot" && g.garage_count() == 2);
+    CHECK(f.page() == "EventCourseRoot" && g.garage_count() == owned + 1);
     print_stubs(f);
     CHECK(f.clean());
 }
@@ -579,13 +592,27 @@ TEST(disc_gt_mode_loop_championship_left_before_its_first_race) {
     menu::GameState& g = f.rt->game();
     Sequence q = start_roadster_cup(f);
     CHECK(g.series.label == "jp_mazda_roadster_0500" && g.series.races_run == 0 && g.series.race_count == 5 && g.series.entrants.empty());
-    // The field the race draws at the sequence's start (the race screen's, RaceScreen: entry 0 the player's car).
-    const std::vector<std::pair<std::string, int>> field = {{q.request.car, 0},           {"accord_euror_00", 3}, {"civic_sir2_92", 1},
-                                                            {"focus_rs_02", 0},           {"amuse_s2000_gt1_04", 2}, {"ac_427_sc_66", 5}};
+    // The field the race draws at the sequence's start (the race screen's, RaceScreen: entry 0 the player's car), five
+    // opponents from the first race's pool (each its ENEMY_CARS row), in another order than the pool's.
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt);
+    if (!n) return;
+    menu::Database& d = n->db();
+    const std::vector<std::pair<std::string, int>> pool = menu::race_entries(d, "jp_mazda_roadster_0501");
+    CHECK(pool.size() >= 5);
+    if (pool.size() < 5) return;
+    std::vector<menu::FieldEntry> field = {{q.request.car, 0, ""}};
+    for (const size_t i : {size_t(3), size_t(0), size_t(4), size_t(1), size_t(2)}) {
+        const ByteSpan row = d.row("ENEMY_CARS", pool[i].first);
+        CHECK(row.size() >= 4);
+        field.push_back({row.size() >= 4 ? d.label(menu::make_code(menu::kCarTable, rd32(row, 0))) : std::string(), int(field.size()), pool[i].first});
+    }
     menu::record_championship_field(*f.rt, field);
     CHECK(g.series.entrants.size() == 6);
+    // The program's record: the player by the car's code, each opponent by its ENEMY_CARS row's (the table 0x26).
+    CHECK(!g.series.entrants.empty() && g.series.entrants[0].code == d.code(menu::kCarTable, q.request.car));
+    for (size_t k = 1; k < g.series.entrants.size(); ++k) CHECK(g.series.entrants[k].code == d.code(menu::kEnemyTable, field[k].enemy));
     // Drawn again (a kept series' own field) it is not replaced.
-    menu::record_championship_field(*f.rt, {{q.request.car, 0}, {"falcon_xr8_race_00", 0}});
+    menu::record_championship_field(*f.rt, {{q.request.car, 0, ""}, {"falcon_xr8_race_00", 0, ""}});
     CHECK(g.series.entrants.size() == 6);
     // A new championship is not a kept one: no field taken from the series for it.
     menu::RaceRequest fresh = g.race;
@@ -603,8 +630,8 @@ TEST(disc_gt_mode_loop_championship_left_before_its_first_race) {
     menu::RaceRequest resumed = g.race; // (the menus' own request, as the race screen reads it: it names no sequence)
     CHECK(menu::resumed_championship_field(*f.rt, resumed) && resumed.overwrite_enemy_num == 5 && resumed.entries.size() == 6);
     for (size_t k = 1; k < resumed.entries.size() && k < field.size(); ++k) {
-        CHECK(resumed.entries[k] == field[k].first && resumed.entry_paints[k] == field[k].second);
-        std::printf("  entrant %zu: %s paint %d\n", k, resumed.entries[k].c_str(), resumed.entry_paints[k]);
+        CHECK(resumed.entries[k] == field[k].car && resumed.entry_paints[k] == field[k].paint && resumed.entry_enemies[k] == field[k].enemy);
+        std::printf("  entrant %zu: %s (%s) paint %d\n", k, resumed.entries[k].c_str(), resumed.entry_enemies[k].c_str(), resumed.entry_paints[k]);
     }
     CHECK(f.clean());
 }
@@ -688,7 +715,8 @@ TEST(disc_gt_mode_loop_championship_tuning_car_grand_prix_taken_up_again) {
     };
     const std::vector<std::string> drawn = {g.garage[0].car, "r34_gtr_rtune_99", "btr_86", "opera_s2000_04", "mines_evo6_00", "spoon_s2000_00"};
     // (RUF 1st, Opera 2nd, Spoon 3rd, NISMO 4th, Mine's 5th, the player 6th: places by entry)
-    const std::vector<int> taken_up_places = {5, 3, 0, 1, 4, 2};
+    // (Spec II's BTR of 375 PS is a class up, with NISMO's: Opera 1st, Spoon 2nd, NISMO 3rd, RUF 4th)
+    const std::vector<int> taken_up_places = test::spec_ii(*disc) ? std::vector<int>{5, 2, 3, 0, 4, 1} : std::vector<int>{5, 3, 0, 1, 4, 2};
     auto take_up = [&](int race) {
         Sequence again = start_cup(f, "pr_tuning_0500");
         const std::optional<menu::RaceRequest> asked = f.rt->race_request();
@@ -711,8 +739,8 @@ TEST(disc_gt_mode_loop_championship_tuning_car_grand_prix_taken_up_again) {
     Sequence q = start_cup(f, "pr_tuning_0500");
     CHECK(g.series.label == "pr_tuning_0500" && g.series.race_count == 5 && !menu::championship_kept(g));
     CHECK(!menu::championship_start_places(*f.rt, entries_of(drawn, "pr_tuning_0501")));
-    std::vector<std::pair<std::string, int>> field;
-    for (size_t k = 0; k < drawn.size(); ++k) field.emplace_back(drawn[k], 0);
+    std::vector<menu::FieldEntry> field;
+    for (size_t k = 0; k < drawn.size(); ++k) field.push_back({drawn[k], 0, ""});
     menu::record_championship_field(*f.rt, field);
     CHECK(g.series.entrants.size() == 6);
     // Exit before race 1; GT4R's menu and back (saved, loaded); taken up again.
@@ -762,6 +790,17 @@ TEST(disc_gt_mode_championship_retired_rows_and_abandon) {
     CHECK(g.series.races_run == 1 && g.series.entrants.size() == 6 && g.series.entrants[0].points == 0 && g.series.entrants[1].points == 10);
     const menu::QuickWork& w = menu::quick_work(g);
     CHECK(w.rows.size() == 6 && w.rows[0].weight == 10 && w.rows[0].power == 10 && w.rows[5].weight == 0 && w.rows[5].power == 0);
+    // Midway through Race 2 the menu's between-races flag can still be off. Rebuilding the
+    // quick menu on a cold resume must leave Race 1's points and the exact opponent rows intact.
+    CHECK(!g.suspended);
+    if (g.series.entrants.size() != 6) return;
+    const u64 opponent = (u64(menu::kEnemyTable) << 32) | 17;
+    g.series.entrants[1].code = opponent;
+    g.series.entrants[1].paint = 4;
+    menu::start_quick_work(*f.rt, q, menu::QuickStart::ResumeRun);
+    CHECK(g.series.races_run == 1 && g.series.entrants.size() == 6);
+    if (g.series.entrants.size() != 6) return;
+    CHECK(g.series.entrants[1].code == opponent && g.series.entrants[1].paint == 4 && g.series.entrants[1].points == 10);
     // Suspending, then abandoning via GT mode's abandonRace(), must clear series so re-entering starts at Race 1.
     g.suspend_series(true);
     CHECK(g.suspended == 1 && g.suspended_session == 1);
@@ -851,18 +890,41 @@ TEST(disc_arcade_split_battle) {
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
     Flow f(*disc);
     CHECK(f.boot_to_title());
+    if (test::online_test(*disc) && !test::spec_ii(*disc)) {
+        // Its Arcade page shows no 2P Battle (the test's configuration switches it off with the LAN battle): Down passes it by.
+        f.press({menu::Key::Accept});
+        CHECK(f.page() == "GameRoot");
+        for (int i = 0; i < 6; ++i) {
+            f.press({menu::Key::Down});
+            CHECK(f.focus() != "SplitBattle" && f.focus() != "LANBattle");
+        }
+        return;
+    }
     f.press({menu::Key::Accept, menu::Key::Down});
     CHECK(f.focus() == "SplitBattle");
     f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
     CHECK(f.page() == "SplitRoot" && f.focus() == "Select");
     // Each player in turn: a maker, a car, its paint, the driving options.
+    std::string first;
     for (int player = 0; player < 2; ++player) {
         f.press({menu::Key::Accept});
         if (f.page() == "MakerRoot" && f.focus() == "Maker") f.press({menu::Key::Accept});
         f.press({menu::Key::Accept});
         CHECK(f.page() == "CarRoot");
+        // (a car the course does not take: its dialog closed, the next car; the second player's is another than the first's)
+        const auto shown = [&] { return f.rt->open_pages().back()->child("CarFace")->data.text("car_code"); };
         if (player == 1) f.press({menu::Key::Right});
-        f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
+        for (int n = 0; n < 24 && f.page() == "CarRoot"; ++n) {
+            if (player == 1 && shown() == first) f.press({menu::Key::Right});
+            const std::string car = shown();
+            f.press({menu::Key::Accept});
+            if (f.page() != "ConfirmDialog") {
+                if (player == 0) first = car;
+                break;
+            }
+            f.press({menu::Key::Accept, menu::Key::Right});
+        }
+        f.press({menu::Key::Accept, menu::Key::Accept});
         CHECK(f.page() == "SplitRoot");
     }
     CHECK(f.focus() == "RaceStart");
@@ -1156,6 +1218,7 @@ TEST(disc_gt_mode_event_after_arcade_opponents) {
     if (f.page() != "TopRoot") return;
     menu::GameState& g = f.rt->game();
     // The entry table as Arcade's doGame leaves it: five opponents.
+    f.drive_a_cheap_car();
     g.race.entries = {g.garage[0].car, "ka_01", "z_act_70", "n360_67", "today_g_85", "s500_63"};
     g.race.entry_paints.assign(6, 0), g.race.entry_enemies.assign(6, std::string());
     g.race.overwrite_enemy_num = 5;

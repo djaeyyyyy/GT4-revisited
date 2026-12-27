@@ -72,6 +72,11 @@ public:
     // when `road` is paved) across the gate at distance v that is nearest to `near`. False when the
     // gate crosses no such surface.
     bool road_middle(float v, int road, const Vec3& near, Vec3& middle, float* width = nullptr) const;
+    // The same for the track run only: triangles flagged as the pit lane (bit 0) are skipped, and the
+    // gate is scanned four times finer so its centre line suits start-grid placement. `run_left` and
+    // `run_right` (when given): the run's edge points on the gate.
+    bool track_middle(float v, int road, const Vec3& near, Vec3& middle, float* width = nullptr, Vec3* run_left = nullptr,
+                      Vec3* run_right = nullptr) const;
 
     // The nearest wall segment within `reach` of p, in the horizontal plane: the closest point on
     // it and the unit normal from the wall towards p. False when none is that near.
@@ -82,6 +87,8 @@ public:
     bool nearest_wall(const Vec3& p, float reach, WallHit& out) const;
 
 private:
+    bool middle_run(float v, int road, const Vec3& near, Vec3& middle, float* width, bool avoid_pit, int density,
+                    Vec3* run_left = nullptr, Vec3* run_right = nullptr) const;
     bool walk(u32 node, int depth, u32 leaf, const gt3r::ee::F box[6], const gt3r::ee::F a[3], const gt3r::ee::F b[3], GroundHit& out) const;
     bool test_cluster(int leaf, const gt3r::ee::F a[3], const gt3r::ee::F b[3], GroundHit& out) const;
 

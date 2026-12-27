@@ -25,6 +25,7 @@ GT4 Revisited follows GT3 Revisited's rules and workflow
   | Disc | `--text-end` | `$gp` | BSS |
   |---|---|---|---|
   | Gran Turismo 4, SCUS-97328 v1.01 | `0x617A14` | `0x6DDDF0` | `0x6D5E00`-`0x8A215C` |
+  | Gran Turismo 4 online public test, SCUS-97436 v1.00 | `0x65FBBC` | `0x73C1F0` | `0x734200`-`0x8D0FAC` |
   | Gran Turismo 4 Prologue, SCPS-15055 v1.01 | `0x4FC12C` | `0x5B4970` | `0x5AC950`-`0x761F8C` |
 
   The program has 27,795 functions and 836 classes with run-time type names (Gran Turismo 3:

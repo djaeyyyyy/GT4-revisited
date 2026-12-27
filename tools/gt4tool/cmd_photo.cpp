@@ -77,7 +77,7 @@ int locations(Disc& disc, const std::string& only) {
 }
 
 int card(Disc& disc, const std::string& folder, const std::string& out) {
-    save::PhotoCard c(folder, [&disc](const std::string& path) { return disc_file(disc, path); });
+    save::PhotoCard c(folder, [&disc](const std::string& path) { return disc_file(disc, path); }, disc.info().product);
     for (char kind : {'P', 'F'})
         for (const save::PhotoEntry& e : c.list(kind)) {
             std::printf("%c %s number %d%s %d KB", kind, e.folder.c_str(), e.number, e.portrait ? " portrait" : "", e.kb);
@@ -95,7 +95,7 @@ int card(Disc& disc, const std::string& folder, const std::string& out) {
 
 int check(Disc& disc, const std::string& folder) {
     auto reader = [&disc](const std::string& path) { return disc_file(disc, path); };
-    save::PhotoCard c(folder, reader);
+    save::PhotoCard c(folder, reader, disc.info().product);
     std::vector<save::PhotoEntry> entries = c.list('P');
     for (const save::PhotoEntry& e : c.list('F')) entries.push_back(e);
     for (const save::PhotoEntry& e : entries) {
@@ -239,7 +239,7 @@ int import_photos(const std::string& image, const std::string& folder) {
     if (!gt3r::ps2::is_card_image(data)) return std::fprintf(stderr, "%s: not a card image\n", image.c_str()), 1;
     int n = 0;
     for (const gt3r::ps2::McDir& d : gt3r::ps2::read_card(data)) {
-        if (d.name.size() != 20 || d.name.compare(0, 12, "BASCUS-97328") != 0 || (d.name[12] != 'P' && d.name[12] != 'F')) continue;
+        if (d.name.size() != 20 || d.name[0] != 'B' || d.name[6] != '-' || (d.name[12] != 'P' && d.name[12] != 'F')) continue;
         const std::filesystem::path dir = std::filesystem::path(folder) / d.name;
         std::filesystem::create_directories(dir);
         for (const gt3r::ps2::McFile& f : d.files) {

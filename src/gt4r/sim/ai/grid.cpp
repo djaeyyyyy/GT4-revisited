@@ -1,27 +1,12 @@
 #include "gt4r/sim/ai/grid.h"
 
+#include "sim/exact/car_record.h"
+
 #include <algorithm>
 
 namespace gt4r::sim::ai {
 
-u32 RaceRandom::bits() {
-    state_ = state_ * 17u + 0x11u;
-    return state_ ^ ((state_ << 16) | (state_ >> 16));
-}
-
-gt3r::ee::F RaceRandom::next() {
-    const u32 v = bits();
-    if (v == 0) return gt3r::ee::F::raw(0);
-    // The leading bits equal to bit 31, less one (PLZCW); -1 for a value with bit 31 set.
-    s32 lead = -1;
-    if (!(v & 0x80000000u)) {
-        int n = 0;
-        while (!(v & (0x80000000u >> n))) ++n;
-        lead = n - 1;
-    }
-    const s32 e = 0x7D - lead;
-    return gt3r::ee::F::raw((u32(e) << 23) | ((v << (u32(-e) & 31)) >> 9));
-}
+static_assert(size_t(kMaxRaceCars) == gt3r::sim::exact::kMaxCars);
 
 RaceRandom& race_random() {
     static RaceRandom r;
@@ -47,52 +32,92 @@ Pace pace_for(const db::RaceEvent& e) {
 
 std::vector<GridEntry> grid_for(const db::RaceEvents& events, const menu::RaceRequest& request, u32 seed) {
     RaceRandom r(seed ? seed : RaceRandom::kStart);
-    return grid_for(events, request, r);
+    return grid_for(events, request, r, false);
 }
 
-std::vector<size_t> scripted_entries(const menu::RaceRequest& request) {
+int grid_places(const db::RaceEvents& events, const db::RaceEvent& e, const menu::RaceRequest& request) {
+    if (e.grid <= 0) return request.max_entry;
+    if (request.sequence == "solo_event") {
+        if ((e.id & 0x40000000u) != 0) return std::min(e.grid, kMaxRaceCars); // (a mod event's own grid)
+        const int most = events.course_cars(request.course.empty() ? e.course : request.course);
+        return most > 0 ? std::min(e.grid, most) : e.grid;
+    }
+    if (request.sequence == "single_race" || request.sequence == "practice") {
+        if (request.max_entry <= 0) return e.grid;
+        if (request.max_entry > 6) return std::min(request.max_entry, kMaxRaceCars); // (port: Quick Race custom's request)
+        return std::min(e.grid, request.max_entry);
+    }
+    return e.grid;
+}
+
+std::vector<size_t> scripted_entries(const menu::RaceRequest& request, int places) {
     std::vector<size_t> out;
-    const size_t last = std::min(request.entries.size(), size_t(std::max(request.overwrite_enemy_num, 0)) + 1);
+    size_t last = std::min(request.entries.size(), size_t(std::max(request.overwrite_enemy_num, 0)) + 1);
+    if (places > 0) last = std::min(last, size_t(places));
     for (size_t i = 1; i < last; ++i)
         if (!request.entries[i].empty() && request.entries[i] != "nil") out.push_back(i);
     return out;
 }
 
-std::vector<GridEntry> grid_for(const db::RaceEvents& events, const menu::RaceRequest& request, RaceRandom& random) {
+std::vector<GridEntry> draw_pool(const std::vector<db::Opponent>& pool, int places, RaceRandom& random, const std::string& skip_car) {
     std::vector<GridEntry> out;
-    // The scripts' entry table: entry 0 is the player's car (arcade's doGame shifts it for the
+    const size_t n = pool.size();
+    std::vector<bool> used(n, false);
+    size_t free = n;
+    if (!skip_car.empty())
+        for (size_t i = 0; i < n; ++i)
+            if (pool[i].car == skip_car) used[i] = true, --free;
+    for (int k = 0; k < places; ++k) {
+        const gt3r::ee::F value = random.next();
+        if (n == 0) { // (an empty pool: the number spent, the place left without a car, 0x306DD8 answering -1)
+            out.emplace_back();
+            continue;
+        }
+        size_t i = size_t(gt3r::ee::to_int(value * gt3r::ee::int_to_f(s32(n)))) % n;
+        if (free > 0) {
+            while (used[i]) i = (i + 1) % n;
+            used[i] = true, --free;
+        }
+        const db::Opponent& o = pool[i];
+        GridEntry g;
+        g.car = o.car, g.paint = o.paint, g.parts = o.parts, g.param = o.param, g.enemy = o.enemy;
+        out.push_back(g);
+    }
+    return out;
+}
+
+std::vector<GridEntry> preview_grid(const db::RaceEvents& events, const db::RaceEvent& event, RaceRandom& random) {
+    std::vector<GridEntry> out = draw_pool(events.pool(event), event.grid, random);
+    out.erase(std::remove_if(out.begin(), out.end(), [](const GridEntry& g) { return g.car.empty(); }), out.end());
+    return out;
+}
+
+std::vector<GridEntry> grid_for(const db::RaceEvents& events, const menu::RaceRequest& request, RaceRandom& random, bool skip_player_car,
+                                std::vector<GridEntry>* drawn) {
+    std::vector<GridEntry> out;
+    const std::optional<db::RaceEvent> event = request.race.empty() ? std::nullopt : events.event(request.race);
+    const int places = event ? grid_places(events, *event, request) : 0;
+    // The event's pool, drawn for every opponent place.
+    if (event) out = draw_pool(events.pool(*event), places - 1, random, skip_player_car ? request.car : std::string());
+    GridEntry me;
+    me.car = request.car, me.paint = request.paint, me.player = true;
+    if (drawn) {
+        *drawn = out;
+        if (!request.car.empty()) drawn->push_back(me);
+    }
+    // The scripts' entry table over the first places: entry 0 is the player's car (arcade's doGame shifts it for the
     // course like the others), entries 1 to overwrite_enemy_num the opponents they chose.
-    if (const std::vector<size_t> chosen = scripted_entries(request); !chosen.empty()) {
-        for (const size_t i : chosen) {
-            GridEntry g;
-            g.car = request.entries[i];
-            out.push_back(g);
-        }
-    } else if (!request.race.empty()) {
-        if (const std::optional<db::RaceEvent> e = events.event(request.race)) {
-            const int grid = e->grid > 0 ? e->grid : request.max_entry;
-            const std::vector<db::Opponent> pool = events.pool(*e);
-            const size_t n = pool.size();
-            std::vector<bool> used(n, false);
-            size_t free = n;
-            for (int k = 0; k < grid - 1 && n > 0; ++k) {
-                size_t i = size_t(gt3r::ee::to_int(random.next() * gt3r::ee::int_to_f(s32(n)))) % n;
-                if (free > 0) {
-                    while (used[i]) i = (i + 1) % n;
-                    used[i] = true, --free;
-                }
-                const db::Opponent& o = pool[i];
-                GridEntry g;
-                g.car = o.car, g.paint = o.paint, g.parts = o.parts, g.param = o.param, g.enemy = o.enemy;
-                out.push_back(g);
-            }
-        }
+    size_t at = 0;
+    for (const size_t i : scripted_entries(request, places)) {
+        GridEntry g;
+        g.car = request.entries[i], g.scripted = true;
+        if (at < out.size()) out[at] = g;
+        else out.push_back(g);
+        ++at;
     }
-    if (!request.car.empty()) {
-        GridEntry me;
-        me.car = request.car, me.paint = request.paint, me.player = true;
-        out.push_back(me);
-    }
+    // (the places an empty pool left without a car and the scripts did not take run no car)
+    out.erase(std::remove_if(out.begin(), out.end(), [](const GridEntry& g) { return g.car.empty(); }), out.end());
+    if (!request.car.empty()) out.push_back(me);
     return out;
 }
 

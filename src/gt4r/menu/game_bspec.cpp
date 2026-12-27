@@ -129,4 +129,15 @@ void write_back(Book& b, int k, const std::array<u8, 0x40>& record, bool doubled
         }
 }
 
+void set_class_level(Book& b, int k, int percent) {
+    if (k < 0 || k >= 8) return;
+    percent = std::clamp(percent, 0, 100);
+    for (int t = 0; t < 3; ++t)
+        for (int r = 0; r < 8; ++r) {
+            if (k == 0 && r == 7) continue; // (class 0's row 7: the courses' sum in tables 1 and 2, as the record leaves it)
+            const int most = t == 2 ? 256 : 1024;
+            b[size_t(t * 64 + r * 8 + k)] = u16((most * percent + 50) / 100);
+        }
+}
+
 } // namespace gt4r::menu::bspec

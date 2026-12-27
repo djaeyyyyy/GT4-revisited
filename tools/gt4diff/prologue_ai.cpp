@@ -111,7 +111,7 @@ public:
     // `enter` runs ours at the entry and returns the check for the exit.
     void add(u32 address, const char* name, std::function<Check(Ee&)> enter) {
         const size_t i = stats_.size();
-        stats_.push_back({name});
+        stats_.push_back({name, 0, 0, {}, {}});
         ee_.add_probe(address, [this, i, enter](Ee& e) {
             Check c = enter(e);
             const u32 ra = e.g32(31), sp = e.g32(29);

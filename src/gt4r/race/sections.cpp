@@ -49,11 +49,25 @@ std::vector<RoadSection> road_sections(ByteSpan d) {
                 to.push_back(place);
             }
         };
+        for (u32 l = 0, lists = rd16(d, rec + 0x08), at_lists = rd32(d, rec + 0x14); l < lists && l < 16 && u64(at_lists) + 8 * (u64(l) + 1) <= d.size(); ++l) {
+            const u32 n_points = rd32(d, at_lists + 8 * l), p = rd32(d, at_lists + 8 * l + 4);
+            std::vector<float>& list = r.splits.emplace_back();
+            for (u32 k = 0; k < n_points && k < 256 && u64(p) + 4 * (u64(k) + 1) <= d.size(); ++k) {
+                float f;
+                std::memcpy(&f, d.data() + p + 4 * k, 4);
+                list.push_back(f);
+            }
+        }
         read_places(rd16(d, rec + 0x0A), rd32(d, rec + 0x18), r.grid);
         read_places(rd16(d, rec + 0x0E), rd32(d, rec + 0x10), r.staff);
         out.push_back(r);
     }
     return out;
+}
+
+std::vector<float> split_points(ByteSpan road, const RoadSection* section) {
+    if (section) return section->splits.empty() ? std::vector<float>{} : section->splits[0];
+    return road_list(road, 0);
 }
 
 } // namespace gt4r::race

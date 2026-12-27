@@ -62,6 +62,9 @@ made as an 8 MB card, by the shared engine's card layout (`formats/ps2/memcard.h
   with that card's other saves kept (a game folder already on it is replaced). The files go in
   the order the game writes them; their directory entries have the modes the game's own card
   has (folder 0x8427, files 0x8497).
+- **Two games compared**: `gt4tool save <disc> diff <data>/memorycard <data>/memorycard` lists the fields that differ (profile,
+  credits, days, the diary's last days, every garage place and its record's bytes by name, options), then the game data's byte
+  ranges that differ.
 
 - **A game with progress** (for checks against the original): `gt4tool save <disc> progress <data
   folder> [name] [credits]` runs the menus from power on to a new game on that folder's card,
@@ -102,7 +105,8 @@ its display over a black picture.
 
 A data folder holds any number of games (`save/save_library.*`): each in a folder as a card's is (the game's folder inside it), the
 first in `memorycard/`, the others in `games/<number>/`; `games/current-<product>` names the one being played (Gran Turismo 4's
-and Prologue's games stand beside each other by their products). Each stays in the game's own format, so any of them goes onto a
+and Prologue's games stand beside each other by their products). Gran Turismo 4 Spec II has the online public test's product code, so
+its saved games, replays, photos and options are in a folder of their own, `spec-ii/` (`own_games_folder`, `App::games_dir`). Each stays in the game's own format, so any of them goes onto a
 card (`export_card`) and a card's comes in (`import_card`) as before; the saved games' page (`app/screen_saves.*`: the home screen,
 the title's Save Game, Prologue's save and load items) lists them, loads, starts a new one, exports, imports and deletes.
 `SaveLibrary::change_mark` tells a part that another one wrote a game.
@@ -133,7 +137,7 @@ console's card and its dialogs instead, as the original shows them: `GT4R_MENU c
   games' page. It has no new game's page: its first change makes the game.
 - Saving by itself (`autosave`): at each page opened or closed, with no script running, when the bytes a save would write differ
   from those last saved or loaded (where the menus stand left out); Gran Turismo 4's option Autosave is kept (off: only the
-  scripts' own saves, the car's change), Prologue has none. The program's own (`doAutoSave` on the map, isNeedSave) runs too.
+  scripts' own saves, the car's change), Prologue has none. The program's own (`doAutoSave` on the map, isNeedSave) runs too, also after one of these: they leave the game's need to save as it was, so the save after a race names the map as where the menus stand.
   Not while a championship runs (a series not kept): the original saves on the map only, which a running championship reaches
   only by leaving it (EXIT keeps it, 0x119BD8); such a save would hold the series' page (EventCourseRoot) with no series and no
   menu stack, and load into nothing. Closed (retired or run to its end) the series is cleared.
@@ -259,8 +263,19 @@ bytes: the moment the lap starts from, the lap's time at +0x10, the car's record
 one (RaceBase::vf63 0x3894C0, RaceSolitaire::vf64 0x3EAE40) makes it the race's ghost. ✔ A B-1 bronze run saved (12 KB of data, 28 KB with
 its other files, the original's card shows 23 KB) and loaded again: its ghost stops on the run's place to the millimetre. MODE_SAVE_BESTLAP_REPLAY
 lists the best lap folders; MODE_LOAD_BESTLAP_REPLAY those of the race's course and car (the sequence gives the manager the car's and
-course's codes, 0x11CF30; ❓ the manager's own filter not read). The original's default title `"B" License1` is the page's own (✔ ours
-the same). ❓ A best lap the original made on a console has not been loaded here (PCSX2's files do not decipher, replay.md).
+course's codes, 0x11CF30). The original's default title `"B" License1` is the page's own (✔ ours
+the same). A version-5 B-1 best run on Spec II has a full control stream including the countdown and no recorder
+header. The app writes that form for complete Online license runs and can also read its earlier version-4 files.
+A best lap made on a physical console still needs testing.
+
+The seven letters matter to Load Best Run. `FileGT4Replay::vf7` (0x1CFD50) stores the zero-based position of
+the course ID in the sorted COURSE table (0x448368, 0x449190) in bits 0–8. Bits 9–14 hold the mode, 15–22
+the submode, 23 the license flag and 24 the spectator flag. The first unused number among folders of this
+kind (0x1CD5F8, 0 through 998) goes in bits 32–41. For B-1 on both US retail and Spec II the 100 m course
+is row 104, mode 4, submode 1. The first run's ID 0x808868 gives `emU5YYY`. On the same test card the
+original listed both runs with the matching fields and ignored copies with a different course or mode.
+The app also checks the thumbnail so older folders with arbitrary names still load. A replacement is
+written to a separate folder before removing the selected run.
 
 ### The Replay Theater's play list
 
@@ -381,6 +396,27 @@ and (once a header was seen this run) one of its stamps is the one last seen; el
 other `serial + 1`, writes the game data with the serial it had, then takes `serial + 1`: a
 new save has {0, 1}, its first save {2, 1} with the game data holding 1.
 
+The game's serial moves at a save and nowhere else (the online public test's program: its only
+writes are the save, 0x1CE020, the load and a new file's). The header is read or written
+elsewhere without moving it:
+
+- **Load** (0x1CDCC0, the header read 0x1CE9D0 with its flag set): the money and the stamp from the
+  file. A header that does not match the game data is not refused: the game takes the file's serial,
+  the first if not 0, else the second, so its next save matches. Here that holds for the game's own
+  file (an older or newer game data beside it); another game's file, whose header the game's key
+  deciphers into noise, is refused (`DIFFERENT_MEMORYCARD`).
+- **`MGarage.changeRidingCar`, `pushRidingCar`**: the header written with a new stamp, its serials and
+  money as they were (0x1CE868 given serial 0 and no money), and the car's slot.
+- **`MGarage.popGarageCar`**: the header read without the flag (a mismatch is an error there; nothing
+  of the game changes) and the car's slot.
+
+So the cards of two programs agree on the serial when they save at the same moments. The scripts
+save the game themselves where the options' Autosave is on: the map entered with something to save
+(`isNeedSave`: a day passed or `setNeedSave`), a car changed in the garage (its list or the car's
+page), a car bought, a license test's page, the used cars' new stock, a dealer's discount notice,
+Spec II's settings page; and the Home page's Save button. Buying
+and fitting parts, a car wash, a repaint or a restoration save nothing until the map.
+
 Coding (0x1CB900): with MT seeded `key + stamp`, bytes 0 .. 0x3B XOR the low byte of each
 draw; the stamp XOR the generator's first draw (seeded with the key); then the 512 bits
 shuffled by MT seeded with the generator's second draw. Back (0x1CB9B8) in the other order.
@@ -401,7 +437,14 @@ key, MT first), so only the slots of cars that have been driven hold records.
 
 🔎 The program writes a car's slot when the car driven changes (`MGarage.changeRidingCar`,
 `pushRidingCar`, 0x16E350, 0x16EAA0). Here the records are kept in the game's state and every
-car's slot is written when the game is saved: the files are the same once saved.
+car's slot is written when the game is saved: the files are the same once saved, but for the stamps and the slots' clock
+words. Either program loads the other's save.
+
+Before a write, editor open or career resume, the garage must have room for all 1,000 slots,
+including unused places at the end. A complete older Online save with 1,000 retail slots is
+accepted and expands to the Online layout on the next game save. A short Online file must never
+be expanded merely because its first few slots fit. `save_incomplete_garage_refused_before_write`
+and `save_online_complete_legacy_garage` cover both cases.
 
 ## icon.sys (0x1CD088)
 
@@ -433,7 +476,7 @@ three match (0x43AA68); there is no version: another size is another program.
 | 0x361C0 | 0x2404 | Arcade's unlocked cars (u64 codes [1024], ascending, -1 after), courses ([128]), "all" (u32) | `available_*`, `all_available` |
 | 0x385D0, 0x386E0 | 0x108 each | favorite cars, courses: u32 limit (30), u32 count, u64 codes [32] | `favorite_*` |
 | 0x387F0 | 0x74 | presents given: a bit a race (0 .. 867), then a bit a time present | `presents` |
-| 0x38870 | 0x88 | the championship left (0x119BD8): its label char[0x20], u8 kept (1: left in the middle), u8 races run, u8 the last race's number from 0 (the race count - 1: 0x3EF0E8 makes it from the label's third and fourth digits from the end, 0x3EF330 ends the series when the races run reach it; ours reads the count from the label, so a byte holding the count instead reads the same), 5 bytes, then six entrants {u64 the car's code, s32 paint, s32 points} (the player first; 🔎 for an opponent the program writes its entry's second code, here the car's) | `suspended_*`, `series`, `championship_rest` |
+| 0x38870 | 0x88 | the championship left (0x119BD8): its label char[0x20], u8 kept (1: left in the middle), u8 races run, u8 the last race's number from 0 (the race count - 1: 0x3EF0E8 makes it from the label's third and fourth digits from the end, 0x3EF330 ends the series when the races run reach it; ours reads the count from the label, so a byte holding the count instead reads the same), 5 bytes, then six entrants {u64 a code, s32 paint, s32 points}: the player first, by the car's code; an opponent by its ENEMY_CARS row's code (table 0x26, the row it was drawn as; ✔ a Grand Tour left after its first race on Spec II); ours reads a car's code there too | `suspended_*`, `series`, `championship_rest` |
 | 0x38900 | 0x24 | used cars sold: 256 bits, the week they belong to | `used_sold`, `used_week` |
 | 0x38930 | 0x11C0 | the options (Option +8: its size 0x11C0, then the fields; the play lists and the fields below) | `options`, `bgm_playlist`, `slide_playlist`, `monitor_params` |
 | 0x39AF0 | 4 | the zone (0 UNDEF, 1 JP, 2 US, 3 UK, 4 EU, 5 KR) | `options["game_zone"]` |
@@ -483,6 +526,36 @@ else of the game; ours reads the name into the game there is and writes the rele
 place at the next save (a new garage key, under the title its icon.sys gave), and the save editor
 asks for that first (✔ test `save_japan_earlier_format`).
 
+### The online public test's game data (SCUS-97436 v1.00; N = 0x3A170) ✔
+
+The card folder is `BASCUS-97436GAMEDATA`. Everything kept is the US layout's, with a longer profile, car record and options
+block (`save::Layout::OnlineTest`; the state is read and written in the US layout and turned into this one at the file, and
+the bytes this layout has that ours has no field for are kept from the save that was read).
+
+| Part | US | Here |
+|---|---|---|
+| The profile | 0x218 | 0x258: +0x90 u32 `withdrawnGT4`, +0x94 the meter type, +0x95 char[0x20] `account`, +0xB5 char[0x20] the online `password`; the B-spec driver's book at +0xE8 |
+| The calendar, the garage's list | | 0x40 later. A list entry's word +0x18: bits 0 to 9 the driving order, bits 10 to 16 the racing number, 0x7F none |
+| The car driven (its record) | 0x4B8 | 0x500, at 0x1363C; each of the three settings sheets is 0x190 |
+| The race's units to the used cars | | 0x80 later |
+| The options' block | 0x11C0 | 0x1228, from 0x389A8 |
+| The game zone to the menus' place | | 0xF0 later |
+
+In the options' block: +0x10DC and +0x10E0 `professional_control` of the two players, +0x10FC `strict_judgment`, +0x1100
+`display_license_bestline` (1 in a new game); the US fields from +0x10FC on are 8 later; +0x1160 `machine_role`, +0x1164
+`special_arcade_tuner`; the network's: +0x11AC char[0x40] `entrance_addr`, +0x11EC `entrance_port`, +0x11F0 `use_upnp`, +0x11F4
+`udp_bind_port_setting`, +0x11F8 `udp_bind_port`, all 0 in a new game.
+
+**The cipher** has the retail steps with another small generator (0x52E318; `save::Coding`): the word steps s = s x 17 + 17 as
+there, and the number given is v XOR w, v the word with the bits of each of its bytes in reverse order, w = v x 257 + 257 with its
+halves exchanged. Replays on the card are in it too. **The garage's slots** are 0x540 bytes (the US 0x500).
+
+A new game has 110,000,000 credits and 721 cars, given by the boot project's scripts. The profile's transfer from a Gran Turismo 4
+save (`isExistGT4Data`, `inheritGT4Data`) has no page that leads to it on the disc.
+
+✔ Tests `disc_save_layout_each_release` and the save tests on that disc; `gt4r_diff <disc> save <folder>` reads a save made by
+playing ours with the disc's own program: no byte differs, the garage and its slots whole.
+
 ### The B-spec driver's book (payload 0xA4, 0x180 bytes; menu/game_bspec.h)
 
 Three tables of 8 x 8 u16 (table t, row r, column c at 2 (64 t + 8 r + c)): the B-spec driver's experience, a
@@ -513,7 +586,7 @@ Skill (0x4680D8) 0 .. 10000, weighed by the program's 0x623E40 (8 .. 15). ✔ Eq
 | 0x00 | u64 the car's code (-1: a place never used) |
 | 0x08 | u64: bit 0 in use, bit 1 has a record (it has been driven), bits 2-8 the paint, bits 9-26 power (PS x 100), bits 32-44 weight (kg) (0x434FD0, the list's columns) |
 | 0x10 | low 24 bits: the day got, as days after 2005-04-02; the top byte kept |
-| 0x14 | u32 the odometer it came with (meters) |
+| 0x14 | u32 the odometer it came with (meters): written only as the entry is made (0x434E38); the list's refresh (0x434FD0) writes the +0x08 word alone, so a car driven since keeps it (✔ Spec II's card after a race) |
 | 0x18 | low 10 bits: the order of driving (0 the car driven; 0x3FF never driven) |
 
 A free place: FF x 8, 0, 0, 0, 0x3FF. A car sold keeps its place (bit 0 cleared); the list is
@@ -587,7 +660,7 @@ kind, three bytes and a u32 by kind, u64 a code:
 | 0 nothing | | | |
 | 1 a car got | paint, how (1 new, 2 used, 3 trade, 4 present) | | the car |
 | 2 a car sold | paint, the price (u16, capped at 65,535) | | the car |
-| 3, 4, 5 a race, a license test, a mission | result, note (0 .. 7 the championship's place, 8 .. 12 the licenses, 13 a new record, 14 none) | time ms | the race |
+| 3, 4, 5 a race, a license test, a mission | result, note (0 .. 7 the championship's place, 8 .. 12 the licenses, 13 a new record, 14 none) | time ms: an event's, a championship race's and a mission's the player's car's best lap (its +0x71C, 0x35E3F0), a license test's its time | the race |
 | 6 wheels bought | category (1 normal, 2 racing, 3 dirt, 4 snow), a flag | | the wheel |
-| 7 a wing bought | | | the wing |
+| 7 a wing bought | (not set: whatever the program's stack held) | | the wing |
 | 8 a course run | result, note, the kind (1 free run, 2 event, 3 practice, 4 photo, 5 travel, 6 machine test, 7 time trial) | time ms | the course |

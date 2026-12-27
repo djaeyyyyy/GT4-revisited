@@ -5,6 +5,7 @@
 // lives; the look draws them from `race/after_fire.mdl`. docs/formats/model.md "The exhaust's
 // flame".
 
+#include "gt4r/base/program_random.h"
 #include "gt4r/base/types.h"
 #include "render/gpu_model.h"
 #include "render/view3d.h"
@@ -17,9 +18,6 @@ namespace gt4r::race {
 
 namespace render = gt3r::render;
 
-// The program's random number for the flames (0x578598): the seed stepped, a float under 1.
-float flame_random(u32& seed);
-
 class ExhaustFlames {
 public:
     struct Flame {
@@ -30,7 +28,8 @@ public:
         bool on = false;
     };
     static constexpr float kStep = 1.0f / 60;
-    ExhaustFlames() { reset(); }
+    // `online_test`: the random numbers as the online public test draws them (ProgramRandom).
+    explicit ExhaustFlames(bool online_test = false) : random_{0, online_test} { reset(); }
     void reset();
     // One step with the flame's strength (the car's chance at the end of a shift at full throttle, else 0).
     void step(float strength, float seconds = kStep);
@@ -44,7 +43,7 @@ private:
     std::array<Flame, 4> flames_{};
     bool strong_ = false;  // the strength was over 0.1 last step
     bool started_ = false; // the latch
-    u32 seed_ = 0;
+    ProgramRandom random_; // (0x578598 on the object's own seed)
 };
 
 // A car's exhaust end in the model's frame (the car file's info +0x38): x right, y up, the front at -z.

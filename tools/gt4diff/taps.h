@@ -15,6 +15,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -77,7 +78,26 @@ struct Tap {
     std::function<void(TapCall&)> ours;
     // Fields not compared (their names' prefixes), for what the routine writes and ours does elsewhere.
     std::vector<std::string> skip = {};
+    // A tap entered inside a routine: where the comparison is made instead of the return to $ra (a v1.01 address), and how
+    // far the stack pointer then is above the one at the tap's place (the routine's frame).
+    u32 leave_at = 0, leave_sp = 0;
 };
+
+// The race's tables read at their v1.01 addresses on the running program (da): a word read that is an address of the running
+// program (a table's pointer into itself or another) is its own already, and what is read through it is not looked up again.
+struct TableReader {
+    Ee& ee;
+    std::vector<u32> ptrs;
+    u32 at(u32 a);
+    u32 word(u32 a);
+    u8 byte(u32 a) { return da_absent(a) ? u8(0) : ee.r8(at(a)); }
+};
+
+// `read(word, byte)` given one TableReader's word and byte readers (rules' table readers take them).
+template <class F> auto with_tables(Ee& ee, F&& read) {
+    auto rd = std::make_shared<TableReader>(TableReader{ee, {}});
+    return read([rd](u32 a) { return rd->word(a); }, [rd](u32 a) { return rd->byte(a); });
+}
 
 struct FieldStat {
     u64 calls = 0, off = 0;
@@ -87,6 +107,8 @@ struct FieldStat {
 struct TapStat {
     std::string name;
     u64 calls = 0, clean = 0;         // calls, and those with every compared field equal
+    u64 unread = 0;                   // calls ours could not read its inputs for (left out), and the first one's error
+    std::string unread_why;
     std::map<std::string, FieldStat> fields; // the fields that differed at least once
     std::map<u32, u64> unplaced_car, unplaced_params; // record offsets the program wrote that no field of ours has a place for
     std::map<std::string, u64> written;               // the fields the program changed
@@ -96,6 +118,9 @@ class Taps {
 public:
     Taps(Ee& ee, const OrigRace& race, const ex::RaceInputs& inputs) : ee_(ee), race_(race), inputs_(inputs) {}
     void add(Tap tap);
+    // `fn` at a place (a v1.01 address), after the comparisons made there: a tap that puts back what was made up before a
+    // call it compares where that call is left.
+    void after(u32 address, std::function<void(Ee&)> fn);
     const std::vector<TapStat>& stats() const { return stats_; }
     const TapStat* stat(const std::string& name) const {
         for (const TapStat& s : stats_)
@@ -121,6 +146,8 @@ private:
     std::vector<Tap> taps_;
     std::vector<TapStat> stats_;
     std::map<u32, std::vector<Pending>> pending_; // by return address
+    std::map<u32, std::vector<std::function<void(Ee&)>>> after_; // by the running program's address
+    std::map<u32, bool> after_due_;                               // to run once the comparison there is made
 };
 
 void add_taps_aids(Taps& taps); // the driving aids' phase and routines (taps_aids.cpp)

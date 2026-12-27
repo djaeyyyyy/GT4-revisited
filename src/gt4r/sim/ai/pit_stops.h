@@ -46,7 +46,7 @@ struct PitHooks {
     std::function<void(size_t car, int wheel)> new_tire;
     // The car's tires as the race keeps them (cond + 0xFB20 + 2 i: front, rear kind), for the stops' record.
     std::function<std::pair<int, int>(size_t car)> tires;
-    // The race display's events (0x35E000): 1 the car into the pits, 6 out of them.
+    // The race display's events (0x35E000): 1 for every car's stop, 6 for START on the way out in A-spec.
     std::function<void(size_t car, int event)> display_event;
     // The car stopped in its box (0x363560: the standing state where it is), `heading` the box's (radians); and turned to it at the
     // stop's next step (F +0x570).
@@ -131,7 +131,7 @@ public:
     const PitCar& car(size_t i) const { return cars_[i]; }
     PitCar& car(size_t i) { return cars_[i]; }
     // The pit message (F +0x5FA) for the race display: 0x35ACD8's codes.
-    int message(size_t i) const { return cars_[i].status; }
+    int message(size_t i) const { return flow_.shown(cars_[i]); }
     // The stops each car made (0x35AD10: cond + 0xD9E4 + 2 i) and the record of its last four, newest first (cond + 0xD9F0 +
     // 8 i: the lap of the stop, 0x343B50; + 0xDA20 + 8 i: the tires fitted, front and rear, -1 none).
     int stops(size_t i) const { return stops_[i]; }
@@ -151,6 +151,7 @@ private:
     PitRace race_;
     StepRate rate_ = StepRate::current(); // (the race's, as it was set up)
     bool japan_ = false; // SCPS-17001 v1.05's program
+    bool online_test_ = false; // SCUS-97436 v1.00's (its lines' count, 0x20F188, answers 0 in a race without pit stops)
     std::vector<PitCar> cars_;
     std::vector<F> last_d_;
     std::vector<int> last_lap_, stops_, lap_state_;

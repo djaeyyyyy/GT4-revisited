@@ -42,6 +42,18 @@ TEST(floats_demonstrations_end_on_their_recorded_times) {
     }
 }
 
+// B-5 starts from rest behind a pace car. Loading the program's starting state would hide a moving grid.
+TEST(floats_training_own_start) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    diff::FloatDemoOptions o;
+    o.ours = true;
+    o.own_start = true;
+    const diff::DemoScore s = diff::run_float_demo(*disc, "usl0b0005", o);
+    CHECK(s.ran && s.exact());
+    CHECK(s.ours_ran && s.ours_first_bits < 0);
+}
+
 TEST(floats_demo_replays_decipher) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");

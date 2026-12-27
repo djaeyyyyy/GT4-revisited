@@ -69,7 +69,7 @@ std::optional<SDL_AppResult> App::xr_begin_frame() {
 void App::xr_input(double dt) {
     // The menus' pointer, except while driving (the right trigger is the throttle there).
     const Screen* top = screens_.empty() ? nullptr : screens_.back().get();
-    const bool pointer = updates().modal() || (top && top->touch_layout() != gt3r::TouchLayout::Driving);
+    const bool pointer = updates().modal() || shader_wait_.active() || (top && top->touch_layout() != gt3r::TouchLayout::Driving);
     xr_->update_input(dt, pointer);
     SDL_UpdateJoysticks(); // (the virtual pad's new state, this frame)
     xr_pointer();
@@ -89,7 +89,7 @@ void App::set_xr_settings(const gt3r::xr::Settings& s) {
 void App::xr_pointer() {
     auto dispatch = [this](const SDL_Event& e) {
         pointer_.event(e);
-        if (!screens_.empty()) screens_.back()->on_event(*this, e);
+        screen_event(e);
     };
     float u = 0, v = 0;
     bool pressed = false;

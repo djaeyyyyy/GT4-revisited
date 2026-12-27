@@ -53,6 +53,11 @@ TEST(view_jolt_program) {
         if (!program.known() || disc->info().game != Game::GT4) continue;
         const sim::rules::FeelTables t = sim::rules::feel_tables(program);
         const sim::rules::JoltLimits l = sim::rules::jolt_limits(t, 0);
+        if (program.spec_ii()) {
+            CHECK(!l.on); // (its module switches the hit's jolt off)
+            ++ran;
+            continue;
+        }
         // The words the emulator's race states hold at 0x6202E8, 0x6202EC, 0x6202F0, 0x6202F8 (03-race/state_at_start), to the
         // last bit of the EE's multiplier (1 x 0x3E8E38E3 is one below on the EE; the emulator's is the host's).
         CHECK(l.on && l.floor.bits == 0x4031C71Bu && l.cap.bits == 0x425E38E2u);

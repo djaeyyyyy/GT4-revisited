@@ -7,11 +7,14 @@
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/program_tables.h"
 #include "gt4r/sim/race_rules.h"
+#include "gt4r/sim/rules_feel.h"
 #include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/equipment.h"
+#include "gt4r/sim/pit_tires.h"
 #include "gt4r/formats/db/specdb.h"
 #include "orig.h"
 
+#include <algorithm>
 #include <cstdio>
 
 using namespace gt4r;
@@ -58,6 +61,7 @@ TEST(program_tables_per_release) {
     CHECK(sim::gt4_release_bytes(sim::Release::Europe) == 0);
     CHECK(sim::gt4_release_bytes(sim::Release::Japan) == 7);
     CHECK(sim::gt4_release_bytes(sim::Release::SimplifiedChinese) == 0);
+    CHECK(sim::gt4_release_bytes(sim::Release::OnlineTest) == 0); // (its own are read from its program)
     auto byte = [](u32 a, sim::Release r) { const sim::ProgramTable* t = sim::gt4_table_at(a, r); return t ? t->bytes[a - t->address] : u8(0); };
     CHECK(byte(sim::Program::kStatic + 0xD7, sim::Release::Us) == 60 && byte(sim::Program::kStatic + 0xD7, sim::Release::Japan) == 50);
     CHECK(byte(sim::Program::kStatic + 0x155, sim::Release::Europe) == 4 && byte(sim::Program::kStatic + 0x155, sim::Release::Japan) == 0);
@@ -73,7 +77,7 @@ TEST(program_tables_per_release) {
 TEST(disc_program_tables_per_release) {
     size_t ran = 0;
     for (const std::unique_ptr<Disc>& d : test::discs()) {
-        if (d->info().game != Game::GT4) continue;
+        if (d->info().game != Game::GT4 || test::online_test(*d)) continue;
         const sim::Program p = sim::Program::load(*d);
         const std::string serial = d->info().serial;
         const sim::Release want = serial == "SCES_517.19" ? sim::Release::Europe : serial == "SCPS_170.01" || serial == "SCAJ_300.07" ? sim::Release::Japan : serial == "SCCS_600.02" ? sim::Release::SimplifiedChinese : sim::Release::Us;
@@ -89,6 +93,67 @@ TEST(disc_program_tables_per_release) {
         ++ran;
     }
     if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
+}
+
+// An Online grid can assign a number later. A newly built car has no number yet.
+TEST(disc_stock_place_number) {
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        const sim::Program program = sim::Program::load(*disc);
+        if (!program.release_known()) continue;
+        auto db = diff::open_db(*disc);
+        sim::Equipment stock;
+        CHECK(sim::stock_car(db, program, "rx7_r_br_01", stock));
+        CHECK(stock.b(sim::Equipment::PlaceNumber) == (test::online_test(*disc) ? 0xFF : 0));
+        ++ran;
+    }
+    if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
+}
+
+// The online public test's program: its own release by its code, its values read from its program at their places (the
+// physics block's tail rearranged), every address word v1.01's.
+TEST(disc_program_tables_online_test) {
+    size_t ran = 0;
+    for (const std::unique_ptr<Disc>& d : test::discs()) {
+        if (!test::online_test(*d)) continue;
+        const sim::Program p = sim::Program::load(*d);
+        CHECK(p.release_known() && p.release() == sim::Release::OnlineTest);
+        const std::shared_ptr<const gt3r::CoreImage> core = d->program_image();
+        const auto v = sim::release_values(sim::Release::OnlineTest, core->program, core->load_address);
+        CHECK(v != nullptr);
+        if (!v) continue;
+        std::printf("  %zu bytes read from its program, %zu unlike v1.01's\n", v->read, v->own);
+        CHECK(v->read == 4123 && v->own == 6);
+        const u32 S = sim::Program::kStatic;
+        // Its own: the cornering throttle hold never on (v1.01 2: with ASM), the ASCC's cut 10 (20), the TCS target raised by
+        // up to 1.5 with speed (2.0), two more mood lamps; v1.01's where the same (the pitch inertia's share, the spec
+        // builder's defaults 2 bytes earlier there, Europe's floors 2 bytes later).
+        CHECK(p.b(S + 0x131) == 0 && p.b(S + 0x138) == 10 && p.b(S + 0x149) == 150 && p.b(S + 0x09) == 0x19);
+        CHECK(p.b(0x6208AB) == 1 && p.b(0x6208AC) == 1);
+        for (u32 a : {S + 0x13D, S + 0x14A, S + 0x14B, S + 0x153, S + 0x155}) CHECK(p.b(a) == sim::gt4_table_at(a)->bytes[a - sim::gt4_table_at(a)->address]);
+        // An address word in the physics block area stays v1.01's.
+        CHECK(p.w(0x620AD8 + 0xD4) == 0x620B90);
+        const sim::TableCheck& c = p.check();
+        for (const std::string& line : c.lines()) std::printf("  %s\n", line.c_str());
+        CHECK(c.release == sim::Release::OnlineTest && c.differ() == 0 && c.not_found() == 0);
+        const auto& view = sim::online_view_settings();
+        CHECK(view.address == 0x6635D8 && view.bytes.size() == 10);
+        CHECK(std::count_if(c.rows.begin(), c.rows.end(), [&](const auto& r) { return r.table == &view && r.found == view.address; }) == 1);
+        // The comparison is independent of runtime use. A different gain must be reported and
+        // the controller must still read it from the supplied program (before any Spec II overrides).
+        auto changed = std::make_shared<gt3r::CoreImage>(*core);
+        changed->program[view.address + 2 - core->load_address] = 83;
+        const sim::Program q = sim::Program::from_core(changed);
+        CHECK(q.check().differ() == 1);
+        for (const auto& r : q.check().rows)
+            if (r.differing) CHECK(r.table == &view && r.first_differing == 2 && r.differing == 1);
+        const auto feel = sim::rules::feel_tables(q);
+        CHECK(feel.online_test && feel.view_gain[0].host() == 83.0f && feel.view_gain[1].host() == 120.0f);
+        CHECK(feel.view_mode[1] == 0 && feel.view_damp[3].host() == 15.0f);
+        ++ran;
+    }
+    if (!ran) SKIP("needs the online public test's disc (GT4R_DISC)");
 }
 
 // The disc's program against ours: SCUS-97328 v1.01's every table bit for bit; a program changed in memory still races on
@@ -172,34 +237,57 @@ TEST(disc_program_tables_found_by_their_routines) {
 }
 
 // A made gearbox's ratios at every slider: ours (sim::computed_gears, 0x354FF8 ported) and the program's own 0x443240 in the
-// interpreter, word for word, on every car whose gearbox is made.
-TEST(disc_gear_ratios_equal_the_programs) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+// interpreter, word for word, on every made gearbox a car is sold with or can be tuned with.
+namespace {
+void check_gear_ratios(Disc* disc) {
     db::SpecDb sdb = diff::open_db(*disc);
     const sim::Program program = sim::Program::load(*disc);
+    const sim::FileReader read = [disc](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(path);
+        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+    };
     diff::Ee ee;
     diff::boot(ee, *disc, sdb);
     const u32 eq_at = ee.alloc(0x200);
-    size_t cars = 0, checked = 0, equal = 0;
+    size_t boxes = 0, reduced = 0, checked = 0, equal = 0;
     for (const db::CarEntry& c : sdb.cars()) {
-        sim::Equipment eq;
-        if (!sim::stock_equipment(sdb, c.label, eq)) continue;
-        const ByteSpan gear = db::part_row(sdb, eq.part(sim::Equipment::Gear));
-        if (gear.size() < 0x2D || gear[0x25] == 0) continue;
-        ++cars;
-        for (int slider = 10; slider <= 50; slider += 4) {
-            eq.set_b(sim::Equipment::GearSlider, u8(slider));
-            sim::Equipment ours = eq;
-            if (!sim::computed_gears(sdb, program, ours)) continue;
-            for (u32 o = 0; o < sim::Equipment::kSize; ++o) ee.w8(eq_at + o, eq.bytes[o]);
-            ee.call(0x443240, {diff::Arg::ptr(eq_at)}, 50'000'000);
-            const u32 n = gear[0x24];
-            bool same = true;
-            for (u32 i = 0; i <= n; ++i) same &= ee.r16(eq_at + 0x110 + 2 * i) == ours.h(0x110 + 2 * i);
-            ++checked, equal += same;
+        sim::Equipment stock;
+        if (!sim::stock_equipment(sdb, c.label, stock)) continue;
+        // The gearbox it is sold with, and the ones it can be tuned with.
+        std::vector<db::PartId> parts{stock.part(sim::Equipment::Gear)};
+        for (const sim::FittingPart& f : sim::fitting_parts(read, sdb, stock.part(sim::Equipment::Car)))
+            if (db::part_table(f.part) == u32(db::PartTable::Gear) && f.part != parts[0]) parts.push_back(f.part);
+        for (const db::PartId part : parts) {
+            const ByteSpan gear = db::part_row(sdb, part);
+            if (gear.size() < 0x2D || gear[0x25] == 0) continue;
+            ++boxes, reduced += gear[0x29] == 1;
+            sim::Equipment eq = stock;
+            eq.set_part(sim::Equipment::Gear, part);
+            eq.set_h(sim::Equipment::FinalDrive, u16(gear[0x1C] | gear[0x1D] << 8));
+            for (int slider = 10; slider <= 50; slider += 8) {
+                eq.set_b(sim::Equipment::GearSlider, u8(slider));
+                sim::Equipment ours = eq;
+                if (!sim::computed_gears(sdb, program, ours)) continue;
+                for (u32 o = 0; o < sim::Equipment::kSize; ++o) ee.w8(eq_at + o, eq.bytes[o]);
+                ee.call(diff::pa(0x443240), {diff::Arg::ptr(eq_at)}, 50'000'000);
+                const u32 n = gear[0x24];
+                bool same = true;
+                for (u32 i = 0; i <= n; ++i) same &= ee.r16(eq_at + 0x110 + 2 * i) == ours.h(0x110 + 2 * i);
+                ++checked, equal += same;
+            }
         }
     }
-    std::printf("  %zu cars with a made gearbox, %zu car and slider pairs checked, %zu equal\n", cars, checked, equal);
+    std::printf("  %s: %zu made gearboxes (%zu with a second reduction on every gear), %zu box and slider pairs checked, %zu equal\n", disc->info().serial.c_str(), boxes, reduced, checked, equal);
     CHECK(checked > 1000 && equal == checked);
 }
+} // namespace
+
+TEST(disc_gear_ratios_equal_the_programs) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    check_gear_ratios(disc);
+}
+
+// The online public test's generator (0x217B78), which takes a second reduction on every gear into the final drive: Gran Turismo
+// 4 Spec II, on its program, has made gearboxes with one.
+TEST(disc_gear_ratios_equal_the_online_tests) { test::each_online_test_disc(check_gear_ratios); }

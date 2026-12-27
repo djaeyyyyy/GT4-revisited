@@ -6,6 +6,7 @@
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/race/race_display.h"
 #include "gt4r/sim/car_spec.h"
+#include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/rules_start.h"
 #include "gt4r/sim/session.h"
 
@@ -49,6 +50,8 @@ TEST(sim_rolling_start_places) {
     // place 400 m before the line, the first 300 m.
     CHECK(sim::rules::rolling_start_distance(-400, 20, 6, 5) == -400);
     CHECK(sim::rules::rolling_start_distance(-400, 20, 6, 0) == -300);
+    // (the online public test: the player third of six at the offset, the cars behind further back)
+    CHECK(sim::rules::rolling_start_distance(-400, 20, 3, 2) == -400 && sim::rules::rolling_start_distance(-400, 20, 3, 5) == -460);
 }
 
 TEST(sim_disc_rolling_start) {
@@ -209,6 +212,39 @@ TEST(sim_disc_contacts) {
         }
     }
     CHECK(met);
+}
+
+TEST(sim_disc_loaded_moment_and_driver_places) {
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4 || !sim::Program::load(*disc).release_known()) continue;
+        const std::string cars[] = {"rx7_r_br_01", "rx7_r_br_01"};
+        auto s = sim::Session::open(*disc, "tsukuba", cars);
+        sim::ai::SessionCars field(*s);
+        int rank = -1;
+        CHECK(!field.rank(0, rank)); // no race's places yet
+        s->set_crossings(0, 1), s->set_crossings(1, 1);
+        s->set_rank(0, 2), s->set_rank(1, 1);
+        CHECK(field.rank(0, rank) && rank == 2);
+        CHECK(field.rank(1, rank) && rank == 1);
+        // No gate contains this car. Its saved distance is zero. A stale grid position would
+        // put it ahead of cars already on the course when deciding whether to change lines.
+        auto c = s->record(0);
+        const auto x = s->gt4_record(0);
+        CHECK(s->cars()[0].course_v != 0);
+        c.pos.x = gt3r::ee::F(100000.0f);
+        c.f3e4 = gt3r::ee::F();
+        // A missed road query leaves the last triangle in the record.
+        c.g[0].miss = 1;
+        c.g[0].material = 5;
+        c.g[0].flags = 0x20;
+        s->load_moment(0, c, x);
+        CHECK(s->record(0).f3e4.bits == 0 && s->cars()[0].course_v == 0);
+        const auto& wheel = s->cars()[0].wheels[0];
+        CHECK(!wheel.on_ground && wheel.material == 5 && wheel.surface == 0x20);
+        ++ran;
+    }
+    if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
 }
 
 TEST(sim_disc_wall_contact) {

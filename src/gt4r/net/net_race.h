@@ -53,14 +53,21 @@ public:
     static s64 race_clock(int hold_left, s64 clock) { return hold_left > 1 ? -s64(hold_left - 1) * kClockPerStep : clock; }
     // Each car's distance from the start (crossings x the lap + its place in it), after a step.
     void set_progress(std::span<const double> distance, double lap);
-    // What changed our car outside its state in the step that ends at `clock` (a pit stop: net/car_service.h; each step's hold
-    // counter too), given before after_step: sent with our car-info block when there is something new.
-    void service(const ServiceEvent& e) { service_.add(e); }
-    const ServiceLog& service_log() const { return service_; }
+    // The laps each car run here besides ours (run_here: the host's CPU cars) has done, given before after_step for their states.
+    void set_laps(std::vector<int> laps) { laps_ = std::move(laps); }
+    bool run_here(size_t car) const { return car == 0 || (race_.host && car < seats_.size() && race_.cars[seats_[car]].cpu); }
+    // What changed a car run here outside its state in the step that ends at `clock` (a pit stop: net/car_service.h; each step's
+    // hold counter too), given before after_step: sent with its car-info block when there is something new.
+    void service(const ServiceEvent& e, size_t car = 0) {
+        if (car < service_.size() && run_here(car)) service_[car].add(e);
+    }
+    const ServiceLog& service_log() const { return service_[0]; }
     // The pit stop's tire change on the other cars' predictions (NetField::set_tire_change), kept for a race set up anew.
     void set_tire_change(std::function<void(sim::Session& solo, RemoteCar& car)> make);
-    // Our car finished (the race's time and the best lap in units of 1/3000 s; -1 no lap); a car our race saw finish.
+    // Our car finished (the race's time and the best lap in units of 1/3000 s; -1 no lap); a CPU car run here; a car our race
+    // saw finish.
     void finished(s64 units, s64 best_units);
+    void cpu_finished(size_t car, s64 units, s64 best_units);
     void observed_finish(size_t car, s64 units);
     // We leave the race (the lobby's session stays).
     void retire();
@@ -71,6 +78,7 @@ public:
         u8 id = 0;
         std::string player, label;
         bool ours = false;
+        bool cpu = false;      // a CPU car (`player` is its car's name)
         bool finished = false; // by its owner
         s64 time_units = -1, best_units = -1;
         bool retired = false;  // left the race
@@ -108,7 +116,7 @@ private:
     void handle(const gt3r::net::Event& e);
     int world_of(u8 id) const;
     void take_service(size_t car);    // a car's section of its car-info block
-    void publish_service(s64 clock);  // ours
+    void publish_service(size_t car, s64 clock); // a car's run here
 
     gt3r::net::Session* net_;
     OnlineRace race_;
@@ -130,7 +138,8 @@ private:
     std::deque<gt3r::net::Event> rest_;
     std::string why_;
     u32 states_sent_ = 0;
-    ServiceLog service_;
+    std::vector<ServiceLog> service_; // by car (those run here)
+    std::vector<int> laps_;
     std::function<void(sim::Session& solo, RemoteCar& car)> tire_change_;
 };
 

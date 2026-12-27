@@ -7,7 +7,25 @@
 
 #include <string>
 
+namespace gt3r::diff { class Ee; }
+
 namespace gt4r::diff {
+
+// A ShowRoomCar in the running program. Stock and tuned checks use the same allocation
+// and read each release's fields from the object the program returns.
+struct ShowroomCar {
+    explicit ShowroomCar(gt3r::diff::Ee& ee);
+    struct Figures {
+        u32 power, torque, evaluation;
+        u16 weight;
+    };
+    Figures build(u32 equipment, u32 condition);
+
+private:
+    gt3r::diff::Ee& ee_;
+    bool online_;
+    u32 object_, car_;
+};
 
 struct ShowroomResult {
     bool ran = false;
@@ -16,7 +34,11 @@ struct ShowroomResult {
     double worst_evaluation = 0, worst_power = 0;   // the largest relative differences
     std::string first_evaluation, first_power;      // the first car that differs
     size_t conditions = 0, conditions_equal = 0;    // the engine condition's factor (0x350868) on made-up blocks
-    size_t worn = 0, worn_equal = 0;                // cars built with a worn condition block: power equal
+    size_t worn = 0, worn_equal = 0;                // worn cars' power, evaluation and weight
+    bool equal() const {
+        return ran && cars && built == cars && evaluation_equal == cars && power_equal == cars && torque_equal == cars &&
+               conditions && conditions_equal == conditions && worn && worn_equal == worn;
+    }
 };
 // The program's set-car (0x444480) and its showroom car build (0x364868 on a ShowRoomCar's 0x1800 bytes),
 // read: the evaluation (+0x15E0, 0x364F00) and the power and torque (+0x1700 / +0x1704); ours by
@@ -29,6 +51,10 @@ ShowroomResult run_showroom(Disc& disc, bool print, size_t limit = 0);
 struct PickerResult {
     bool ran = false;
     size_t sorts = 0, sorts_equal = 0, searches = 0, searches_equal = 0, draws = 0, draws_equal = 0, dirt = 0, dirt_equal = 0;
+    bool equal() const {
+        return ran && sorts && sorts_equal == sorts && searches && searches_equal == searches &&
+               draws && draws_equal == draws && dirt && dirt_equal == dirt;
+    }
 };
 PickerResult run_picker(Disc& disc, bool print);
 
@@ -38,6 +64,7 @@ struct ChartsResult {
     bool ran = false;
     size_t cars = 0, engine_equal = 0, gears_equal = 0;
     std::string first_engine, first_gears;
+    bool equal() const { return ran && cars && engine_equal == cars && gears_equal == cars; }
 };
 ChartsResult run_charts(Disc& disc, bool print);
 // The B-spec driver's book (menu/game_bspec.h) on made-up books against the program's: the four figures
@@ -46,6 +73,7 @@ ChartsResult run_charts(Disc& disc, bool print);
 struct BookResult {
     bool ran = false;
     size_t figures = 0, figures_equal = 0, records = 0, records_equal = 0, backs = 0, backs_equal = 0;
+    bool equal() const { return ran && figures && figures_equal == figures && records && records_equal == records && backs && backs_equal == backs; }
 };
 BookResult run_bspec_book(Disc& disc, bool print, int books = 40);
 

@@ -916,6 +916,16 @@ gt3r::scene::Model Converted::build(gt3r::gtm1::Options opt, const std::string& 
     return gt3r::gtm1::build_model(cache_.model(block_), opt, name);
 }
 
+void soft_draws_write_no_depth(gt3r::scene::Model& m) {
+    for (gt3r::scene::Mesh& mesh : m.meshes)
+        for (gt3r::scene::Primitive& p : mesh.primitives) {
+            if (!(p.flags & gt3r::scene::kAlphaBlend) || p.texture >= 0 || p.index_count == 0) continue;
+            u32 highest = 0;
+            for (size_t i = p.first_index; i < size_t(p.first_index) + p.index_count; ++i) highest = std::max(highest, mesh.vertices[mesh.indices[i]].color >> 24);
+            if (highest < 0xFF) p.flags |= gt3r::scene::kNoDepthWrite; // (an alpha of 0x80 is 255 here)
+        }
+}
+
 gt3r::scene::Model build_model(ByteSpan mdls, const Options& opt, const std::string& name) {
     const Bytes block = to_gtm1(mdls, nullptr, opt.scene);
     gt3r::gtm1::Options o;

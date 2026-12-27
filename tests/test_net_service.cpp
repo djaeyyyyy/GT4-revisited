@@ -137,9 +137,10 @@ Result pit_race(World& w, const Link& link, bool service, bool hardest, int seco
         }
         if (r.machines[0]->contact_steps + m1.contact_steps != was_contact || m1.session->cars()[0].contact_kind != 0)
             touched = k, ++out.contact, was_contact = r.machines[0]->contact_steps + m1.contact_steps;
-        // (the other's car as its owner last sent it, once that state is from the stop's end: on the owner's tires, tread and fuel)
+        // (the other's car as its owner last sent it, once that state is from the stop's end: on the owner's tires, tread and fuel;
+        // a message of the stop's last second that was lost may come again after that state: looked at for three seconds more)
         const gt4r::net::RemoteCar& seen = m1.field->remote(1);
-        if (const sim::Session::Memory* b = seen.base(); b && owner->left >= 0 && out.fuel_seen == 0 && seen.base_clock() >= owner->left && owned.count(seen.base_clock())) {
+        if (const sim::Session::Memory* b = seen.base(); b && owner->left >= 0 && (out.fuel_seen == 0 || out.wear_seen != out.wear_owner) && seen.base_clock() >= owner->left && seen.base_clock() < owner->left + 3 * 3000 && owned.count(seen.base_clock())) {
             const Owned& o = owned[seen.base_clock()];
             out.grip_owner = o.grip, out.fuel_owner = o.fuel, out.wear_owner = o.wear;
             out.grip_seen = b->gt4.tires.tire[0].mu[0].host(), out.fuel_seen = b->gt4.drive.fuel.fuel.host(), out.wear_seen = b->car.w[0].wear.host();

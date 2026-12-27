@@ -141,6 +141,7 @@ struct SlipForceGlobals {
     u32 steer_mode = 0;
     F camber_ref, camber_gain;
     u8 mean_on = 0;
+    bool online_test = false; // SCUS-97436's 0x215108: no camber thrust
 };
 constexpr u32 kSteerMode = 0x845BF0, kCamberRef = 0x620764, kCamberGain = 0x620768, kMeanSlipOn = 0x623E52;
 // 0x352218 (Prologue's 0x3BAF48 the same): a slip angle folded into 0 .. pi / 2, the sign of the side it came from (1 below

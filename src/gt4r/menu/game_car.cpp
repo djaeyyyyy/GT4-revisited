@@ -5,9 +5,10 @@
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/faces_car.h"
 #include "gt4r/menu/runtime.h"
-#include "gt4r/menu/program_sort.h"
+#include "gt4r/base/program_sort.h"
 #include "gt4r/menu/faces_graph.h"
 
+#include "gt4r/race/car_liveries.h"
 #include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/equipment.h"
 #include "gt4r/sim/showroom.h"
@@ -118,9 +119,9 @@ int part_category(Database& d, u64 code) {
 }
 
 // The fitted category (0x43F4C8): the part's; nothing fitted: 0 when the stock part is a row,
-// else -1.
+// else -1. The stiffness work answers its flag, and -1 when it is not done (its type has no stock row).
 int equipped(Database& d, const u8* eq, int type) {
-    if (type == 31) return eq[0x168] ? 1 : 0;
+    if (type == 31) return eq[0x168] ? int(eq[0x168]) : -1;
     const PartsType* p = type_of(type);
     if (!p) return -1;
     const u64 code = sheet_part(eq, type);
@@ -241,7 +242,10 @@ bool set_car(Database& d, CarRecord& r, const std::string& label, int paint) {
     const int paints = int(d.spec(label).paints.size());
     eq.bytes[0x18] = u8(paint >= 0 && paint < std::max(paints, 1) ? paint : 0);
     eq.bytes[0x166] = strange;
-    for (int s = 0; s < 3; ++s) std::memcpy(r.sheet(s), eq.bytes.data(), CarRecord::kSheet);
+    // CarRecord holds only the shared part of an Online sheet. The native record
+    // supplies its own number at +0x169 (0xFF for a new car) when saved.
+    const size_t shared = d.program.release() == sim::Release::OnlineTest ? size_t(sim::Equipment::PlaceNumber) : CarRecord::kSheet;
+    for (int s = 0; s < 3; ++s) std::memcpy(r.sheet(s), eq.bytes.data(), shared);
     for (int c = 0; c < 4; ++c) r.set_wheel(c, -1);
     r.set_active_sheet(0);
     mark_stock_owned(d, r);
@@ -286,13 +290,14 @@ void car_figures(Database& d, const CarRecord& r, s32& power100, s32& torque100,
     power100 = gt3r::ee::to_int(f->power * hundred), torque100 = gt3r::ee::to_int(f->torque * hundred), weight = f->weight;
 }
 
+// The list's word +0x08 (0x434FD0): the power, weight and paint. The entry's odometer (+0x14, the one it came with) is
+// written only as the car is added (0x434E38), never by this refresh.
 void entry_from_record(Database& d, GarageEntry& e) {
     if (!e.record) return;
     s32 p, t, w;
     car_figures(d, *e.record, p, t, w);
     e.power = u32(std::max(p, 0)) & 0x3FFFF, e.weight = u32(std::max(w, 0)) & 0x1FFF;
     e.paint = e.record->sheet(0)[0x18];
-    e.odometer = e.record->odometer();
 }
 
 std::shared_ptr<CarHandle> car_from_entry(Database& d, GameState& s, int slot, bool refer) {
@@ -353,6 +358,13 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
         return set_car(dd, c->own, label, 0);
     };
     car->property("car_code", [c] { return text(c->label); }, [set_label](const Value& v) { set_label(v.to_string()); });
+    // Spec II 1.10 (0x68B4F4) only prints two readings from the condition block, even for the riding car.
+    car->method("makeNew", [np, rec](Vm&, const Value&, Args) {
+        const CarRecord& r = rec();
+        np->rt.note("Odometer test: " + std::to_string(r.odometer()));
+        np->rt.note("Engine life test: " + std::to_string(r.condition(1)));
+        return Value{};
+    });
     car->method("getCarCode", [c](Vm&, const Value&, Args) { return text(c->label); });
     car->method("getCarLabel", [c](Vm&, const Value&, Args) { return text(c->label); });
     car->method("setCarCode", [set_label](Vm&, const Value&, Args a) { return number(set_label(arg_text(a, 0))); });
@@ -381,20 +393,38 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
         return text(s);
     });
     auto spec = [c, db]() -> const Database::Spec& { return db().spec(c->label); };
+    // Arcade's color page (ours): a car of the disc's lists its installed liveries after the paints it shows
+    // (race/car_liveries.h), each in its paint's color and chip, under its own name; the race takes place shown + k as the car's
+    // paint choice own count + k (the game's car_color, race::pick_of_place).
+    auto liveries = [c, db, np]() -> std::vector<const gt3r::race::CustomPaint*> {
+        Database& dd = db();
+        if (!dd.db || c->refers || c->garage_slot >= 0 || np->rt.project_name() != "arcade") return {};
+        return race::listed_liveries(*dd.db, c->label);
+    };
     // getColorNum (0x445828): the paints, less the last one when the car table hides it.
-    car->method("getColorNum", [c, spec, db](Vm&, const Value&, Args) {
+    car->method("getColorNum", [c, spec, db, liveries](Vm&, const Value&, Args) {
         const ByteSpan row = db().car_row(c->label);
         const int n = int(spec().paints.size()) - (row.size() > 0x12 && (row[0x12] & 2) ? 1 : 0);
-        return number(std::max(n, 1));
+        return number(std::max(n, 1) + int(liveries().size()));
     });
-    auto colors = [c, spec, db](bool all) {
-        return [c, spec, db, all](Vm&, const Value&, Args) {
+    auto colors = [c, spec, db, liveries](bool all) {
+        return [c, spec, db, all, liveries](Vm&, const Value&, Args) {
             const ByteSpan row = db().car_row(c->label);
             size_t n = spec().paints.size();
             if (!all && n > 1 && row.size() > 0x12 && (row[0x12] & 2)) --n;
             std::vector<Value> out;
-            for (size_t i = 0; i < n; ++i) {
-                const Database::Paint& p = spec().paints[i];
+            std::vector<Database::Paint> shown(spec().paints.begin(), spec().paints.begin() + ptrdiff_t(n));
+            if (!all)
+                for (const gt3r::race::CustomPaint* l : liveries()) {
+                    if (l->finish < 0 || size_t(l->finish) >= spec().paints.size()) continue;
+                    shown.push_back(spec().paints[size_t(l->finish)]);
+                    if (!l->colour) continue;
+                    // (a colour of a mod's, with or without pictures: its chip that colour alone, as the paint's first)
+                    Database::Paint& p = shown.back();
+                    for (int k = 0; k < 3; ++k) p.rgb[k] = u8(l->rgb >> (8 * k));
+                    p.chip[0] = (p.chip[0] & 0xFF000000u) | (l->rgb & 0xFFFFFFu), p.chip[1] = p.chip[2] = p.chip[3] = 0;
+                }
+            for (const Database::Paint& p : shown) {
                 auto col = std::make_shared<Object>("MColorObject");
                 // The row's colour through the color constructor, each part times 1.35 (0x145C30).
                 col->set("r", Value::number(std::min(1.0f, float(p.rgb[0]) / 255.0f * 1.35f)));
@@ -412,19 +442,30 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
     };
     car->method("getColors", colors(false));
     car->method("getAllColors", colors(true));
-    car->method("getColorName", [spec, rec](Vm&, const Value&, Args a) {
+    car->method("getColorName", [c, spec, rec, db, liveries](Vm&, const Value&, Args a) {
         const std::vector<Database::Paint>& paints = spec().paints;
         const s32 i = a.empty() ? s32(s8(rec().active()[0x18])) : arg_int(a, 0);
+        if (!a.empty())
+            if (const std::vector<const gt3r::race::CustomPaint*> l = liveries(); !l.empty()) {
+                const ByteSpan row = db().car_row(c->label);
+                const s32 shown = s32(paints.size()) - (row.size() > 0x12 && (row[0x12] & 2) && paints.size() > 1 ? 1 : 0);
+                if (i >= shown && size_t(i - shown) < l.size()) return text(l[size_t(i - shown)]->name.empty() ? std::string("Livery") : l[size_t(i - shown)]->name);
+            }
         return text(i >= 0 && size_t(i) < paints.size() ? paints[size_t(i)].name : std::string());
     });
     car->method("getColorIndex", [rec](Vm&, const Value&, Args) { return number(s8(rec().active()[0x18])); });
 
-    // The catalog's figures (the car as sold).
-    auto train_name = [c, db]() -> std::string {
+    // The drivetrain of the car's current sheet (getDTrain / getDTrainType, 0x12C680 / 0x12C818 on the online public test):
+    // its DRIVETRAIN row, +0x0F 1 and +0x10 the kind, as the catalog's (a drivetrain part fitted, Spec II's VCD controller,
+    // makes it that row's); a sheet without one, the catalog's.
+    auto train_name = [c, db, rec]() -> std::string {
         static const char* const kinds[] = {"FR", "FF", "4WD", "MR", "RR"};
-        const int t = db().spec(c->label).drivetrain;
+        int t = db().spec(c->label).drivetrain;
+        if (const u64 code = sheet_part(rec().active(), 10); code != kNoCode && db().db)
+            if (const ByteSpan r = db::part_row(*db().db, db::PartId(code)); r.size() > 0x10) t = r[0x0F] == 1 ? r[0x10] : -1;
         return t >= 0 && t < 5 ? kinds[t] : "--";
     };
+    // The catalog's figures (the car as sold).
     car->method("getDTrainType", [train_name](Vm&, const Value&, Args) { return text(train_name()); });
     car->method("getDTrain", [train_name](Vm& vm, const Value&, Args a) {
         return a.empty() ? text(train_name()) : format_with(vm, a[0], {text(train_name())});
@@ -474,10 +515,16 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
         update();
         return Value{};
     });
-    // getCurrentPower (0x1412A8): the power x 100 (+0x178) / 100 (0x1465D8) + 0.5, truncated.
-    car->method("getCurrentPower", [c](Vm&, const Value&, Args) {
-        return number(gt3r::ee::to_int(gt3r::ee::int_to_f(s32(c->power100)) / sim::F(100.0f) + sim::F(0.5f)));
+    // getCurrentPower (0x1412A8): the power x 100 (+0x178) / 100 (0x1465D8) + 0.5, truncated. The online public test's is in the
+    // player's unit (0x1310A8, its 0x133BF8), as its pages print the unit's name after it; the one in PS, for the events' entry
+    // rules, is its getCurrentPowerUnitPS (0x131150).
+    const bool in_unit = n.rt.config().online_test();
+    auto power_ps = [c] { return gt3r::ee::int_to_f(s32(c->power100)) / sim::F(100.0f); };
+    car->method("getCurrentPower", [power_ps, st, in_unit](Vm&, const Value&, Args) {
+        const sim::F v = in_unit ? power_ps() * sim::F(st->power_unit().factor) : power_ps();
+        return number(gt3r::ee::to_int(v + sim::F(0.5f)));
     });
+    car->method("getCurrentPowerUnitPS", [power_ps](Vm&, const Value&, Args) { return number(gt3r::ee::to_int(power_ps() + sim::F(0.5f))); });
     car->method("getCurrentWeight", [c](Vm&, const Value&, Args) { return number(c->weight); });
     car->method("getCurrentPs", [c, spec, st](Vm& vm, const Value&, Args a) {
         const GameState::Unit unit = st->power_unit();
@@ -491,6 +538,7 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
         // 0x1462D8: (the torque / 100 x the unit's factor) x 100 + 0.5, truncated.
         const s32 v = gt3r::ee::to_int(sim::F(float(c->torque100)) / sim::F(100.0f) * sim::F(unit.factor) * sim::F(100.0f) + sim::F(0.5f));
         if (a.empty()) return Value::number(float(v) / 100.0f);
+        if (spec().torque_rpm.empty() || spec().torque_rpm[0] == '-') return text("----");
         return format_with(vm, a[0], {number(v), text(unit.name), text(spec().torque_rpm), text("rpm")});
     });
     car->method("getCurrentMs", [c](Vm& vm, const Value&, Args a) {
@@ -821,7 +869,7 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
             return arg_int(a, i, otherwise);
         };
         using gt3r::ee::F;
-        ProgramRandom random{u32(whole(0, 0))};
+        ProgramRandom random{u32(whole(0, 0)), db().rt->config().online_test()};
         // 0x5792F0: lo + (hi - lo) x a draw.
         auto between = [&random](F lo, F hi) { return (hi - lo) * F(random.next01()) + lo; };
         s32 paint = whole(1, -1), meters = whole(2, -1);
@@ -1207,18 +1255,30 @@ void install_car_class(GameNatives& n, script::Module& menu) {
              return Value::number(key);
          }},
     };
+    const bool from_garage_order = n.rt.config().online_test();
     for (const Order& o : orders)
-        static_fn(*cls, o.name, [key = o.key](Vm& vm, const Value&, Args a) {
+        static_fn(*cls, o.name, [key = o.key, handle, from_garage_order](Vm& vm, const Value&, Args a) {
             if (a.empty() || a[0].kind != Kind::Array) return Value{};
             const bool ascending = a.size() < 2 || a[1].truthy();
+            // The release sorts up and turns the list round for down (0x5C6428), from the list as it stands. The online public
+            // test's sorts start from the garage's own order every time (its 0x12A6D0) and sort down with the comparison's two
+            // sides swapped (0x12A190: 0x6A5CC0's call 0x5F7D88 against 0x6A5CE0's 0x5F7CD8): which of two equal cars comes first
+            // follows from both.
+            std::vector<Value> cars = *a[0].items();
+            if (from_garage_order) std::stable_sort(cars.begin(), cars.end(), [&](const Value& x, const Value& y) {
+                const CarHandle *p = handle(x), *q = handle(y);
+                return (p ? p->garage_slot : -1) < (q ? q->garage_slot : -1);
+            });
             std::vector<std::pair<Value, Value>> keyed;
-            for (const Value& car : *a[0].items()) keyed.emplace_back(key(vm, car), car);
-            program_sort(keyed, [&](const auto& x, const auto& y) {
-                const Value& p = ascending ? x.first : y.first;
-                const Value& q = ascending ? y.first : x.first;
+            for (const Value& car : cars) keyed.emplace_back(key(vm, car), car);
+            const auto less = [](const auto& x, const auto& y) {
+                const Value &p = x.first, &q = y.first;
                 if (p.kind == Kind::String || q.kind == Kind::String) return p.to_string() < q.to_string();
                 return p.as_float() < q.as_float();
-            });
+            };
+            if (from_garage_order && !ascending) program_sort(keyed, [&](const auto& x, const auto& y) { return less(y, x); });
+            else program_sort(keyed, less);
+            if (!ascending && !from_garage_order) std::reverse(keyed.begin(), keyed.end());
             std::vector<Value>& items = *a[0].items();
             for (size_t i = 0; i < keyed.size(); ++i) items[i] = keyed[i].second;
             return Value{};

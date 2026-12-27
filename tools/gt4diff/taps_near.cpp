@@ -24,7 +24,7 @@ constexpr u32 kCount = 0x10000 - 0x760; // conductor +: the car count
 constexpr u32 kCourse = 0x10000 - 0x3428; // conductor +: the course object
 
 F f(Ee& ee, int r) { return F::raw(ee.fpr[r]); }
-u32 car_at(u32 cond, u32 i) { return cond + kCar0 + kCarSize * i; }
+u32 car_at(u32 cond, u32 i) { return cond_car(cond, int(i)); }
 
 // A car's record as the program has it now.
 sim::Record record(Ee& ee, u32 car) {
@@ -36,7 +36,7 @@ sim::Record record(Ee& ee, u32 car) {
 
 // The course's lap length (0x34C230: the course object's road (+0x04, then +0xDC), its +0x14).
 F lap_length(Ee& ee, u32 cond) {
-    const u32 course = ee.r32(cond + kCourse);
+    const u32 course = ee.r32(cond + cond_off(kCourse));
     return F::raw(ee.r32(ee.r32(ee.r32(course + 4) + 0xDC) + 0x14));
 }
 
@@ -44,8 +44,8 @@ rules::NearPairs read_pairs(Ee& ee, u32 cond) {
     rules::NearPairs p;
     for (u32 i = 0; i < 6; ++i)
         for (u32 j = 0; j < 6; ++j) {
-            p.slip[i][j] = F::raw(ee.r32(cond + rules::kSlipTable + 4 * (6 * i + j)));
-            p.code[i][j] = ee.r8(cond + rules::kCodeTable + 6 * i + j);
+            p.slip[i][j] = F::raw(ee.r32(cond + cond_off(rules::kSlipTable) + 4 * (6 * i + j)));
+            p.code[i][j] = ee.r8(cond + cond_off(rules::kCodeTable) + 6 * i + j);
         }
     return p;
 }
@@ -55,7 +55,7 @@ rules::NearPairs read_pairs(Ee& ee, u32 cond) {
 void phase(TapCall& t) {
     Ee& ee = t.ee;
     const u32 cond = u32(ee.a(0));
-    const int n = int(ee.r32(cond + kCount));
+    const int n = int(ee.r32(cond + cond_off(kCount)));
     std::vector<sim::Record> recs(size_t(n > 0 ? n : 0));
     std::vector<rules::NearCar> cars;
     for (int k = 0; k < n; ++k) {
@@ -64,7 +64,7 @@ void phase(TapCall& t) {
         cars.push_back({&r.car, &r.x.near});
     }
     rules::NearPairs pairs = read_pairs(ee, cond);
-    rules::proximity(cars, pairs, lap_length(ee, cond), ee.r8(cond + rules::kRuleKind));
+    rules::proximity(cars, pairs, lap_length(ee, cond), ee.r8(cond + cond_off(rules::kRuleKind)), false, running_release() == sim::Release::OnlineTest);
     char name[64];
     for (int k = 0; k < n; ++k) {
         if (k == t.car_index) continue;
@@ -72,18 +72,18 @@ void phase(TapCall& t) {
         rules::near_fields(recs[size_t(k)].x.near, [&](const char* field, int i, Block b, u32 off, const auto& m) {
             if (b != Block::Car || off >= sim::layout::kState) return; // (the driver's part: what the phase writes)
             std::snprintf(name, sizeof name, i < 0 ? "car%d %s" : "car%d %s[%d]", k, field, i);
-            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(m)>, F>) t.mem_f(name, car + off, m);
-            else t.mem_i(name, car + off, u32(m), 1);
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(m)>, F>) t.mem_f(name, car + car_off(off), m);
+            else t.mem_i(name, car + car_off(off), u32(m), 1);
         });
         std::snprintf(name, sizeof name, "car%d slip_target", k);
-        t.mem_f(name, car + kF + 0x59C, recs[size_t(k)].car.slip_target);
+        t.mem_f(name, car + car_off(kF + 0x59C), recs[size_t(k)].car.slip_target);
     }
     for (int i = 0; i < 6; ++i)
         for (int j = 0; j < 6; ++j) {
             std::snprintf(name, sizeof name, "slip[%d][%d]", i, j);
-            t.mem_f(name, cond + rules::kSlipTable + 4 * u32(6 * i + j), pairs.slip[size_t(i)][size_t(j)]);
+            t.mem_f(name, cond + cond_off(rules::kSlipTable) + 4 * u32(6 * i + j), pairs.slip[size_t(i)][size_t(j)]);
             std::snprintf(name, sizeof name, "code[%d][%d]", i, j);
-            t.mem_i(name, cond + rules::kCodeTable + u32(6 * i + j), pairs.code[size_t(i)][size_t(j)], 1);
+            t.mem_i(name, cond + cond_off(rules::kCodeTable) + u32(6 * i + j), pairs.code[size_t(i)][size_t(j)], 1);
         }
 }
 
@@ -99,7 +99,7 @@ bool from_phase(Ee& e) {
 }
 
 rules::SpeedDampTables damp_tables(Ee& ee) {
-    return rules::speed_damp_tables([&](u32 a) { return ee.r32(a); }, [&](u32 a) { return ee.r8(a); });
+    return with_tables(ee, [](auto w, auto b) { return rules::speed_damp_tables(w, b); });
 }
 
 // The damping rows the session builds from the program against the race's (once).
@@ -217,10 +217,10 @@ void add_taps_near(Taps& taps) {
               [](TapCall& t) { rules::contact(t.rec.x.near, record(t.ee, u32(t.ee.a(1))).car, f(t.ee, 14), f(t.ee, 15)); }});
     // The pairs' tables and the cars' addresses (their calls from the phase).
     taps.add({0x3F4080, "near: code store", indexed_car, [](TapCall& t) {
-                  t.mem_i("code", u32(t.ee.a(0)) + rules::kCodeTable + 6 * u32(t.ee.a(1)) + u32(t.ee.a(2)), u32(t.ee.a(3)) & 0xFF, 1);
+                  t.mem_i("code", u32(t.ee.a(0)) + cond_off(rules::kCodeTable) + 6 * u32(t.ee.a(1)) + u32(t.ee.a(2)), u32(t.ee.a(3)) & 0xFF, 1);
               }});
     taps.add({0x3F4428, "near: slip store", indexed_car, [](TapCall& t) {
-                  t.mem_f("slip", u32(t.ee.a(0)) + rules::kSlipTable + 4 * (6 * u32(t.ee.a(1)) + u32(t.ee.a(2))), f(t.ee, 12));
+                  t.mem_f("slip", u32(t.ee.a(0)) + cond_off(rules::kSlipTable) + 4 * (6 * u32(t.ee.a(1)) + u32(t.ee.a(2))), f(t.ee, 12));
               }});
     taps.add({0x3F4450, "near: slip read", indexed_car, [](TapCall& t) {
                   const rules::NearPairs p = read_pairs(t.ee, u32(t.ee.a(0)));

@@ -50,6 +50,20 @@ PrologueProgram prologue_build(const std::shared_ptr<const gt3r::CoreImage>& cor
     return build;
 }
 
+// A release's values read from each disc program, once (by the image they were read from).
+std::shared_ptr<const ReleaseValues> values_of(const std::shared_ptr<const gt3r::CoreImage>& core, Release r) {
+    static std::mutex m;
+    static std::map<const gt3r::CoreImage*, std::pair<std::weak_ptr<const gt3r::CoreImage>, std::shared_ptr<const ReleaseValues>>> done;
+    std::lock_guard<std::mutex> lock(m);
+    for (auto it = done.begin(); it != done.end();) it = it->second.first.expired() ? done.erase(it) : std::next(it);
+    auto& slot = done[core.get()];
+    if (slot.second && !slot.first.expired()) return slot.second;
+    auto v = release_values(r, core->program, core->load_address);
+    if (v) LOG_INFO("Program tables: %s's own values read from its program: %zu bytes, %zu unlike SCUS-97328 v1.01's", release_name(r), v->read, v->own);
+    slot = {core, v};
+    return v;
+}
+
 // A Prologue disc's program against Prologue's tables, once per image (logged).
 void prologue_checked(const std::shared_ptr<const gt3r::CoreImage>& core, const PrologueProgram& build) {
     static std::mutex m;
@@ -112,12 +126,15 @@ Program Program::from_core(std::shared_ptr<const gt3r::CoreImage> core, bool pro
     p.check_ = checked(p.core_);
     p.release_known_ = p.check_->release.has_value();
     p.release_ = p.check_->release.value_or(Release::Us);
+    if (p.release_known_) p.values_ = values_of(p.core_, p.release_);
     return p;
 }
 
 Program Program::load(Disc& disc) {
     try {
-        return from_core(disc.program_image(), disc.info().game == Game::Prologue);
+        Program p = from_core(disc.program_image(), disc.info().game == Game::Prologue);
+        p.spec_ii_ = disc.info().mod == DiscMod::SpecII;
+        return p;
     } catch (const std::exception& e) {
         Program p;
         p.issue_ = std::string("the disc's program cannot be read: ") + e.what();
@@ -129,7 +146,7 @@ const TableCheck& Program::check() const { return check_ ? *check_ : kNoCheck; }
 
 u8 Program::b(u32 addr) const {
     if (ours_) {
-        if (const ProgramTable* t = gt4_table_at(addr, release_)) return t->bytes[addr - t->address];
+        if (const ProgramTable* t = values_ ? values_->table_at(addr) : gt4_table_at(addr, release_)) return t->bytes[addr - t->address];
         if (core_ && addr >= base_ && addr - base_ < core_->program.size()) {
             static std::atomic<int> told{0};
             if (told.fetch_add(1) < 8) LOG_WARN("Program tables: a read at 0x%06X, outside Gran Turismo 4's tables (0)", addr);

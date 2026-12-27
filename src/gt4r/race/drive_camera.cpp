@@ -1,9 +1,11 @@
 #include "gt4r/race/drive_camera.h"
 
 #include "race/camera_rig.h" // (roll_share_up)
+#include "gt4r/sim/program.h"
 #include "gt4r/sim/step_rate.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -43,6 +45,27 @@ RVec turn(const RVec& v, const RVec& k, float angle) {
 }
 
 } // namespace
+
+MonitorLens MonitorLens::from_options(const sim::Program& program, ByteSpan params) {
+    if (!program.spec_ii() || !program.known() || params.size() != 0x2C) return {};
+    const float zoom = std::bit_cast<float>(rd32(params, 4)), distance = std::bit_cast<float>(rd32(params, 8));
+    if (!(zoom >= 0 && zoom <= 5 && distance >= 200 && distance <= 1200)) return {};
+    // The saved dimensions identify the preset even when the app draws at a different aspect ratio.
+    u32 preset = 0x6A6188; // 4:3
+    for (u32 at : {0x6A61B8u, 0x6A61E8u}) // wide, subaru
+        if (rd32(params, 12) == program.w(at + 12) && rd32(params, 16) == program.w(at + 16)) preset = at;
+    const auto normal = [&](u32 offset) { return std::bit_cast<float>(program.w(preset + offset)); };
+    // Zero would flatten the projection. Stop at the slider's smallest positive step.
+    const float d = distance * std::max(zoom, 0.01f), base = normal(4) * normal(8), half_height = normal(16) * 0.5f;
+    if (d == base || !(base > 0 && half_height > 0)) return {};
+    return {base / d, (base * std::atan2(half_height, base)) / (d * std::atan2(half_height, d))};
+}
+
+float MonitorLens::angle(float lens, bool use_scale) const {
+    const float angle = use_scale ? shown_angle(lens) : lens;
+    const float factor = use_scale ? scaled : driving;
+    return factor == 1 ? angle : 2 * std::atan(std::tan(angle * 0.5f) * factor);
+}
 
 float car_heading(const CarState& car) { return std::atan2(car.forward.x, car.forward.z); }
 float car_pitch(const CarState& car) { return std::asin(std::clamp(car.forward.y, -1.0f, 1.0f)); }
@@ -89,6 +112,10 @@ void DriveCamera::step(const CarState& car, float h) {
     const float ep = wrap(car_pitch(car) - pitch_);
     pitch_rate_ += (20.0f * ep - 10.0f * pitch_rate_) * h;
     pitch_ = wrap(pitch_ + pitch_rate_ * h);
+    if (car.follow_given) { // (the simulation's own follower: the online public test's program, Spec II's)
+        heading_ = wrap(car_heading(car) - car.follow_heading), pitch_ = wrap(car_pitch(car) - car.follow_pitch);
+        heading_rate_ = heading_accel_ = pitch_rate_ = 0;
+    }
 
     // The in-car view's nod: three times the body's pitch against the road under it (the line
     // from the rear wheels' contacts to the front ones'), at most 3.5 degrees of it, on a spring
@@ -263,7 +290,7 @@ ViewPose DriveCamera::pose(const CarState& car, const Mat4& body, std::span<cons
         p.fov = m.zoom > 0.1f && std::isfinite(m.zoom) ? 2 * std::atan(1.0f / m.zoom) : kOnBoardAngle;
     }
     p.view = view_of(p.eye, right, up, ahead);
-    p.body_hidden = (m.flags & 2) == 0;
+    p.body_hidden = (m.flags & 2) == 0 || (spec_ii_ && look_back && mount >= kSpecBonnet);
     return p;
 }
 

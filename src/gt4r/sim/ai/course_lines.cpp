@@ -106,7 +106,7 @@ bool CourseLines::course_distance(const Vec3& p, int cluster, float& out) const 
     return found;
 }
 
-CourseLines::CourseLines(const course::AiData& data, const RoadGround& ground, const Tables& tables) : ground_(&ground), fallback_(tables.fallback), japan_(tables.japan) {
+CourseLines::CourseLines(const course::AiData& data, const RoadGround& ground, const Tables& tables) : ground_(&ground), fallback_(tables.fallback), japan_(tables.japan), online_test_(tables.online_test) {
     lap_ = ground.road().length;
     if (ground.road().gtrw) { // Prologue's road: its own preparation (0x4292C8)
         prologue::DriverTables t;
@@ -155,9 +155,9 @@ void CourseLines::prepare(int k) {
     if (pts.empty()) return;
     const size_t n = pts.size();
     const F zero = F::raw(0), one = F::raw(0x3F800000), half = F::raw(0x3F000000), lap(lap_);
-    // 0x46A0C8: the road under (x, y) from 5 m above the height q (0x395760 at (x, q, -y)).
+    // 0x46A0C8: the road under (x, y) from above the height q (0x395760 at (x, q, -y): road_lift()).
     auto road = [&](F x, F y, F q, GroundHit& hit) {
-        const F p[3] = {x, q + F::raw(0x40A00000), -y};
+        const F p[3] = {x, q + road_lift(), -y};
         return ground_->query(p, hit);
     };
     bool unordered = false, lap_added = false;
@@ -335,7 +335,14 @@ int CourseLines::span(int k, int hint, float s, int& from, int& to) const {
     return 0;
 }
 
-bool CourseLines::place(int line, int hint, F s, F& x, F& y, F& h) const {
+bool CourseLines::place(int line, int hint, F s, F& x, F& y, F& h) const { return place_at(line, hint, s, nullptr, x, y, h); }
+
+bool CourseLines::place_along(int line, int hint, F s, F along, F& x, F& y, F& h) const {
+    if (line == kPitStop) return place_at(line, hint, s + along, nullptr, x, y, h);
+    return place_at(line, hint, s, &along, x, y, h);
+}
+
+bool CourseLines::place_at(int line, int hint, F s, const F* along, F& x, F& y, F& h) const {
     if (line < 0 || line > 7) return false;
     const std::vector<LinePoint>& p = lines_[size_t(line)];
     if (p.empty()) return false;
@@ -381,40 +388,81 @@ bool CourseLines::place(int line, int hint, F s, F& x, F& y, F& h) const {
         }
     }
     if (kind == 0) return false;
-    const LinePoint &a = p[size_t(from)], &b = p[size_t(to)];
-    const F ad(a.dist), bd(b.dist);
+    const LinePoint* pa = &p[size_t(from)];
+    const LinePoint* pb = &p[size_t(to)];
+    const F ad(pa->dist), bd(pb->dist);
     F num, den;
     if (kind == 1) num = (s + lap) - ad, den = (bd + lap) - ad;
     else if (kind == 2) num = s - ad, den = (bd + lap) - ad;
     else num = s - ad, den = bd - ad;
-    const F t = num / den;
-    const F ax(a.x), ay(a.y), bx(b.x), by(b.y);
-    if (a.kind == 0) {
-        x = t * (bx - ax) + ax;
-        y = t * (by - ay) + ay;
-    } else {
-        const F hd(a.heading);
-        const F sn = -gt3r::ee::sin(hd);
-        const F cs = gt3r::ee::cos(hd);
-        F r(a.radius);
-        const F cx = ax - cs * r, cy = ay + sn * r;
-        const F a0 = sim::ai::atan2(cx - ax, ay - cy);
-        F a1 = sim::ai::atan2(cx - bx, by - cy);
-        F from_ang = a0, d;
-        if (zero < r) {
-            if (a1 < from_ang) a1 = a1 + two_pi;
-            d = a1 - from_ang;
+    F t = num / den;
+    // The place at fraction t of the span (0x46B480's own; the online public test's 0x2DE428).
+    const auto at = [&](F u) {
+        const LinePoint &a = *pa, &b = *pb;
+        const F ax(a.x), ay(a.y), bx(b.x), by(b.y);
+        if (a.kind == 0) {
+            x = u * (bx - ax) + ax;
+            y = u * (by - ay) + ay;
         } else {
-            r = -r;
-            if (from_ang < a1) from_ang = from_ang + two_pi;
-            d = a1 - from_ang;
+            const F hd(a.heading);
+            const F sn = -gt3r::ee::sin(hd);
+            const F cs = gt3r::ee::cos(hd);
+            F r(a.radius);
+            const F cx = ax - cs * r, cy = ay + sn * r;
+            const F a0 = sim::ai::atan2(cx - ax, ay - cy);
+            F a1 = sim::ai::atan2(cx - bx, by - cy);
+            F from_ang = a0, d;
+            if (zero < r) {
+                if (a1 < from_ang) a1 = a1 + two_pi;
+                d = a1 - from_ang;
+            } else {
+                r = -r;
+                if (from_ang < a1) from_ang = from_ang + two_pi;
+                d = a1 - from_ang;
+            }
+            const F ang = from_ang + u * d;
+            x = cx - gt3r::ee::sin(ang) * r;
+            y = cy + gt3r::ee::cos(ang) * r;
         }
-        const F ang = from_ang + t * d;
-        x = cx - gt3r::ee::sin(ang) * r;
-        y = cy + gt3r::ee::cos(ang) * r;
+        const F ah(a.height), bh(b.height);
+        h = u * (bh - ah) + ah;
+    };
+    // The online public test (0x2DE5F0): the fraction corrected once by the course's distance at that place (0x3955E8 at
+    // (x, height, -y), the road under it): the wanted distance less it, within half a lap, over the span, clamped to [0, 1].
+    if (online_test_ && ground_) {
+        at(t);
+        const F where[3] = {x, h, -y};
+        F e = s - ground_->course_distance(where, -1);
+        if (lap * half < e) e = e - lap;
+        else if (e < -lap * half) e = e + lap;
+        t = t + e / den;
+        if (F::raw(0x3F800000) < t) t = F::raw(0x3F800000);
+        else if (t < zero) t = zero;
     }
-    const F ah(a.height), bh(b.height);
-    h = t * (bh - ah) + ah;
+    if (along) {
+        // The online public test's 0x2DE920: `along` meters on along the line from there. What is left of the span in the
+        // line's meters (the stretch's length x the course distance left over the span's); past it, on through the
+        // following spans (the last point's to the first), each its stretch's length long; the fraction in the span it
+        // ends in.
+        F look = *along, into = t * den;
+        F left = (F(pa->length) * (den - into)) / den;
+        if (look <= left) into = into + (den * look) / F(pa->length);
+        else {
+            int next = to;
+            for (int spans = 0;; ++spans) {
+                look = look - left;
+                next = next + 1 < n ? next + 1 : 0;
+                pa = pb, pb = &p[size_t(next)];
+                into = zero;
+                den = next == 0 ? (F(pb->dist) + lap) - F(pa->dist) : F(pb->dist) - F(pa->dist);
+                left = F(pa->length);
+                if (look <= left || spans == 4 * n) break; // (a line without any length has no end)
+            }
+            if (zero < left) into = into + (den * look) / left;
+        }
+        t = into / den;
+    }
+    at(t);
     return true;
 }
 
@@ -476,10 +524,10 @@ bool CourseLines::start_place(int line, F s, bool one_way, StartPlace& out) cons
         out.heading = gt3r::sim::exact::atan2(prologue_->behaviour, x - x1, y1 - y);
         return true;
     }
-    // The road there (0x46A0C8: from 5 m above the line's height), else from a metre higher.
+    // The road there (0x46A0C8: from road_lift() above the line's height), else from a meter higher.
     GroundHit hit;
     auto road = [&](F height) {
-        const F at[3] = {x, height + F::raw(0x40A00000), -y};
+        const F at[3] = {x, height + road_lift(), -y};
         return ground_->query(at, hit);
     };
     bool found = road(h);

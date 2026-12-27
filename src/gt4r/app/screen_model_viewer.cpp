@@ -20,13 +20,13 @@ namespace {
 namespace render = gt3r::render;
 namespace scene = gt3r::scene;
 
-constexpr float kListW = 150, kTop = 26, kBottom = Ui::kHeight - 22, kRowH = 12;
-
 class ModelViewerScreen : public Screen {
 public:
-    ModelViewerScreen(std::string title, std::vector<std::string> items, ModelLoader load)
+    ModelViewerScreen(std::string title, std::vector<std::string> items, ModelLoader load, int initial)
         : title_(std::move(title)), items_(std::move(items)), load_(std::move(load)) {
+        sel_ = std::clamp(initial, 0, std::max(0, int(items_.size()) - 1));
         apply_debug_state();
+        list_.focus(sel_);
     }
     ~ModelViewerScreen() override {
         model_.reset();
@@ -34,82 +34,105 @@ public:
         view_.reset();
     }
 
+    bool landscape_ui() const override { return !clean_; }
+
     void update(App& app, double dt) override {
-        const MenuInput& m = app.menu();
+        const auto& m = app.menu();
         const int n = int(items_.size());
         gt3r::PadState pad = app.input().pad(0);
+        int action = -1;
+        for (const auto& a : app.pointer())
+            if (a.kind == gt3r::MenuAction::Kind::Click)
+                if (const auto* h = buttons_.at(a.x, a.y)) action = h->id;
+        if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) {
+            if (!fullscreen_) return app.pop();
+            fullscreen_ = false;
+            list_.focus(sel_);
+            return;
+        }
         if (!fullscreen_) {
             if (n > 0) {
-                const int prev = sel_;
-                sel_ = std::clamp(sel_ + m.vertical(), 0, n - 1);
-                mouse_.pick(app, 0, sel_, n);
-                over_ = mouse_.over(app, 0);
-                if (sel_ != prev) settle_ = 0;
+                list_.update(MenuInput{}, app.pointer(), dt, n);
+                if (m.vertical()) list_.focus(std::clamp(list_.selected + m.vertical(), 0, n - 1));
+                if (sel_ != list_.selected) settle_ = 0;
+                sel_ = list_.selected;
             }
             using gt3r::PadAxis;
             pad.buttons = u16(pad.buttons & ~((1u << unsigned(PadButton::Up)) | (1u << unsigned(PadButton::Down)) |
                                               (1u << unsigned(PadButton::Left)) | (1u << unsigned(PadButton::Right))));
             pad.axes[size_t(PadAxis::LX)] = pad.axes[size_t(PadAxis::LY)] = 128;
-            if (m.pressed(PadButton::Cross) && n > 0) {
+            if ((m.pressed(PadButton::Cross) || action == Expand) && n > 0) {
                 if (loaded_ != sel_) load(app, sel_);
                 fullscreen_ = true;
             }
-            if (m.pressed(PadButton::Triangle)) {
-                app.pop();
-                return;
-            }
-        } else if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) {
+        } else if (action == Expand) {
             fullscreen_ = false;
-        } else if (m.pressed(PadButton::Cross)) {
-            camera_.turntable = !camera_.turntable;
-        }
+            list_.focus(sel_);
+        } else if (m.pressed(PadButton::Cross)) action = Spin;
         settle_ += dt;
         if (n > 0 && loaded_ != sel_ && settle_ > 0.25) load(app, sel_);
-        if (m.pressed(PadButton::Square)) options_.wire = render::WireMode((int(options_.wire) + 1) % 3);
-        if (m.pressed(PadButton::Select)) {
+        if (action == Spin) camera_.turntable = !camera_.turntable;
+        if (action == Wire || m.pressed(PadButton::Square)) options_.wire = render::WireMode((int(options_.wire) + 1) % 3);
+        if (action == Detail || m.pressed(PadButton::Select)) {
             options_.lod = options_.lod >= max_lod_ ? -1 : options_.lod + 1;
             update_stats();
         }
-        if (m.pressed(PadButton::L3)) show_grid_ = !show_grid_;
+        if (action == Grid || m.pressed(PadButton::L3)) show_grid_ = !show_grid_;
         camera_.update(pad, dt);
     }
 
     void on_event(App&, const SDL_Event& e) override {
-        float x = 0, y = 0;
-        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) x = e.button.x, y = e.button.y;
-        else if (e.type == SDL_EVENT_MOUSE_WHEEL) x = e.wheel.mouse_x, y = e.wheel.mouse_y;
-        const bool starts_here = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_WHEEL;
-        const SDL_FRect r = view_rect();
-        if (starts_here && !(x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h)) return;
-        camera_.handle_event(e);
+        if (gt3r::menu_view_event(view_box_, e)) camera_.handle_event(e);
     }
 
     void render(App& app, Ui& ui) override {
         if (app.gpu() && !view_) view_ = std::make_unique<render::View3D>(*app.gpu());
-        if (clean_) { // only the model, over the whole window
+        if (clean_) { // Only the model, over the whole window.
             if (view_ && model_) {
                 std::vector<render::DrawItem> draw{{model_.get(), {}, -2}};
-                view_->draw(ui.renderer(), {0, 0, float(Ui::kWidth), float(Ui::kHeight)}, camera_, draw, options_);
+                view_->draw(ui.renderer(), {0, 0, ui.width(), ui.height()}, camera_, draw, options_);
             }
             return;
         }
-        ui.header("3D VIEWER: " + title_, items_.empty() ? "" : items_[size_t(std::max(loaded_, 0))]);
-        const SDL_FRect vr = view_rect();
+        const auto s = ui.safe();
+        const float w = std::clamp((s.w - 180) / 5, 48.0f, 78.0f), x = s.right() - 5 * w - 3;
+        gt3r::UiRect back;
+        gt3r::menu_header(ui, title_, {}, &back, fullscreen_ ? "List" : "Back", x);
+        app.set_back_button(back);
+        buttons_.clear();
+        auto button = [&](int key, const char* name, bool on = false) {
+            const gt3r::UiRect r{x + float(key) * w, s.y, w, ui.header_height()};
+            gt3r::menu_button(ui, r, name, on);
+            buttons_.add(r, key);
+        };
+        button(Spin, "Spin", camera_.turntable);
+        button(Grid, "Grid", show_grid_);
+        button(Wire, "Wire", int(options_.wire) != 0);
+        button(Detail, "Detail", options_.lod >= 0);
+        button(Expand, fullscreen_ ? "List" : "View");
+        auto area = gt3r::menu_body(ui);
+        if (!fullscreen_) {
+            const float lw = std::clamp(area.w * 0.36f, 180.0f, 380.0f);
+            list_.draw(ui, {area.x, area.y, lw, area.h}, int(items_.size()), [&](int i, gt3r::UiRect r, bool selected, bool pressed) {
+                gt3r::menu_row(ui, r, items_[size_t(i)], {}, selected, false, true, pressed);
+            });
+            area.x += lw;
+            area.w -= lw;
+        }
+        view_box_ = area;
+        const SDL_FRect vr{area.x, area.y, area.w, area.h};
         if (view_ && model_) {
             std::vector<render::DrawItem> draw{{model_.get(), {}, -2}};
             if (show_grid_ && grid_) draw.push_back({grid_.get(), {}, -1, true});
             view_->draw(ui.renderer(), vr, camera_, draw, options_);
+            draw_stats(ui, vr);
         } else {
-            ui.fill(vr.x, vr.y, vr.w, vr.h, colors::kPanel);
-            const char* msg = !app.gpu() ? "3D drawing is not available on this system" : items_.empty() ? "Nothing to show" : "Loading...";
-            if (!error_.empty()) msg = "";
-            ui.text_center_in(vr.x, vr.w, vr.y + vr.h / 2 - 4, msg, colors::kDim);
+            ui.fill(vr.x, vr.y, vr.w, vr.h, ui.palette().panel);
+            const char* msg = !app.gpu() ? "3D rendering unavailable" : items_.empty() ? "Nothing to show" : "Loading...";
+            ui.label(gt3r::inset(area, 10), error_.empty() ? msg : error_, 16, error_.empty() ? ui.palette().muted : colors::kBad, 0.5f);
         }
-        if (!error_.empty()) ui.text(vr.x + 6, vr.y + 6, Ui::clip(error_, vr.w - 12), colors::kBad);
-        if (!fullscreen_) draw_list(ui);
-        draw_stats(ui, vr);
-        ui.footer(fullscreen_ ? "Stick: orbit  {L1}/{R1}: zoom  {Cross}: spin  {Square}: wireframe  {Select}: detail level  {Triangle}: back"
-                              : "{Up/Down}: select  {Cross}: view  {Square}: wireframe  {L1}/{R1}: zoom  {Triangle}: back");
+        ui.footer(fullscreen_ ? "{LStick} Orbit    {L1}/{R1} Zoom    {Cross} Spin    {Square} Wire    {Select} Detail    {Triangle} List"
+                              : "{Up/Down} Select    {Cross} View    {Square} Wire    {L1}/{R1} Zoom    {Triangle} Back");
     }
 
 private:
@@ -139,25 +162,6 @@ private:
         }
     }
 
-    SDL_FRect view_rect() const {
-        if (fullscreen_) return {0, 20, float(Ui::kWidth), kBottom - 20 + 2};
-        return {kListW + 6, kTop - 2, Ui::kWidth - kListW - 10, kBottom - kTop};
-    }
-
-    void draw_list(Ui& ui) {
-        const int n = int(items_.size());
-        const int rows = int((kBottom - kTop) / kRowH);
-        const int first = ui.list_window(n, sel_, rows);
-        mouse_.begin(), mouse_.rows(0, first, std::min(rows, n - first), 4, kTop - 2, kListW - 4, kRowH);
-        ui.fill(0, kTop - 4, kListW + 2, kBottom - kTop + 4, colors::kBackground);
-        for (int i = 0; i < rows && first + i < n; ++i) {
-            const int idx = first + i;
-            const float y = kTop + i * kRowH;
-            if (idx == sel_ || idx == over_) ui.fill(4, y - 2, kListW - 4, kRowH, idx == sel_ ? colors::kHighlight : colors::kPanel);
-            ui.text(8, y, Ui::clip(items_[size_t(idx)], kListW - 12), idx == loaded_ ? colors::kAccent : colors::kText);
-        }
-    }
-
     void draw_stats(Ui& ui, const SDL_FRect& vr) {
         char line[160];
         char lod[16];
@@ -165,9 +169,9 @@ private:
         else std::snprintf(lod, sizeof(lod), "%d of %d", options_.lod, max_lod_);
         std::snprintf(line, sizeof(line), "%zu meshes  %zu vertices  %zu triangles  %zu textures  detail level %s", stats_.meshes,
                       stats_.vertices, stats_.triangles, stats_.textures, lod);
-        const float y = vr.y + vr.h - 12;
-        ui.fill(vr.x, y - 4, vr.w, 16, Color{10, 11, 14, 170});
-        ui.text(vr.x + 6, y, line, colors::kText);
+        const float y = vr.y + vr.h - 24;
+        ui.fill(vr.x, y, vr.w, 24, Color{10, 11, 14, 178});
+        ui.label({vr.x + 10, y, vr.w - 20, 24}, line, 14, ui.palette().ink);
     }
 
     void update_stats() {
@@ -212,8 +216,10 @@ private:
     std::string title_;
     std::vector<std::string> items_;
     ModelLoader load_;
-    RowPointer mouse_; // the list's
-    int over_ = -1;
+    enum { Spin, Grid, Wire, Detail, Expand };
+    gt3r::HitList buttons_;
+    gt3r::MenuList list_;
+    gt3r::UiRect view_box_{};
     int sel_ = 0, loaded_ = -1, max_lod_ = 0;
     double settle_ = 1.0; // load the first item at once
     bool fullscreen_ = false, show_grid_ = true, clean_ = false;
@@ -230,8 +236,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<Screen> make_model_viewer(std::string title, std::vector<std::string> items, ModelLoader load) {
-    return std::make_unique<ModelViewerScreen>(std::move(title), std::move(items), std::move(load));
+std::unique_ptr<Screen> make_model_viewer(std::string title, std::vector<std::string> items, ModelLoader load, int initial) {
+    return std::make_unique<ModelViewerScreen>(std::move(title), std::move(items), std::move(load), initial);
 }
 
 } // namespace gt4r

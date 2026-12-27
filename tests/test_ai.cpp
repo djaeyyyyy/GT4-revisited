@@ -466,7 +466,10 @@ TEST(ai_disc_pit_and_finish) {
             on_pit_line = true;
             if (step > 1500) pit_top = std::max(pit_top, s.cars()[1].speed);
         }
-        if (f.kind(0) == 8) stopped = true;
+        if (s.record(0).driver_kind == 8) {
+            CHECK(s.record(0).handbrake.host() == 1);
+            stopped = true;
+        }
     });
     std::printf("  pit lane: %s, its speed after 15 s at most %.0f km/h; the stop driver: %s\n", on_pit_line ? "driven" : "not driven",
                 double(pit_top) * 3.6, stopped ? "stopped" : "not stopped");

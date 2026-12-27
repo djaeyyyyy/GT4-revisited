@@ -105,7 +105,7 @@ SkeletonMotion SkeletonMotion::parse_object(ByteSpan d, size_t root) {
     SkeletonMotion m;
     // A root: u16 clips, u16 sequences, u32 -> clips, u32 -> sequences, u32 -> the scene program. A
     // clip (0x20 bytes): f32 length, f32 loop start, 8 bytes, u32 -> name, u16 channels, u16 events,
-    // u32 -> channel pointers, u32 -> events. A channel: u32 segments (1), 8 bytes, u32 -> keys: u32
+    // u32 -> channel pointers, u32 -> events. A channel: u32 segments n, 8 bytes, n x u32 -> keys: u32
     // n, u32, f32 start, f32 first value, then (n - 2) / 4 pieces {f32 c1, c2, end time, end value}.
     // An event (0x10 bytes): u32 -> name, u16 n, u32 -> n x {f32 time, f32 value}.
     need(d, root, 0x10);
@@ -133,17 +133,30 @@ SkeletonMotion SkeletonMotion::parse_object(ByteSpan d, size_t root) {
         for (u32 k = 0; k < n; ++k) {
             const u32 ch = rd32(d, table + 4 * size_t(k));
             need(d, ch, 0x10);
-            const u32 keys = rd32(d, ch + 0xC);
-            need(d, keys, 0x10);
-            const u32 nk = rd32(d, keys);
-            if (nk > 65536) throw FormatError("Mot1: too many keys");
+            // Its segments, one after another in time, each its own run of keys (a pit crew's wheel: still, carried, still).
+            const u32 segments = std::max<u32>(1, rd32(d, ch));
+            if (segments > 256) throw FormatError("Mot1: too many segments");
+            need(d, ch + 0xC, 4 * size_t(segments));
             Channel cc;
-            cc.start = f32_at(d, keys + 8), cc.first = f32_at(d, keys + 0xC);
-            const u32 pieces = nk >= 2 ? (nk - 2) / 4 : 0;
-            need(d, keys + 0x10, 0x10 * size_t(pieces));
-            for (u32 p = 0; p < pieces; ++p) {
-                const size_t q = keys + 0x10 + 0x10 * size_t(p);
-                cc.pieces.push_back({f32_at(d, q), f32_at(d, q + 4), f32_at(d, q + 8), f32_at(d, q + 12)});
+            for (u32 g = 0; g < segments; ++g) {
+                const u32 keys = rd32(d, ch + 0xC + 4 * size_t(g));
+                need(d, keys, 0x10);
+                const u32 nk = rd32(d, keys);
+                if (nk > 65536) throw FormatError("Mot1: too many keys");
+                const float start = f32_at(d, keys + 8), first = f32_at(d, keys + 0xC);
+                if (g == 0) {
+                    cc.start = start, cc.first = first;
+                } else {
+                    // The step between two segments (a picture's time), straight.
+                    const float from = cc.pieces.empty() ? cc.first : cc.pieces.back().end_value;
+                    cc.pieces.push_back({from + (first - from) / 3, from + (first - from) * 2 / 3, start, first});
+                }
+                const u32 pieces = nk >= 2 ? (nk - 2) / 4 : 0;
+                need(d, keys + 0x10, 0x10 * size_t(pieces));
+                for (u32 p = 0; p < pieces; ++p) {
+                    const size_t q = keys + 0x10 + 0x10 * size_t(p);
+                    cc.pieces.push_back({f32_at(d, q), f32_at(d, q + 4), f32_at(d, q + 8), f32_at(d, q + 12)});
+                }
             }
             c.channels.push_back(std::move(cc));
         }

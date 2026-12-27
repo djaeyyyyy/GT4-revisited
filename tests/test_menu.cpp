@@ -109,8 +109,9 @@ TEST(layout_parses) {
     const menu::Widget* car = root.child("car");
     CHECK(car && car->find("camera_trans") && car->find("camera_trans")->items.size() == 3 && car->find("camera_trans")->items[1].values[0] == "1.5");
     CHECK(car && car->find("model_rotate")->type == "vector3" && car->find("model_rotate")->values.size() == 3);
-    // A list whose count is wrong, a widget that does not end, text after the end.
-    CHECK(throws([] { menu::parse_layout(std::string_view("A { children [2] { B { name string {\"x\"} } } }")); }));
+    // A list whose count differs from its items is read to its end; a widget that does not end and text after the end are refused.
+    const menu::Widget counted = menu::parse_layout(std::string_view("A { children [2] { B { name string {\"x\"} } } }"));
+    CHECK(counted.children().size() == 1 && counted.children()[0].name() == "x");
     CHECK(throws([] { menu::parse_layout(std::string_view("A { name string {\"x\"}")); }));
     CHECK(throws([] { menu::parse_layout(std::string_view("A { } B { }")); }));
 }

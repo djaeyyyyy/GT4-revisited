@@ -164,7 +164,7 @@ struct Race {
                 }
             }
             const double at = now_ms + link.delay_ms + rnd() * link.jitter_ms;
-            machines[m]->inbox.push_back({at, from, hit ? Bytes{} : state, hit ? *hit : gt4r::net::Hit{}});
+            machines[m]->inbox.push_back({at, from, hit ? Bytes{} : state, hit ? *hit : gt4r::net::Hit{}, {}});
         }
     }
     // A car-info block, reliably through the host (machine 0): twice the delay, and the delay twice again for each loss.

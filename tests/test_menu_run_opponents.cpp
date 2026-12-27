@@ -17,35 +17,44 @@ using script::Value;
 
 namespace {
 
-Disc* program_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
+// The retail programs for which the interpreter has a map. Check both US revisions when present.
+template <class Body> void each_retail_program(Body body) {
+    bool ran = false;
+    for (const auto& d : test::discs()) {
+        if (d->info().game != Game::GT4 || (d->info().serial != "SCUS_973.28" && d->info().serial != "SCPS_170.01")) continue;
+        if (!sim::Program::load(*d).release_known()) continue;
+        ran = true;
+        body(d.get());
+    }
+    if (!ran) SKIP("needs US or Japanese Gran Turismo 4 (GT4R_DISC)");
+}
+
+void showroom(Disc* disc) {
+    const auto r = diff::run_showroom(*disc, false);
+    CHECK(r.cars > 700 && r.equal());
+    if (!r.equal())
+        std::printf("  first: evaluation %s, power %s, worn %zu/%zu, condition %zu/%zu\n", r.first_evaluation.c_str(), r.first_power.c_str(),
+                    r.worn_equal, r.worn, r.conditions_equal, r.conditions);
+}
+
+void picker(Disc* disc) {
+    const auto r = diff::run_picker(*disc, false);
+    CHECK(r.equal() && r.sorts == 400 && r.searches == 400 && r.draws == 400 && r.dirt == 200);
+}
+
+void book(Disc* disc) {
+    const auto r = diff::run_bspec_book(*disc, false);
+    CHECK(r.equal() && r.figures == 160 && r.records == 320 && r.backs == 320);
 }
 
 } // namespace
 
-// Every car as sold: the program's ShowRoomCar and ours give the same evaluation, power and torque,
-// bit for bit.
-TEST(sim_program_showroom_equal) {
-    Disc* disc = program_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    const diff::ShowroomResult r = diff::run_showroom(*disc, false);
-    CHECK(r.ran && r.cars > 700 && r.built == r.cars);
-    CHECK(r.evaluation_equal == r.built);
-    CHECK(r.power_equal == r.built && r.torque_equal == r.built);
-    if (r.evaluation_equal != r.built || r.power_equal != r.built)
-        std::printf("  first: evaluation %s, power %s\n", r.first_evaluation.c_str(), r.first_power.c_str());
-}
-
-// The picker's steps: the sort, the search, the draw and the dirt step equal the program's.
-TEST(sim_program_picker_steps_equal) {
-    Disc* disc = program_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    const diff::PickerResult r = diff::run_picker(*disc, false);
-    CHECK(r.ran && r.sorts > 0 && r.searches > 0 && r.draws > 0 && r.dirt > 0);
-    CHECK(r.sorts_equal == r.sorts && r.searches_equal == r.searches && r.draws_equal == r.draws && r.dirt_equal == r.dirt);
-}
+TEST(sim_program_showroom_equal) { each_retail_program(showroom); }
+TEST(sim_program_showroom_equal_online_test) { test::each_online_test_disc(showroom); }
+TEST(sim_program_picker_steps_equal) { each_retail_program(picker); }
+TEST(sim_program_picker_steps_equal_online_test) { test::each_online_test_disc(picker); }
+TEST(sim_program_bspec_book_equal) { each_retail_program(book); }
+TEST(sim_program_bspec_book_equal_online_test) { test::each_online_test_disc(book); }
 
 // The scripts' PickUpEnemyCars on Arcade's list of the US disc, as Arcade's single race asks (offset
 // (opponents' level - 2.5) x 0.01, less 0.01 for a race under 5,000 m; range 0.005; five cars). The
@@ -88,7 +97,11 @@ TEST(disc_menu_arcade_opponents) {
     CHECK(picks("ka_01", -0.035f, ka));
     CHECK(ka == std::set<std::string>({"_1100_standard_type11_49", "z_act_70", "n360_67", "today_g_85", "midget2_d_type_98", "s500_63"}));
     CHECK(picks("ford_gt_05", -0.025f, gt));
-    for (const char* c : {"viper_gtsr_00", "cobra_67", "ctr2_96", "sl65_amg_04", "ford_gt_concept_dmv_02"}) CHECK(gt.count(c));
+    // (Spec II: the original's grid at the Nurburgring, Normal: the R390 GT1 Road Car '98, CTR2, Cobra 427, SL 65 AMG and Viper GTSR
+    // Concept; its Ford GT Concept '02 is of another category)
+    const bool spec_ii = test::spec_ii(*disc);
+    const char* sixth = spec_ii ? "r390_road_98" : "ford_gt_concept_dmv_02";
+    for (const char* c : {"viper_gtsr_00", "cobra_67", "ctr2_96", "sl65_amg_04", sixth}) CHECK(gt.count(c));
     CHECK(gt.size() == 6);
     for (const std::string& c : gt) std::printf("  %s", c.c_str());
     std::printf("\n");
@@ -100,7 +113,7 @@ TEST(disc_menu_arcade_opponents) {
     CHECK(ka_long == std::set<std::string>({"today_g_85", "midget2_d_type_98", "s500_63", "ram_1500_hemi_4cab_04", "panda_super_ie_90",
                                             "karmann_ghia_type1_1500_68"}));
     CHECK(picks("ford_gt_05", -0.025f, gt_long));
-    for (const char* c : {"viper_gtsr_00", "ctr_87", "cobra_67", "sl65_amg_04", "ford_gt_concept_dmv_02"}) CHECK(gt_long.count(c));
+    for (const char* c : {"viper_gtsr_00", "ctr_87", "cobra_67", "sl65_amg_04", sixth}) CHECK(gt_long.count(c));
     // (The Japanese disc's list names the 240SX '96 by its home market's name, the Silvia K's Aero '96.)
     CHECK(picks("mustang_gt_05", -0.025f, mustang));
     const char* silvia = disc->info().region == "jp" ? "s14_ks_aero_96" : "_240sx_silvia_us_96";
@@ -172,6 +185,7 @@ TEST(disc_menu_arcade_dirt_entries) {
     f.press({menu::Key::Accept});
     CHECK(f.page() == "CarRoot");
     f.press({menu::Key::Accept}); // the car
+    for (int i = 0; i < 80 && f.page() == "ConfirmDialog"; ++i) f.press({menu::Key::Accept, menu::Key::Right, menu::Key::Accept}); // (one that cannot run there: the next)
     for (int i = 0; i < 4 && f.page() == "CarRoot" && f.focus() != "ColItem"; ++i) f.press({menu::Key::Accept});
     f.press({menu::Key::Accept}); // the paint
     for (int i = 0; i < 4 && !f.rt->finished(); ++i) f.press({menu::Key::Accept});
@@ -181,10 +195,12 @@ TEST(disc_menu_arcade_dirt_entries) {
     std::printf("  %s at %s: %s, %d opponents", race->car.c_str(), race->course.c_str(), race->car_enemy.c_str(), race->overwrite_enemy_num);
     for (size_t i = 1; i < race->entry_enemies.size(); ++i) std::printf(" %s", race->entry_enemies[i].c_str());
     std::printf("\n");
-    CHECK(race->car_enemy.rfind("gt4sample_d_", 0) == 0 && race->car_enemy == "gt4sample_d_" + race->car);
+    // (Spec II's first dirt course is the ice arena, a snow course)
+    const std::string version = race->course.find("ice") != std::string::npos ? "gt4sample_s_" : "gt4sample_d_";
+    CHECK(race->car_enemy == version + race->car);
     CHECK(race->overwrite_enemy_num >= 1 && race->entry_enemies.size() > size_t(race->overwrite_enemy_num));
     for (int i = 1; i <= race->overwrite_enemy_num && size_t(i) < race->entry_enemies.size(); ++i)
-        if (!race->entries[size_t(i)].empty()) CHECK(race->entry_enemies[size_t(i)] == "gt4sample_d_" + race->entries[size_t(i)]);
+        if (!race->entries[size_t(i)].empty()) CHECK(race->entry_enemies[size_t(i)] == version + race->entries[size_t(i)]);
 }
 
 // A new car's figures (0x434E38 -> 0x440F78, 0x434FD0): run in, its showroom car's power; the never-driven
@@ -220,16 +236,13 @@ TEST(disc_menu_new_car_power) {
     CHECK(grid == 789);
 }
 
-// The settings pages' charts: the engine's (0x34B960) equal to the program's on every car, new and worn; the gear
-// chart on all but the three cars with a stepless box of kind 1 (menu.md "MCarGarage": the converter's hold speed).
-TEST(sim_program_charts_equal) {
-    Disc* disc = program_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    const diff::ChartsResult r = diff::run_charts(*disc, false);
-    CHECK(r.ran && r.cars > 700);
-    CHECK(r.engine_equal == r.cars);
-    CHECK(r.gears_equal + 3 >= r.cars);
+// The settings pages' engine and gear charts, new and worn, on every car.
+static void check_charts(Disc* disc) {
+    const auto r = diff::run_charts(*disc, false);
+    CHECK(r.cars > 700 && r.equal());
 }
+TEST(sim_program_charts_equal) { each_retail_program(check_charts); }
+TEST(sim_program_charts_equal_online_test) { test::each_online_test_disc(check_charts); }
 
 // MCarGarage.buildEngineCurveData / buildGearRatioData as the settings pages call them (0x148B60, 0x148940).
 TEST(disc_menu_car_charts) {

@@ -12,6 +12,10 @@
 #include <string>
 #include <vector>
 
+namespace gt3r {
+class Vfs;
+}
+
 namespace gt4r::race {
 
 // Index 0 front, 1 rear; metres.
@@ -30,6 +34,16 @@ struct CarSpec {
 };
 CarSpec read_car_spec(db::SpecDb& db, const std::string& car_label);
 
+// The race icons use the fitted parts' physical dimensions in meters. Catalog dimensions can be blank.
+struct CarIconSize {
+    float length = 4.4f, height = 1.35f, width = 1.7f;
+    static CarIconSize read(ByteSpan chassis, ByteSpan racing_modify);
+
+    // The gap and Race Monitor's front view (CarIconMaker kind 0). Side views turn 90 degrees.
+    static constexpr float kUnitsPerMeter = 30;
+    float yaw_degrees() const;
+};
+
 // The Pat0 paint of each of a car's paint rows, in the rows' order (VARIATION +0x04, less 1).
 std::vector<u32> car_paints(db::SpecDb& db, const std::string& car_label);
 // A paint's chip words (its row's +0x24 .. +0x33, 0x445B28): its colors and their flags, as the menus' color chips take them.
@@ -46,6 +60,9 @@ int open_top_kind(db::SpecDb& db, const std::string& car_label);
 // COURSE row's +0x10 not 2), unless it is the split-screen battle (RaceSplitBattleBase::vf25). Arcade's open-top option is
 // this rule: choosing the open top cuts the field to two cars.
 bool open_body(int open_top_kind, size_t cars, bool dirt_course, bool split_screen);
+
+// The chosen race file, with the Spec II Tank Car's driver restored on the disc body only.
+std::optional<Bytes> read_race_body(const gt3r::Vfs& vfs, const std::string& path, bool spec_ii);
 
 // The stand-in simulation's car of those sizes.
 RailCar rail_car(const CarSpec& spec);

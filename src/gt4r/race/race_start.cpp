@@ -94,16 +94,32 @@ PlannedStart plan_start(const StartRace& r, size_t car, int grid_place, std::opt
     return p;
 }
 
-int first_line(const StartRace& r, const PlannedStart& p, bool pad, int grid_place, const sim::Program& program) {
+int first_line(const StartRace& r, const PlannedStart& p, bool pad, int grid_place, const sim::Program& program, float start_v,
+               const course::Vec3* start_pos) {
     if (p.start.kind >= 2) return sim::ai::CourseLines::kMain;
     if (pad) return 7;
-    if (r.way == 1 || !r.road || r.road->grid.size() < 2 || !program.known()) return sim::ai::CourseLines::kMain;
-    constexpr u32 kGridLines = 0x620AD8;
-    int line = int(program.w(kGridLines + 4 * u32(std::max(0, grid_place) % 6)));
-    const course::Runway::Place &a = r.road->grid[0], &b = r.road->grid[1];
-    const F h = F(a.heading) + F::raw(0x40490FDA);
-    const F side = (F(a.pos.x) - F(b.pos.x)) * gt3r::ee::cos(h) - (-gt3r::ee::sin(h)) * (-(F(a.pos.z) - F(b.pos.z)));
-    if (!(side < F()) && (line == 1 || line == 2)) line = 3 - line;
+    int line = sim::ai::CourseLines::kMain;
+    if (r.way != 1 && r.road && r.road->grid.size() >= 2 && program.known()) {
+        constexpr u32 kGridLines = 0x620AD8;
+        line = int(program.w(kGridLines + 4 * u32(std::max(0, grid_place) % 6)));
+        const course::Runway::Place &a = r.road->grid[0], &b = r.road->grid[1];
+        const F h = F(a.heading) + F::raw(0x40490FDA);
+        const F side = (F(a.pos.x) - F(b.pos.x)) * gt3r::ee::cos(h) - (-gt3r::ee::sin(h)) * (-(F(a.pos.z) - F(b.pos.z)));
+        if (!(side < F()) && (line == 1 || line == 2)) line = 3 - line;
+    }
+    if (r.lines && start_pos && r.road && !r.road->grid.empty() && grid_place >= int(r.road->grid.size()) && program.known()) {
+        const int candidates[] = {sim::ai::CourseLines::kMain, 1, 2};
+        float best = 0.0f;
+        bool found = false;
+        for (int k : candidates) {
+            if (!r.lines->has(k)) continue;
+            float x = 0, y = 0, h = 0;
+            if (!r.lines->evaluate(k, 0, start_v, x, y, h)) continue;
+            const float dx = x - start_pos->x, dy = y + start_pos->z;
+            const float d = dx * dx + dy * dy;
+            if (!found || d < best) best = d, line = k, found = true;
+        }
+    }
     return line;
 }
 

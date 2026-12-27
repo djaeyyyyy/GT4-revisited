@@ -100,7 +100,7 @@ void put_setup(ByteWriter& w, const WorldSetup& s) {
     w.u8v(u8(s.conductor)), w.s32v(s.section);
     w.u8v(s.pit_rule.pits), w.s32v(s.pit_rule.mode);
     w.u8v(s.own_hold), w.s32v(s.lan_wear), w.s32v(s.lan_boost), w.s32v(s.laps), w.s32v(s.players);
-    w.u8v(s.split_screen), w.u8v(s.showroom_cars), w.u8v(s.computer_player), w.u8v(s.computer_cars);
+    w.u8v(s.split_screen), w.u8v(s.showroom_wheels), w.u8v(s.computer_player), w.u8v(s.computer_cars);
     for (u16 v : s.bspec_book) w.u16v(v);
     w.u8v(s.bspec_info.has_value());
     if (s.bspec_info) w.bytes(*s.bspec_info);
@@ -131,7 +131,7 @@ WorldSetup get_setup(ByteReader& r) {
     s.conductor = race::Conductor(r.u8v()), s.section = r.s32v();
     s.pit_rule.pits = r.u8v(), s.pit_rule.mode = r.s32v();
     s.own_hold = r.u8v(), s.lan_wear = r.s32v(), s.lan_boost = r.s32v(), s.laps = r.s32v(), s.players = r.s32v();
-    s.split_screen = r.u8v(), s.showroom_cars = r.u8v(), s.computer_player = r.u8v(), s.computer_cars = r.u8v();
+    s.split_screen = r.u8v(), s.showroom_wheels = r.u8v(), s.computer_player = r.u8v(), s.computer_cars = r.u8v();
     for (u16& v : s.bspec_book) v = r.u16v();
     if (r.u8v()) {
         std::array<u8, 0x40> info{};

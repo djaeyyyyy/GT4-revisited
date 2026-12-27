@@ -4,6 +4,7 @@
 #include "disc/iso9660.h"
 #include "disc/volume.h"
 #include "gt4r/disc/archive_image.h"
+#include "gt4r/disc/program_cipher.h"
 
 #include <future>
 #include <memory>
@@ -21,6 +22,12 @@ enum class Game : u8 {
 };
 const char* game_name(Game g);
 
+// A mod made into a disc image of its own that the game knows by its program.
+enum class DiscMod : u8 {
+    None,
+    SpecII, // Gran Turismo 4 Spec II, on the online public test's program with a module of its own (docs/formats/spec_ii.md)
+};
+
 struct DiscInfo {
     std::string serial;   // "SCUS_973.28" from SYSTEM.CNF BOOT2
     std::string version;  // SYSTEM.CNF VER
@@ -29,6 +36,7 @@ struct DiscInfo {
     Game game = Game::GT4;
     bool verified = false; // a release in the tested list with that release's files
     bool modified = false; // a release in the list whose files are not that release's
+    DiscMod mod = DiscMod::None;
     std::string description;
     std::string problem; // a problem with the image for the player (an incomplete dump); empty when none
     // The files' fingerprint: 16 hex digits of SHA-256 over CORE.GT4 and the volumes' indexes.
@@ -43,6 +51,10 @@ struct DiscInfo {
     // The menus' language it starts in ("US", "GB", "JP", "KR", "CN", "TW"; Europe's player chooses one at every start).
     std::string language = "US";
 };
+
+// A folder of its own in the saves' folder for a disc whose games, replays and photos would stand in another disc's place, "spec-ii/"
+// for Gran Turismo 4 Spec II (the online public test's product code); empty for any other.
+std::string own_games_folder(const DiscInfo& info);
 
 // One of the disc's volumes (GT4.VOL, GT4L1.VOL).
 struct VolumeInfo {
@@ -66,7 +78,8 @@ public:
     const std::vector<VolumeInfo>& volumes() const { return volumes_; }
     // A file by its path; null when the disc has none.
     const ImageFile* file(const std::string& path) const;
-    // The disc's packed game program (CORE.GT4). Reference data: the engine never executes it.
+    // The disc's packed game program (CORE.GT4) in the retail packing (an enciphered one opened). Reference data: the
+    // engine never executes it.
     Bytes read_program();
     // The same unpacked: worked out once, at the first call or by prepare_program()'s thread. Throws as decoding does.
     std::shared_ptr<const gt3r::CoreImage> program_image();
@@ -88,6 +101,8 @@ private:
     std::vector<VolumeInfo> volumes_;
     std::unordered_map<std::string, size_t> by_path_;
     DiscInfo info_;
+    std::mutex key_mutex_;
+    std::optional<ProgramKey> program_key_;
     std::mutex program_mutex_;
     std::shared_future<std::shared_ptr<const gt3r::CoreImage>> program_;
 };

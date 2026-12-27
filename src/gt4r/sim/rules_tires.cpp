@@ -255,7 +255,7 @@ void tire_slip_force(ex::Car& c, TireExtra& x, const WheelLayout& l, const SlipF
         x.curve_a[size_t(i)] = ca;
         F u1 = sign * ca;
         F cam = F();
-        if (l.camber_thrust[size_t(i)] == 2) {
+        if (l.camber_thrust[size_t(i)] == 2 && !g.online_test) { // (none in the online public test's: its term stays 0)
             const F d = c.roll - c.ground_roll;
             F e = l.side[size_t(i)] == 1 ? d + w.camber : d - w.camber;
             e = e / (g.camber_ref * kDegree);

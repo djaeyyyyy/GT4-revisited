@@ -20,7 +20,7 @@ using menu::GameState;
 
 namespace {
 
-constexpr size_t kHeader = 0x40, kGarageFile = kHeader + GameState::kGarageSize * kSlotSize;
+constexpr size_t kHeader = 0x40;
 
 u32 get32(const u8* p) { return u32(p[0]) | u32(p[1]) << 8 | u32(p[2]) << 16 | u32(p[3]) << 24; }
 void put32(u8* p, u32 v) { p[0] = u8(v), p[1] = u8(v >> 8), p[2] = u8(v >> 16), p[3] = u8(v >> 24); }
@@ -105,6 +105,7 @@ GameSave::GameSave(std::string card, Codes codes, Reader disc, std::string produ
     name_ = (region ? product : "BA" + product) + "GAMEDATA";
     prologue_ = is_prologue_product(product);
     layout_ = layout_of_product(product);
+    coding_ = coding_of_product(product);
     if (!card_.empty()) folder_ = (fs::path(card_) / name_).string() + "/";
 }
 
@@ -199,7 +200,7 @@ int GameSave::used_kb() const {
 int GameSave::needed_kb() const {
     const std::optional<Bytes> icon = disc_ ? disc_(icon_path()) : std::nullopt;
     if (prologue_) return kb(kProloguePayloadSize) + 1 + (icon ? kb(icon->size()) : 0) + (3 + 1) / 2 + 1;
-    return kb(scrambled_size(kPayloadSize)) + kb(kGarageFile) + 1 + (icon ? kb(icon->size()) : 0) + (4 + 1) / 2 + 1;
+    return kb(scrambled_size(payload_size(layout_))) + kb(garage_file_size(layout_)) + 1 + (icon ? kb(icon->size()) : 0) + (4 + 1) / 2 + 1;
 }
 
 // The garage file's header brought up to date (0x1CE868): checked against the game's key and
@@ -207,7 +208,7 @@ int GameSave::needed_kb() const {
 // new stamp.
 Result GameSave::update_header(GameState& s, u32 serial, bool money) {
     std::optional<Bytes> file = read("garage");
-    if (!file || file->size() < kHeader) return Result::InvalidFile;
+    if (!file || !complete_garage(file->size(), layout_)) return Result::InvalidFile;
     u8* h = file->data();
     decode_header(h, s.garage_key);
     if (get32(h + 0x38) != s.garage_key || (get32(h + 0x2C) != s.garage_serial && get32(h + 0x30) != s.garage_serial) ||
@@ -220,13 +221,22 @@ Result GameSave::update_header(GameState& s, u32 serial, bool money) {
     u32 stamp = previous + clock_word();
     if (!stamp) stamp = 1;
     put32(h + 0x34, previous), put32(h + 0x3C, stamp);
-    encode_header(h, s.garage_key);
+    encode_header(h, s.garage_key, coding_);
+    // (A garage file of the online public test with the other releases' slots: made anew.)
+    const size_t slot_bytes = garage_slot(layout_);
+    if (garage_slot(file->size()) != slot_bytes) {
+        file->resize(garage_file_size(layout_));
+        fill_new_garage(file->data() + kHeader, file->size() - kHeader, s.garage_key, coding_);
+    }
     // The header and the cars' records, each in its slot (the program writes a slot when the
     // car driven changes; here all at once).
     for (size_t i = 0; i < s.garage.size() && i < GameState::kGarageSize; ++i)
         if (s.garage[i].record) {
-            const Bytes slot = encode_slot(ByteSpan(s.garage[i].record->bytes.data(), CarRecord::kSize), s.garage_key, u32(i), clock_word());
-            std::memcpy(file->data() + kHeader + i * kSlotSize, slot.data(), kSlotSize);
+            const size_t at = kHeader + i * slot_bytes;
+            if (file->size() < at + slot_bytes) return Result::InvalidFile;
+            const std::optional<Bytes> held = slot_bytes == kSlotSize ? std::nullopt : decode_slot(ByteSpan(file->data() + at, slot_bytes), s.garage_key, u32(i));
+            const Bytes slot = encode_slot(slot_record(*s.garage[i].record, slot_bytes, held ? ByteSpan(*held) : ByteSpan()), s.garage_key, u32(i), clock_word(), coding_);
+            std::memcpy(file->data() + at, slot.data(), slot_bytes);
         }
     if (!write("garage", *file)) return Result::DeviceError;
     stamp_ = stamp;
@@ -239,8 +249,8 @@ Result GameSave::save_new(GameState& s, const std::string& title) {
     // A new key; serial 0; the garage file's slots noise from the key; its header.
     s.garage_key = crc32(ByteSpan(reinterpret_cast<const u8*>(&title[0]), title.size())) ^ clock_word();
     s.garage_serial = 0, stamp_ = 0;
-    Bytes garage(kGarageFile, 0);
-    fill_new_garage(garage.data() + kHeader, kGarageFile - kHeader, s.garage_key);
+    Bytes garage(garage_file_size(layout_), 0);
+    fill_new_garage(garage.data() + kHeader, garage.size() - kHeader, s.garage_key, coding_);
     u8* h = garage.data();
     put32(h + 0x38, s.garage_key);
     u32 stamp = clock_word();
@@ -248,7 +258,7 @@ Result GameSave::save_new(GameState& s, const std::string& title) {
     put32(h + 0x3C, stamp), stamp_ = stamp;
     put32(h + 0x2C, 0), put32(h + 0x30, 1);
     put32(h, u32(u64(s.money) >> 32)), put32(h + 4, u32(s.money));
-    encode_header(h, s.garage_key);
+    encode_header(h, s.garage_key, coding_);
     if (!write("garage", garage)) return Result::DeviceError;
     s.garage_serial = 1;
     const Result r = save(s);
@@ -288,10 +298,11 @@ Result GameSave::save(GameState& s) {
     u32 serial = s.garage_serial + 1;
     if (!serial) serial = 1;
     if (const Result r = update_header(s, serial, true); r != Result::Ok) return r;
-    const Bytes payload = write_game(s, codes_);
-    if (!write(name_, scramble(to_layout(payload, layout_), 0, clock_word()))) return Result::DeviceError;
+    Bytes payload = write_game(s, codes_), release = write_release(s, codes_, layout_);
+    if (!write(name_, scramble(release, 0, clock_word(), FileKind::GameData, coding_))) return Result::DeviceError;
     s.garage_serial = serial;
-    s.saved_image = payload;
+    s.saved_image = std::move(payload);
+    if (layout_ == Layout::OnlineTest) s.release_image = std::move(release);
     write_mod_records(s);
     return Result::Ok;
 }
@@ -308,16 +319,20 @@ Result GameSave::load_instance(GameState& into) const {
         return Result::Ok;
     }
     const std::optional<Bytes> file_payload = unscramble(*file, 0);
-    const std::optional<Bytes> payload = file_payload ? from_layout(*file_payload, layout_) : std::nullopt;
-    if (!payload || !read_game(*payload, into, codes_)) return Result::InvalidFile;
+    if (!file_payload || !read_release(*file_payload, into, codes_, layout_)) return Result::InvalidFile;
     read_mod_records(into);
     return Result::Ok;
 }
 
-Result GameSave::load(GameState& s) {
+Result GameSave::load(GameState& s) { return load_game(s, false); }
+
+Result GameSave::load_for_resume(GameState& into) { return load_game(into, true); }
+
+Result GameSave::load_game(GameState& s, bool for_resume) {
     if (!connected()) return Result::NoCard;
     const std::optional<Bytes> file = read(name_);
     if (!file) return Result::DeviceError;
+    if (for_resume && (prologue_ || earlier_japan())) return Result::InvalidFile;
     if (prologue_) {
         GameState loaded = s;
         if (!read_prologue(*file, loaded)) return Result::InvalidFile;
@@ -333,29 +348,33 @@ Result GameSave::load(GameState& s) {
         return Result::Ok;
     }
     const std::optional<Bytes> file_payload = unscramble(*file, 0);
-    const std::optional<Bytes> payload = file_payload ? from_layout(*file_payload, layout_) : std::nullopt;
-    if (!payload || !valid_game(*payload)) return Result::InvalidFile;
+    if (!file_payload) return Result::InvalidFile;
     // The garage file first, so a game whose garage does not match leaves the state as it was.
     std::optional<Bytes> garage = read("garage");
-    if (!garage || garage->size() < kHeader) return Result::InvalidFile;
+    if (!garage || garage->size() < kHeader || (for_resume && !complete_garage(garage->size(), layout_))) return Result::InvalidFile;
     GameState loaded = s;
     std::vector<int> wanted;
-    if (!read_game(*payload, loaded, codes_, &wanted)) return Result::InvalidFile;
+    if (!read_release(*file_payload, loaded, codes_, layout_, &wanted)) return Result::InvalidFile;
     u8* h = garage->data();
     decode_header(h, loaded.garage_key);
-    if (get32(h + 0x38) != loaded.garage_key || (get32(h + 0x2C) != loaded.garage_serial && get32(h + 0x30) != loaded.garage_serial))
-        return Result::DifferentMemoryCard;
+    // The game's garage file with neither serial the game data's (an older or newer game data of the same game): the game is
+    // loaded all the same and takes the file's serial, its first if not 0, else its second (0x1CE9D0 as the load calls it,
+    // 0x1CDCC0), so its next save matches. Money and the stamp come from the file either way. ❓ The program takes another game's
+    // file too, its header deciphered with this game's key (noise for money); here that is refused.
+    if (get32(h + 0x38) != loaded.garage_key) return Result::DifferentMemoryCard;
+    if (get32(h + 0x2C) != loaded.garage_serial && get32(h + 0x30) != loaded.garage_serial)
+        loaded.garage_serial = get32(h + 0x2C) ? get32(h + 0x2C) : get32(h + 0x30);
     loaded.money = s64(u64(get32(h)) << 32 | get32(h + 4));
-    stamp_ = get32(h + 0x3C);
+    const size_t slot_bytes = garage_slot(garage->size());
     for (int i : wanted) {
         menu::GarageEntry& e = loaded.garage[size_t(i)];
-        const size_t at = kHeader + size_t(i) * kSlotSize;
-        if (garage->size() >= at + kSlotSize)
-            if (const std::optional<Bytes> rec = decode_slot(ByteSpan(garage->data() + at, kSlotSize), loaded.garage_key, u32(i))) {
-                e.record.emplace();
-                std::memcpy(e.record->bytes.data(), rec->data(), CarRecord::kSize);
+        const size_t at = kHeader + size_t(i) * slot_bytes;
+        if (garage->size() >= at + slot_bytes)
+            if (const std::optional<Bytes> rec = decode_slot(ByteSpan(garage->data() + at, slot_bytes), loaded.garage_key, u32(i))) {
+                e.record = record_of_slot(*rec);
                 continue;
             }
+        if (for_resume) return Result::InvalidFile;
         // ❓ A slot that does not decode: the car as its entry describes it.
         e.kept_flags &= ~u64(2);
     }
@@ -367,11 +386,12 @@ Result GameSave::load(GameState& s) {
     loaded.next_menu_project = s.next_menu_project, loaded.last_menu_arg = s.last_menu_arg, loaded.next_menu_arg = s.next_menu_arg;
     loaded.menu_result = s.menu_result;
     read_mod_records(loaded);
+    stamp_ = get32(h + 0x3C);
     s = std::move(loaded);
     return Result::Ok;
 }
 
-Bytes GameSave::payload(const GameState& s) const { return prologue_ ? write_prologue(s) : to_layout(write_game(s, codes_), layout_); }
+Bytes GameSave::payload(const GameState& s) const { return prologue_ ? write_prologue(s) : write_release(s, codes_, layout_); }
 
 std::optional<Bytes> GameSave::read_normalized_game() const {
     if (!connected() || prologue_ || earlier_japan()) return std::nullopt;
@@ -383,42 +403,18 @@ std::optional<Bytes> GameSave::read_normalized_game() const {
     return normalized;
 }
 
-std::optional<s64> GameSave::read_garage_money(u32 garage_key) const {
-    if (!connected() || prologue_ || earlier_japan()) return std::nullopt;
-    std::optional<Bytes> garage = read("garage");
-    if (!garage || garage->size() < kHeader) return std::nullopt;
-    u8* h = garage->data();
-    decode_header(h, garage_key);
-    if (get32(h + 0x38) != garage_key) return std::nullopt;
-    return s64(u64(get32(h)) << 32 | get32(h + 4));
-}
-
 std::optional<menu::CarRecord> GameSave::read_garage_record(int slot, u32 garage_key) const {
     if (!connected() || prologue_ || earlier_japan() || slot < 0 || size_t(slot) >= GameState::kGarageSize) return std::nullopt;
     std::optional<Bytes> garage = read("garage");
-    if (!garage || garage->size() < kHeader + (size_t(slot) + 1) * kSlotSize) return std::nullopt;
+    if (!garage || !complete_garage(garage->size(), layout_)) return std::nullopt;
     u8* h = garage->data();
     decode_header(h, garage_key);
     if (get32(h + 0x38) != garage_key) return std::nullopt;
-    const std::optional<Bytes> rec = decode_slot(ByteSpan(garage->data() + kHeader + size_t(slot) * kSlotSize, kSlotSize), garage_key, u32(slot));
+    const size_t stride = garage_slot(garage->size()), at = kHeader + size_t(slot) * stride;
+    if (at + stride > garage->size()) return std::nullopt;
+    const auto rec = decode_slot(ByteSpan(*garage).subspan(at, stride), garage_key, u32(slot));
     if (!rec || rec->size() < CarRecord::kSize) return std::nullopt;
-    menu::CarRecord out;
-    std::memcpy(out.bytes.data(), rec->data(), CarRecord::kSize);
-    return out;
-}
-
-std::optional<u32> GameSave::read_mod_race_unit(u32 garage_key, const std::string& race_code) const {
-    if (race_code.empty()) return std::nullopt;
-    const std::string path = mod_records_file();
-    if (path.empty()) return std::nullopt;
-    std::istringstream in(host::read_text(path).value_or(""));
-    std::string header, word, key;
-    if (!std::getline(in, header) || header != "GT4R mod event records" || !(in >> word >> key) || word != "key") return std::nullopt;
-    if (std::strtoul(key.c_str(), nullptr, 16) != garage_key) return std::nullopt;
-    std::string code, value;
-    while (in >> code >> value)
-        if (code == race_code) return u32(std::strtoul(value.c_str(), nullptr, 16));
-    return std::nullopt;
+    return record_of_slot(*rec);
 }
 
 Result GameSave::remove() {

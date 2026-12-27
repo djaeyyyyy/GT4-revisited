@@ -24,6 +24,10 @@ own code or is judged rather than read.
 - **Saves**: the game's own format, several games, saved by themselves, PS2 card images in and
   out, the save editor.
 - **Prologue** ([formats/prologue.md](formats/prologue.md)): its own step, drivers and School Mode.
+- **The online public test** (SCUS-97436, [FORMATS.md](FORMATS.md)): its own program's step, drivers, race display and pages; its
+  Online page opens our online races.
+- **Spec II** ([formats/spec_ii.md](formats/spec_ii.md)): the player's own patched disc, with its language page, cars, events,
+  missions and menus; its saves in a folder of their own.
 - **The app**: Settings, Controls with rumble and wheels, mods and texture packs, online races
   ([specs/net.md](specs/net.md)).
 

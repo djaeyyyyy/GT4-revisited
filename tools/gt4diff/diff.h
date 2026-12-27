@@ -37,6 +37,15 @@ struct ParamsResult {
     // The same with a computer's car's inputs, a power cap, a worn engine, ballast and percentages.
     size_t varied_equal = 0;
     std::map<u32, size_t> varied_off;
+    // The stock pass also prints comparisons with the older GT3 converter for research.
+    // The two complete GT4 blocks are the pass condition, independent of those diagnostics.
+    bool stock_equal() const { return ran && cars && !unfinished && block_equal == cars && varied_equal == cars; }
+    bool garage_equal() const {
+        if (!ran || !cars || unfinished || block_equal != cars || fields.empty()) return false;
+        for (const Field& f : fields)
+            if (f.off || !f.values) return false;
+        return true;
+    }
     const Field* field(const std::string& name) const {
         for (const Field& f : fields)
             if (f.name == name) return &f;
@@ -44,6 +53,9 @@ struct ParamsResult {
     }
 };
 ParamsResult run_params(Disc& disc, bool print);
+// The same on cars as a garage can hold them: every `every`th car from `from` on, `builds` made-up sets of parts and settings
+// each, and `sweep` settings on a car.
+ParamsResult run_garage(Disc& disc, bool print, size_t every, size_t builds, size_t sweep, size_t from);
 
 // The race step: the program's own run in the interpreter with ours compared at every call (step.cpp):
 // a standing start, the gears, a lift, turns each way and the brakes, on a course ("tsukuba") with a car
@@ -79,6 +91,7 @@ struct AiRunOptions {
     // contacts made on purpose (collide_check.cpp; GT4R_AI_COLLIDE_SHOVE=<calls>,<m/s>)
     int shove_every = 0;
     double shove_speed = 8;
+    bool whole_race = false; // run our session and drivers from the same grid and compare every step
 };
 struct AiCheck {
     u64 compared = 0, differ = 0;
@@ -90,6 +103,7 @@ struct AiRunResult {
     double seconds = 0;
     std::vector<AiCarRun> cars;
     std::map<std::string, AiCheck> checks;
+    u64 whole_steps = 0;
     // With options.collide: the calls compared, those equal in every field, and the collision steps with a wall / a car met.
     u64 collide_calls = 0, collide_equal = 0, collide_walls = 0, collide_cars = 0, query_calls = 0, query_equal = 0;
     // With GT4R_AI_PITCHECK: the pit pass's calls (0x359008) and those equal to ours, the stops counted (0x35AD10), and the stop

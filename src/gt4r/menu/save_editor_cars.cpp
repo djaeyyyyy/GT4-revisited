@@ -526,6 +526,17 @@ std::string SaveEditor::setting_text(const Setting& s) const {
     return b;
 }
 
+std::vector<u8> SaveEditor::sheet_bytes(int slot) {
+    const CarRecord* r = record(slot, true);
+    return r ? std::vector<u8>(r->active(), r->active() + CarRecord::kSheet) : std::vector<u8>{};
+}
+void SaveEditor::set_sheet_bytes(int slot, ByteSpan sheet) {
+    CarRecord* r = record(slot, true);
+    if (!r || sheet.size() != CarRecord::kSheet) return;
+    std::copy(sheet.begin(), sheet.end(), r->active());
+    refresh(slot);
+}
+
 bool SaveEditor::wheels_allowed(int slot) {
     const Value c = make_car_value(natives(), car_from_entry(natives().db(), state(), slot, false));
     return !method(c, "isChangeWheelDisabled").truthy();

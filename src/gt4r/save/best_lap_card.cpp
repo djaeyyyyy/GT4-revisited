@@ -4,6 +4,8 @@
 #include "gt4r/save/host_files.h"
 #include "gt4r/save/photo_file.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -31,24 +33,40 @@ bool is_best_lap_folder(const std::string& folder) {
 
 const char* best_lap_icon(bool license) { return license ? "icon/GT4_Rep_to_license.ico" : "icon/GT4_Rep_tt1.ico"; }
 
-Result write_best_lap(const std::string& card, const std::string& product, const GameSave::Reader& disc, ByteSpan data, const ReplayParticulars& p,
+Result write_best_lap(const std::string& card, const std::string& product, const GameSave::Reader& disc, ByteSpan data, const ReplayParticulars& p, size_t course_row,
                       const std::vector<u32>& picture, const std::string& title, const std::string& over, std::string* folder_out) {
     if (card.empty()) return Result::NoCard;
-    if (data.empty()) return Result::InvalidFile;
-    if (!over.empty() && over.find_first_of("/\\") == std::string::npos && is_best_lap_folder(over)) host::remove_all((fs::path(card) / over).string());
-    std::string folder;
-    for (int tries = 0; tries < 64 && (folder.empty() || host::exists((fs::path(card) / folder).string())); ++tries)
-        folder = product + "B" + folder_letters(u64(chance()) << 10 ^ chance());
+    if (data.empty() || product.size() != 12 || product.find_first_of("/\\") != std::string::npos) return Result::InvalidFile;
+    const std::string prefix = product + 'B';
+    if (!over.empty() && (!is_best_lap_folder(over) || !over.starts_with(prefix) || !folder_id(over.substr(prefix.size()))))
+        return Result::InvalidFile;
+
+    // The original filters folders before it reads their thumbnails (FileGT4Replay::vf7, 0x1CFD50).
+    const u64 fields = (course_row & 0x1FF) | u64(p.mode & 63) << 9 | u64(u8(p.submode)) << 15 |
+                       u64(p.license) << 23 | u64(p.spectator) << 24;
+    std::array<bool, 999> used{};
+    for (const auto& e : host::entries(card)) {
+        if (!e.name.starts_with(prefix)) continue;
+        if (const auto id = folder_id(e.name.substr(prefix.size())); id && (*id >> 32) < used.size()) used[*id >> 32] = true;
+    }
+    const auto free = std::find(used.begin(), used.end(), false);
+    if (free == used.end()) return Result::DeviceError;
+    const std::string folder = prefix + folder_letters(u64(free - used.begin()) << 32 | fields);
     const fs::path dir = fs::path(card) / folder;
-    if (!host::make_dirs(dir.string())) return Result::DeviceError;
-    if (!write_file(dir / folder, scramble(data, 0, chance(), FileKind::Replay))) return Result::DeviceError;
-    if (!write_file(dir / "thumbnail", encode_particulars(p, chance()))) return Result::DeviceError;
+    if (host::exists(dir.string()) || !host::make_dirs(dir.string())) return Result::DeviceError;
+    const auto failed = [&] {
+        host::remove_all(dir.string());
+        return Result::DeviceError;
+    };
+    const Coding coding = coding_of_product(product);
+    if (!write_file(dir / folder, scramble(data, 0, chance(), FileKind::Replay, coding)) ||
+        !write_file(dir / "thumbnail", encode_particulars(p, chance(), coding))) return failed();
     if (const std::optional<Bytes> ico = disc ? disc(best_lap_icon(p.license)) : std::nullopt) {
         std::vector<u16> small;
         small.reserve(picture.size());
         for (u32 c : picture) small.push_back(u16(0x8000 | (c >> 3 & 31) | (c >> 11 & 31) << 5 | (c >> 19 & 31) << 10));
         const Bytes own = icon_with_picture(*ico, small);
-        write_file(dir / "icon0.ico", own.empty() ? *ico : own);
+        if (!write_file(dir / "icon0.ico", own.empty() ? *ico : own)) return failed();
     }
     // icon.sys: the disc's, titled "GRAN TURISMO 4" and the second line, its three icons icon0.ico (as the photos').
     if (std::optional<Bytes> sys = disc ? disc("icon/icon.sys") : std::nullopt; sys && sys->size() >= 0x1C4) {
@@ -65,8 +83,9 @@ Result write_best_lap(const std::string& card, const std::string& product, const
             std::memcpy(d.data() + at, "icon0.ico", 9);
         }
         d.resize(964);
-        write_file(dir / "icon.sys", d);
+        if (!write_file(dir / "icon.sys", d)) return failed();
     }
+    if (!over.empty() && !host::remove_all((fs::path(card) / over).string())) return Result::DeviceError;
     if (folder_out) *folder_out = folder;
     return Result::Ok;
 }

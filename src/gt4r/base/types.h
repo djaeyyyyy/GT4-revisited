@@ -19,4 +19,8 @@ using gt3r::u32;
 using gt3r::u64;
 using gt3r::u8;
 
+// The most cars a race can hold (the shared engine's exact::kMaxCars) and the opponents beside the player.
+constexpr int kMaxRaceCars = 32;
+constexpr int kMaxOpponents = kMaxRaceCars - 1;
+
 } // namespace gt4r

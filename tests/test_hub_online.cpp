@@ -6,6 +6,10 @@
 
 #include "gt4r/menu/game.h"
 #include "gt4r/menu/game_network.h"
+#include "gt4r/menu/no_card.h"
+
+#include <filesystem>
+#include <random>
 
 namespace {
 
@@ -42,7 +46,9 @@ TEST(disc_hub_online_battle) {
         CHECK(icon.rt->finished() && icon.rt->wanted_project() == "network");
         CHECK(ask(shortcut));
         const menu::GameState &a = icon.rt->game(), &b = shortcut.rt->game();
-        CHECK(a.next_menu_arg == b.next_menu_arg && a.available_cars == b.available_cars && a.favorite_cars == b.favorite_cars);
+        CHECK(a.next_menu_arg == b.next_menu_arg && a.favorite_cars == b.favorite_cars);
+        // (the online public test made its game on the way to the title, which opens every car it gives)
+        CHECK(a.available_cars == b.available_cars || (test::online_test(*disc) && a.available_cars.size() > b.available_cars.size()));
         // Back from the lobby: Arcade's pages, not the LAN Battle's matching page.
         CHECK(back_from_lobby(icon));
         for (int i = 0; i < 600 && icon.page() != "GameRoot" && icon.page() != "TopRoot"; ++i) icon.rt->update();
@@ -53,4 +59,45 @@ TEST(disc_hub_online_battle) {
         CHECK(ask(shortcut));
     }
     CHECK(icon.clean() && shortcut.clean());
+}
+
+// Online Battle goes straight to the lobby, past the pages that apply Spec II's saved settings.
+TEST(hub_online_spec_ii_assists) {
+    using A = net::Assist;
+    menu::GameState g;
+    CHECK(menu::spec_ii_assists(g) == net::SpecIIAssists{});
+    g.options["entrance_addr"] = std::string("as=1;o=11;u=-1;t=0x;so=0");
+    CHECK(menu::spec_ii_assists(g) == net::SpecIIAssists{});
+    g.options["entrance_addr"] = std::string("t=1;u=0;o=-1;as=0");
+    const net::SpecIIAssists expected{A::Car, A::Off, A::On};
+    CHECK(menu::spec_ii_assists(g) == expected);
+}
+
+TEST(disc_hub_online_spec_ii_settings) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Spec II (GT4R_DISC)");
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("gt4r-hub-spec-ii-" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    // c=6 enables Loose Chase and the interior view, leaving the bonnet and roof views off.
+    const std::string settings = "r=0;o=0;u=1;t=0;as=-1;so=0;vm=-1;c=6;g=0;tm=0";
+    {
+        Flow f(*disc, "US", dir.string(), false);
+        f.rt->boot();
+        f.rt->start_project(f.rt->first_project());
+        f.rt->game().valid_game_data = true;
+        f.rt->game().options["entrance_addr"] = settings;
+        CHECK(menu::save_game_now(*f.rt).empty());
+    }
+    {
+        Flow f(*disc, "US", dir.string(), false);
+        CHECK(ask(f) && f.clean());
+        CHECK(f.rt->game().option_text("entrance_addr") == settings);
+        const net::SpecIIAssists expected{net::Assist::Off, net::Assist::On, net::Assist::Off};
+        CHECK(menu::spec_ii_assists(f.rt->game()) == expected);
+        const menu::SpecIISwitches& s = f.rt->game().spec_ii;
+        CHECK(s.loose_chase && s.views() == std::vector<int>({0, 1, 18}));
+        CHECK(s.gauges == menu::SpecIISwitches::Gauges::Analog && s.transmission_volume == 0);
+    }
+    fs::remove_all(dir);
 }

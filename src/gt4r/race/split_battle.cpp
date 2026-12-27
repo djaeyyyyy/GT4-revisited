@@ -14,13 +14,14 @@ SplitRules SplitRules::from_options(const std::map<std::string, std::variant<s32
     return r;
 }
 
-void put_boost(std::vector<u8>& row, int level) {
+void put_boost(std::vector<u8>& row, int level, bool online_test) {
     if (row.size() < 0x6B) return;
     const bool on = level == 1 || level == 2;
     row[0x64] = on ? 0 : 0xFF;
     row[0x68] = level == 1 ? 7 : level == 2 ? 20 : 0;
     row[0x69] = level == 1 ? 20 : level == 2 ? 10 : 0;
     row[0x6A] = on ? 20 : 0;
+    if (online_test && on) row[0x68] = level == 1 ? 5 : 10, row[0x69] = level == 1 ? 100 : 30, row[0x6A] = level == 1 ? 30 : 20;
 }
 
 std::optional<CarStart> handicap_start(int handicap, size_t car) {

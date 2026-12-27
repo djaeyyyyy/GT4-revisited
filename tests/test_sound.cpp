@@ -1179,6 +1179,20 @@ TEST(sound_stream_voices_on_disc) {
     CHECK(streams.play("bgm/us/gt4jg-12a.ads", false, 0.3f));
     render(20.0, rendered, length_of(jingle, gt3r::AdsHeader::parse(jingle)));
     CHECK(!streams.playing() && late == 0);
+
+    // Pause and resume between loader polls. Ten seconds pass with the voices stopped,
+    // then one with them running. Only the latter advances the read window.
+    CHECK(streams.play(path, false, level));
+    CHECK(wait_read(audio::StreamVoices::kAhead));
+    streams.pause(true);
+    rendered += 10.0;
+    streams.pause(false);
+    rendered += 1.0;
+    const double due = audio::StreamVoices::kAhead + 1.0;
+    CHECK(wait_read(due));
+    const double read = streams.read_seconds();
+    std::printf("  after a 10 s pause and 1 s of music: read %.2f s\n", read);
+    CHECK(read >= due && read <= due + block);
 }
 
 // An async start (set_async_start): the voices are keyed on the loader once the piece's start is read; a piece stopped
@@ -1227,6 +1241,25 @@ TEST(sound_stream_voices_async_stop_on_disc) {
     CHECK(s.mixer().active_voices() == 0);
     s.advance_seconds(0.5);
     CHECK(peak(s.pcm, 0.0, 0.5) == 0);
+
+    // An async start paused before key-on. Neither loading nor time spent held advances playback.
+    std::atomic<double> clock{0};
+    std::promise<void> ready;
+    audio::StreamVoices streams(s.mixer(), vfs);
+    streams.set_clock([&] { return clock.load(); });
+    streams.set_async_start(true);
+    streams.set_start_hook([go = ready.get_future().share()] { go.wait(); });
+    CHECK(streams.play("bgm/us/gt4qm-02.ads", false, 0.3f));
+    streams.pause(true);
+    clock = 10;
+    ready.set_value();
+    const double ahead = audio::StreamVoices::kAhead;
+    CHECK(until([&] { return streams.read_seconds() >= ahead; }));
+    clock = 20;
+    streams.pause(false);
+    clock = 21;
+    CHECK(until([&] { return streams.read_seconds() >= ahead + 1; }));
+    CHECK(streams.read_seconds() < ahead + 2);
 }
 
 // The library's banks asked for on two threads at once (the menus' and the library's own): one read, the same bank to both.

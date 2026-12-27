@@ -7,10 +7,12 @@
 #include "gt4r/base/types.h"
 #include "formats/model/car_model.h"
 #include "formats/model/gltf.h"
+#include "scene/model.h"
 
 #include <array>
 #include "race/car_lamp_list.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,17 +39,38 @@ struct ModCarBody {
     std::string glb_path;
     std::optional<std::array<float, 3>> paint;    // its paint materials' color (0..1): the paint chosen of [paints]
     float lower = 0;                              // m: [model] lower_mm
+    std::optional<bool> driver_left;              // ModCarDef::driver_left: its driver's side, true left (unset: the body car's)
     gt3r::race::ModLamps lamps; // [lamps]: the body of its own's lamp glows (race/car_lamp_list.h)
     std::vector<ExhaustSpec> exhausts;            // [model] exhaust: exhaust ends in glTF frame
     std::optional<WingSpec> wing;                 // [model] wing: fitted wing mount and width in glTF frame
     std::vector<gt3r::GlbMaterialSettings> materials; // [material.<name>]: its materials' lighting and reflections
+    // [model] tire / tire_blur and each axle's own (tire_front, tire_rear, tire_blur_front, tire_blur_rear): the host files of
+    // the tires' pictures ("" for a key left out), read with tire_reader (db::ModCars::tire_picture) when the model is built.
+    struct TirePaths {
+        std::string still, turning;                   // tire, tire_blur
+        std::array<std::string, 2> axle, axle_turning; // front [0] and rear [1]: tire_front / tire_rear, tire_blur_front / _rear
+        bool any() const { return !still.empty() || !axle[0].empty() || !axle[1].empty(); }
+    } tire_path;
+    std::function<std::shared_ptr<const gt3r::scene::Texture>(const std::string&)> tire_reader;
+    // An axle's pictures (0 front, 1 rear) in place of the body car's, still [0] and turning [1]. The still one: the axle's own
+    // (tire_front, tire_rear), else `tire`'s; both null when neither is read (the body car's tires). The turning one: the axle's
+    // own (tire_blur_front, tire_blur_rear), else on an axle wearing `tire`'s picture tire_blur, else the still one.
+    // Decodes on first use (any thread); each picture once, whichever axles wear it.
+    std::array<std::shared_ptr<const gt3r::scene::Texture>, 2> tire_pictures(int axle = 0) const;
     // What tells two bodies apart (the race keeps one model of each).
     std::string key() const;
 };
 
-// A mod car's default rim ([model] wheel), unless a menu, entry or saved equipment fits another.
+// A mod car's default rim ([model] wheel_front, else wheel: the front's), unless a menu, entry or saved equipment fits another.
 // Empty for a disc car or a mod with no default: the body car's own rims.
 std::string mod_car_wheel(db::SpecDb& db, const std::string& label, const std::string& fitted = {});
+// Each axle's rim: a fitted one (`fitted`: a menu's, entry's or saved equipment's) on all four wheels; else the mod car's
+// own, the front's [model] wheel_front, the rear's wheel_rear, each else [model] wheel; "" the body car's rim on that axle.
+struct AxleWheels {
+    std::string front, rear;
+    bool own_rear() const { return rear != front; } // the rear wheels wear a rim of their own (race/car_visual.h Options)
+};
+AxleWheels mod_car_wheels(db::SpecDb& db, const std::string& label, const std::string& fitted = {});
 
 // A mod car's body for the menus' model (`menu`) or a race's at a time of day (0 day, 1 evening, 2 night), in paint `paint`
 // (the menus' number); none for a disc car or a mod car drawn as its body car is. Reads the .glb.

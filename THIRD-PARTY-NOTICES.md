@@ -12,6 +12,8 @@ Revisited's engine and includes the components below; their notices follow.
 | LZMA SDK (vendored by libchdr) | 25.01 | Public domain | LZMA-compressed CHD hunks |
 | miniz (vendored by libchdr) | 3.1.1 | MIT, parts Unlicense | Deflate-compressed CHD hunks |
 | zstd (vendored by libchdr) | 1.5.7 | BSD-3-Clause | Zstandard-compressed CHD hunks, suspended-race saves |
+| [glslang](https://github.com/KhronosGroup/glslang) | 16.6.0 | BSD-3-Clause, with BSD-2-Clause, MIT and Apache-2.0 parts (`LICENSE-glslang.txt`) | compiling shader mods' GLSL |
+| [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | vulkan-sdk-1.4.363.0 | Apache 2.0 (`LICENSE-SPIRV-Cross.txt`) | shader mods' passes for Metal and OpenGL ES |
 | [Speex](https://github.com/xiph/speex) by the Xiph.org Foundation and contributors (its decoder only) | 1.2.1 | BSD-3-Clause | decoding the Japanese disc's car narrations |
 | [Barlow](https://github.com/jpt/barlow) (Semi Condensed Medium, Condensed SemiBold) | — | SIL Open Font License 1.1 (`Barlow-OFL.txt`) | the font of the app's own pages, built in |
 | [PromptFont](https://shinmera.com/promptfont) by Yukari "Shinmera" Hafner, based on Xolonium by Severin Meyer | 1.10 | SIL Open Font License 1.1 (`PromptFont-OFL.txt`) | controller and keyboard button icons, built in |
@@ -23,8 +25,8 @@ Revisited's engine and includes the components below; their notices follow.
 | [OpenXR loader](https://github.com/KhronosGroup/OpenXR-SDK) by The Khronos Group | 1.1.65 | Apache 2.0 | finding the VR headset's software; the Meta Quest APK (`libopenxr_loader.so`), the PC VR package (`openxr_loader.dll`) and the Linux arm64 VR package (`lib/libopenxr_loader.so.1`) only |
 
 SDL, zlib, libchdr with its dependencies, Speex and the OpenXR loader are fetched at build time from pinned versions and
-are not part of this repository; the texts below are those of the pinned versions. The fonts'
-licenses and ANGLE's ship beside the program as the files named above.
+are not part of this repository; the texts below are those of the pinned versions. glslang and SPIRV-Cross are fetched
+the same way. The fonts' licenses, ANGLE's, glslang's and SPIRV-Cross's ship beside the program as the files named above.
 
 ## GT3 Revisited
 

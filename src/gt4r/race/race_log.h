@@ -43,6 +43,7 @@ enum class LogOp : u8 {
     SetCondition,      // entry, u8 given, 0x20 bytes
     SetComputerPlayer, // u8 on
     SetBspecBook,      // 3 x 64 u16, 8 bytes of marks
+    SetGearbox,        // player, u8 automatic: while the race runs
 };
 
 // Little-endian bytes, as the logs and the replay files keep them.

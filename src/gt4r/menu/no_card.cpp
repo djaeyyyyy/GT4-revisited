@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
 
 namespace gt4r::menu {
 
@@ -126,6 +127,8 @@ void tell(Runtime& rt, const std::string& text) {
 }
 
 } // namespace
+
+u32 game_print(GameNatives& n) { return print_of(n); }
 
 std::vector<std::pair<std::string, std::string>> card_answer_keys() {
     std::vector<std::pair<std::string, std::string>> out;
@@ -269,7 +272,11 @@ void autosave(Runtime& rt) {
     if (now == n->saved_print) return;
     n->saved_print = now; // (told once however it goes)
     const auto before = std::chrono::steady_clock::now();
+    // (The game's own need to save stays as it was: the map's save after a race (TopRoot's checkAutoSave, isNeedSave) still
+    // runs and names the map as the menus' place, as the original's only save there does.)
+    const bool need_save = s.need_save;
     const save::Result r = n->write_game("Game Data");
+    s.need_save = need_save;
     rt.note("autosave: " + std::string(save::result_name(r)) + ", " +
             std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before).count()) + " ms");
     if (r == save::Result::Ok) n->save_failure_told = false;
@@ -279,11 +286,21 @@ void autosave(Runtime& rt) {
     }
 }
 
-std::optional<ActiveSaveHandle> active_save_handle(Runtime& rt) {
+std::optional<ActiveSaveHandle> active_save_handle(Runtime& rt, const std::string& card_id) {
     const std::shared_ptr<GameNatives> n = natives_of(rt);
     if (!n || rt.config().console_card || rt.data_dir().empty()) return std::nullopt;
     save::GameSave& card = n->card();
-    return ActiveSaveHandle{n->card_save, n->codes(), card.card()};
+    const auto name = [&](const std::string& path) {
+        return std::filesystem::path(path).lexically_relative(rt.data_dir()).generic_string();
+    };
+    const std::string current = name(card.card());
+    if (card_id.empty() || card_id == current) return ActiveSaveHandle{n->card_save, n->codes(), current};
+    // Only a game in this library can own a suspended race. Never open a path supplied by a checkpoint.
+    const auto games = n->library();
+    for (const std::string& path : games.cards())
+        if (name(path) == card_id)
+            return ActiveSaveHandle{std::make_shared<save::GameSave>(games.open(path, n->codes(), rt.reader())), n->codes(), card_id};
+    return std::nullopt;
 }
 
 } // namespace gt4r::menu

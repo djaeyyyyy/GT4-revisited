@@ -8,6 +8,7 @@
 #include "gt4r/sim/collide.h"
 #include "gt4r/sim/ground.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -18,6 +19,11 @@ struct Runway;
 }
 
 namespace gt4r::diff {
+
+// Body i of the running program's collision manager into ours (`walls`: its road's wall points), and ours compared with it:
+// `off_by` is given each member that differs (its name, the program's value, ours).
+void load_body(Ee& ee, u32 manager, int i, u32 walls, sim::collide::Body& body);
+void compare_body(Ee& ee, u32 manager, int i, u32 walls, const sim::collide::Body& ours, const std::function<void(const std::string&, double, double)>& off_by);
 
 class CollideCheck {
 public:

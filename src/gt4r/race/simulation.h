@@ -109,6 +109,10 @@ struct CarState {
     // view's nod, where `nod_given`.
     bool nod_given = false;
     float nod = 0;
+    // The car's heading and pitch less the chase view's, which follows them (F + 0x5FC / + 0x600, radians), where `follow_given`:
+    // the online public test's follower (sim::rules::view_follow); else the camera follows by its own springs.
+    bool follow_given = false;
+    float follow_heading = 0, follow_pitch = 0;
     // The body's lateral acceleration and its heave acceleration less gravity along up (F +0x554 / +0x558, m/s^2): the
     // cameras of places without bit 2 shake by them.
     float accel_side = 0, accel_up = 0;

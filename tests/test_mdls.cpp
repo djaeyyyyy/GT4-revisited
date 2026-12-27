@@ -425,8 +425,9 @@ TEST(disc_courses_decode) {
                 CHECK(m.bounds_max[0] - m.bounds_min[0] > 500 && m.bounds_max[0] - m.bounds_min[0] < 5000);
             }
         }
-        CHECK(courses == 110 && with_road == courses);
-        CHECK(fix127 == 103);
+        const size_t own = test::spec_ii(*disc) ? 1 : 0; // (Spec II's Circuit Valencia, its Env0's 0.9999984)
+        CHECK(courses == 110 + own && with_road == courses);
+        CHECK(fix127 == 103 + own);
     }
 }
 
@@ -533,6 +534,32 @@ TEST(runway_reads_and_finds_the_road) {
     CHECK(course::make_road_mesh(r).indices.size() == 12);
 }
 
+TEST(runway_light_at_crossing) {
+    // A sunlit road above a tunnel. The tree splits just above the middle of the road's height range.
+    course::Runway r;
+    r.min = {0, 0, 0};
+    r.max = {8, 20, 8};
+    r.vertices = {
+        {{0, 0, 0}, -1, 0, 0}, {{0, 0, 8}, -1, 0, 0}, {{8, 0, 0}, -1, 0, 0},
+        {{0, 20, 0}, -1, 255, 127}, {{0, 20, 8}, -1, 255, 127}, {{8, 20, 0}, -1, 255, 127},
+    };
+    r.triangles = {{{0, 1, 2}}, {{3, 4, 5}}};
+    r.tree_depth = 1;
+    r.tree = {1 << 6 | 32};
+    r.clusters = {{{0}}, {{1}}};
+    r.index_triangles();
+
+    CHECK(r.cluster_at(2, 2) == -1);
+    CHECK(r.cluster_at(2, 2, 0) == 0 && r.cluster_at(2, 2, 20) == 1);
+    float y, sun, sky;
+    int tri = -1;
+    CHECK(r.height_at(2, 2, 21, y, &tri) && y == 20 && tri == 1);
+    CHECK(r.light_at(2, 2, 21, sun, sky) && sun == 1 && sky == 1);
+    CHECK(r.height_at(2, 2, 1, y, &tri) && y == 0 && tri == 0);
+    CHECK(r.light_at(2, 2, 1, sun, sky) && sun == 0 && sky == 0);
+    CHECK(!r.height_at(2, 2, -1, y));
+}
+
 TEST(disc_roads_read) {
     if (test::discs().empty()) SKIP("set GT4R_DISC");
     for (const auto& disc : test::discs()) {
@@ -549,7 +576,7 @@ TEST(disc_roads_read) {
             if (!r.grid.empty() && r.height_at(r.grid[0].pos.x, r.grid[0].pos.z, r.grid[0].pos.y + 2, y)) ++grids_on_road;
             if (e.path == "crs/tsukuba") CHECK(r.length > 2000 && r.length < 2200); // a two-kilometre lap (the file: 2115.1 m)
         }
-        CHECK(roads == 110 && grids_on_road > 90);
+        CHECK(roads == (test::spec_ii(*disc) ? 111 : 110) && grids_on_road > 90);
     }
 }
 
@@ -567,13 +594,144 @@ TEST(paint_patches_apply) {
     patch(0, 0xC0 + 0x10, 0.25f), patch(1, 0xC0 + 0x40, 8.0f);
     patch(2, 0xC0 + 0x10, 0.75f), patch(3, 0xC0 + 0x40, 32.0f);
     CHECK(car::paint_count(pat) == 2 && car::paint_count(set) == 0);
+    Bytes file(0x80, 0);
+    std::memcpy(file.data(), "CAR4", 4), put32(file, 0x18, 0x80);
+    file.insert(file.end(), set.begin(), set.end());
     for (u32 paint = 0; paint < 2; ++paint) {
-        const Bytes painted = car::apply_paint(set, pat, paint);
-        const Bytes block = mdls::to_gtm1(painted);
+        const Bytes painted = car::painted_file(file, pat, paint);
+        const Bytes block = mdls::to_gtm1(ByteSpan(painted).subspan(0x80));
         const gt3r::gtm1::Gtm1 g = gt3r::gtm1::Gtm1::parse(block);
         CHECK(near(g.materials[0].rows[1][0], paint ? 0.75f : 0.25f) && near(g.materials[0].shininess, paint ? 32.0f : 8.0f));
     }
-    CHECK(car::apply_paint(set, pat, 5) == Bytes(set.begin(), set.end())); // no such paint: as stored
+    CHECK(car::painted_file(file, pat, 5) == file); // no such paint: as stored
+}
+
+// A paint goes on the car file as the game puts it on the file it loaded: the body's patches from its table, the wheels' from
+// theirs; a patch past the body's end lands in the part after it, an entry of 0 is no patch.
+TEST(paint_goes_on_body_and_wheels) {
+    const Bytes set = make_set();
+    const auto table = [](const std::vector<std::vector<std::pair<u32, u32>>>& paints) { // {target (~0: none), value}
+        Bytes pat(0x20 + 4 * paints.size() * paints[0].size(), 0);
+        std::memcpy(pat.data(), "Pat0", 4);
+        put16(pat, 0x10, u16(paints.size())), put16(pat, 0x12, u16(paints[0].size()));
+        size_t slot = 0;
+        for (const auto& paint : paints)
+            for (const auto& [target, value] : paint) {
+                const size_t at = pat.size(), entry = 0x20 + 4 * slot++;
+                if (target == ~0u) continue;
+                put32(pat, entry, u32(at));
+                pat.resize(at + 12, 0);
+                put32(pat, at, target), put32(pat, at + 4, 4), put32(pat, at + 8, value);
+            }
+        return pat;
+    };
+    Bytes file(0x80, 0);
+    std::memcpy(file.data(), "CAR4", 4);
+    const u32 body = u32(file.size());
+    file.insert(file.end(), set.begin(), set.end());
+    const u32 wheel = u32(file.size());
+    file.insert(file.end(), set.begin(), set.end());
+    const u32 wheel_paint = u32(file.size());
+    const Bytes wheels = table({{{0xC0, 0x11111111}}, {{0xC0, 0x22222222}}});
+    file.insert(file.end(), wheels.begin(), wheels.end());
+    put32(file, 0x18, body), put32(file, 0x20, wheel), put32(file, 0x24, wheel_paint);
+    const u32 past = wheel - body + 0xC4; // a target past the body: in the wheels
+    const Bytes pat = table({{{0xC0, 0xAAAAAAAA}, {~0u, 0}}, {{0xC0, 0xBBBBBBBB}, {past, 0xCCCCCCCC}}});
+    const Bytes first = car::painted_file(file, pat, 0), second = car::painted_file(file, pat, 1);
+    CHECK(first.size() == file.size() && second.size() == file.size());
+    CHECK(gt3r::rd32(first, body + 0xC0) == 0xAAAAAAAA && gt3r::rd32(first, wheel + 0xC0) == 0x11111111);
+    CHECK(gt3r::rd32(first, wheel + 0xC4) == gt3r::rd32(set, 0xC4));
+    CHECK(gt3r::rd32(second, body + 0xC0) == 0xBBBBBBBB && gt3r::rd32(second, wheel + 0xC0) == 0x22222222 && gt3r::rd32(second, wheel + 0xC4) == 0xCCCCCCCC);
+    CHECK(car::painted_file(file, pat, 9) == file); // (no such paint: as stored)
+    const Bytes three = table({{{0xC0, 1}}, {{0xC0, 2}}, {{0xC0, 3}}}), third = car::painted_file(file, three, 2);
+    CHECK(gt3r::rd32(third, body + 0xC0) == 3 && gt3r::rd32(third, wheel + 0xC0) == gt3r::rd32(set, 0xC0)); // (the wheels have two)
+    bool refused = false;
+    try {
+        car::painted_file(file, table({{{u32(file.size()), 1}}}), 0); // (past the file: refused)
+    } catch (const gt3r::FormatError&) {
+        refused = true;
+    }
+    CHECK(refused);
+
+    // A computed body color replaces the embedded table for this build alone. The wheel still uses its own paint.
+    put32(file, 0x1C, u32(file.size()));
+    file.insert(file.end(), pat.begin(), pat.end());
+    const car::CarFile car_file = car::CarFile::parse(file);
+    const Bytes normal = car::painted_file(file, three, 1), custom = car_file.painted(file, three, 1);
+    CHECK(gt3r::rd32(normal, body + 0xC0) == 0xBBBBBBBB && gt3r::rd32(custom, body + 0xC0) == 2);
+    CHECK(gt3r::rd32(custom, wheel + 0xC0) == 0x22222222);
+}
+
+// Every car of the database has its model's files, and their name is the string the paint rows' first word numbers.
+TEST(disc_every_car_has_its_model) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        gt3r::Volume* vol = &disc->volume();
+        db::SpecDb sdb(
+            [vol](const std::string& path) -> std::optional<Bytes> {
+                const gt3r::Volume::Entry* e = vol->find(path);
+                return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+            },
+            [vol](const std::string& dir) { return vol->list_dir(dir); });
+        const db::Table *link = sdb.table("CAR_VARIATION_american"), *rows = sdb.table("VARIATIONamerican");
+        const db::Strings* pool = sdb.strings("american_StrDB");
+        if (!link || !rows || !pool) {
+            std::printf("  %s: not checked (no American names)\n", disc->info().product.c_str());
+            continue;
+        }
+        size_t cars = 0, named = 0;
+        std::vector<std::string> missing;
+        for (const db::CarEntry& c : sdb.cars()) {
+            const ByteSpan l = link->row(c.id);
+            size_t first = 0;
+            if (l.size() < 4 || !rows->rows(gt3r::rd32(l, 0), first)) continue;
+            ++cars;
+            named += pool->at(gt3r::rd32(rows->row_at(first), 0)) == c.model;
+            if (!vol->find("car/lod/" + c.model) || !vol->find("car/menu/" + c.model)) missing.push_back(c.label + " (" + c.model + ")");
+        }
+        for (const std::string& m : missing) std::printf("  no model: %s\n", m.c_str());
+        // (one car without files in the online public test: mx5_gms_05)
+        std::printf("  %zu cars, %zu named by the string, %zu without files\n", cars, named, missing.size());
+        CHECK(cars > 600 && named == cars && missing.size() == (test::online_test(*disc) && !test::spec_ii(*disc) ? 1 : 0));
+    }
+}
+
+// Every paint of every car file goes on, and the wheels of many cars differ from paint to paint (a paint's palettes of the rims).
+TEST(disc_every_paint_goes_on) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        size_t cars = 0, paints = 0, failed = 0, wheels_by_paint = 0;
+        for (const gt3r::Volume::Entry& e : disc->volume().entries()) {
+            if (e.path.compare(0, 4, "car/") != 0 || e.path.find('.') != std::string::npos) continue;
+            const Bytes f = disc->volume().read(e);
+            if (!car::CarFile::is_car(f)) continue;
+            const car::CarFile c = car::CarFile::parse(f);
+            const gt3r::Volume::Entry* beside = disc->volume().find(e.path + ".pat");
+            const Bytes pat_file = beside ? disc->volume().read(*beside) : Bytes{};
+            const ByteSpan pat = c.body_paint && c.body_paint < f.size() ? ByteSpan(f).subspan(c.body_paint) : ByteSpan(pat_file);
+            const u32 n = std::max(1u, car::paint_count(pat));
+            ++cars;
+            Bytes rims;
+            bool differ = false;
+            for (u32 p = 0; p < n; ++p) try {
+                    const Bytes painted = car::painted_file(f, pat, p);
+                    ++paints;
+                    if (!c.wheel) continue;
+                    const size_t size = mdls::read_header(ByteSpan(painted).subspan(c.wheel)).size;
+                    Bytes now(painted.begin() + c.wheel, painted.begin() + ptrdiff_t(c.wheel + size));
+                    differ |= p > 0 && now != rims;
+                    rims = std::move(now);
+                } catch (const std::exception& ex) {
+                    ++failed;
+                    std::printf("  %s paint %u: %s\n", e.path.c_str(), p, ex.what());
+                }
+            wheels_by_paint += differ;
+        }
+        std::printf("  %zu car files, %zu paints, %zu cars whose wheels differ by paint\n", cars, paints, wheels_by_paint);
+        CHECK(cars > 1000 && failed == 0 && wheels_by_paint > 500);
+    }
 }
 
 TEST(disc_cars_assemble) {
@@ -606,15 +764,17 @@ TEST(disc_cars_assemble) {
         // The tires stand on the ground and stay within the car's width.
         CHECK(std::fabs(whole.bounds_min[1]) < 0.15f && whole.bounds_max[0] < 0.95f && whole.bounds_min[0] > -0.95f);
         // Every car has wheel data and a file that parses.
-        size_t ok = 0;
+        // (The online public test's database has a row with no model and no specifications, mx5_gms_05; Spec II gives it both.)
+        size_t ok = 0, modeled = 0;
         const std::vector<db::CarEntry> cars = sdb.cars();
         for (const db::CarEntry& c : cars) {
             db::SpecDb::WheelLayout each;
             const gt3r::Volume::Entry* e = vol->find("car/lod/" + c.model);
+            modeled += e != nullptr;
             if (!e || !sdb.car_wheels(c.label, each)) continue;
             ok += each.wheelbase > 1.0f && each.wheelbase < 4.5f && each.tire_diameter[0] > 0.3f && each.tire_width[0] > 0.08f;
         }
-        CHECK(ok + 3 >= cars.size()); // (all but the three oldest cars, whose wheels are narrower than the check allows)
+        CHECK(ok + 3 >= modeled && modeled + (test::online_test(*disc) && !test::spec_ii(*disc) ? 1 : 0) == cars.size()); // (all but the three oldest cars, whose wheels are narrower than the check allows)
         std::printf("  %zu of %zu cars have a wheel layout\n", ok, cars.size());
     }
 }
@@ -749,7 +909,7 @@ TEST(disc_tail_lamps_by_lamp_materials) {
                     const ByteSpan pat = c.body_paint && c.body_paint < f.size() ? ByteSpan(f).subspan(c.body_paint) : ByteSpan(pat_file);
                     Bytes painted;
                     ByteSpan body = ByteSpan(f).subspan(c.body);
-                    if (car::paint_count(pat)) painted = car::apply_paint(body, pat, 0), body = painted;
+                    if (car::paint_count(pat)) painted = car::painted_file(f, pat, 0), body = ByteSpan(painted).subspan(c.body);
                     const Count off = count(body, 0, 0), on = count(body, 1, 0), night = count(body, 0, 1);
                     const std::string name = e.path.substr(std::strlen(folder));
                     ++bodies;
@@ -1108,7 +1268,8 @@ TEST(disc_course_color_animations) {
         if (const gt3r::Volume::Entry* r5 = disc->volume().find("crs/route5")) {
             const Bytes d5 = disc->volume().read(*r5);
             const course::CourseFile c5 = course::CourseFile::parse(d5);
-            const gt3r::gtm1::Gtm1 g5 = gt3r::gtm1::Gtm1::parse(mdls::to_gtm1(c5.section(d5, course::kSlotReflection)));
+            const Bytes reflection = mdls::to_gtm1(c5.section(d5, course::kSlotReflection));
+            const gt3r::gtm1::Gtm1 g5 = gt3r::gtm1::Gtm1::parse(reflection);
             std::vector<gt3r::gtm1::ClutSet> wet;
             gt3r::gtm1::Options o5;
             o5.clut_sets = &wet;
@@ -1150,7 +1311,7 @@ TEST(disc_car_grille_holes_keep_all_or_nothing) {
         const ByteSpan pat = c.body_paint && c.body_paint < f.size() ? ByteSpan(f).subspan(c.body_paint) : ByteSpan(pat_file);
         Bytes painted;
         ByteSpan body = ByteSpan(f).subspan(c.body);
-        if (car::paint_count(pat)) painted = car::apply_paint(body, pat, 0), body = painted;
+        if (car::paint_count(pat)) painted = car::painted_file(f, pat, 0), body = ByteSpan(painted).subspan(c.body);
         size_t holes = 0;
         for (int lod = 0; lod < 3; ++lod) {
             gt3r::gtm1::Options o; // (as the showroom builds its cars)

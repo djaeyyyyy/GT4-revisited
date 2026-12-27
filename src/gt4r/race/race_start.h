@@ -68,7 +68,9 @@ PlannedStart plan_start(const StartRace& race, size_t car, int grid_place, std::
 // The driving line a car's driver starts on (0x363B10's end): the main line for a car its driver drives up to its start
 // (kinds 2 ..); else the passing line 7 for a car driven by a pad, and for a computer's on the grid the line of its place
 // (0x620AD8's row of six), the side lines 1 and 2 exchanged where the grid's second place lies on the first's other side.
-int first_line(const StartRace& race, const PlannedStart& p, bool pad, int grid_place, const sim::Program& program);
+// An extension place (past the road's grid) with a start position takes the nearest available line there instead.
+int first_line(const StartRace& race, const PlannedStart& p, bool pad, int grid_place, const sim::Program& program,
+               float start_v = 0.0f, const course::Vec3* start_pos = nullptr);
 
 // A planned start into the session's entry: its line or its section's place, and a moving start from the grid (kind 0 with a speed:
 // 0x363B10 gives it at 0x3646A8 whatever the kind), its throttle open on a straight of its driver's line (0x463B98).

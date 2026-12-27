@@ -184,6 +184,31 @@ TEST(menu_cross_transition) {
     if (p.blocks) CHECK((*p.blocks)[0] < (*p.blocks)[31] && (*p.blocks)[0] >= 1);
 }
 
+// A page taken directly from the stack keeps its identity when the stack changes.
+TEST(menu_page_taken_from_its_stack) {
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
+    const auto project = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
+    name string {"TestProject"}
+    children [2] {
+        RootWindow { name string {"Map"} }
+        RootWindow { name string {"Shop"} }
+    }
+})")));
+    const auto map = project->child("Map"), shop = project->child("Shop");
+    rt.open_page(map, true);
+    rt.open_page(shop, false);
+    CHECK(rt.open_pages().size() == 2);
+    if (rt.open_pages().size() != 2) return;
+    rt.close_page(rt.open_pages().front());
+    CHECK(!rt.log().empty() && rt.log().back() == "page Map closed");
+    CHECK(rt.open_pages().size() == 1 && rt.current_page() == shop.get());
+    rt.open_page(map, false);
+    CHECK(rt.open_pages().size() == 2);
+    if (rt.open_pages().size() != 2) return;
+    rt.open_page(rt.open_pages().front(), true);
+    CHECK(rt.open_pages().size() == 1 && rt.current_page() == shop.get());
+}
+
 // A page opened behind a transition: its music is asked for, and keys are taken, only as the transition comes in (issue #535).
 TEST(menu_transition_holds_keys_and_music) {
     menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });

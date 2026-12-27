@@ -39,11 +39,11 @@ The race asks itself its kind (`RaceBase` virtual 52: 0 or 3 for a race, **4** f
 wheel's load (`RaceCarModel` virtual 19, 0x390200) takes `wheel/menu/<label>` whenever +0x14 is set, else the caller's
 choice: so Photo Travel's car stands on its showroom wheels, modelled spokes and all (the race sets' faces are a
 picture on a disc: R32 GT-R `niss0078`'s race wheels 112 triangles and a 64 x 64 face, its showroom wheels 1,320). A
-fitted wing is read by the caller's choice alone (0x390340). Ours: Photo Travel draws the showroom body and wheels
-(`WorldSetup::showroom_cars`) 🔎 which of the two bodies the original draws in the finder and the exposure has not
-been read; the reported picture of the original's finder shows the modelled wheel. Races (ours, `[video]
-showroom_wheels`): the cars' nearest wheels and tires are the showroom model's too, on the race body (docs/formats/model.md
-"Showroom wheels in races").
+fitted wing is read by the caller's choice alone (0x390340). The body drawn is the race model's: ✔ by picture (Brooklyn
+at night, the Ford GT in the finder and in the photo): its lenses lit by the course's night flag, its soft thrown
+shadow; the showroom body has neither. Ours: Photo Travel draws the race body on the showroom wheels whatever the races'
+option (`WorldSetup::showroom_wheels`). Races (ours, `[video] showroom_wheels`): the cars' nearest wheels and tires are
+the showroom model's too, on the race body (docs/formats/model.md "Showroom wheels in races").
 
 `photo_labo` (0x1C7A88): the project `labomode`, no page named, again and again until
 `main::game.menu_result` is `exit`; `print` runs the project `print` in between, `develop` a film's

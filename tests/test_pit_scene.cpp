@@ -7,6 +7,8 @@
 #include "gt4r/race/license_scene.h"
 #include "gt4r/race/pit_scene.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -125,17 +127,50 @@ TEST(pit_scene_stop_disc) {
         c.stage = 3, c.refuelling = true;
         run(400);
         CHECK(scene.wheels_off(0) && scene.hose());
-        c.refuelling = false;
-        run(700);
+        // A replay seeks back into the work. The wheels, both camera poses and the next sounds must match
+        // the first pass, even after the crew has packed up.
+        const auto wheels = [&] {
+            std::vector<gt3r::render::DrawItem> items;
+            std::vector<PitScene::Wheel> carried;
+            scene.add_items(items, carried, 0);
+            std::vector<std::array<float, 16>> frames;
+            for (const auto& w : carried) frames.push_back(w.frame.m);
+            return frames;
+        };
+        const auto keyframe = scene.running();
+        const auto working = wheels();
+        CHECK(working.size() == 8);
+        PitScene::CameraShot now, before;
+        CHECK(scene.camera(0, now) && scene.camera(0, before, true));
+        const size_t heard = sounds.size();
+        const auto finish_stop = [&, box = c] {
+            c = box;
+            c.refuelling = false;
+            run(700);
+            PitScene::CameraShot end;
+            CHECK(scene.camera(0, end));
+            for (int k = 0; k < 4; ++k) CHECK(scene.man(0, k).done);
+            c.stage = 5, c.kind = 4;
+            run(60);
+            c.stage = 0, c.kind = 5;
+            run(2);
+            CHECK(!scene.active(0));
+            return end;
+        };
+        const auto end = finish_stop();
         bool gun = false, nut = false, tank = false;
         for (const std::string& n : sounds) gun |= n == "wheelgun", nut |= n == "dropnut", tank |= n == "oiltank";
         CHECK(gun && nut && tank);
-        for (int k = 0; k < 4; ++k) CHECK(scene.man(0, k).done);
-        c.stage = 5, c.kind = 4;
-        run(60);
-        c.stage = 0, c.kind = 5;
-        run(2);
-        CHECK(!scene.active(0));
+        scene.set_running(keyframe);
+        CHECK(scene.wheels_off(0) && scene.hose() && wheels() == working);
+        PitScene::CameraShot shot;
+        CHECK(scene.camera(0, shot) && shot.view.m == now.view.m);
+        CHECK(scene.camera(0, shot, true) && shot.view.m == before.view.m);
+        const auto first = sounds;
+        sounds.resize(heard);
+        shot = finish_stop();
+        CHECK(shot.view.m == end.view.m && shot.shot == end.shot);
+        CHECK(sounds == first);
         // No tires wanted: nobody at the wheels.
         c.stage = 1, c.kind = 2, c.service = 0x18;
         run(10);
@@ -250,6 +285,7 @@ TEST(pit_scene_sounds_disc) {
         for (int hold = 0x2D0; hold > 0; --hold) {
             now = float(0x2D0 - hold) / 60;
             c.stage = hold >= 0x285 ? 2 : hold >= 0x3C ? 3 : 4;
+            if (hold == 59) c.service = 0x200; // replay leaves the tires-on bit set
             // (the fuel went in for 1.7 s there)
             c.refuelling = c.stage == 3 && refuel++ < 102;
             scene.step({&c, 1}, 0, 1 / 60.0f, sound);
@@ -265,6 +301,7 @@ TEST(pit_scene_sounds_disc) {
             }
         };
         is("jackup", {0});
+        CHECK(at["jackdown"].size() == 1);
         is("oiltank", {1.25f, 2.95f});
         is("wheelgun", {1.50f, 1.85f, 1.89f, 1.97f, 8.38f, 8.69f, 8.81f});
         is("dropnut", {2.69f, 2.77f});
@@ -276,10 +313,11 @@ TEST(pit_scene_sounds_disc) {
 
 TEST(pit_car_files_disc) {
     if (test::discs().empty()) SKIP("set GT4R_DISC");
-    size_t ran = 0, cars = 0;
+    size_t ran = 0;
     for (const auto& disc : test::discs()) {
         if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
         ++ran;
+        size_t cars = 0;
         gt3r::Volume& vol = disc->volume();
         for (const std::string& name : vol.list_dir("car/lod")) {
             const gt3r::Volume::Entry* e = vol.find("car/lod/" + name);
@@ -300,10 +338,11 @@ TEST(pit_car_files_disc) {
 // The light on the roads: in the open everywhere but for some; the night's courses' lamps and their lists.
 TEST(road_light_disc) {
     if (test::discs().empty()) SKIP("set GT4R_DISC");
-    size_t ran = 0, lamps = 0, dark = 0, lit = 0;
+    size_t ran = 0;
     for (const auto& disc : test::discs()) {
         if (disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
         ++ran;
+        size_t lamps = 0, dark = 0, lit = 0;
         for (const std::string name : {"tsukuba", "trialmt", "route5", "lasvegas", "paris_rally"}) {
             const gt3r::Volume::Entry* e = disc->volume().find("crs/" + name);
             CHECK(e != nullptr);
@@ -324,6 +363,112 @@ TEST(road_light_disc) {
         }
         CHECK(lamps == 296 + 71 + 215);
         CHECK(lit > dark && dark > 100);
+    }
+    if (!ran) SKIP("the American disc is not among GT4R_DISC");
+}
+
+namespace {
+// Each node's place apart at two times of a sequence (the tire men's two clips halfway, m): the farthest.
+float farthest(const menu::SkeletonMotion& m, int sequence, float a, float b) {
+    const auto x = m.nodes(m.pose(sequence, a, 0.5f), gt3r::render::Mat4::identity());
+    const auto y = m.nodes(m.pose(sequence, b, 0.5f), gt3r::render::Mat4::identity());
+    float most = 0;
+    for (const auto& [name, f] : x)
+        if (const auto it = y.find(name); it != y.end())
+            most = std::max(most, std::hypot(f.m[12] - it->second.m[12], f.m[13] - it->second.m[13], f.m[14] - it->second.m[14]));
+    return most;
+}
+} // namespace
+
+// The marks the crew waits at (two frames each): a man stands still in a mark's last frame, the pose the next movement begins
+// from, with no sounds while he waits, and moves on from it a step into the next movement once his number comes.
+TEST(pit_crew_marks_disc) {
+    using race::PitScene;
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        const gt3r::Volume::Entry* e = disc->volume().find("pit/pit_001");
+        if (!e || disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        ++ran;
+        const Bytes file = disc->volume().read(*e);
+        std::map<std::string, menu::SkeletonMotion::Name> names;
+        const auto motions = menu::SkeletonMotion::parse_all(ByteSpan(file).subspan(rd32(file, 4)), names);
+        const float dt = 1 / 60.0f;
+        size_t marks = 0;
+        for (const char* who : {"tiremanLF_1seq", "tiremanRF_1seq", "tiremanLR_1seq", "tiremanRR_1seq", "fuelman_1seq", "lollipopman_1seq"}) {
+            const auto& n = names[who];
+            const auto& m = motions[size_t(n.object)];
+            const auto& q = m.sequences[size_t(n.sequence)];
+            for (size_t i = 0; i < q.entries.size(); ++i) {
+                const auto& mark = q.entries[i];
+                if (mark.number < 0 || mark.duration >= 0.05f) continue;
+                ++marks;
+                const int want = mark.number;
+                float t = mark.start;
+                for (int s = 0; s < 120; ++s) {
+                    const float was = t;
+                    t = PitScene::hold_at_mark(q, was, q.advance(was, dt, want), want);
+                    CHECK(q.at(t) == &mark);
+                    if (s < 2) continue;
+                    CHECK(t == was);
+                    for (const char* ev : {"wheel_gun", "wheel_nut", "tire_sound2", "jack_up"}) CHECK(m.events(n.sequence, ev, was, t, dt) == 0);
+                }
+                CHECK(t > mark.start + mark.duration - dt && t < mark.start + mark.duration);
+                if (i + 1 == q.entries.size()) continue;
+                // On to the next movement: a step into it, its first frame being the one held.
+                const auto& next = q.entries[i + 1];
+                const float moved = PitScene::hold_at_mark(q, t, q.advance(t, dt, want + 1), want + 1);
+                CHECK(q.at(moved) == &next);
+                CHECK(moved > next.start && moved <= next.start + dt);
+                if (std::string(who) == "tiremanLF_1seq" && want == 0) {
+                    // (The mark's first frame has the left front man's upper arm 5 cm from where the next movement begins.)
+                    CHECK(farthest(m, n.sequence, mark.start, next.start) > 0.04f);
+                    CHECK(farthest(m, n.sequence, t, next.start) < 0.001f);
+                }
+            }
+        }
+        CHECK(marks == 15);
+    }
+    if (!ran) SKIP("the American disc is not among GT4R_DISC");
+}
+
+// The wheels' nodes in every segment of their channels: through a whole stop each tire man's old wheel goes from the hub to the
+// ground and his new one from the ground to the hub, never more than a hand's speed in a step.
+TEST(pit_crew_wheels_disc) {
+    using race::PitScene;
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        const gt3r::Volume::Entry* e = disc->volume().find("pit/pit_001");
+        if (!e || disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
+        ++ran;
+        const Bytes file = disc->volume().read(*e);
+        std::map<std::string, menu::SkeletonMotion::Name> names;
+        const auto motions = menu::SkeletonMotion::parse_all(ByteSpan(file).subspan(rd32(file, 4)), names);
+        for (const char* who : {"tiremanLF_1seq", "tiremanRF_1seq", "tiremanLR_1seq", "tiremanRR_1seq"}) {
+            const auto& n = names[who];
+            const auto& m = motions[size_t(n.object)];
+            const auto& q = m.sequences[size_t(n.sequence)];
+            const auto at = [&](float t, const char* node) {
+                const auto f = m.nodes(m.pose(n.sequence, t, 0.5f), gt3r::render::Mat4::identity()).at(node).m;
+                return std::array<float, 3>{f[12], f[13], f[14]};
+            };
+            const auto apart = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+                return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+            };
+            const std::array<float, 3> hub{0, 0.46f, 0};
+            float t = 0, step = 0;
+            CHECK(apart(at(t, "tire0"), hub) < 0.01f && apart(at(t, "tire1"), hub) > 1);
+            for (int i = 0; i < 1100; ++i) {
+                const int want = i < 120 ? 0 : i < 240 ? 1 : 2;
+                const float was = t;
+                t = PitScene::hold_at_mark(q, was, q.advance(was, 1 / 60.0f, want), want);
+                for (const char* node : {"tire0", "tire1"}) step = std::max(step, apart(at(was, node), at(t, node)));
+            }
+            CHECK(q.at(t)->number == 2);
+            CHECK(apart(at(t, "tire0"), hub) > 1 && apart(at(t, "tire1"), hub) < 0.01f);
+            CHECK(step < 0.1f);
+        }
     }
     if (!ran) SKIP("the American disc is not among GT4R_DISC");
 }

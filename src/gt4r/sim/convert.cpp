@@ -167,7 +167,7 @@ void engine(Spec& s, const Program& program, ParamBlock& p, s32 power_rule) {
     // The last torque word, when 0, is the one before it (in the spec).
     if (s.h(0xD6 + 2 * n) == 0) s.set_h(0xD6 + 2 * n, s.h(0xD4 + 2 * n)), n = s.b(0xBF);
     for (u32 i = 0; i < n; ++i) p.set_f(kE + 0x0C + 4 * i, int_to_f(s32(s.b(0xC0 + i)) * 100) * kRpm);
-    const F low = s.b(0x10C) ? int_to_f(s.b(0x10C)) * kCenti : kOne;
+    const F low = s.low_factor() ? int_to_f(s.low_factor()) * kCenti : kOne;
     F high = s.h(0x10A) ? int_to_f(s.h(0x10A)) * kMilli : kOne;
     const F x0 = p.f(kE + 0x0C), xn = p.f(kE + 0x08 + 4 * n);
     F out = s.h(0x108) ? int_to_f(s.h(0x108)) * kMilli : kOne;
@@ -518,13 +518,18 @@ void damper_fit(F v1, F f1, F v2, F f2, F& t, F& o, F& g) {
 void suspension(const Spec& s, const Program& program, ParamBlock& p, u32 at, u32 blk, u8 ratio) {
     const F mr = int_to_f(ratio) * kCenti;
     p.set_f(at + 0x14, (int_to_f(s.b(blk)) * F::raw(0x4474FFFE)) * mr);
+    // The online public test's converter (0x224338, called with its flag set) takes the motion ratio twice: the spring's
+    // rate at the wheel, and the dampers' forces below.
+    const bool twice = program.release() == Release::OnlineTest;
+    if (twice) p.set_f(at + 0x14, p.f(at + 0x14) * mr);
     p.set_f(at + 0x14, europe_share(program, 0x151, p.f(at + 0x14)));
     const F scale = kHundred / int_to_f(ratio);
     const bool linear = program.b(Program::kStatic + 0x101) != 0;
     for (u32 k = 0; k < 2; ++k) {
         const u32 b = blk + 4 + 4 * k;
-        const F f1 = europe_share(program, 0x152, (int_to_f(s.b(b + 1)) * F::raw(0x40A00000)) * kG);
-        const F f2 = europe_share(program, 0x152, (int_to_f(s.b(b + 3)) * F::raw(0x40A00000)) * kG);
+        F f1 = europe_share(program, 0x152, (int_to_f(s.b(b + 1)) * F::raw(0x40A00000)) * kG);
+        F f2 = europe_share(program, 0x152, (int_to_f(s.b(b + 3)) * F::raw(0x40A00000)) * kG);
+        if (twice) f1 = f1 * mr, f2 = f2 * mr; // (the online public test's 0x2240A0: the dampers' forces at the wheel)
         F v1 = int_to_f(s.b(b)) * kCenti, v2 = int_to_f(s.b(b + 2)) * kCenti;
         v1 = v1 * scale, v2 = v2 * scale;
         const u32 o = at + 0x18 + 0x0C * k;

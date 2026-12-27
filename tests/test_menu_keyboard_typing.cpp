@@ -17,10 +17,7 @@ TEST(disc_menu_name_entry_typed) {
     fs::remove_all(dir);
     fs::create_directories(dir);
     Flow f(*disc, "US", dir.string(), false);
-    f.rt->boot();
-    f.rt->start_project(f.rt->first_project());
-    for (int i = 0; i < 400 && f.page() != "EntryRoot" && !f.rt->finished(); ++i) f.rt->update();
-    f.rt->settle();
+    f.boot_to_name_entry();
     CHECK(f.page() == "EntryRoot");
     menu::LiveWidget* keyboard = menu::KeyboardTyping::keyboard_of(f.rt->current_page());
     CHECK(keyboard && keyboard->name == "Keyboard");
@@ -35,10 +32,17 @@ TEST(disc_menu_name_entry_typed) {
     };
     const std::string name = typed("dRIVER 7!");
     std::printf("  typed \"dRIVER 7!\": \"%s\"\n", name.c_str());
-    CHECK(name == "Driver"); // (no keys for the digit, the space or the mark)
-    CHECK(typed("\b\b") == "Driv");
-    CHECK(typed("abcdefghij") == "Drivabcdef"); // (10 letters at most)
-    CHECK(typed("\n") == "Drivabcdef" && f.page() != "EntryRoot"); // Enter: the page's own question
+    if (test::spec_ii(*disc)) { // (its boards have the capitals, the digits and the marks: as typed, 30 characters at most)
+        CHECK(name == "dRIVER 7!");
+        CHECK(typed("\b\b") == "dRIVER ");
+        CHECK(typed("abcdefghijklmnopqrstuvwxyz") == "dRIVER abcdefghijklmnopqrstuvw");
+        CHECK(typed("\n") == "dRIVER abcdefghijklmnopqrstuvw" && f.page() != "EntryRoot");
+    } else {
+        CHECK(name == "Driver"); // (no keys for the digit, the space or the mark)
+        CHECK(typed("\b\b") == "Driv");
+        CHECK(typed("abcdefghij") == "Drivabcdef"); // (10 letters at most)
+        CHECK(typed("\n") == "Drivabcdef" && f.page() != "EntryRoot"); // Enter: the page's own question
+    }
     std::printf("  after Enter: %s\n", f.page().c_str());
     fs::remove_all(dir);
 }

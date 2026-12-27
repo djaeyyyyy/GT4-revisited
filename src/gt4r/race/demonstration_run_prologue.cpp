@@ -112,10 +112,10 @@ DemonstrationRun run_demonstration(Disc& disc, db::SpecDb& sdb, const std::strin
             sim::rules::event_wear_bytes(ev->bytes.data(), rule_block);
             session.set_wear_rules(rule_block, !session.loose(), program);
         }
-        PitZone zone;
+        LicenseRoad zone;
         std::unique_ptr<sim::ai::Field> field;
         if (ad) {
-            zone = pit_zone(*lines);
+            zone.set_pit_zone(*lines);
             sim::ai::Pace pace = sim::ai::pace_for(*ev);
             pace.start_speed = rolling ? rr.start_speed[0] : 0;
             std::vector<size_t> cars(entries.size());

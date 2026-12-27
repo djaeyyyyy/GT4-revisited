@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+namespace gt3r {
+struct ModInfo;
+} // namespace gt3r
+
 namespace gt3r::texture_pack {
 class Pcsx2Index;
 } // namespace gt3r::texture_pack
@@ -32,6 +36,11 @@ std::string pcsx2_mod_id(const std::string& pack);
 // 16:9: at least 20, and a tenth of those whose disc size the name gives, 4/3 wider in shape than the disc's picture (PNG sizes
 // read from the files' headers; of a pack with more than 400 such pictures, 400 spread over the list).
 bool squeezed_for_16_9(const std::vector<std::pair<std::string, std::string>>& pictures);
+// squeezed_for_16_9 of a mod's PCSX2 pictures. A registered pack's answer is kept in its mod's folder (kSqueezedFile) with
+// the list it was found for, so the check reads no picture again until the list changes: on Android each is opened through
+// the picked folder's documents provider.
+inline constexpr const char* kSqueezedFile = "pcsx2-16x9.txt";
+bool mod_squeezed_for_16_9(const gt3r::ModInfo& mod);
 
 struct Pcsx2Conversion {
     bool ok = false;      // a picture converted

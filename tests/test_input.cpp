@@ -262,6 +262,44 @@ TEST(input_console_layout) {
     CHECK(read_port(pad_port(menu, menu), PortConfig(), Mode::DriveNoDirections).frame.throttle == 1);
 }
 
+TEST(input_mouse_pedals_on_the_console_layout) {
+    // Mouse steering's pedals reach the console's layout through the race pad (pad_port's buttons are the menu pad's), part way as
+    // far as the mouse's ramp has them: Cross the Accel key, Square the Brake key.
+    const PadState idle = pad_of({});
+    PadState mouse = pad_of({PadButton::Cross, PadButton::Square});
+    mouse.pressure[size_t(PadButton::Cross)] = 128, mouse.pressure[size_t(PadButton::Square)] = 64;
+    GamePort port = pad_port(idle, mouse);
+    CHECK(read_port(port, PortConfig()).frame.throttle == 0);
+    press_mouse_pedals(port, mouse, PortConfig());
+    RaceInput in = read_port(port, PortConfig());
+    CHECK((in.frame.flags & 6) == 6 && std::abs(int(in.frame.throttle) - 2056) <= 2 && std::abs(int(in.frame.brake) - 1028) <= 2);
+    // Fully pressed: the button, as a full press of the pad's.
+    mouse.pressure[size_t(PadButton::Cross)] = 255;
+    port = pad_port(idle, mouse);
+    press_mouse_pedals(port, mouse, PortConfig());
+    CHECK(read_port(port, PortConfig()).frame.throttle == 1 && !(read_port(port, PortConfig()).frame.flags & 2));
+    // A key the player holds fully stays fully pressed under the mouse's part way.
+    const PadState key = pad_of({PadButton::Cross});
+    mouse.pressure[size_t(PadButton::Cross)] = 40;
+    port = pad_port(key, mouse);
+    press_mouse_pedals(port, mouse, PortConfig());
+    CHECK(read_port(port, PortConfig()).frame.throttle == 1 && !(read_port(port, PortConfig()).frame.flags & 2));
+    // The button configuration's Accel key is the one pressed (R2 here), part way.
+    PortConfig c;
+    set_button(c.of(Device::DualShock2), Device::DualShock2, "R2", ButtonAction::Accel);
+    set_button(c.of(Device::DualShock2), Device::DualShock2, "CROSS", ButtonAction::ShiftUp);
+    mouse.pressure[size_t(PadButton::Cross)] = 128;
+    port = pad_port(idle, mouse);
+    press_mouse_pedals(port, mouse, c);
+    in = read_port(port, c);
+    CHECK((in.frame.flags & 2) && std::abs(int(in.frame.throttle) - 2056) <= 2 && in.frame.shift == 0);
+    // Nothing pressed: nothing changes.
+    port = pad_port(idle, idle);
+    press_mouse_pedals(port, idle, PortConfig());
+    in = read_port(port, PortConfig());
+    CHECK(in.frame.throttle == 0 && in.frame.brake == 0);
+}
+
 TEST(input_wheel) {
     // A 900 degree wheel as the Driving Force Pro: the frame's 4096 is 450 degrees; a wheel set to 450 degrees asks for half of
     // it at its lock; as a Driving Force (200 degrees) the same wheel is at full command from 100 degrees on.

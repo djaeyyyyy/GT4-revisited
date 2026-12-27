@@ -201,6 +201,7 @@ void RemoteCar::apply(const CarSnapshot& s, s64 clock) {
 void RemoteCar::advance(const CarSnapshot& s) {
     if (have_) {
         car_->restore(0, *base_);
+        car_->set_pedal_style(0, s.entry.pedal_style); // (its owner may change the gearbox while driving)
         cursor_ = ServiceEvent::state_moment(base_clock_);
         const s64 steps = (s64(s.clock) - base_clock_) / kClockPerStep;
         s64 at_clock = s64(s.clock) - std::min<s64>(steps, kMaxReplay) * kClockPerStep;
@@ -212,6 +213,7 @@ void RemoteCar::advance(const CarSnapshot& s) {
     if (physics_) apply_events(ServiceEvent::state_moment(s.clock) - 1);
     put_motion(*car_, 0, s.motion);
     car_->set_driver_kind(0, s.entry.driver_kind);
+    car_->set_pedal_style(0, s.entry.pedal_style);
     snap_ = s;
     have_ = true;
     held_ = s.input_count ? s.inputs[0] : PadInput{};

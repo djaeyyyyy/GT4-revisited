@@ -4,6 +4,7 @@
 #include "test_framework.h"
 
 #include "diff.h"
+#include "orig.h"
 #include "gt4r/sim/program.h"
 
 using namespace gt4r;
@@ -39,6 +40,88 @@ TEST(sim_program_converter_block_equal) {
     for (const auto& [o, n] : r.varied_off) std::printf("  varied +0x%04X differs on %zu cars\n", o, n);
     CHECK(r.block_equal == r.cars);
     CHECK(r.varied_equal == r.cars);
+    CHECK(r.stock_equal());
+}
+
+// The online public test's converter (its own rules: the motion ratio taken twice, physics.md "The releases") against
+// ours on every car, its block read in v1.01's layout.
+static void on_sim_program_converter_block_equal_online_test(Disc* disc) {
+    const diff::ParamsResult r = diff::run_params(*disc, false);
+    CHECK(r.ran && r.cars > 700 && r.unfinished == 0);
+    for (const auto& [o, n] : r.block_off) std::printf("  block +0x%04X differs on %zu cars\n", o, n);
+    CHECK(r.block_equal == r.cars);
+    CHECK(r.varied_equal == r.cars);
+    CHECK(r.stock_equal());
+}
+TEST(sim_program_converter_block_equal_online_test) { test::each_online_test_disc(on_sim_program_converter_block_equal_online_test); }
+
+// The CLI must reject incomplete sweeps, including a tuned-only mismatch. Individual
+// field differences from the older converter are diagnostic only during the stock pass.
+TEST(sim_program_params_exit_conditions) {
+    diff::ParamsResult r;
+    r.ran = true;
+    CHECK(!r.stock_equal() && !r.garage_equal());
+    r.cars = r.block_equal = 1;
+    CHECK(!r.stock_equal() && !r.garage_equal());
+    r.varied_equal = 1;
+    r.fields.push_back({"figure", 1, 0, 0, {}});
+    CHECK(r.stock_equal() && r.garage_equal());
+    r.fields[0].off = 1;
+    CHECK(r.stock_equal() && !r.garage_equal());
+    r.fields[0].off = 0;
+    r.unfinished = 1;
+    CHECK(!r.stock_equal() && !r.garage_equal());
+    r.unfinished = r.block_equal = 0;
+    CHECK(!r.stock_equal() && !r.garage_equal());
+}
+
+// Cars as a garage tunes them and as the computer enters them: each part that fits alone, each setting over its range and
+// past it, whole mixed builds with a worn engine, a computer's car's inputs and loose courses, and the disc's opponents. The
+// parts' settings, the made gears, the spec, the block, the menus' figures (power, torque, evaluation, weight) and the
+// settings pages' charts are the program's on every case.
+static void check_garage(Disc& disc) {
+    const diff::ParamsResult r = diff::run_garage(disc, false, 72, 30, 3, 5);
+    CHECK(r.ran && r.cars > 1500);
+    CHECK(r.garage_equal());
+    for (const auto& [o, n] : r.block_off) std::printf("  block +0x%04X differs on %zu cases\n", o, n);
+    CHECK(r.block_equal == r.cars);
+    for (const diff::Field& f : r.fields) {
+        if (f.off) std::printf("  %s: %zu of %zu differ (%s)\n", f.name.c_str(), f.off, f.values, f.where.c_str());
+        CHECK(f.values > 250 && f.off == 0);
+    }
+}
+
+TEST(sim_program_garage_equal) {
+    Disc* disc = full_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    check_garage(*disc);
+}
+
+static void on_sim_program_garage_equal_online_test(Disc* disc) {
+    check_garage(*disc);
+}
+TEST(sim_program_garage_equal_online_test) { test::each_online_test_disc(on_sim_program_garage_equal_online_test); }
+
+// A missing Japanese entry point leaves entire categories of the garage comparison empty even
+// when every block it did compare matched. The Traditional Chinese edition has its own executable.
+TEST(sim_program_garage_equal_japan) {
+    for (const auto& disc : test::discs())
+        if (disc->info().serial == "SCPS_170.01") {
+            check_garage(*disc);
+            return;
+        }
+    SKIP("needs the Japanese Gran Turismo 4 disc (SCPS-17001) in GT4R_DISC");
+}
+
+TEST(sim_program_script_ops_equal) {
+    bool any = false;
+    for (const auto& disc : test::discs()) {
+        const auto& serial = disc->info().serial;
+        if (serial != "SCUS_973.28" && serial != "SCPS_170.01" && !test::online_test(*disc)) continue;
+        CHECK(diff::run_script_ops(*disc));
+        any = true;
+    }
+    if (!any) SKIP("needs a US, Japanese or online public test disc (GT4R_DISC)");
 }
 
 TEST(sim_program_params_equal) {

@@ -64,6 +64,12 @@ struct Params {
     bool straight_bonus = false; // +0x78 the arcs' speed raised while the heading error is small
     F bonus_angle, bonus_speed;  // +0x7C (rad) / +0x80 (m/s)
     std::array<F, 3> grip{F(1.0f), F(1.0f), F(1.0f)}; // +0xA8 the arcs' grip by tire class
+    // The online public test's own (its set-up 0x2D9A90): +0xC0 the set's byte 0x1E, the look ahead measured along the line;
+    // +0xC1 the set's byte 0x2A.
+    bool along_line = false;
+    u8 look_by_speed = 0;      // +0xC1 on: the look ahead by speed from look_curve (0x2D7C50), else from look_min .. look_max
+    std::array<F, 3> look_curve{}; // +0xB4 .. +0xBC: the look ahead (m) at rest, 100 and 200 km/h (the set's bytes 0x27 ..
+                                   // 0x29, else the program's defaults)
     gt3r::sim::exact::Aids aids;                      // +0x24 .. the driving aids (rules::driver_block)
 };
 
@@ -71,6 +77,13 @@ struct Params {
 struct Pace {
     // The event's percents per driveline class (RACE row: throttle, braking, arcs' speeds; 0: 100).
     std::array<u8, 4> throttle{}, brake{}, corner{};
+    // A car's own percents in their place (by the session's car; past the end or none: the event's): an online race's CPU cars,
+    // each with its skill.
+    struct Own {
+        std::array<u8, 4> throttle{}, brake{}, corner{};
+    };
+    std::vector<std::optional<Own>> own;
+    Own percents(size_t car) const { return car < own.size() && own[car] ? *own[car] : Own{throttle, brake, corner}; }
     // The rubber band (RACE row): the cars ahead of the reference slowed, those behind hurried, by up to these shares
     // past `start` metres, fully past `full` metres. All 0: none.
     float slow = 0, slow_start = 0, slow_full = 0, fast = 0, fast_start = 0, fast_full = 0, global = 1;
@@ -98,6 +111,9 @@ struct Pace {
     bool strip = false;
     // The course's start code's fourth digit (K +0xCBE9, 0x463AE0): not 0, no long look ahead off a standing start.
     u8 start_look = 0;
+    // The course's COURSE +0x12 (K +0xCBDE): 1 a course without a lap. The online public test's cars stop after a run on one
+    // (Field::finish).
+    u8 way = 0;
 };
 
 // What a driver did, for checks and tools.
@@ -173,6 +189,11 @@ public:
     bool course_rate(size_t i, gt3r::ee::F& x) const override {
         if (s_->gt4_rules()) x = s_->gt4_record(i).near.course_rate;
         return s_->gt4_rules();
+    }
+    bool rank(size_t i, int& r) const override {
+        if (!s_->race_places()) return false;
+        r = s_->record(i).rank;
+        return true;
     }
     bool wear_on() const override { return s_->wear_rules().tread_on != 0 || s_->wear_rules().second_on != 0; }
     bool japan() const override { return s_->japan(); }
@@ -396,6 +417,7 @@ public:
         gt3r::ee::F pd_rate;      // F +0x484
         std::array<u8, 0x40> record{}; // car +0x8C (B-spec)
         int car_class = 0;
+        bool ended = false;       // F +0x4B2: the car's run was ended
         int threat = -1;                                        // D +0x53
         gt3r::ee::F threat_gap{1000.0f}, threat_rate{-1000.0f}; // D +0x60 / +0x64
     };
@@ -439,6 +461,7 @@ private:
     gt3r::ee::F pedal(const Driver& d) const;
     void idle(Driver& d);
     void stop(Driver& d, gt3r::ee::F steer);
+    void stop_over(Driver& d);
     gt3r::ee::F hold_speed(const Driver& d, gt3r::ee::F target) const;
     void traffic(Driver& d);
     bool request_line(Driver& d, int line, bool at_once);
@@ -458,6 +481,8 @@ private:
 
     void init(const course::AiData& data, const Program& program, std::span<const size_t> computer);
     void setup(Driver& d);
+    void event_percents(const Driver& d, int& throttle, int& brake, int& corner) const;
+    static void apply_percents(Driver& d, int throttle, int brake, int corner);
     std::array<std::optional<std::array<u8, 0x80>>, 4> sets_; // the course's driver sets by driveline class
 
     std::shared_ptr<const SessionCars> own_cars_; // (a copy shares it: it reads the session)

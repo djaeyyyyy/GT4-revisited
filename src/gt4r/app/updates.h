@@ -66,6 +66,9 @@ public:
     void dialog_render(gt3r::Ui& ui);
     std::string badge_text() const; // for the home screen ("" none)
 
+    // The relay server refused this game as too old to play online (its word to a session; u.latest may be unknown).
+    void note_required(App& app, const gt3r::net::UpdateRequired& u);
+
     // Tests: an answer as if the relay had given it.
     void set_answer(App& app, const net::VersionAnswer& a);
 
@@ -82,7 +85,7 @@ private:
     State state_ = State::Idle;
     bool startup_due_ = false;
     struct Dialog {
-        bool open = false, wait_release = false;
+        bool open = false, wait_release = false, ready = false;
         gt3r::net::UpdatePrompt kind = gt3r::net::UpdatePrompt::None;
         int focus = 0; // 0 Download update, 1 Later, 2 Release notes
         gt3r::UiRect items[3];

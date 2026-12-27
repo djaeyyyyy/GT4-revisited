@@ -302,8 +302,8 @@ Result PhotoCard::save_kind(char kind, const PhotoInfo& info, ByteSpan data, con
     char name[16];
     std::snprintf(name, sizeof name, film ? "F%04d" : "P%04d", number);
     rec.name = name;
-    if (!write_file(dir / "thumbnail", scramble(rec.encode(), 0, chance(), FileKind::Info))) return Result::DeviceError;
-    if (!write_file(dir / folder, scramble(data, 0, chance(), film ? FileKind::Film : FileKind::Photo))) return Result::DeviceError;
+    if (!write_file(dir / "thumbnail", scramble(rec.encode(), 0, chance(), FileKind::Info, coding_of_product(product_)))) return Result::DeviceError;
+    if (!write_file(dir / folder, scramble(data, 0, chance(), film ? FileKind::Film : FileKind::Photo, coding_of_product(product_)))) return Result::DeviceError;
     if (const Bytes icon = make_icon(small, info.portrait, film); !icon.empty()) write_file(dir / "icon0.ico", icon);
     write_icon_sys(dir.string(), title + "[" + std::to_string(number + 1) + "]");
     return Result::Ok;
@@ -333,7 +333,7 @@ Result PhotoCard::write_info(const std::string& folder, const PhotoInfo& info) {
     if (card_.empty()) return Result::NoCard;
     const fs::path dir = fs::path(card_) / folder;
     if (folder.find_first_of("/\\") != std::string::npos || !host::is_dir(dir.string())) return Result::FileNotFound;
-    return write_file(dir / "thumbnail", scramble(info.encode(), 0, chance(), FileKind::Info)) ? Result::Ok : Result::DeviceError;
+    return write_file(dir / "thumbnail", scramble(info.encode(), 0, chance(), FileKind::Info, coding_of_product(product_))) ? Result::Ok : Result::DeviceError;
 }
 
 Result PhotoCard::remove(const std::string& folder) {

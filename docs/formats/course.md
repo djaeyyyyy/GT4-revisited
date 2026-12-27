@@ -2,7 +2,7 @@
 
 Code: `src/gt4r/formats/course/` (the file, the road and the file as a .glb), `src/gt4r/race/course_scene.*` (the
 course as the race view draws it), `gt4tool race <disc> sections | models <course> [slot]`, `gt4tool course-glb`, `gt4tool course-recipe`. `crs/<name>` (packed, 4-12 MB) is one course layout; the US
-disc has 110, with a `crs/<name>.ad` file each for the computer drivers (below) and the license tests'
+disc has 110 (Spec II's 111: its own `tt_valencia`, [spec_ii.md](spec_ii.md)), with a `crs/<name>.ad` file each for the computer drivers (below) and the license tests'
 driving-line models in `crs/bestline/`.
 All 1,145 model sets of the 238 files under `crs/` decode.
 
@@ -633,9 +633,10 @@ above the eye within 14 degrees of level, no corner higher than the band's top, 
 
 ### Road reflection (slots 9, 13, 50)
 
-Code: `CourseScene::reflection_course` hands slots 9, 10, 13 and 14 to the shared engine's pass
-(`engine/gt3r/src/race/wet_road.*`) as a course file of its layout; slot 50's sky is drawn into
-the buffer first. `race::RoadReflection` (`src/gt4r/race/road_reflection.*`) runs that pass
+Code: `race::road_reflection_course` (`CourseScene::reflection_course`) hands slots 9, 10, 13 and 14
+to the shared engine's pass (`engine/gt3r/src/race/wet_road.*`) as a course file of its layout; slot
+50's sky is drawn into the buffer first. Without slot 9 the sky's set stands in its place in that file
+(the engine's pass loads only with one) and nothing is drawn from there. `race::RoadReflection` (`src/gt4r/race/road_reflection.*`) runs that pass
 without its blur and does GT4's blur passes and composite (below), with the cars' lamp streaks
 (`race::ReflectionStreaks`, `src/gt4r/race/reflection_streaks.*`) drawn into its buffer after the
 mirrored cars. The engine lays the alpha clear and the composite
@@ -645,7 +646,9 @@ menus), so `RoadReflection::add_frame_items` scales those quads about the camera
 
 The shared engine's wet-road pass, on every course that has slot 9 or slot 50 (no flag asks for
 it; 85 courses have slot 9): dry roads get a faint mirror of the sky and the backdrop, wet ones
-the full scenery.
+the full scenery. 14 courses have slot 50 alone (New York, the Circuit de la Sarthe's four, the
+Nürburgring Nordschleife, Seoul, El Capitan, Cathedral Rocks, Tahiti Maze; Gran Turismo 4 Spec II's
+Circuit Valencia as a fifteenth): their roads mirror the sky, brightest toward the sun.
 
 - Slot 13 (the road, drawn by slot 14's list of the camera's place where there is one) writes
   the mask.
@@ -1088,8 +1091,8 @@ Code: `runway.*`. All 110 roads read (`gt4tool runway-survey`). Offsets from the
   0 on 57% of the triangles, the tarmac; 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 the rest; 2, 3, 4
   and 6 are the soft ones, sand and grass, by the program's table). Its byte +0x07 is a set of
   flags: bit 0 the pit lane, bit 1 wet (the wheel is then on the material's wet variant:
-  [specs/physics.md](../specs/physics.md) "The ground"), bit 5 fallen leaves that a
-  sliding wheel throws up ("The sparks and the leaves" there); ❓ bits 2-4. Triangles are wound so
+  [specs/physics.md](../specs/physics.md) "The ground"), bit 2 the stopping box on license tests,
+  bit 5 fallen leaves that a sliding wheel throws up ("The sparks and the leaves" there). ❓ Bits 3 and 4. Triangles are wound so
   that (b - a) x (c - a) points up.
 - **A vertex's +0x0C** is -1 on the 101 roads without lamps; on the lamps' roads, where its lamp list begins (below).
 - **A vertex's bytes** +0x0E / 255 and +0x0F (bits 0-6) / 127 are **the light on the road**, the sun's and the sky's: the
@@ -1110,6 +1113,9 @@ Code: `runway.*`. All 110 roads read (`gt4tool runway-survey`). Offsets from the
   at min + (max - min)(p + 0.5) / 64; the leaves, left to right, are the clusters, each a list
   of triangles. Checked on every course: a triangle's centre leads to a cluster that lists it.
   The bounds (+0x20, +0x2C) are the vertices' own on all 110 roads.
+  Where the tree splits by height, `Runway::height_at` checks every level in the ground cell
+  and takes the highest surface below or at the query limit. At Mid-Field Raceway, around
+  1,635 m into the lap, the sunlit approach to the tunnel crosses a shaded road about 23 m below.
 - **How the trees are made** (measured on the US disc's 110 roads; `runway_build.*` `rnw4_tree`): a node holds the
   triangles whose bounding box reaches into its box. Its axis is the one along which those triangles' bounding boxes
   reach furthest (z, then y, then x when two reach as far; y is chosen at 64 nodes, on capri, midfield, route5 and their

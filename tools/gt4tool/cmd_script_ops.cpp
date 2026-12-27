@@ -112,7 +112,7 @@ int cmd_script_ops(Disc& disc, const std::vector<std::string>& args) {
     for (const gt3r::Volume::Entry& e : disc.volume().entries()) {
         if (e.path.size() < 4 || e.path.compare(e.path.size() - 4, 4, ".adc") != 0) continue;
         const Bytes data = disc.volume().read(e);
-        if (script::Script::version_of(data) != 5) continue;
+        if (const int v = script::Script::version_of(data); v != 5 && v != 7) continue;
         file = e.path;
         try {
             walk(script::Script::parse(data).code);

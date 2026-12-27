@@ -51,6 +51,7 @@ public:
         : choice_(std::move(choice)), answer_(std::move(answer)) {}
     ~EarlierSavesScreen() override { give({}); } // (gone without a choice: none)
 
+    bool landscape_ui() const override { return true; }
     void update(App& app, double) override {
         if (window_.waiting()) {
             std::string path, error;
@@ -68,16 +69,9 @@ public:
 
     void render(App& app, Ui& ui) override {
         const bool prologue = choice_.prologue, gt3 = choice_.gt3;
-        page_header(app, ui, gt3 && prologue ? "EARLIER GAMES" : prologue ? "GT4 PROLOGUE GAMES" : "GRAN TURISMO 3 GAMES", "Transfer to Gran Turismo 4",
-                    "< Back to game");
+        page_header(app, ui, gt3 && prologue ? "Earlier games" : prologue ? "GT4 Prologue" : "Gran Turismo 3",
+                    choice_.licenses ? "Transfer licenses to GT4" : "Transfer credits to GT4", "Back to game");
         build(app);
-        ui.text(24, 32,
-                gt3 && prologue ? "Choose the Gran Turismo 3 or GT4 Prologue game to transfer licenses from."
-                : prologue      ? "Choose the GT4 Prologue game to transfer licenses from."
-                : choice_.licenses ? "Choose the Gran Turismo 3 game to transfer from."
-                                   : "Choose the Gran Turismo 3 game to transfer credits from.",
-                colors::kAccent);
-        rows_.render(ui, {20, 46, ui.width() - 40, float(Ui::kHeight) - 46 - 66});
         std::string note = note_;
         if (window_.waiting()) note = "Choose a file in the window that opened.";
         else if (note.empty() && gt3) {
@@ -85,8 +79,8 @@ public:
             else if (choice_.found.empty()) note = "No GT3 Revisited game in " + choice_.looked;
             else note = "GT3 Revisited's games: " + choice_.looked;
         }
-        ui.text(24, Ui::kHeight - 58, Ui::clip(note, ui.width() - 48), bad_ ? colors::kBad : colors::kDim);
-        ui.footer(rows_.hint() + "  {Triangle}: back to the game, nothing transferred");
+        rows_.render(ui, gt3r::menu_message(ui, gt3r::menu_body(ui), note, bad_));
+        ui.footer(rows_.hint() + "   {Triangle} Cancel transfer");
     }
 
 private:

@@ -20,12 +20,18 @@ The APK is written to `app/build/outputs/apk/debug/`. Install it with
 replaces it or its saves. Its disc image is chosen once, as a new install's is. From a git worktree (no
 `local.properties`), set `ANDROID_HOME` (macOS: `~/Library/Android/sdk`) first.
 
-`fetch-sdl.sh` checks out SDL3, at the release the shared engine pins, into
-`android/third_party/SDL`. That one checkout supplies both SDL's Java glue (`org.libsdl.app`)
-and the native library, so the two always match. It then applies the shared engine's one change to SDL
-(`engine/gt3r/android/sdl-pipeline-cache.patch`): the Vulkan device keeps the pipelines it builds in
-`vulkan_pipelines.cache` in the user data folder, so later starts skip building them again. The top-level `CMakeLists.txt` builds the game
-as `libmain.so`, which SDL's activity loads.
+`fetch-sdl.sh` checks out the SDL3 release the shared engine pins into `android/third_party/SDL`.
+That checkout supplies both SDL's Java glue (`org.libsdl.app`) and the native library. The
+top-level `CMakeLists.txt` builds the game as `libmain.so`, which SDL's activity loads.
+
+Run the script again after updating, even if SDL is already checked out. For both phones and
+Quest (`--xr`), the script patches SDL's Vulkan barriers to synchronize texture writes with
+reads by compute shaders. On phones and tablets it also enables the Vulkan pipeline cache
+(`vulkan_pipelines.cache` in the user data folder) to speed up later starts.
+
+Gradle uses a custom checkout (`-PSDL_DIR` or `-PSDL_XR_DIR`) as supplied. If its Vulkan sampler
+barriers cover only vertex and fragment shaders, apply
+`engine/gt3r/cmake/patches/sdl-vulkan-compute-sampling.patch` to that checkout before building.
 
 What the app is made of:
 
@@ -33,13 +39,14 @@ What the app is made of:
 - The shared engine's activity code (`engine/gt3r/android/app/src/main/java`, compiled from the
   submodule as it is): SDL's activity, read access to the chosen disc image kept across launches,
   the save folder through the Storage Access Framework, the user data folder in the Files app
-  (a documents provider), the display's cutout and corners. `GT4Activity` is the app's own
-  activity on top of it. The engine's Java reads its resources through `org.gt3revisited.gt3r.R`,
+  (a documents provider), the display's cutout and corners. The shared `GT3Activity` opens the disc picker
+  and holds its answer until the game reads it, even if Android restarted the game while Files
+  was open. The engine's Java reads its resources through `org.gt3revisited.gt3r.R`,
   so that is the Gradle `namespace`; the app's own identity is its application id,
   `org.gt4revisited.gt4r`, its name "GT4 Revisited" and its icon (`packaging/make_icon.py`). A
   debug build is a second app beside it: `org.gt4revisited.gt4r.debug`, "GT4R Debug" in the
   launcher and the Files app (`app/src/debug/res`), with its own storage.
-- The license, the third-party notices and the fonts' licenses, under `assets/licenses/`
+- The license, the third-party notices and the licenses for the fonts, glslang and SPIRV-Cross, under `assets/licenses/`
   (`copyNotices` in `app/build.gradle`).
 - The version comes from the top-level `CMakeLists.txt`: versionName `x.y.z`, versionCode
   `x*10000 + y*100 + z`.
@@ -47,13 +54,15 @@ What the app is made of:
 ## Using it
 
 1. Copy your Gran Turismo 4 `.iso` or `.chd` image to the device (or an SD card or USB drive).
-2. Launch the app and tap **Choose a disc image**: Android's file picker opens, and the app reads
-   the image through the Storage Access Framework, so no storage permission is needed. The image
-   is remembered.
-3. Bluetooth and USB controllers work at once. Without one, on-screen touch controls appear: a
-   D-pad and face buttons over the game's menus, the driving controls in a race. They hide when
-   a controller is used. The app's own pages (the home screen, Settings) are tapped, and so are the
-   game's: a tap moves the focus to an item, a second tap chooses it; lists and the map follow a drag.
+2. Launch the app, tap **Open disc image** and choose the image in Android's file picker.
+   Android remembers the image and grants access through the Storage Access Framework.
+3. In the Revisited launcher and settings, tap a row to open it. Swipe a list to scroll and tap
+   once to stop it. Slide a value horizontally to adjust it. **Car database** has separate lists
+   for cars and details. **Index** gives you two columns of cars on wider screens.
+4. Bluetooth and USB controllers work at once. The on-screen D-pad and face buttons appear on
+   the game's own menus, with driving controls in a race. They hide when a controller is used.
+   On the game's menus a tap moves the focus to an item and a second tap chooses it. Drag to
+   scroll lists or move the map.
 
 The Android back button goes back (Triangle); in a race being driven it pauses (Start). The
 on-screen controls' settings (steering by drag, tilt or buttons, the pedals, opacity, size, a
@@ -65,6 +74,22 @@ took against three quarters of a frame at the rate the frames are shown (`src/gt
 so the CPU's clocks are raised when frames run late and lowered when they have time to spare.
 `gt4r.log` says which: "Performance hint: … ms of the game thread's work a frame", or "not offered
 by this system".
+
+**Settings › Display › Thermal control** defaults to **Automatic** (`[video] thermal = auto`).
+The 90 and 120 fps targets appear only on displays with matching modes at the current resolution.
+**Unlimited** requests the fastest mode. With Automatic, it caps rendering at that mode's refresh
+rate even with VSync off. Android can decline or delay a refresh request.
+
+Automatic uses Android's thermal status and forecast when available. As the phone warms up, the
+game can lower high targets in steps down to 60 fps. It tries faster rates again as the phone cools.
+The 30 and 60 fps targets keep their selected limits. Choose **Off** with **Unlimited** and
+**Lowest input delay** to run without a software cap or VSync. Both the performance benchmark in
+Settings and `--benchmark` run without thermal control.
+
+During active races and replays, `gt4r.log` records one `Race perf` line about every three seconds.
+It reports average and worst frame time, CPU time before present, time spent presenting, and thermal
+status even with thermal control off. GPU fence samples can include display pacing. Clock readings
+and thermal headroom appear only when available. Benchmarks keep their own measurements.
 
 The user data folder (settings, saves, mods, screenshots, `gt4r.log`) is the app's own storage;
 the Files app shows it as "GT4 Revisited".
@@ -86,6 +111,13 @@ adb shell am start -n org.gt4revisited.gt4r.debug/org.gt4revisited.gt4r.GT4Activ
 A fresh install has no `files/` folder: make it first, as above. `adb logcat -s SDL GT4R` shows
 the log (the same lines as `gt4r.log`); `adb exec-out screencap -p > shot.png` takes a picture.
 Remove `files/args.txt` afterwards.
+
+To check disc selection, open the picker, cancel, then open it again and choose an image.
+Check that the game opens it and remembers it on the next launch. To check a restart during
+selection, leave Files in front and run `adb shell am kill org.gt4revisited.gt4r.debug`.
+Check that `adb shell pidof org.gt4revisited.gt4r.debug` shows no process, then choose an image
+in Files. The new game's log should show `Disc picker returned an image` once. A file containing
+only text with an `.iso` extension should show a disc error and let you choose again.
 
 ## Release signing
 

@@ -160,6 +160,31 @@ TEST(ai_bspec_shift_factor_on_our_session) {
 }
 
 
+TEST(ai_bspec_player_throttle_flag) {
+    bool ran = false;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4 || !sim::Program::load(*disc).known()) continue;
+        ran = true;
+        const std::vector<std::string> labels{"ka_01", "ka_01"};
+        auto session = sim::Session::open(*disc, "tsukuba", labels);
+        std::vector<race::CarInput> inputs(2);
+        for (auto& in : inputs) in.computer = true, in.throttle = 1;
+        inputs[0].control = 1;
+        race::PadRecord pad;
+        inputs[0].pad = &pad;
+        // The B-spec driver's pedal stays down, the player's pad changes.
+        // A computer rival has no pad and keeps the flag set.
+        for (const bool full : {false, true, false}) {
+            pad.bytes[0] = 2;
+            pad.bytes[9] = full ? 0x10 : 0;
+            session->step_once(inputs);
+            CHECK(session->record(0).full_throttle == int(full));
+            CHECK(session->record(1).full_throttle == 1);
+        }
+    }
+    if (!ran) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+}
+
 TEST(ai_held_starts_on_our_session) {
     Disc* disc = nullptr;
     for (Disc* d : test::reference_discs())

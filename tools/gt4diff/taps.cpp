@@ -1,11 +1,16 @@
 #include "taps.h"
 
+#include "online_layout.h"
+#include "program_map.h"
+
 #include "gt4r/sim/rules.h"
 #include "sim/exact/car_fields.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <type_traits>
 
 namespace gt4r::diff {
@@ -36,6 +41,12 @@ const std::vector<Slot>& slots() {
 
 Image read_image(Ee& ee, u32 car) {
     Image im;
+    if (running_release() == sim::Release::OnlineTest) { // (its record and block in v1.01's layout: online_layout.h)
+        im.car = online_test_car(ee, car, car);
+        const u32 p = ee.r32(car + 0x10);
+        im.params = online_test_params(ee, p, sim::layout::kParamsSize, p);
+        return im;
+    }
     im.car.resize(sim::layout::kCarSize), im.params.resize(sim::layout::kParamsSize);
     ee.read_bytes(car, im.car.data(), u32(im.car.size()));
     ee.read_bytes(ee.r32(car + 0x10), im.params.data(), u32(im.params.size()));
@@ -50,41 +61,98 @@ void load(sim::Record& c, const Image& image) {
     for (const Slot& s : slots()) std::memcpy(reinterpret_cast<u8*>(&c) + s.member, at(image, s), s.size);
 }
 
+u32 TableReader::at(u32 a) {
+    for (const u32 p : ptrs)
+        if (a >= p && a < p + 0x40) return a;
+    return da(a);
+}
+u32 TableReader::word(u32 a) {
+    if (da_absent(a)) return 0;
+    const u32 v = ee.r32(at(a));
+    if (running_release() != sim::Release::Us && v >= 0x100000 && v < 0x2000000 && v % 4 == 0) ptrs.push_back(v);
+    return v;
+}
+
 void Taps::add(Tap tap) {
     const size_t i = taps_.size();
     stats_.emplace_back();
     stats_.back().name = tap.name;
-    ee_.add_probe(tap.address, [this, i](Ee&) { enter(i); });
+    ee_.add_probe(pa_or_0(tap.address), [this, i](Ee&) { enter(i); }); // (the running program's routine; none: never called)
     taps_.push_back(std::move(tap));
 }
 
 void Taps::enter(size_t tap) {
     const Tap& t = taps_[tap];
-    const u32 car = t.car_of(ee_);
+    if (const char* d = std::getenv("GT4R_TAP_DEBUG"); d && t.name != std::string(d)) return; // (that tap alone)
+    u32 car = 0;
+    try {
+        car = t.car_of(ee_);
+    } catch (const std::exception& e) {
+        TapStat& st = stats_[tap];
+        if (st.unread++ == 0) st.unread_why = e.what();
+        return;
+    }
     int index = -1;
     for (int i = 0; i < race_.cars; ++i)
         if (race_.car(i) == car) index = i;
     if (index < 0) return;
-    Pending p{tap, ee_.g32(29), car, index, read_image(ee_, car), sim::Record{}, {}};
+    Pending p{tap, ee_.g32(29) + t.leave_sp, car, index, read_image(ee_, car), sim::Record{}, {}};
     p.mine.car.behaviour = sim::rules::behaviour();
     load(p.mine, p.before);
     {
         u8 row[sim::rules::kWheelLayoutSize];
-        ee_.read_bytes(sim::rules::kWheelLayouts + sim::rules::kWheelLayoutSize * p.before.params[0x30], row, sizeof row);
+        ee_.read_bytes(da(sim::rules::kWheelLayouts) + sim::rules::kWheelLayoutSize * p.before.params[0x30], row, sizeof row);
         p.mine.layout = sim::rules::wheel_layout(row);
     }
     TapCall call{ee_, race_, index, p.mine, p.mine.car, inputs_, {}};
-    t.ours(call);
+    // (ours could not read what it needs from this program, a release whose places it does not know: the call is counted
+    // and left out)
+    try {
+        t.ours(call);
+    } catch (const std::exception& e) {
+        // GT4R_TAP_DEBUG=<name>: that tap's failure stops the run (to find what it read)
+        if (const char* d = std::getenv("GT4R_TAP_DEBUG"); d && t.name == std::string(d)) throw;
+        TapStat& st = stats_[tap];
+        if (st.unread++ == 0) st.unread_why = e.what();
+        return;
+    }
     // (the aids' copy of the fuel follows the fuel's own, as the session keeps it)
     p.mine.x.aids.fuel = p.mine.x.drive.fuel.fuel, p.mine.x.aids.fuel_capacity = p.mine.x.drive.fuel.capacity;
     p.outs = std::move(call.outs);
-    const u32 ra = ee_.g32(31);
+    const u32 ra = t.leave_at ? pa(t.leave_at) : ee_.g32(31);
     const bool fresh = pending_.find(ra) == pending_.end();
     pending_[ra].push_back(std::move(p));
     if (fresh) ee_.add_probe(ra, [this, ra](Ee&) { leave(ra); });
 }
 
+void Taps::after(u32 address, std::function<void(Ee&)> fn) {
+    const u32 at = pa_or_0(address);
+    if (!at) return;
+    const bool fresh = after_.find(at) == after_.end();
+    after_[at].push_back(std::move(fn));
+    if (!fresh) return;
+    // (a probe added before any tap's leaving one there: it runs first, and leaves the work to leave() when a comparison is
+    // made at this call)
+    ee_.add_probe(at, [this, at](Ee& e) {
+        const auto it = pending_.find(at);
+        if (it != pending_.end() && !it->second.empty() && it->second.back().sp == e.g32(29)) {
+            after_due_[at] = true;
+            return;
+        }
+        for (auto& f : after_[at]) f(e);
+    });
+}
+
 void Taps::leave(u32 ra) {
+    struct After {
+        Taps& taps;
+        u32 ra;
+        ~After() {
+            if (!taps.after_due_[ra]) return;
+            taps.after_due_[ra] = false;
+            for (auto& f : taps.after_[ra]) f(taps.ee_);
+        }
+    } run_after{*this, ra};
     auto it = pending_.find(ra);
     if (it == pending_.end() || it->second.empty() || it->second.back().sp != ee_.g32(29)) return;
     Pending p = std::move(it->second.back());
@@ -100,6 +168,9 @@ void Taps::leave(u32 ra) {
         clean = false;
         FieldStat& f = st.fields[name];
         ++f.off;
+        // GT4R_TAP_SHOW=<field>: every call where that field differs (debugging)
+        if (const char* show = std::getenv("GT4R_TAP_SHOW"); show && name == show)
+            std::printf("  %s: %s: call %llu car %d: the program's %.9g, ours %.9g\n", taps_[p.tap].name, name.c_str(), static_cast<unsigned long long>(st.calls), p.index, a, b);
         const double d = std::fabs(a - b), rel = real ? d / std::max(std::fabs(a), 1e-6) : d;
         if (rel >= f.worst) {
             f.worst = rel;
@@ -160,6 +231,7 @@ void Taps::print() const {
     for (const TapStat& st : stats_) {
         std::printf("  %-28s %llu calls, %llu with every placed field equal\n", st.name.c_str(), static_cast<unsigned long long>(st.calls),
                     static_cast<unsigned long long>(st.clean));
+        if (st.unread) std::printf("      %llu calls left out: %s\n", static_cast<unsigned long long>(st.unread), st.unread_why.c_str());
         for (const auto& [name, f] : st.fields)
             std::printf("      %-22s differs in %llu, most by %.3g: %s\n", name.c_str(), static_cast<unsigned long long>(f.off), f.worst, f.example.c_str());
         if (!st.written.empty()) {

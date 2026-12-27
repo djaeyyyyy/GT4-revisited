@@ -16,6 +16,13 @@
 #include <string>
 #include <vector>
 
+namespace gt4r::sim {
+class Session;
+namespace ai {
+class CourseLines;
+}
+}
+
 namespace gt4r::race {
 
 struct LicenseRules {
@@ -34,7 +41,12 @@ struct LicenseRules {
     int section = -1;
 
     // From a RACE row (151 bytes); a short row gives the defaults.
-    static LicenseRules from_row(std::span<const u8> row);
+    // `online_test`: the online public test's reading of it (0x222448): a limit of 0 is none.
+    static LicenseRules from_row(std::span<const u8> row, bool online_test = false);
+    // The online public test's own rules (0x2B7298, 0x223530): the steps a test lets the car go the wrong way in all (5 s; 0: any),
+    // and a wall's contact under the limit fails once it has lasted 19 steps, gaps of under 12 in it or not.
+    int wrong_way_steps = 0;
+    bool lasting_contact = false;
     bool any() const { return kind != 0; }
 };
 
@@ -45,7 +57,8 @@ enum class LicenseFail : u8 {
     Hit = 4,       // F +0x4B3 bit 1: a wall, car or cone hit over the test's limit (0x35FE80)
     OffCourse = 3, // F +0x4B3 bit 2: every wheel on a surface the program's table 0x622430 marks (0x369888 -> vf49)
     PitLane = 5,   // F +0x4B3 bit 4: every wheel on the pit lane (the road's flags bit 0)
-    Kind6 = 6,     // a test of kind 6 when the car's byte +0x5B3 is 1 ❓
+    WrongWay = 2,  // the online public test: the car has gone the wrong way for too long in all
+    Kind6 = 6,     // a test behind a pace car when the player led on the preceding step
 };
 
 // What the judge reads of one step of the player's car.
@@ -58,12 +71,38 @@ struct LicenseStep {
     // strength (|j| / 15000, the collision step's measure); the cones touched.
     float wall_hit = 0, car_hit = 0;
     int cones = 0;
+    bool backward = false; // the car went back along the course this step (0x358608 answers 1)
 };
+
+// Prologue and the online public test check the pit lane against line 4 of the course's driving lines.
+// The online test also distinguishes courses without a pit lane or a distance along the course.
+struct LicenseRoad {
+    float lap = 0, pit_from = 0, pit_to = 0;
+    bool has_distance = true, has_pits = true; // COURSE +0x12 != 2, +0x14 != 0
+    void set_pit_zone(const sim::ai::CourseLines& lines);
+    bool in_pits(float v) const;
+    void online_step(LicenseStep& step, float was, float now) const;
+};
+
+// The player's step in Gran Turismo 4, with the road counts from the car's own ground queries.
+LicenseStep license_step(const sim::Session& session, int course_kind, int cones);
 
 // A step from the car's state: the wheels by the road under them (`soft`: the program's table 0x622430), the collision step's
 // contact (a wall's impulse |j| over the car's mass P +0x48, a car's strength), the cones met; `course_kind` the COURSE row's
 // +0x10 (2 and 3: off-course does not count).
 LicenseStep license_step(const CarState& c, const std::function<bool(u8)>& soft, int course_kind, float mass, int cones);
+
+// Accumulated by the judge between steps of a live test. Any rule bit, off-course
+// count or failure ends the test on that step and cannot be in a live checkpoint.
+struct LicenseProgress {
+    int cones = 0;
+    int wrong_steps = 0;                       // the online public test's car +0x7BE
+    int contact_steps = 0, contact_timer = 0; // its car +0x80C / +0x804
+    int frames = 0;                            // time in the lead
+
+    bool operator==(const LicenseProgress&) const = default;
+    bool valid() const;
+};
 
 // The judge's state for the player's car (F +0x4B3, the cone counter K +0x1003C, the time-limit counter
 // K +0x1003E).
@@ -71,13 +110,15 @@ class LicenseJudge {
 public:
     explicit LicenseJudge(const LicenseRules& rules = {}) : rules_(rules) {}
     const LicenseRules& rules() const { return rules_; }
+    const LicenseProgress& progress() const { return progress_; }
+    bool resume(const LicenseProgress& progress);
 
-    // One step: the rule bits (0x35FE80 for hits, vf49 0x35FA98 for the wheels), then the judge's order:
+    // One step: (the online public test's wrong way first, kind 2) the rule bits (0x35FE80 for hits, vf49 0x35FA98 for the wheels), then the judge's order:
     // bit 2, bit 4, bit 1. Returns the failing kind once (None while the test runs).
     LicenseFail step(const LicenseStep& s);
     // The cones counted (K +0x1003C) and whether the test's count is reached (the run ends there, timed).
-    int cones() const { return cones_; }
-    bool cones_done() const { return rules_.pylons > 0 && cones_ == rules_.pylons; }
+    int cones() const { return progress_.cones; }
+    bool cones_done() const { return rules_.pylons > 0 && progress_.cones == rules_.pylons; }
     // The time limit (CFG +0x44 seconds): count a frame while the car's place byte F +0x4AF is 1, else
     // start again (0x3FA248 / 0x3FA238); the seconds left (0x3FA2B0: -1 without a limit), 0 ends the run.
     void count_time(bool counting);
@@ -90,9 +131,8 @@ private:
     LicenseRules rules_;
     u8 bits_ = 0;
     int off_count_ = 0;
-    int cones_ = 0;
+    LicenseProgress progress_;
     int hz_ = sim::StepRate::current().hz; // (the race's steps a second)
-    int frames_ = 0;
     LicenseFail fail_ = LicenseFail::None;
 };
 

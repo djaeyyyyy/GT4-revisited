@@ -31,6 +31,10 @@ namespace gt4r::audio {
 
 // GT4R_SOUND_LOG set: the streams and the race's single effects are logged as they start (a check of the app without sound).
 bool sound_log();
+// GT4R_SOUND_LOG=players: also every car's three layer players' inputs each step, one line a car ("Sound players: <step>
+// <car> <revs> <left> <right> <Doppler> ..." for the engine, the exhaust and the wind, then the car's distance from the
+// camera), to set beside the original's players read while it runs.
+bool sound_log_players();
 
 
 // The folder of the disc's region under music/, bgm/ and narration/ ("us", "jp"): the one that

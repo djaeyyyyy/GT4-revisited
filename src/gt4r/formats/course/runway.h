@@ -8,6 +8,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -92,9 +93,8 @@ struct Runway {
     // Throws FormatError.
     static Runway parse(ByteSpan section);
 
-    // The cluster whose cell holds (x, z), by walking the tree (y at the box's middle); -1 when
-    // the road has no tree.
-    int cluster_at(float x, float z) const;
+    // The cluster holding the point, or -1 without a tree or when a split needs a height we don't have.
+    int cluster_at(float x, float z, std::optional<float> y = std::nullopt) const;
     // The height of the road under (x, z) and the triangle there: the highest surface at or
     // below `y_max`. False when no triangle is under the point.
     bool height_at(float x, float z, float y_max, float& y, int* triangle = nullptr) const;
@@ -103,8 +103,8 @@ struct Runway {
     // (`triangle`: the road triangle under it, -1 none.)
     bool light_at(float x, float z, float y_max, float& sun, float& sky) const;
 
-    // Made by parse(): the triangles by square cells of the ground, for a height no triangle of the point's cluster gives
-    // (a point beside the road would ask them all). Without it (a road put together by hand) all are asked.
+    // Made by parse(): the triangles by square cells of the ground, for a column spanning several clusters
+    // or a point beside the road. Without it (a road put together by hand) all are asked.
     void index_triangles();
     struct Cells {
         float x = 0, z = 0, size = 0; // the first cell's corner, a cell's side

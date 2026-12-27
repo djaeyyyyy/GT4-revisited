@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace gt4r::input {
@@ -295,6 +296,27 @@ GamePort wheel_port(const PadState& menu, const PadState& race, const WheelSetti
     return port;
 }
 
+void press_mouse_pedals(GamePort& port, const PadState& race, const PortConfig& config) {
+    const std::span<const std::string_view> names = button_names(Device::DualShock2);
+    for (const auto& [button, action] : {std::pair{PadButton::Cross, ButtonAction::Accel}, std::pair{PadButton::Square, ButtonAction::Brake}}) {
+        if (!race.down(button)) continue;
+        const u8 pressed = race.press(button);
+        for (const std::string& key : keys_with(config.of(Device::DualShock2), Device::DualShock2, action))
+            for (size_t i = 0; i < names.size(); ++i) {
+                if (names[i] != key) continue;
+                const int bit = button_bit(Device::DualShock2, i);
+                if (bit <= 0) continue;
+                // (the port's travel is by the settings' place, Left .. R2: the DualShock 2's first 12 names)
+                float* travel = i < port.travel.size() ? &port.travel[i] : nullptr;
+                const bool full = port.button(bit) && (!travel || std::isnan(*travel));
+                port.set(bit);
+                if (!travel || full) continue;
+                if (pressed == 255) *travel = NAN;
+                else *travel = std::isnan(*travel) ? float(pressed) / 255.0f : std::max(*travel, float(pressed) / 255.0f);
+            }
+    }
+}
+
 RaceInput modern_input(const PadState& menu, const PadState& race) {
     RaceInput in;
     const auto axis = [](u8 pressure) { return s32(pressure) * 32767 / 255; };
@@ -343,6 +365,7 @@ RaceInput read_player(const gt3r::InputManager& input, int player, const WheelSe
     }
     if (console_layout(input, player)) {
         GamePort port = pad_port(menu, race);
+        if (input.mouse_steering(player) == gt3r::InputManager::MouseSteering::Pedals) press_mouse_pedals(port, race, config);
         if (nitrous) press_keys(port, config, Device::DualShock2, ButtonAction::Special);
         return finish(read_port(port, config, mode));
     }

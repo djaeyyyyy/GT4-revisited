@@ -3,6 +3,7 @@
 #include "base/file.h"
 #include "base/log.h"
 #include "formats/pcsx2_textures.h"
+#include "vfs/vfs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -134,6 +135,27 @@ bool squeezed_for_16_9(const std::vector<std::pair<std::string, std::string>>& p
     }
     // (20 of those read, scaled to the whole list when it was sampled)
     return squeezed * step >= 20 && squeezed * 10 >= sized;
+}
+
+bool mod_squeezed_for_16_9(const gt3r::ModInfo& mod) {
+    if (mod.pcsx2_folder == mod.root + "/replacements") return squeezed_for_16_9(mod.pcsx2_pictures); // (its own folder)
+    // "<list's FNV-1a 64 in hex> <0 or 1>"
+    u64 h = 0xcbf29ce484222325ull;
+    const auto add = [&](const std::string& s) {
+        for (const char c : s) h = (h ^ u8(c)) * 0x100000001b3ull;
+        h = (h ^ u8('\n')) * 0x100000001b3ull;
+    };
+    for (const auto& [name, path] : mod.pcsx2_pictures) add(name), add(path);
+    char list[17];
+    std::snprintf(list, sizeof list, "%016llx", static_cast<unsigned long long>(h));
+    const std::string path = mod.root + "/" + kSqueezedFile;
+    if (const auto kept = gt3r::read_host_file(path)) {
+        const std::string text(kept->begin(), kept->end());
+        if (text.size() >= 18 && text.compare(0, 16, list) == 0 && text[16] == ' ' && (text[17] == '0' || text[17] == '1')) return text[17] == '1';
+    }
+    const bool squeezed = squeezed_for_16_9(mod.pcsx2_pictures);
+    if (!write_text(path, std::string(list) + (squeezed ? " 1\n" : " 0\n"))) LOG_WARN("Could not save %s", path.c_str());
+    return squeezed;
 }
 
 } // namespace gt4r::settings

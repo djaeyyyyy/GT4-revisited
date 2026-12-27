@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace gt4r::diff {
 
@@ -25,7 +26,7 @@ constexpr Pa kTrainingVtable{0x685F50};  // DynamicsConductorTraining: the licen
 constexpr Pa kConfigure{0x34D418};       // (conductor, race information): the event's row (info +0x70) into CFG
 constexpr Pa kRunTimed{0x3F8AB0};        // (conductor, car, time ms): the run ends timed
 constexpr Pa kRunFailed{0x3F8980};       // (conductor, car, kind): the run ends failed
-constexpr u32 kCfg = 0xF818;               // the conductor's configuration (CFG)
+constexpr Co kCfg{0xF818};               // the conductor's configuration (CFG)
 constexpr Pa kStartCode{0x447F08};       // (course): its start code's text (the UnistrDB string its row names)
 
 } // namespace
@@ -47,10 +48,14 @@ std::vector<std::string> demonstration_labels(Disc& disc) {
         return f ? std::optional<Bytes>(vol->read(*f)) : std::nullopt;
     });
     std::vector<std::string> out;
+    // (another region's file of a test whose row this disc keeps under its own region's letters: the online public test's)
     for (const std::string& n : vol->list_dir("replay/license"))
-        if (events.event(n)) out.push_back(n);
+        if (events.event(n) || (n.size() > 2 && events.event("us" + n.substr(2)))) out.push_back(n);
     return out;
 }
+
+static DemoScore play_recording(Disc& disc, const replay::Demonstration& recording, const std::string& label, const FloatDemoOptions& opt,
+                                bool print, bool disc_demo);
 
 DemoScore run_float_demo(Disc& disc, const std::string& label, const FloatDemoOptions& opt, bool print) {
     DemoScore r;
@@ -62,10 +67,15 @@ DemoScore run_float_demo(Disc& disc, const std::string& label, const FloatDemoOp
     std::string err;
     const auto d = replay::Demonstration::parse(disc.volume().read(*e), program, &err);
     if (!d) return r.error = err, r;
-    return run_recording(disc, *d, label, opt, print);
+    return play_recording(disc, *d, label, opt, print, true);
 }
 
 DemoScore run_recording(Disc& disc, const replay::Demonstration& recording, const std::string& label, const FloatDemoOptions& opt, bool print) {
+    return play_recording(disc, recording, label, opt, print, false);
+}
+
+static DemoScore play_recording(Disc& disc, const replay::Demonstration& recording, const std::string& label, const FloatDemoOptions& opt,
+                                bool print, bool disc_demo) {
     DemoScore r;
     r.label = label;
     const sim::Program program = sim::Program::load(disc);
@@ -89,19 +99,37 @@ DemoScore run_recording(Disc& disc, const replay::Demonstration& recording, cons
     r.race_class = d->race_class, r.course = ev->course, r.recorded_ms = d->time_ms, r.best_ms = d->time2_ms;
     r.frames = int(d->streams[0].frames.size());
 
+    const bool license = d->race_class == "RaceLicense" || d->race_class == "RaceTraining";
+    Ee ee;
+    boot(ee, disc, sdb);
     std::vector<std::string> labels;
     std::vector<std::array<u8, 0x178>> equipment;
     for (const replay::DemoEntry& en : d->entries) {
         const db::Labels* l = sdb.labels("GENERIC_CAR");
-        const std::string* s = l ? l->label(u32(u64(en.equipment.part(sim::Equipment::Car)))) : nullptr;
-        labels.push_back(s ? *s : "");
-        std::array<u8, 0x178> b{};
-        std::copy(en.equipment.bytes.begin(), en.equipment.bytes.end(), b.begin());
-        equipment.push_back(b);
+        const u64 recorded_car = u64(en.equipment.part(sim::Equipment::Car));
+        const std::string* s = l ? l->label(u32(recorded_car)) : nullptr;
+        // A bundled test can carry another region's row numbers (US B-8).
+        // Ask the program for entry zero of this event, independently of the
+        // port's equipment builder. Leave card files and other entries alone.
+        if (!s && disc_demo && license && labels.empty() && pa_or_0(0x444690)) {
+            const auto pool = events.pool(*ev);
+            if (pool.empty()) return r.error = "no test car for " + label, r;
+            const db::Opponent& car = pool.front();
+            const u32 at = ee.alloc_bytes(sim::Equipment().bytes, 16);
+            const auto id = db::part_id(38, car.enemy_id); // ENEMY_CARS
+            if (!u32(ee.call(pa(0x444690), {Arg::ptr(at), Arg::integer(s64(id))}, 50'000'000).v0.lo))
+                return r.error = "could not build " + car.enemy, r;
+            labels.push_back(car.car);
+            auto& bytes = equipment.emplace_back();
+            ee.read_bytes(at, bytes.data(), bytes.size());
+            std::printf("  %s: car %llu absent, using the event's %s\n", label.c_str(), (unsigned long long)recorded_car, car.enemy.c_str());
+        } else {
+            labels.push_back(s ? *s : "id " + std::to_string(recorded_car));
+            equipment.push_back(en.equipment.bytes);
+        }
     }
     if (labels.empty()) return r.error = "no entries", r;
     r.car = labels[0];
-    const bool license = d->race_class == "RaceLicense" || d->race_class == "RaceTraining";
     const bool training = d->race_class == "RaceTraining";
     const bool free_run = d->race_class == "RaceFreeRun";
     std::string course = ev->course;
@@ -113,8 +141,6 @@ DemoScore run_recording(Disc& disc, const replay::Demonstration& recording, cons
     // steering reads (0x4649F0); a course without the file runs without them (its heading 0).
     const bool lines = disc.volume().find("crs/" + course + ".ad") != nullptr;
 
-    Ee ee;
-    boot(ee, disc, sdb);
     OrigRace o;
     const auto before_init = [&] {
         // The course's start code (the strings' tables are not loaded: the answer given in place): a rolling start's digit and the
@@ -129,12 +155,11 @@ DemoScore run_recording(Disc& disc, const replay::Demonstration& recording, cons
         // A replay's mode (2, 3 a B-spec run's) as the race object's and the conductor's set-up have it (0x3F1760: 3 gives car 0 to
         // its driver).
         if (!license) {
-            o.mode = d->race_mode == 1 || d->race_mode == 3 ? 3 : 2;
-            ee.w32(ee.r32(o.info + 0x84) + (japan() ? 0xCC0 : 0xCC8), o.mode); // (SCPS-17001 v1.05's race object: +0xCC0)
+            o.set_mode(ee, d->race_mode == 1 || d->race_mode == 3 ? 3 : 2);
             if (d->race_class == "RaceArcadeSingle") ee.hle(pa(0x3BFD00), [](Ee& x) { x.set_v0(1); }, "is the race an arcade single race");
         }
         if (print && opt.verbose) {
-            ee.probe(pa(0x3640DC), [&o](Ee& x) { std::printf("  set-up: 0x46B108 gives line %u, cond +0xCBDE %u\n", x.g32(2), x.r8(o.cond + 0xCBDE)); });
+            ee.probe(pa(0x3640DC), [&o](Ee& x) { std::printf("  set-up: 0x46B108 gives line %u, cond +0xCBDE %u\n", x.g32(2), x.r8(o.cond + cond_off(0xCBDE))); });
             ee.probe(pa(0x34C5E0), [](Ee& x) { std::printf("  set-up: 0x34C5E0 a0 %08X a1 %08X a2 %d a3 %08X f12 %.3f f13 %.3f (from %08X)\n", x.g32(4), x.g32(5), s32(x.g32(6)), x.g32(7),
                                                     double(x.r8(0) * 0 + gt3r::ee::F::raw(x.fpr[12]).host()), double(gt3r::ee::F::raw(x.fpr[13]).host()), x.g32(31)); });
         }
@@ -148,12 +173,14 @@ DemoScore run_recording(Disc& disc, const replay::Demonstration& recording, cons
         for (size_t i = 0; i < d->entries.size() && i < o.entries.size(); ++i) {
             const replay::DemoEntry& en = d->entries[i];
             const u32 entry = o.entries[i];
-            ee.w32(entry + 0x198, en.x198);
-            ee.w32(entry + 0x3444, u32(en.grid_place));
-            ee.w8(entry + 0x3448, en.pedal_style);
-            ee.w8(entry + 0x344C, en.driver_kind);
-            for (u32 k = 0; k < 4; ++k) ee.w8(entry + 0x3450 + 4 * k, en.aids[k]);
-            for (u32 k = 0; k < 0x20; ++k) ee.w8(entry + 0x3468 + k, en.condition[k]);
+            const EntryLayout E = entry_layout();
+            ee.w32(entry + E.after_equipment, en.x198);
+            if (E.narrow) ee.w16(entry + E.start, u16(en.grid_place));
+            else ee.w32(entry + E.start, u32(en.grid_place));
+            ee.w8(entry + E.pedal, en.pedal_style);
+            ee.w8(entry + E.driver, en.driver_kind);
+            for (u32 k = 0; k < 4; ++k) ee.w8(entry + E.aids + E.aid_stride * k, en.aids[k]);
+            for (u32 k = 0; k < 0x20; ++k) ee.w8(entry + E.condition + k, en.condition[k]);
         }
     };
     const u32 ctor = license ? kLicenseCtor : free_run ? kFreeRunCtor : 0;
@@ -177,14 +204,14 @@ DemoScore run_recording(Disc& disc, const replay::Demonstration& recording, cons
         for (u32 k = 0; k + 1 < n; ++k) std::printf(" (%u) %.3f", k, double(slot(43, k).f0_host()));
         std::printf("\n");
     }
-    if (print && opt.verbose) std::printf("  course kind (K +0xCBDD) %u, CFG section %d, the course object's section %d, start bytes CFG +0x4E %u +0x6E %u heading %.4f\n", ee.r8(o.cond + 0xCBDD),
-                                                  int(gt3r::s8(ee.r8(o.cond + kCfg + 0x21))), s32(ee.r32(o.course + 0xB0)), ee.r8(o.cond + kCfg + 0x4E), ee.r8(o.cond + kCfg + 0x6E),
-                                                  double(ee.rf(o.car(0) + kF + 0x2C)));
+    if (print && opt.verbose) std::printf("  course kind (K +0xCBDD) %u, CFG section %d, the course object's section %d, start bytes CFG +0x4E %u +0x6E %u heading %.4f\n", ee.r8(o.cond + cond_off(0xCBDD)),
+                                                  int(gt3r::s8(ee.r8(o.cond + kCfg + 0x21))), s32(ee.r32(o.course + course_off(0xB0))), ee.r8(o.cond + kCfg + 0x4E), ee.r8(o.cond + kCfg + 0x6E),
+                                                  double(ee.rf(o.car(0) + car_off(kF + 0x2C))));
     if (print && opt.verbose)
         for (int i = 0; i < o.cars; ++i)
-            std::printf("  car %d: place %d crossings %d dist %.2f at %.2f %.2f %.2f speed %.2f\n", i, gt3r::s8(ee.r8(o.car(i) + 0x5B3)), gt3r::s8(ee.r8(o.car(i) + kF + 0x4AC)),
-                        double(ee.rf(o.car(i) + kF + 0x4A4)), double(ee.rf(o.car(i) + kF)), double(ee.rf(o.car(i) + kF + 4)), double(ee.rf(o.car(i) + kF + 8)),
-                        double(ee.rf(o.car(i) + kF + 0x53C)));
+            std::printf("  car %d: place %d crossings %d dist %.2f at %.2f %.2f %.2f speed %.2f\n", i, gt3r::s8(ee.r8(o.car(i) + car_off(0x5B3))), gt3r::s8(ee.r8(o.car(i) + car_off(kF + 0x4AC))),
+                        double(ee.rf(o.car(i) + car_off(kF + 0x4A4))), double(ee.rf(o.car(i) + car_off(kF))), double(ee.rf(o.car(i) + car_off(kF + 4))), double(ee.rf(o.car(i) + car_off(kF + 8))),
+                        double(ee.rf(o.car(i) + car_off(kF + 0x53C))));
 
     // The run's end as the judge gives it.
     struct End {
@@ -216,7 +243,8 @@ DemoScore run_recording(Disc& disc, const replay::Demonstration& recording, cons
         ee.probe(pa(0x3F64D0), [](Ee& x) { std::printf("  vf20 car %u a2 %u\n", x.g32(5), x.g32(6)); });
         ee.probe(pa(0x3F6588), [](Ee& x) { std::printf("  vf21 car %u a2 %u a3 %u t0 %u t1 %u\n", x.g32(5), x.g32(6), x.g32(7), x.g32(8), x.g32(9)); });
     }
-    if (const char* w = std::getenv("GT4R_FLOATS_WATCH")) ee.watch = (o.car(0) + u32(std::strtoul(w, nullptr, 16))) & ~3u; // (debugging)
+    // GT4R_FLOATS_WATCH=<car offset> or @<address>: the writes to that word printed (debugging)
+    if (const char* w = std::getenv("GT4R_FLOATS_WATCH")) ee.watch = (w[0] == '@' ? u32(std::strtoul(w + 1, nullptr, 16)) : o.car(0) + u32(std::strtoul(w, nullptr, 16))) & ~3u;
     bool opt_hold_none = false;
     // GT4R_FLOATS_TAPS=1: every routine of ours tapped in at each of the program's calls (step.cpp's taps), the report at
     // the end (where ours and the program part on a demonstration).
@@ -269,16 +297,17 @@ DemoScore run_recording(Disc& disc, const replay::Demonstration& recording, cons
         for (size_t k = 0; k < d->information.size(); ++k) std::printf("%s%02x", k % 16 ? " " : "\n   ", d->information[k]);
         std::printf("\n");
     }
-    const u32 F = o.car(0) + kF;
+    const u32 F0 = o.car(0);
     if (print && opt.verbose) std::printf("  shared random state %08X\n", ee.r32(pa(0x874D50)));
     std::vector<replay::PadRecord> rec(1);
     std::unique_ptr<OursBeside> ours;
     if (opt.ours) {
         ours = std::make_unique<OursBeside>(disc);
+        ours->own = opt.own_start || std::getenv("GT4R_FLOATS_OWN") != nullptr;
         if (const char* e = std::getenv("GT4R_FLOATS_OURS_LIST")) ours->list_steps = std::atoi(e);
         ours->resync = std::getenv("GT4R_FLOATS_RESYNC") != nullptr;
         if (std::getenv("GT4R_FLOATS_FREE")) ours->pin_others = false; // (every car of ours free, the others on the program's drivers' outputs)
-        if (!ours->begin(ee, o, sdb, course, r.hold)) return r.error = ours->error, r;
+        if (!ours->begin(ee, o, sdb, course, r.hold, license)) return r.error = ours->error, r;
     }
     try {
         for (int i = 0; i < steps && !end.done; ++i) {
@@ -296,13 +325,13 @@ DemoScore run_recording(Disc& disc, const replay::Demonstration& recording, cons
             if (end.done) r.ended_step = i;
             const char* from = std::getenv("GT4R_FLOATS_FROM"); // (from this step on every step, 60 of them)
             if (print && opt.verbose && (i % 60 == 0 || end.done || (from && i >= std::atoi(from) && i < std::atoi(from) + 60)))
-                std::printf("  %5d  clock %6u  thr %4d brk %4d steer %5d  %7.2f km/h  at %.3f %.3f %.3f  dist %.2f\n", i, ee.r32(o.cond + 0x10000 - 0x768), int(rec[0].throttle()), int(rec[0].brake()), int(rec[0].steer()),
-                            double(ee.rf(F + 0x53C)) * 3.6, double(ee.rf(F)), double(ee.rf(F + 4)), double(ee.rf(F + 8)), double(ee.rf(F + 0x4A4)));
+                std::printf("  %5d  clock %6u  thr %4d brk %4d steer %5d  %7.2f km/h  at %.3f %.3f %.3f  dist %.2f\n", i, ee.r32(o.cond + cond_off(0xF898)), int(rec[0].throttle()), int(rec[0].brake()), int(rec[0].steer()),
+                            double(ee.rf(F0 + car_off(kF + 0x53C))) * 3.6, double(ee.rf(F0 + car_off(kF))), double(ee.rf(F0 + car_off(kF + 4))), double(ee.rf(F0 + car_off(kF + 8))), double(ee.rf(F0 + car_off(kF + 0x4A4))));
             if (print && opt.verbose && o.cars > 1 && (i % 60 == 0 || end.done)) {
-                const u32 G = o.car(1) + kF;
-                std::printf("         car 1  %7.2f km/h  dist %.2f  %.2f m from car 0, its rule bits %u, place %d, driver modes %u %u\n", double(ee.rf(G + 0x53C)) * 3.6,
-                            double(ee.rf(G + 0x4A4)), std::hypot(double(ee.rf(G) - ee.rf(F)), double(ee.rf(G + 4) - ee.rf(F + 4))), ee.r8(G + 0x4B3), int(gt3r::s8(ee.r8(o.car(1) + 0x5B3))),
-                            ee.r8(o.car(1) + 0x14 + 0x1E), ee.r8(G + 0x466));
+                const u32 G = o.car(1);
+                std::printf("         car 1  %7.2f km/h  dist %.2f  %.2f m from car 0, its rule bits %u, place %d, driver modes %u %u\n", double(ee.rf(G + car_off(kF + 0x53C))) * 3.6,
+                            double(ee.rf(G + car_off(kF + 0x4A4))), std::hypot(double(ee.rf(G + car_off(kF)) - ee.rf(F0 + car_off(kF))), double(ee.rf(G + car_off(kF + 4)) - ee.rf(F0 + car_off(kF + 4)))), ee.r8(G + car_off(kF + 0x4B3)), int(gt3r::s8(ee.r8(G + car_off(0x5B3)))),
+                            ee.r8(G + 0x14 + 0x1E), ee.r8(G + car_off(kF + 0x466)));
             }
         }
     } catch (const std::exception& ex) {
@@ -346,8 +375,11 @@ int run_floats(Disc& disc, const std::vector<std::string>& args) {
     opt.ours = std::getenv("GT4R_FLOATS_OURS") != nullptr;
     if (what == "replays") return run_floats_replays(disc, std::vector<std::string>(args.begin() + 1, args.end()));
     if (what == "beside") {
-        for (size_t i = 1; i < args.size(); ++i) run_demo_beside(disc, args[i]);
-        return 0;
+        if (args.size() < 2) return std::fprintf(stderr, "floats beside needs a demonstration label\n"), 1;
+        int status = 0;
+        for (size_t i = 1; i < args.size(); ++i)
+            if (run_demo_beside(disc, args[i]) != 0) status = 1;
+        return status;
     }
     if (what == "cipher") return run_floats_cipher(disc, true).files ? 0 : 1;
     if (what == "list") {
@@ -379,6 +411,11 @@ int run_floats(Disc& disc, const std::vector<std::string>& args) {
         }
         return 0;
     }
+    if (what == "car-labels") { // gt4r_diff <disc> floats car-labels: each car's id and label in the disc's database
+        db::SpecDb sdb = open_db(disc);
+        for (const db::CarEntry& c : sdb.cars()) std::printf("%u\t%s\n", unsigned(c.id), c.label.c_str());
+        return 0;
+    }
     std::vector<std::string> labels;
     const std::string list = what == "demos" ? (args.size() > 1 ? args[1] : "all") : what;
     if (list == "all") labels = demonstration_labels(disc);
@@ -388,7 +425,7 @@ int run_floats(Disc& disc, const std::vector<std::string>& args) {
             if (b > a) labels.push_back(list.substr(a, b - a));
             a = b + 1;
         }
-    int exact = 0, ran = 0;
+    int exact = 0, ran = 0, timed = 0;
     for (const std::string& l : labels) {
         const DemoScore s = run_float_demo(disc, l, opt, std::getenv("GT4R_FLOATS_VERBOSE") != nullptr);
         if (!s.ran) {
@@ -396,21 +433,28 @@ int run_floats(Disc& disc, const std::vector<std::string>& args) {
             continue;
         }
         ++ran;
-        exact += s.exact() ? 1 : 0;
+        if (s.recorded_ms > 0) {
+            ++timed;
+            if (s.exact()) ++exact;
+        }
         char got[64];
         if (s.ended_ms >= 0) std::snprintf(got, sizeof got, "%d ms", s.ended_ms);
         else if (s.fail_kind >= 0) std::snprintf(got, sizeof got, "FAIL %d", s.fail_kind);
         else std::snprintf(got, sizeof got, "no end");
+        std::string comparison;
+        if (s.recorded_ms <= 0) comparison = "no target";
+        else if (s.exact()) comparison = "EXACT";
+        else if (s.ended_ms >= 0) comparison = std::to_string(s.ended_ms - s.recorded_ms) + " ms";
         std::printf("%-12s %-12s kind %d %-28s %-24s recorded %7d  program %-10s step %5d  %s\n", l.c_str(), s.race_class.c_str(), s.kind,
-                    s.car.c_str(), s.course.c_str(), s.recorded_ms, got, s.ended_step,
-                    s.exact() ? "EXACT" : s.ended_ms >= 0 ? (std::to_string(s.ended_ms - s.recorded_ms) + " ms").c_str() : "");
+                    s.car.c_str(), s.course.c_str(), s.recorded_ms, got, s.ended_step, comparison.c_str());
         if (s.ours_ran)
             std::printf("%-12s ours: first bit apart at step %d, 1 mm apart at %d, worst %.6f m, at the end %.6f m\n", l.c_str(), s.ours_first_bits,
                         s.ours_first_apart, s.ours_worst, s.ours_end);
         std::fflush(stdout);
     }
-    std::printf("floats: %d of %d demonstrations end on their recorded time (%zu asked)\n", exact, ran, labels.size());
-    return 0;
+    std::printf("floats: %d of %d demonstrations match their recorded time, %d without a target (%d run, %zu asked)\n",
+                exact, timed, ran - timed, ran, labels.size());
+    return ran && size_t(ran) == labels.size() ? 0 : 1;
 }
 
 } // namespace gt4r::diff

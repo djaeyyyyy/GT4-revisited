@@ -20,7 +20,6 @@ namespace gt4r::db {
 namespace {
 
 constexpr u32 kCourseTable = 0x22, kEnemyTable = 0x26;
-constexpr size_t kMaxGrid = 6;       // the save keeps six drivers for a championship (docs/formats/save.md)
 constexpr size_t kMaxSeriesStem = 26; // `suspended_racecode` is 0x20 bytes (`<stem>_CCRR\0` <= 32)
 
 void put16(Bytes& b, size_t o, u32 v) {
@@ -141,19 +140,44 @@ std::string resolve_mod_asset(const std::string& ini_file, const std::string& re
     return mod_folder_of(ini_file, "events") + rel;
 }
 
-std::string series_stem(const std::string& league, const std::string& mod, const std::string& id) {
-    std::string s = std::string(halls[size_t(mod_event_hall(league))].prefix) + "_x_" + slug(mod) + "_" + slug(id);
-    if (s.size() > kMaxSeriesStem) {
-        char tail[16];
-        std::snprintf(tail, sizeof tail, "_%07x", mod_row_id(s, "SERIES", 0) & 0x0FFFFFFFu);
-        s = s.substr(0, kMaxSeriesStem - 8) + tail;
-    }
-    // Avoid trailing "_e", "_n", "_h" which getEventNameByRaceCodeForTitle strips.
-    if (s.size() >= 2 && s[s.size() - 2] == '_' && (s.back() == 'e' || s.back() == 'n' || s.back() == 'h')) s.back() = 'x';
-    return s;
+const char* level_suffix(const std::string& level) {
+    if (level == "easy") return "_e";
+    if (level == "normal") return "_n";
+    if (level == "hard") return "_h";
+    return "";
 }
 
 } // namespace
+
+std::string series_stem(const std::string& league, const std::string& mod, const std::string& id, const std::string& level) {
+    std::string s = std::string(halls[size_t(mod_event_hall(league))].prefix) + "_x_" + slug(mod) + "_" + slug(id);
+    if (level.empty()) {
+        if (s.size() > kMaxSeriesStem) {
+            char tail[16];
+            std::snprintf(tail, sizeof tail, "_%07x", mod_row_id(s, "SERIES", 0) & 0x0FFFFFFFu);
+            s = s.substr(0, kMaxSeriesStem - 8) + tail;
+        }
+        // Avoid trailing "_e", "_n", "_h" which getEventNameByRaceCodeForTitle strips.
+        if (s.size() >= 2 && s[s.size() - 2] == '_' && (s.back() == 'e' || s.back() == 'n' || s.back() == 'h')) s.back() = 'x';
+        return s;
+    }
+    const char* suffix = level_suffix(level);
+    if (!*suffix) return series_stem(league, mod, id);
+    if (s.size() >= 2 && s[s.size() - 2] == '_' && (s.back() == 'e' || s.back() == 'n' || s.back() == 'h')) s.resize(s.size() - 2);
+    constexpr size_t kMaxBase = kMaxSeriesStem - 2;
+    if (s.size() > kMaxBase) {
+        char tail[16];
+        std::snprintf(tail, sizeof tail, "_%07x", mod_row_id(s, "SERIES", 0) & 0x0FFFFFFFu);
+        s = s.substr(0, kMaxBase - 8) + tail;
+    }
+    return s + suffix;
+}
+
+int mod_race_opponent_room(bool championship) { return championship ? 5 : kMaxOpponents; }
+int mod_race_opponent_count(const gt3r::data::ModEventRace& r, bool championship) {
+    const int room = mod_race_opponent_room(championship);
+    return r.cars < 0 ? std::min(room, gt3r::data::ModEventDef::kDefaultOpponents) : std::clamp(r.cars, 0, room);
+}
 
 ModEventHall mod_event_hall(const std::string& league) {
     std::string l = league;
@@ -168,6 +192,7 @@ ModEventHall mod_event_hall(const std::string& league) {
 
 ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
     ModEvents out;
+    std::map<std::string, std::string> codes, title_names; // series and levelled title names -> the file that has them
     const Labels* races = db.labels("RACE");
     const Labels* courses = db.labels("COURSE");
     const Labels* cars = db.labels("GENERIC_CAR");
@@ -195,6 +220,13 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
             for (size_t e = 0; e < 3; ++e) skill_rows[e] = race_table->row(get32(a, 8 * e));
             if (std::any_of(skill_rows.begin(), skill_rows.end(), [](ByteSpan r) { return r.size() < 0x63; })) skill_rows = {};
         }
+    // (The online public test has no car with all three: the Formula Gran Turismo's, the one the other releases have, by their names.)
+    if (const Labels* races = db.labels("RACE"); races && skill_rows[0].empty()) {
+        const char* const names[3] = {"formula", "formula_n", "formula_h"};
+        for (size_t e = 0; e < 3; ++e)
+            if (const std::optional<u32> id = races->id(names[e])) skill_rows[e] = race_table->row(*id);
+        if (std::any_of(skill_rows.begin(), skill_rows.end(), [](ByteSpan r) { return r.size() < 0x63; })) skill_rows = {};
+    }
     u8 wear_on = 0;
     for (size_t i = 0; i < race_table->size() && !wear_on; ++i)
         if (race_table->row_at(i).size() > 0x4F) wear_on = race_table->row_at(i)[0x4F];
@@ -259,11 +291,17 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
             continue;
         }
         std::string error;
-        const std::optional<gt3r::data::ModEventDef> def =
-            gt3r::data::parse_mod_event(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()), id, &error, &st.warnings);
+        const std::optional<gt3r::data::ModEventDef> def = gt3r::data::parse_mod_event(
+            std::string_view(reinterpret_cast<const char*>(text->data()), text->size()), id, &error, &st.warnings);
         if (!def) {
             fail(error);
             continue;
+        }
+        // The difficulty label is a rally ticket's: another hall's page has none to show.
+        std::string event_level = def->level;
+        if (!event_level.empty() && mod_event_hall(def->league) != ModEventHall::Rally) {
+            st.warnings.push_back("[event] level: only Rally events show a difficulty level; left out");
+            event_level.clear();
         }
         if (mod_event_hall(def->league) == ModEventHall::Dealer) {
             const std::string key = dealer_key(def->league);
@@ -282,7 +320,23 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
                     st.warnings.push_back("league = dealer:" + key + ": no car of this game is of that maker; no dealer lists the event");
             }
         }
-        st.series = series_stem(def->league, mod, id);
+        st.series = series_stem(def->league, mod, id, event_level);
+        // The codes (and a levelled event's title name, its series less the level) are the event's in the save and the
+        // menus' texts: a later file that comes out the same is refused, the first keeping them. Levelled events of one
+        // base (`edge_e`, `edge_h`) share its title name.
+        const std::string title_name = event_level.empty() ? std::string() : st.series.substr(0, st.series.size() - 2);
+        if (const auto taken = codes.find(st.series); taken != codes.end()) {
+            fail("its race codes (" + st.series + ") are those of " + taken->second + " already: rename one of the files");
+            continue;
+        }
+        if (const auto taken = title_names.find(st.series); taken != title_names.end()) {
+            fail("its race codes (" + st.series + ") are the title name of " + taken->second + ": rename one of the files");
+            continue;
+        }
+        if (const auto taken = codes.find(title_name); !title_name.empty() && taken != codes.end()) {
+            fail("its title name (" + title_name + ") is the race codes of " + taken->second + ": rename one of the files");
+            continue;
+        }
         if (def->license > 5) st.warnings.push_back("this game has no R license: the event asks for the S license");
         // The base race: the file's, else the default template.
         std::optional<u32> base = races->id(def->base);
@@ -376,6 +430,7 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
 
         ModEventSeries s;
         s.series = st.series, s.mod = mod, s.title = def->title.empty() ? id : def->title, s.description = def->description;
+        s.titles = def->titles, s.descriptions = def->descriptions, s.level = event_level;
         s.league = def->league, s.championship = def->championship;
         s.picture = resolve_mod_asset(file, def->picture);
         s.icon = resolve_mod_asset(file, def->icon);
@@ -387,9 +442,9 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
             if (!cars || !cars->id(p.car)) st.warnings.push_back("prize car not found: " + p.car);
             else s.prize_cars.emplace_back(p.car, p.paint);
         }
-        if (s.prize_cars.size() > 1) {
-            st.warnings.push_back("this game gives one prize car for an event: " + s.prize_cars.front().first);
-            s.prize_cars.resize(1);
+        if (s.prize_cars.size() > def->prize_room()) {
+            st.warnings.push_back("single races of more than one race give one prize car: " + s.prize_cars.front().first);
+            s.prize_cars.resize(def->prize_room());
         }
         // Optional [entry] allowed = car1, car2, ... -> ALLOW_ENTRY row.
         u32 allow_id = 0xFFFFFFFFu;
@@ -423,7 +478,7 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
             put32(row, 0x08, allow_id), put32(row, 0x0C, allow_id == 0xFFFFFFFFu ? 0xFFFFFFFFu : 0);
             for (size_t k = 0; k < 6; ++k) put16(row, 0x20 + 2 * k, std::min<u32>(def->prizes[k] / 100, 0xFFFF));
             put16(row, 0x2C, s.championship ? std::min<u32>(def->bonus / 100, 0x7FFF) : 0);
-            row[0x3E] = u8(std::min<size_t>(kMaxGrid, r.cars > 0 ? size_t(r.cars) + 1 : kMaxGrid));
+            row[0x3E] = u8(mod_race_opponent_count(r, s.championship) + 1); // (cars = 0: the player alone)
             row[0x43] = u8(std::clamp(r.laps, 1, 99));
             row[0x45] = u8(gt4_license(def->license));
             row[0x46] = u8(gt4_drivetrain(def->drivetrain));
@@ -460,7 +515,9 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
         for (size_t k = 0; k < def->races.size(); ++k) {
             const gt3r::data::ModEventRace& r = def->races[k];
             const std::string at = "race " + std::to_string(k + 1) + ": ";
-            if (r.cars > int(kMaxGrid) - 1) st.warnings.push_back(at + "a race has at most " + std::to_string(kMaxGrid - 1) + " opponents");
+            const int room = mod_race_opponent_room(s.championship);
+            if (r.cars > room)
+                st.warnings.push_back(at + (s.championship ? "a championship has at most 5 opponents" : "a race has at most 31 opponents"));
             if (r.skill == 3) st.warnings.push_back(at + "skill 3: this game's hardest drivers are Arcade's Hard");
             if (r.catch_up == 1) st.warnings.push_back(at + "catch_up: no race of this game has catch-up; none");
             if (r.wear == 1 && !wear_on) st.warnings.push_back(at + "tire_wear: this disc has no race with wear");
@@ -513,6 +570,8 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
             std::snprintf(code, sizeof code, "%s_0000", s.series.c_str());
             s.item = count > 1 ? std::string(code) : s.races.front();
         }
+        codes.emplace(s.series, file);
+        if (!title_name.empty()) title_names.emplace(title_name, file);
         out.series_.push_back(std::move(s));
         out.statuses_.push_back(std::move(st));
     }

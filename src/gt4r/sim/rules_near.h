@@ -114,8 +114,9 @@ void contact(NearExtra& xa, const ex::Car& b, F gap, F rate);
 // cells, the codes, the contacts (unless the rule block's byte +0x02 is 6: the cars let go), the slipstreams; then each
 // car's slipstream target (F + 0x59C, ex::Car::slip_target) the sum of its row of `pairs.slip`, at most 1, and each car's
 // follow chain. `lap`: the course's lap length (0x34C230). `japan`: SCPS-17001 v1.05's phase (0x3ED338), the contacts only
-// of cars less than 50 m apart (the others let go). `simplified_chinese`: SCCS-60002 v1.00's (0x3F4090), cars that are not near let go too.
-void proximity(std::span<const NearCar> cars, NearPairs& pairs, F lap, u8 rule_kind, bool japan = false, bool simplified_chinese = false);
+// of cars less than 50 m apart (the others let go). `apart_lets_go`: SCCS-60002 v1.00's (0x3F4090) and SCUS-97436 v1.00's
+// (0x2B36D8, its let go 0x2DC7B8), cars that are not near let go too.
+void proximity(std::span<const NearCar> cars, NearPairs& pairs, F lap, u8 rule_kind, bool japan = false, bool apart_lets_go = false);
 
 // ---- phase 15 ----------------------------------------------------------------------------------------------------
 

@@ -46,7 +46,9 @@ ConvertStats convert_compare(Disc& disc, const std::string& course, const std::s
     }
     ee.clear_probes();
     auto P = [print](const char* fmt, auto... a) {
-        if (print) std::printf(fmt, a...);
+        if (!print) return;
+        if constexpr (sizeof...(a) == 0) std::fputs(fmt, stdout);
+        else std::printf(fmt, a...);
     };
     P("prologue convert: the converter's a2 %08X a3 %08X t0 %08X t1 %08X; the spec builder's a2 %08X a3 %08X\n", conv.a2, conv.a3, conv.t0,
                 conv.t1, spec_args.a2, spec_args.a3);

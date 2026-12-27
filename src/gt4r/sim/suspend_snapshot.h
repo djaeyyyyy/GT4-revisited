@@ -42,6 +42,8 @@ struct SessionGlobalState {
     u8 loose = 0;
     u8 gt4_rules = 0;          // validation echo: the session runs Gran Turismo 4's rules
     u8 japan = 0, simplified_chinese = 0; // validation echoes of the release's rules
+    bool online_test = false;
+    u8 rule_kind = 0;
     u8 step_rate_fifty = 0;               // validation echo: the race's StepRate (50 Hz vs 60 Hz)
     // The race's hit rules and the aid block's race constants (rules::HitRules, rules::AidRace: the start speed is
     // rewritten at every step of a rolling start's run-up, so the block is race state, not setup).
@@ -129,6 +131,7 @@ struct DriverSnapshot {
     float brake_dist = 0, brake_to = 0;
     s32 kind = 0;
     u8 event_done = 0;
+    bool ended = false; // Online calls finish again for a car which finished on the pit lane.
     // `ai` (Prologue's driver record) is not here: a Gran Turismo 4 session's drivers never use it, and a checkpoint
     // refuses Prologue, so it is the initial record on both sides.
 };

@@ -14,6 +14,7 @@
 #include "game/data/mod_events.h"
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/sim/ground.h"
+#include "gt4r/net/course_package.h"
 
 #include "base/config.h"
 #include "base/file.h"
@@ -245,6 +246,57 @@ TEST(disc_course_recipe_parts_and_wet) {
         CHECK(dry == *autumn);
     }
     if (!checked) SKIP("needs a Gran Turismo 4 disc");
+}
+
+// A recipe of disc labels includes none of their bytes. A separate road contribution
+// includes its drivers, and a stand-alone course gets portable paths in the download.
+TEST(disc_course_package) {
+    Disc* disc = nullptr;
+    for (const auto& d : test::discs())
+        if (d->info().game == Game::GT4 && d->volume().find("crs/tsukuba.ad") && d->volume().find("crs/autumn")) disc = d.get();
+    if (!disc) SKIP("needs a Gran Turismo 4 disc");
+    const auto root = std::filesystem::temp_directory_path() / "gt4r_test_course_package";
+    const auto mod = root / "host/mine", mods = root / "guest";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(mod / "courses");
+    std::filesystem::create_directories(mod / "files/crs");
+    auto write = [&](const char* name, const Bytes& bytes) { CHECK(gt3r::write_host_file((mod / name).generic_string(), bytes)); };
+    write("courses/rain_cup.ini", bytes_of("[course]\nname = Rain Cup\nbase = tsukuba\ncars = 4\n[conditions]\nroad = wet\n[weather]\nrain = heavy\n"));
+    write("courses/new_ring.ini", bytes_of("[course]\nname = Ring\n"));
+    write("courses/parts.ini", bytes_of("[course]\nbase = autumn\n[parts]\nroad = files/crs/new_ring\n"));
+    write("courses/no_drivers.ini", bytes_of("[course]\nbase = own.crs\n"));
+    const auto course = read_of(*disc, "crs/tsukuba"), drivers = read_of(*disc, "crs/tsukuba.ad");
+    CHECK(course && drivers);
+    if (!course || !drivers) return;
+    write("files/crs/new_ring", *course);
+    write("own.crs", *course);
+    write("files/crs/new_ring.ad", *drivers);
+    write("layout.glb", course::export_course_glb(*course, "tsukuba", {false, false, *drivers}));
+    write("courses/layout.ini", bytes_of("[course]\nbase = tsukuba\n[parts]\nroad = layout.glb\n"));
+    gt3r::Vfs host(&disc->volume()), guest(&disc->volume());
+    for (auto* vfs : {&host, &guest}) vfs->set_course_recipes(course::mod_course_recipes(&disc->volume()));
+    host.scan_mods((root / "host").generic_string(), nullptr);
+    const auto& format = net::gt4_course_format();
+    for (const std::string label : {"rain_cup", "new_ring", "parts", "layout", "no_drivers"}) {
+        const auto pkg = gt3r::game::build_course_package(host, format, label);
+        const auto p = gt3r::game::read_course_package(pkg.blob, guest, format, label);
+        if (label == "rain_cup") CHECK(pkg.blob.size() < 1024 && p.files.size() == 1);
+        else if (label == "no_drivers") CHECK(p.files.size() == 2 && p.files[0].path == "inputs/base.crs");
+        else {
+            CHECK(p.files.size() == 3 && p.files[1].data == host.read("crs/" + label + ".ad"));
+            CHECK(p.files[1].path == (label == "new_ring" ? "inputs/base.crs.ad" : "inputs/road.crs.ad"));
+            if (label != "new_ring") CHECK(pkg.blob.size() < course->size());
+        }
+        CHECK(gt3r::game::install_mod_package(p, pkg.offer.hash, mods.generic_string(), pkg.offer.name, "One"));
+        guest.scan_mods(mods.generic_string(), nullptr);
+        CHECK(gt3r::game::build_course_package(guest, format, label).blob == pkg.blob);
+        CHECK(guest.read("crs/" + label) == host.read("crs/" + label));
+        CHECK(guest.read("crs/" + label + ".ad") == host.read("crs/" + label + ".ad"));
+    }
+    db::SpecDb db([&](const std::string& p) { return guest.read(p); }, [&](const std::string& dir) { return guest.list_dir(dir); }, "american");
+    CHECK(db.mod_courses().size() == 5);
+    for (const auto& c : db.mod_courses()) CHECK(c.id && c.error.empty());
+    std::filesystem::remove_all(root);
 }
 
 // A mod of INI files alone: the Vfs serves its course's files, the database lists it with its surface.

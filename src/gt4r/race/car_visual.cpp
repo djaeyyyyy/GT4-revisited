@@ -3,10 +3,14 @@
 
 #include "base/log.h"
 #include "formats/course/course_model.h"
+#include "formats/json.h"
 #include "formats/model/brake_model.h"
 #include "formats/model/gltf.h"
+#include "formats/model/livery_transfer.h"
+#include "gt4r/race/car_liveries.h"
 #include "formats/model/rim_light.h"
 #include "formats/model/wheel_model.h"
+#include "race/cinema_scene.h"
 #include "race/wheel_fx.h"
 #include "gt4r/race/car_lamps.h"
 #include "gt4r/race/car_pose.h"
@@ -19,11 +23,13 @@
 #include "gt4r/formats/model/mdls.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <optional>
 #include <set>
+#include <unordered_map>
 
 namespace gt4r::race {
 
@@ -33,6 +39,24 @@ namespace scene = gt3r::scene;
 using render::Mat4;
 
 thread_local bool t_unuploaded = false; // make_unuploaded is building
+thread_local const gt3r::texture_pack::Pack* t_livery = nullptr; // the livery of the car being built (car_options)
+
+// Gives every set a car's constructor decodes its livery (Options::livery).
+struct LiveryScope {
+    explicit LiveryScope(const gt3r::texture_pack::Pack* p) : was(t_livery) { t_livery = p; }
+    ~LiveryScope() { t_livery = was; }
+    const gt3r::texture_pack::Pack* was;
+};
+
+// The livery from a model's nearest level on its farther ones where they have textures of their own.
+void carry_livery(scene::Model& m) {
+    if (!t_livery || std::none_of(m.meshes.begin(), m.meshes.end(), [](const scene::Mesh& x) { return x.lod >= 1; })) return;
+    scene::Model nearest;
+    nearest.textures = m.textures;
+    for (const scene::Mesh& mesh : m.meshes)
+        if (mesh.lod == 0) nearest.meshes.push_back(mesh);
+    gt3r::livery_transfer::apply(m, nearest);
+}
 
 constexpr int kSkip = 99;       // a callback value no switch has a case for: the construct is left out
 constexpr int kWheelLevels = 2; // the body's levels whose wheels are items of their own (the far level draws its own)
@@ -163,6 +187,7 @@ gt3r::gtm1::Options car_options(bool frame_alpha = false) {
     // Parts the program draws with culling off are seen from both sides (a fitted wing's stays,
     // callback 47's case 1: each a flat shape, the far one seen from its inner face).
     o.program_cull = true;
+    o.livery = t_livery;
     use_node_fog(o);
     return o;
 }
@@ -218,6 +243,85 @@ void reshape_tire(scene::Model& tire, float width, float rim_radius, float tire_
             v.pos[0] *= kx;
             if (d > 1e-6f) v.pos[1] *= to / d, v.pos[2] *= to / d;
         }
+}
+
+// A mod car's tire picture ([model] tire, mod_car_body.h) on a tire built from the car file's tire set: each of the set's
+// pictures replaced by it, sampled as the set's (repeating round the tire, clamped across, the set's filtering).
+//
+// The picture is laid out as Gran Turismo 3 Revisited's (its MODDING.md, "The tires' picture"), whatever the set's own
+// UVs: down the picture, the tread from its inner edge (the top row) to its outer edge (the middle row), the shoulder over
+// the next eighth, the sidewall over the bottom three eighths down to the rim (the bottom row); the inner side the same
+// rows as the outer. Across it, round the tire, the set's own U (as many times round as the car file's picture).
+// Each triangle gets vertices of its own, its rows from its place: the tread's (on the tread's cylinder) or a side's;
+// each level of detail measured on its own.
+void lay_out_tire_rows(scene::Model& tire, int lod) {
+    float r_out = 0, r_in = 1e9f, x0 = 1e9f, x1 = -1e9f;
+    for (const scene::Mesh& mesh : tire.meshes)
+        if (mesh.lod == lod)
+            for (const scene::Vertex& v : mesh.vertices) {
+                const float r = std::hypot(v.pos[1], v.pos[2]);
+                r_out = std::max(r_out, r), r_in = std::min(r_in, r), x0 = std::min(x0, v.pos[0]), x1 = std::max(x1, v.pos[0]);
+            }
+    if (r_out <= r_in || x1 <= x0) return;
+    const float eps = 0.01f * (r_out - r_in);
+    // The tread: the cylinder at the outer radius, from xt0 (on the outer face's side, x0) to xt1. Each side's face: its top
+    // (the highest point within 3 % of the width of it).
+    float xt0 = 1e9f, xt1 = -1e9f, top[2] = {r_in, r_in};
+    const float near_face = 0.03f * (x1 - x0);
+    for (const scene::Mesh& mesh : tire.meshes)
+        if (mesh.lod == lod)
+            for (const scene::Vertex& v : mesh.vertices) {
+                const float r = std::hypot(v.pos[1], v.pos[2]);
+                if (r >= r_out - eps) xt0 = std::min(xt0, v.pos[0]), xt1 = std::max(xt1, v.pos[0]);
+                if (v.pos[0] - x0 <= near_face) top[0] = std::max(top[0], r);
+                if (x1 - v.pos[0] <= near_face) top[1] = std::max(top[1], r);
+            }
+    if (xt1 <= xt0) return;
+    const float middle = 0.5f * (xt0 + xt1);
+    // A side's row: along the profile from the tread's edge, over the shoulder to the face's top, then down the face to the rim.
+    const auto side_row = [&](const scene::Vertex& v, int side) {
+        const float r = std::hypot(v.pos[1], v.pos[2]);
+        const float d = side ? x1 - v.pos[0] : v.pos[0] - x0, edge = side ? x1 - xt1 : xt0 - x0; // (from the face)
+        const float shoulder = std::max(1e-4f, edge + (r_out - top[side])), whole = std::max(shoulder + 1e-4f, edge + (r_out - r_in));
+        const float l = std::max(0.0f, (edge - d) + (r_out - r));
+        return l <= shoulder ? 0.5f + 0.125f * l / shoulder : std::min(1.0f, 0.625f + 0.375f * (l - shoulder) / (whole - shoulder));
+    };
+    for (scene::Mesh& mesh : tire.meshes) {
+        if (mesh.lod != lod) continue;
+        std::vector<scene::Vertex> vertices;
+        std::vector<u32> indices;
+        vertices.reserve(mesh.indices.size()), indices.reserve(mesh.indices.size());
+        for (scene::Primitive& p : mesh.primitives) {
+            const u32 first = u32(indices.size());
+            for (u32 k = p.first_index; k + 2 < p.first_index + p.index_count && k + 2 < mesh.indices.size(); k += 3) {
+                const scene::Vertex* t[3] = {&mesh.vertices[mesh.indices[k]], &mesh.vertices[mesh.indices[k + 1]], &mesh.vertices[mesh.indices[k + 2]]};
+                float cr = 0, cx = 0;
+                for (const scene::Vertex* v : t) cr += std::hypot(v->pos[1], v->pos[2]) / 3, cx += v->pos[0] / 3;
+                const bool tread = cr >= r_out - eps;
+                for (const scene::Vertex* v : t) {
+                    scene::Vertex o = *v;
+                    o.uv[1] = tread ? std::clamp(0.5f * (xt1 - o.pos[0]) / (xt1 - xt0), 0.0f, 0.5f) : side_row(o, cx < middle ? 0 : 1);
+                    indices.push_back(u32(vertices.size()));
+                    vertices.push_back(o);
+                }
+            }
+            p.first_index = first, p.index_count = u32(indices.size()) - first;
+        }
+        mesh.vertices = std::move(vertices), mesh.indices = std::move(indices);
+    }
+}
+
+void wear_tire_picture(scene::Model& tire, const scene::Texture* picture) {
+    if (!picture) return;
+    std::set<int> lods;
+    for (const scene::Mesh& mesh : tire.meshes) lods.insert(mesh.lod);
+    for (const int lod : lods) lay_out_tire_rows(tire, lod);
+    for (scene::Texture& t : tire.textures) {
+        t.name = picture->name;
+        t.width = picture->width, t.height = picture->height;
+        t.rgba = picture->rgba;
+        t.livery_cover.reset();
+    }
 }
 
 // A model put together from several decodes of a set (its levels of detail, its lit and unlit lamps) holds the set's
@@ -321,6 +425,231 @@ Mat4 basis(const render::Vec3& right, const render::Vec3& up, const render::Vec3
 
 } // namespace
 
+// A fitted (.glb) rim's face, for the spin blur's smear (LodView::focus): an opaque, alpha-tested or plainly alpha-blended
+// textured primitive (no other blending: added, multiplied, alpha-only, depth-only, reflection or glass passes) whose
+// picture turning about its middle is the same as the primitive turning about the axle (+x, through y = z = 0), so the
+// rim blur's turned copies of the picture (DrawItem::wheel_blur 2) show it spinning:
+// - its picture: every vertex's angle about (0.5, 0.5) in the picture its angle about the axle plus one offset, within a
+//   degree, one way round or the other (a right wheel's mirrored rim); its radius in the picture may follow the rim's any
+//   way. An atlas (a picture laid out in pieces, as most modelled rims' are) does not fit;
+// - its shape: a shape of revolution of any profile (flat, dished, a cone, a lip's wall), every vertex's radius and place
+//   along the axle found again at two or more other angles (within 1 % of the radius; 95 % of the vertices away from the
+//   axle), and its vertices all the way round (each 45-degree sector).
+// Vertices within 5 % of the radius of the axle, or within 0.01 of the picture's middle, are not weighed; at least 6 must be.
+// (The vertices are met once each, and the shape is matched through a grid of cells of the tolerance: it takes about as
+// long as the primitive's vertices, not their square.)
+bool rim_face_picture(const scene::Mesh& mesh, const scene::Primitive& p) {
+    constexpr u32 kOtherBlends = scene::kAdditive | scene::kAlphaFailBlend | scene::kMultiplyDest | scene::kAlphaOnly | scene::kDestAlphaAdd |
+                                 scene::kDepthOnly | scene::kDestAlphaTest | scene::kEnvironmentMap | scene::kGlass;
+    if (p.texture < 0 || (p.flags & kOtherBlends) || p.index_count < 3) return false;
+    const size_t end = std::min<size_t>(size_t(p.first_index) + p.index_count, mesh.indices.size());
+    if (size_t(p.first_index) >= end) return false;
+    std::vector<u32> used(mesh.indices.begin() + p.first_index, mesh.indices.begin() + std::ptrdiff_t(end));
+    std::sort(used.begin(), used.end());
+    used.erase(std::unique(used.begin(), used.end()), used.end());
+    if (used.back() >= mesh.vertices.size()) return false;
+    const std::array<float, 16>& t = mesh.transform; // (column-major)
+    struct Point {
+        float x, r, a, u, v; // along the axle, radius, angle about it; the picture's offsets from its middle
+    };
+    std::vector<Point> pts;
+    pts.reserve(used.size());
+    float radius = 0;
+    for (const u32 i : used) {
+        const scene::Vertex& q = mesh.vertices[i];
+        const float x = t[0] * q.pos[0] + t[4] * q.pos[1] + t[8] * q.pos[2] + t[12];
+        const float y = t[1] * q.pos[0] + t[5] * q.pos[1] + t[9] * q.pos[2] + t[13];
+        const float z = t[2] * q.pos[0] + t[6] * q.pos[1] + t[10] * q.pos[2] + t[14];
+        pts.push_back({x, std::hypot(y, z), std::atan2(z, y), q.uv[0] - 0.5f, q.uv[1] - 0.5f});
+        radius = std::max(radius, pts.back().r);
+    }
+    if (!(radius > 0) || !std::isfinite(radius)) return false;
+    constexpr float kPi = 3.14159265f;
+    const auto wrap = [kPi](float a) { return std::remainder(a, 2 * kPi); };
+    // The picture turning with it (first: it turns most primitives away at once).
+    bool turns = false;
+    for (const float way : {1.0f, -1.0f}) {
+        bool have = false, fits = true;
+        float offset = 0;
+        int n = 0;
+        for (const Point& q : pts) {
+            if (q.r < 0.05f * radius || std::hypot(q.u, q.v) < 0.01f) continue;
+            const float d = wrap(std::atan2(q.v, q.u) - way * q.a);
+            if (!have) offset = d, have = true;
+            else if (std::fabs(wrap(d - offset)) > kPi / 180) {
+                fits = false;
+                break;
+            }
+            ++n;
+        }
+        if (fits && n >= 6) {
+            turns = true;
+            break;
+        }
+    }
+    if (!turns) return false;
+    // The shape of revolution: each vertex's matches lie in its cell of (x, r) or the ones next to it.
+    const float tol = 0.01f * radius;
+    const auto cell = [tol](float c) { return s64(std::floor(c / tol)); };
+    const auto key = [](s64 cx, s64 cr) { return (u64(cx) << 32) ^ u64(u32(cr)); };
+    std::unordered_map<u64, std::vector<u32>> grid;
+    grid.reserve(pts.size());
+    for (u32 k = 0; k < pts.size(); ++k) grid[key(cell(pts[k].x), cell(pts[k].r))].push_back(k);
+    size_t weighed = 0, matched = 0;
+    u32 sectors = 0;
+    for (const Point& q : pts) {
+        if (q.r < 0.05f * radius) continue;
+        ++weighed;
+        sectors |= 1u << (int(std::floor((q.a + kPi) / (kPi / 4))) & 7);
+        int others = 0;
+        const s64 cx = cell(q.x), cr = cell(q.r);
+        for (s64 dx = -1; dx <= 1 && others < 2; ++dx)
+            for (s64 dr = -1; dr <= 1 && others < 2; ++dr) {
+                const auto found = grid.find(key(cx + dx, cr + dr));
+                if (found == grid.end()) continue;
+                for (const u32 k : found->second) {
+                    const Point& o = pts[k];
+                    if (std::fabs(o.r - q.r) < tol && std::fabs(o.x - q.x) < tol && std::fabs(wrap(o.a - q.a)) > kPi / 18 && ++others >= 2) break;
+                }
+            }
+        matched += others >= 2;
+    }
+    return weighed >= 6 && sectors == 0xFF && matched >= weighed * 95 / 100;
+}
+
+namespace {
+
+std::vector<std::string> lower_tokens(const std::string& name) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (unsigned char ch : name) {
+        if (std::isalnum(ch)) {
+            cur.push_back(char(std::tolower(ch)));
+        } else if (!cur.empty()) {
+            out.push_back(std::move(cur));
+            cur.clear();
+        }
+    }
+    if (!cur.empty()) out.push_back(std::move(cur));
+    return out;
+}
+
+// Classifies a glTF wheel node name: 0..3 for FL/FR/RL/RR, 4 for front axle, 5 for rear axle, -1 otherwise. The place stands at
+// the name's start, after `wheel` or not (wheel_fl, front_left, wheel_rear_lip): further in, it is part of another name (a
+// material's `..._STYLE1_FL`), and the file is one rim as before. An axle alone counts only as the whole name or after
+// `wheel` (front, wheel_front_lip): a single rim's parts named `front_face` and `rear_barrel` stay one rim.
+int glb_wheel_slot(const std::string& name) {
+    std::vector<std::string> t = lower_tokens(name);
+    const bool wheel = !t.empty() && t[0] == "wheel";
+    if (wheel) t.erase(t.begin());
+    if (t.empty()) return -1;
+    if (t[0] == "fl") return 0;
+    if (t[0] == "fr") return 1;
+    if (t[0] == "rl") return 2;
+    if (t[0] == "rr") return 3;
+    if (t[0] != "front" && t[0] != "rear") return -1;
+    const int axle = t[0] == "front" ? 0 : 1;
+    if (t.size() > 1 && (t[1] == "left" || t[1] == "l")) return axle * 2;
+    if (t.size() > 1 && (t[1] == "right" || t[1] == "r")) return axle * 2 + 1;
+    return wheel || t.size() == 1 ? 4 + axle : -1;
+}
+
+constexpr int kUnnamed = 6; // the meshes under no wheel's name
+
+// The JSON chunk of a .glb, whose header is 12 bytes and each chunk's 8.
+std::string_view glb_json(ByteSpan glb) {
+    if (glb.size() < 20) throw FormatError("glTF: truncated file");
+    const size_t size = rd32(glb, 12);
+    if (size > glb.size() - 20) throw FormatError("glTF: truncated file");
+    return {reinterpret_cast<const char*>(glb.data()) + 20, size};
+}
+
+// Each node's wheel: its own name's, else that of the nearest node above it.
+std::vector<int> glb_node_slots(const gt3r::json::Value& doc) {
+    const std::vector<gt3r::json::Value>& nodes = doc["nodes"].items();
+    std::vector<int> parent(nodes.size(), -1), slots(nodes.size(), kUnnamed);
+    for (size_t i = 0; i < nodes.size(); ++i)
+        for (const gt3r::json::Value& c : nodes[i]["children"].items())
+            if (const int k = c.integer(-1); k >= 0 && size_t(k) < nodes.size()) parent[size_t(k)] = int(i);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        int at = int(i);
+        for (int depth = 0; at >= 0 && depth <= 64; ++depth, at = parent[size_t(at)])
+            if (const int slot = glb_wheel_slot(nodes[size_t(at)]["name"].string()); slot >= 0) {
+                slots[i] = slot;
+                break;
+            }
+    }
+    return slots;
+}
+
+// The same .glb with the meshes of one wheel's nodes alone (every node keeps its place).
+Bytes glb_of_slot(ByteSpan glb, const gt3r::json::Value& doc, const std::vector<int>& slots, int slot) {
+    gt3r::json::Value own = doc;
+    gt3r::json::Value* nodes = own.member("nodes");
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (slots[i] != slot) nodes->item(i)->erase("mesh");
+    std::string text = own.dump();
+    text.resize((text.size() + 3) & ~size_t(3), ' ');
+    const ByteSpan rest = glb.subspan(20 + glb_json(glb).size());
+    Bytes out(glb.begin(), glb.begin() + 20);
+    out.insert(out.end(), text.begin(), text.end());
+    out.insert(out.end(), rest.begin(), rest.end());
+    const u32 total = u32(out.size()), size = u32(text.size());
+    std::memcpy(out.data() + 8, &total, 4), std::memcpy(out.data() + 12, &size, 4);
+    return out;
+}
+
+} // namespace
+
+GlbWheelSet load_glb_wheels(ByteSpan glb, const gt3r::GlbOptions& options, const gt3r::RimShape& shape) {
+    const auto load = [&](ByteSpan file) {
+        scene::Model rim = gt3r::load_glb(file, options, "wheel");
+        if (rim.meshes.empty()) throw FormatError("GLB rim has no drawable meshes");
+        if (shape.any()) gt3r::apply_rim_shape(rim, shape);
+        for (scene::Mesh& mesh : rim.meshes) mesh.name = "wheel";
+        return rim;
+    };
+    const gt3r::json::Value doc = gt3r::json::Value::parse(glb_json(glb));
+    const std::vector<int> slots = glb_node_slots(doc);
+    std::array<bool, 7> has{}; // 0..3 FL/FR/RL/RR, 4 front axle, 5 rear axle, kUnnamed
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (doc["nodes"][i].has("mesh")) has[size_t(slots[i])] = true;
+
+    GlbWheelSet out;
+    out.mirror = {false, true, false, true};
+    if (std::none_of(has.begin(), has.begin() + kUnnamed, [](bool h) { return h; })) {
+        out.rim.fill(load(glb)); // (one rim, as made)
+        return out;
+    }
+    // Which nodes each wheel shows: its own, its axle's, the other side's mirrored; an axle without any the unnamed
+    // meshes, else the other axle's.
+    std::array<int, 4> from{-1, -1, -1, -1};
+    for (int axle = 0; axle < 2; ++axle) {
+        const size_t l = size_t(axle) * 2, r = l + 1;
+        const bool pair = has[size_t(4 + axle)];
+        if (has[l]) from[l] = int(l);
+        else if (pair) from[l] = 4 + axle;
+        else if (has[r]) from[l] = int(r), out.mirror[l] = true;
+        if (has[r]) from[r] = int(r), out.mirror[r] = false;
+        else if (pair) from[r] = 4 + axle;
+        else if (has[l]) from[r] = int(l);
+    }
+    for (size_t axle = 0; axle < 2; ++axle) {
+        const size_t l = axle * 2, other = (1 - axle) * 2;
+        if (from[l] >= 0) continue;
+        if (has[kUnnamed]) from[l] = from[l + 1] = kUnnamed;
+        else
+            for (size_t side = 0; side < 2; ++side) from[l + side] = from[other + side], out.mirror[l + side] = out.mirror[other + side];
+    }
+    std::map<int, scene::Model> rims;
+    for (size_t w = 0; w < 4; ++w) {
+        auto it = rims.find(from[w]);
+        if (it == rims.end()) it = rims.emplace(from[w], load(glb_of_slot(glb, doc, slots, from[w]))).first;
+        out.rim[w] = it->second;
+    }
+    return out;
+}
+
 gt3r::GlbRoleLooks own_body_looks() {
     gt3r::GlbRoleLooks l;
     // ambient, diffuse, specular, shininess (exponent 8), emission, reflection: Gran Turismo 4's race bodies (car_visual.h)
@@ -371,16 +700,11 @@ std::vector<SpeedPose> speed_poses(ByteSpan glb, const gt3r::GlbOptions& options
     return poses;
 }
 
-scene::Model race_body_and_rim(ByteSpan file, u32 paint, int lod) {
-    if (!car::CarFile::is_car(file)) throw FormatError("not a Gran Turismo 4 car file");
-    const car::CarFile c = car::CarFile::parse(file);
-    ByteSpan pat = c.body_paint && c.body_paint < file.size() ? file.subspan(c.body_paint) : ByteSpan{};
-    Bytes painted;
-    ByteSpan body = file.subspan(c.body);
-    if (car::paint_count(pat)) {
-        painted = car::apply_paint(body, pat, std::min(paint, car::paint_count(pat) - 1));
-        body = painted;
-    }
+scene::Model race_body_and_rim(ByteSpan stored, u32 paint, int lod) {
+    if (!car::CarFile::is_car(stored)) throw FormatError("not a Gran Turismo 4 car file");
+    const car::CarFile c = car::CarFile::parse(stored);
+    const Bytes painted = car::painted_file(stored, {}, paint);
+    const ByteSpan file = painted, body = file.subspan(c.body);
     scene::Model out;
     gt3r::gtm1::Options o = car_options();
     o.node = 0;
@@ -426,6 +750,8 @@ scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::strin
     go.car_body = true; // (an exported car's wheel nodes are left out: the car draws its own)
     go.looks = own_body_looks(); // (Gran Turismo 4's own surfaces, for materials without settings of their own)
     go.reflection_rows = std::array<float, 2>{1, 0}; // (the rows the course's factors take the place of)
+    go.livery = t_livery; // (keyed by the body's embedded images: every level draws the same ones)
+    if (t_livery) go.livery_paint = b.paint; // (the livery's paint, what its pictures were painted over)
     if (spoiler != 0) go.layer = wing_body_layer(*b.glb);
     scene::Model m = gt3r::load_glb(*b.glb, go, name + "/own");
     try {
@@ -462,22 +788,21 @@ gt3r::race::HoodCameraProfile hood_camera_profile(const scene::Model& body, floa
     return gt3r::race::make_hood_camera_profile(nearest, wheelbase);
 }
 
-CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const CarSpec& spec, const Options& opt, const std::string& name)
+CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan stored, ByteSpan pat, const CarSpec& spec, const Options& opt, const std::string& name)
     : spec_(spec), ctx_(&ctx) {
-    if (!car::CarFile::is_car(file) && is_gt3_car(file)) {
-        build_gt3(file, opt, name); // (Prologue's cars)
+    const LiveryScope livery(opt.livery.get());
+    if (!car::CarFile::is_car(stored) && is_gt3_car(stored)) {
+        build_gt3(stored, opt, name); // (Prologue's cars)
         return;
     }
     reflection_by_draw_ = opt.reflection_by_draw, reflection_c0_ = opt.reflection_c0, reflection_c1_ = opt.reflection_c1;
     lamp_level_ = opt.lamp_level;
-    const car::CarFile c = car::CarFile::parse(file);
-    if (c.body_paint && c.body_paint < file.size()) pat = file.subspan(c.body_paint);
-    Bytes painted;
-    ByteSpan body = file.subspan(c.body);
-    if (car::paint_count(pat)) {
-        painted = car::apply_paint(body, pat, std::min(opt.paint, car::paint_count(pat) - 1));
-        body = painted;
-    }
+    const car::CarFile c = car::CarFile::parse(stored);
+    pat = c.body_table(stored, pat);
+    Bytes recoloured;
+    if (opt.computed) recoloured = computed_pat(pat, *opt.computed), pat = recoloured;
+    const Bytes painted = c.painted(stored, pat, opt.paint);
+    const ByteSpan file = painted, body = file.subspan(c.body);
     const u32 body_models = mdls::read_header(body).models;
     gt3r::gtm1::SharedBuilds shared; // the small texture sets and cut-outs the car's sets have in common
 
@@ -528,13 +853,15 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
     Bytes far_body;
     int far_set = -1;
     // The wheel set: a fitted wheel's, else the car file's own.
-    const auto glb_rim = [&](ByteSpan bytes) -> std::optional<scene::Model> {
+    const auto glb_rim = [&](ByteSpan bytes) -> std::optional<GlbWheelSet> {
         if (bytes.empty() || mdls::is_mdls(bytes)) return std::nullopt;
         try {
-            if (!gt3r::is_glb_rim(gt3r::unwrap_rim(bytes))) return std::nullopt;
-            auto rim = gt3r::load_wheel_model(bytes, car_options(opt.frame_alpha), "wheel");
-            if (rim.meshes.empty()) throw FormatError("GLB rim has no drawable meshes");
-            return rim;
+            gt3r::RimShape shape;
+            const ByteSpan data = gt3r::unwrap_rim(bytes, &shape);
+            if (!gt3r::is_glb_rim(data)) return std::nullopt;
+            gt3r::GlbOptions g;
+            g.reflections = car_options(opt.frame_alpha).reflection;
+            return load_glb_wheels(data, g, shape);
         } catch (const std::exception& error) {
             LOG_WARN("Car %s: fitted GLB wheel: %s", name.c_str(), error.what());
             return std::nullopt;
@@ -544,6 +871,15 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
     const auto fitted_blur = fitted_rim ? glb_rim(opt.wheel_blur) : std::nullopt; // (its turning rim, when it has one)
     const ByteSpan stock_wheel = c.wheel ? file.subspan(c.wheel) : ByteSpan{};
     const ByteSpan wheel_set = mdls::is_mdls(opt.wheel) ? opt.wheel : stock_wheel;
+    // Each axle's: the front's above, the rear's its own (Options::own_rear_wheel) or the front's.
+    const auto rear_rim = opt.own_rear_wheel ? glb_rim(opt.wheel_rear) : std::nullopt;
+    const auto rear_blur = rear_rim ? glb_rim(opt.wheel_rear_blur) : std::nullopt;
+    const std::array<const GlbWheelSet*, 2> axle_rim{fitted_rim ? &*fitted_rim : nullptr,
+                                                     opt.own_rear_wheel ? (rear_rim ? &*rear_rim : nullptr) : (fitted_rim ? &*fitted_rim : nullptr)};
+    const std::array<const GlbWheelSet*, 2> axle_blur{fitted_blur ? &*fitted_blur : nullptr,
+                                                      opt.own_rear_wheel ? (rear_blur ? &*rear_blur : nullptr) : (fitted_blur ? &*fitted_blur : nullptr)};
+    const std::array<ByteSpan, 2> axle_set{wheel_set, !opt.own_rear_wheel ? wheel_set : mdls::is_mdls(opt.wheel_rear) ? opt.wheel_rear : stock_wheel};
+    const auto axle_models = [&](int axle) -> u32 { return axle_rim[size_t(axle)] ? 4 : axle_set[size_t(axle)].empty() ? 0 : mdls::read_header(axle_set[size_t(axle)]).models; };
     if (!fitted_rim && !wheel_set.empty()) {
         const mdls::Header wh = mdls::read_header(wheel_set);
         const u32 list = wh.texture_lists ? rd32(wheel_set, wh.texture_table) : 0;
@@ -619,6 +955,7 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
             for (scene::Mesh& mesh : far.meshes) mesh.lod = 2;
             gt3r::course::append_model(m, std::move(far));
         }
+        carry_livery(m);
         return m;
     };
     const ModCarBody* mod = opt.mod_body.get();
@@ -677,7 +1014,7 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
             const int occluder_lod = (own && triangles[0] > 20000 && triangles[1] > 0) ? 1 : 0;
             occluder_.add(m, occluder_lod);
             occluder_.build();
-            // The car's caster in the shadow maps of the optional lighting (csm_body_model): one mesh, drawn in one call,
+            // The car's caster in the shadow maps of the optional lighting (BodyItems::caster): one mesh, drawn in one call,
             // of the most detailed level's triangles: the body, its windows (kGlass), wing, fenders and diffuser,
             // without the thin parts (whip antennas, wires, mirror stalks, wing stays) that would cast long spikes.
             {
@@ -805,7 +1142,7 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
                     };
                     struct KeyHash {
                         size_t operator()(const Key& k) const noexcept {
-                            return size_t(k.x * 73856093) ^ size_t(k.y * 19349663) ^ size_t(k.z * 83492791);
+                            return size_t(k.x) * 73856093u ^ size_t(k.y) * 19349663u ^ size_t(k.z) * 83492791u;
                         }
                     };
                     std::unordered_map<Key, uint32_t, KeyHash> vmap;
@@ -986,18 +1323,27 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
         for (const scene::Mesh& mesh : m.meshes) any |= !mesh.indices.empty();
         if (any) to_gpu(link_parts_[k], std::move(m));
     }
+    // A mod car's tire pictures ([model] tire), read here, on the thread that builds the model.
+    // (each axle's, still and turning)
+    std::array<std::array<std::shared_ptr<const scene::Texture>, 2>, 2> mod_tire{};
+    if (mod) mod_tire = {mod->tire_pictures(0), mod->tire_pictures(1)};
     // Wheels and tires, still and turning. Both sets are in units of the rim's radius, modelled
     // as a left wheel with the outer face at x = 0.
-    if (fitted_rim || !wheel_set.empty()) {
-        const u32 wheel_models = fitted_rim ? 4 : mdls::read_header(wheel_set).models;
-        std::map<u32, mdls::Converted> tires;                                // by the set's place in the file
-        std::array<std::optional<mdls::Converted>, 2 * kWheelLevels> wheels; // by level and turning
-        for (u32 w = 0; w < 4 && w < wheel_models; ++w) {
+    if (axle_models(0) || axle_models(1)) {
+        std::map<u32, mdls::Converted> tires;                                                   // by the set's place in the file
+        std::array<std::array<std::optional<mdls::Converted>, 2 * kWheelLevels>, 2> wheels; // by the axle's set, level and turning
+        for (u32 w = 0; w < 4; ++w) {
             const int axle = int(w / 2), side = int(w & 1);
+            if (w >= axle_models(axle)) continue;
+            const GlbWheelSet* const fitted = axle_rim[size_t(axle)];
+            const GlbWheelSet* const blur = axle_blur[size_t(axle)];
+            const ByteSpan set = axle_set[size_t(axle)];
+            const size_t own_set = opt.own_rear_wheel && axle == 1 ? 1 : 0;
             const u32 tire_at = c.tire[axle] ? c.tire[axle] : c.tire[0];
+            // The tire, still and turning, and the wheel's levels with each face set.
+            std::array<std::optional<scene::Model>, 2> tire_of;
+            std::array<std::array<scene::Model, kWheelLevels>, 2> wheel_of;
             for (int turning = 0; turning < 2; ++turning) {
-                scene::Model both;
-                both.name = name + "/wheel";
                 if (tire_at) {
                     const ByteSpan tire_set = file.subspan(tire_at);
                     const mdls::Header th = mdls::read_header(tire_set);
@@ -1006,8 +1352,9 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
                     // The turning tire is the set's second list of pictures.
                     mdls::Converted& converted = tires.try_emplace(tire_at, tire_set, ts, &shared).first->second;
                     scene::Model tire = build_levels(converted, th.models > u32(side) ? side : 0, kWheelLevels, th.texture_lists > 1 ? turning : 0, "tire", opt.frame_alpha);
+                    wear_tire_picture(tire, mod_tire[size_t(axle)][size_t(turning)].get());
                     reshape_tire(tire, spec.tire_width[axle], spec.rim_radius[axle], spec.tire_radius[axle]);
-                    gt3r::course::append_model(both, std::move(tire));
+                    tire_of[size_t(turning)] = std::move(tire);
                 }
                 // The face is drawn through outside slot 2: the still picture the level asks for or the
                 // one after it, the turning one (sets 3 / 4 for the nearest level, 5 / 6, 7 / 8; on a set
@@ -1017,47 +1364,144 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
                     ws.resolve_callbacks = true;
                     ws.outside_sets[mdls::kWheelFaceSlot] = mdls::kWheelFaceSet + 2 * lod + turning;
                     ws.wheel_face = turning; // the set the level asks for (the rear wheels' own on some sets)
-                    std::optional<mdls::Converted>& converted = wheels[size_t(2 * lod + turning)];
-                    if (!fitted_rim && !converted) converted.emplace(wheel_set, ws, &shared);
+                    std::optional<mdls::Converted>& converted = wheels[own_set][size_t(2 * lod + turning)];
+                    if (!fitted && !converted) converted.emplace(set, ws, &shared);
                     gt3r::gtm1::Options o = car_options(opt.frame_alpha);
                     o.node = int(w);
                     o.run.lod = lod;
-                    scene::Model wheel = fitted_rim ? (turning && fitted_blur ? *fitted_blur : *fitted_rim) : converted->build(o, "wheel");
+                    scene::Model wheel = fitted ? (turning && blur ? blur->rim[w] : fitted->rim[w]) : converted->build(o, "wheel");
                     for (scene::Mesh& mesh : wheel.meshes) mesh.lod = lod;
-                    if (fitted_rim ? (w & 1) != 0 : is_mirror_model(wheel_set, w)) mirror_z(wheel);
+                    if (fitted ? (turning && blur ? blur->mirror[w] : fitted->mirror[w]) : is_mirror_model(set, w)) mirror_z(wheel);
                     if (opt.clamp_rim_highlights) clamp_rim_highlights(wheel);
-                    gt3r::course::append_model(both, std::move(wheel));
+                    wheel_of[size_t(turning)][size_t(lod)] = std::move(wheel);
                 }
+            }
+            const auto upload = [&](std::unique_ptr<render::GpuModel>& to, scene::Model& m) {
+                std::erase_if(m.meshes, [](const scene::Mesh& mesh) { return mesh.primitives.empty(); });
                 bool any = false;
-                for (const scene::Mesh& mesh : both.meshes) any |= !mesh.indices.empty();
-                scale_wheel_normals(both, spec.rim_radius[axle]);
-                if (any) to_gpu(wheels_[w][size_t(turning)], std::move(both));
+                for (const scene::Mesh& mesh : m.meshes) any |= !mesh.indices.empty();
+                scale_wheel_normals(m, spec.rim_radius[axle]);
+                if (any) to_gpu(to, std::move(m));
+            };
+            // The still wheel's face: the primitives whose picture the turning face set changes (the game smears the
+            // picture slot 2 binds, 0x453BB0). A fitted rim has none.
+            std::array<scene::Model, kWheelLevels> unfaced, face;
+            bool faced = false;
+            if (fitted_rim) {
+                // A fitted rim: the primitives whose picture turned about its middle is the rim turned about the axle
+                // (rim_face_picture: shapes of revolution mapped round the picture's middle, not an atlas). The others,
+                // and a rim with none, keep its turning rim past 5 degrees.
+                for (int lod = 0; lod < kWheelLevels; ++lod) {
+                    const scene::Model& a = wheel_of[0][size_t(lod)];
+                    unfaced[size_t(lod)] = a, face[size_t(lod)] = a;
+                    float width = 0;
+                    for (size_t j = 0; j < a.meshes.size(); ++j) {
+                        std::vector<scene::Primitive> kept, faces;
+                        for (const scene::Primitive& pr : a.meshes[j].primitives) {
+                            const bool flat = rim_face_picture(a.meshes[j], pr) && size_t(pr.texture) < a.textures.size();
+                            (flat ? faces : kept).push_back(pr);
+                            if (flat) width = std::max(width, float(a.textures[size_t(pr.texture)].width));
+                        }
+                        faced |= !faces.empty();
+                        unfaced[size_t(lod)].meshes[j].primitives = std::move(kept);
+                        face[size_t(lod)].meshes[j].primitives = std::move(faces);
+                    }
+                    face_blur_lod_[w][size_t(lod)] = gt3r::race::rim_blur_lod(u32(width));
+                }
+            } else
+                for (int lod = 0; lod < kWheelLevels; ++lod) {
+                    const scene::Model& a = wheel_of[0][size_t(lod)];
+                    const scene::Model& b = wheel_of[1][size_t(lod)];
+                    unfaced[size_t(lod)] = a, face[size_t(lod)] = a;
+                    for (scene::Mesh& mesh : face[size_t(lod)].meshes) mesh.primitives.clear();
+                    if (a.meshes.size() != b.meshes.size()) continue;
+                    float width = 0;
+                    for (size_t j = 0; j < a.meshes.size(); ++j) {
+                        const std::vector<scene::Primitive>& pa = a.meshes[j].primitives;
+                        const std::vector<scene::Primitive>& pb = b.meshes[j].primitives;
+                        if (pa.size() != pb.size()) continue;
+                        std::vector<scene::Primitive> kept, faces;
+                        for (size_t k = 0; k < pa.size(); ++k) {
+                            const int ta = pa[k].texture, tb = pb[k].texture;
+                            const bool differs = ta >= 0 && tb >= 0 && size_t(ta) < a.textures.size() && size_t(tb) < b.textures.size() &&
+                                                 !(a.textures[size_t(ta)].width == b.textures[size_t(tb)].width &&
+                                                   a.textures[size_t(ta)].height == b.textures[size_t(tb)].height &&
+                                                   a.textures[size_t(ta)].rgba == b.textures[size_t(tb)].rgba);
+                            (differs ? faces : kept).push_back(pa[k]);
+                            if (differs) width = std::max(width, float(a.textures[size_t(ta)].width));
+                        }
+                        if (faces.empty()) continue;
+                        unfaced[size_t(lod)].meshes[j].primitives = std::move(kept);
+                        face[size_t(lod)].meshes[j].primitives = std::move(faces);
+                        faced = true;
+                    }
+                    face_blur_lod_[w][size_t(lod)] = gt3r::race::rim_blur_lod(u32(width));
+                }
+            for (int turning = 0; turning < 2; ++turning) {
+                scene::Model both, spun;
+                both.name = spun.name = name + "/wheel";
+                if (tire_of[size_t(turning)]) {
+                    if (faced) gt3r::course::append_model(spun, scene::Model(*tire_of[size_t(turning)]));
+                    gt3r::course::append_model(both, std::move(*tire_of[size_t(turning)]));
+                }
+                for (int lod = 0; lod < kWheelLevels; ++lod) {
+                    if (faced) gt3r::course::append_model(spun, scene::Model(unfaced[size_t(lod)]));
+                    gt3r::course::append_model(both, std::move(wheel_of[size_t(turning)][size_t(lod)]));
+                }
+                upload(wheels_[w][size_t(turning)], both);
+                if (faced) upload(wheels_unfaced_[w][size_t(turning)], spun);
+            }
+            if (faced) {
+                scene::Model faces;
+                faces.name = name + "/wheel face";
+                for (int lod = 0; lod < kWheelLevels; ++lod) gt3r::course::append_model(faces, std::move(face[size_t(lod)]));
+                upload(faces_[w], faces);
             }
         }
     }
     // Showroom wheels (ours): the nearest level's tire and wheel from the showroom model, in the same units and place.
-    if ((fitted_rim || !wheel_set.empty()) && car::CarFile::is_car(opt.showroom_car)) try {
-            const ByteSpan menu = opt.showroom_car;
+    if ((axle_models(0) || axle_models(1)) && car::CarFile::is_car(opt.showroom_car)) try {
+            const Bytes menu_painted = car::painted_file(opt.showroom_car, {}, opt.paint);
+            const ByteSpan menu = menu_painted;
             const car::CarFile mc = car::CarFile::parse(menu);
-            // A fitted wheel: its showroom file, else the race's; the car's own: the showroom model's wheel set.
-            const auto menu_rim = glb_rim(opt.showroom_wheel);
-            const scene::Model* near_rim = menu_rim ? &*menu_rim : fitted_rim ? &*fitted_rim : nullptr;
-            const ByteSpan near_set = mdls::is_mdls(opt.showroom_wheel) ? opt.showroom_wheel
-                                    : opt.wheel.empty() && mc.wheel ? menu.subspan(mc.wheel) : wheel_set;
-            const u32 wheel_models = near_rim ? 4 : near_set.empty() ? 0 : mdls::read_header(near_set).models;
-            // (the menus' rim from the disc: the showroom wheel's file or the showroom model's own set; not a mod's GLB rim,
-            // whose picture is its own, nor the race's set standing in)
-            const bool menu_set = !near_rim && !near_set.empty() && near_set.data() != wheel_set.data();
-            std::map<u32, mdls::Converted> tires; // by the set's place in the file
-            std::optional<mdls::Converted> wheels;
-            if (!near_rim && wheel_models) {
-                mdls::Scene ws;
-                ws.resolve_callbacks = true;
-                ws.outside_sets[mdls::kWheelFaceSlot] = mdls::kWheelFaceSet;
-                wheels.emplace(near_set, ws, &shared);
+            // Each axle's (the rear's when it has its own, Options::own_rear_wheel): a fitted wheel's showroom file, else the
+            // race's; the car's own: the showroom model's wheel set.
+            struct Near {
+                std::optional<GlbWheelSet> menu_rim;
+                const GlbWheelSet* rim = nullptr;
+                ByteSpan set;
+                u32 models = 0;
+                bool menu_set = false, race_texture = false;
+                std::optional<mdls::Converted> wheels;
+            };
+            std::array<Near, 2> nears;
+            for (size_t a = 0; a < (opt.own_rear_wheel ? 2 : 1); ++a) {
+                Near& n = nears[a];
+                const ByteSpan showroom = a ? opt.showroom_wheel_rear : opt.showroom_wheel, fitted = a ? opt.wheel_rear : opt.wheel;
+                n.menu_rim = glb_rim(showroom);
+                n.rim = n.menu_rim ? &*n.menu_rim : axle_rim[a];
+                n.set = mdls::is_mdls(showroom) ? showroom : fitted.empty() && mc.wheel ? menu.subspan(mc.wheel) : axle_set[a];
+                n.models = n.rim ? 4 : n.set.empty() ? 0 : mdls::read_header(n.set).models;
+                // (the menus' rim from the disc: the showroom wheel's file or the showroom model's own set; not a mod's GLB
+                // rim, whose picture is its own, nor the race's set standing in)
+                n.menu_set = !n.rim && !n.set.empty() && n.set.data() != axle_set[a].data();
+                n.race_texture = a ? opt.showroom_rim_race_texture_rear : opt.showroom_rim_race_texture;
+                if (!n.rim && n.models) {
+                    mdls::Scene ws;
+                    ws.resolve_callbacks = true;
+                    ws.outside_sets[mdls::kWheelFaceSlot] = mdls::kWheelFaceSet;
+                    n.wheels.emplace(n.set, ws, &shared);
+                }
             }
-            for (u32 w = 0; w < 4 && w < wheel_models; ++w) {
+            std::map<u32, mdls::Converted> tires; // by the set's place in the file
+            for (u32 w = 0; w < 4; ++w) {
                 const int axle = int(w / 2), side = int(w & 1);
+                Near& n = nears[opt.own_rear_wheel && axle == 1 ? 1 : 0];
+                if (w >= n.models) continue;
+                const GlbWheelSet* const near_rim = n.rim;
+                const ByteSpan near_set = n.set, race_set = axle_set[size_t(axle)];
+                const GlbWheelSet* const fitted = axle_rim[size_t(axle)];
+                const bool menu_set = n.menu_set;
                 const u32 tire_at = mc.tire[axle] ? mc.tire[axle] : mc.tire[0];
                 scene::Model both, tire, wheel;
                 both.name = name + "/showroom_wheel";
@@ -1068,18 +1512,19 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
                     ts.resolve_callbacks = true;
                     mdls::Converted& converted = tires.try_emplace(tire_at, tire_set, ts, &shared).first->second;
                     tire = build_levels(converted, th.models > u32(side) ? side : 0, 1, 0, "tire", opt.frame_alpha);
+                    wear_tire_picture(tire, mod_tire[size_t(axle)][0].get());
                     reshape_tire(tire, spec.tire_width[axle], spec.rim_radius[axle], spec.tire_radius[axle]);
                 }
                 {
                     gt3r::gtm1::Options o = car_options(opt.frame_alpha);
                     o.node = int(w);
-                    wheel = near_rim ? *near_rim : wheels->build(o, "wheel");
+                    wheel = near_rim ? near_rim->rim[w] : n.wheels->build(o, "wheel");
                     for (scene::Mesh& mesh : wheel.meshes) mesh.lod = 0;
                     // A menus' rim whose image is lit from one side (formats/model/rim_light.h: the menus never turn their
                     // rims): that light evened out round the axle (+x), as the rim turns here; an evenly lit one is left.
                     if (menu_set)
                         if (const std::optional<double> lit = gt3r::rim_light_one_sidedness(wheel); lit && *lit > kOneSidedRim) gt3r::even_rim_light(wheel);
-                    if (near_rim ? (w & 1) != 0 : is_mirror_model(near_set, w)) mirror_z(wheel);
+                    if (near_rim ? near_rim->mirror[w] : is_mirror_model(near_set, w)) mirror_z(wheel);
                     if (menu_set || opt.clamp_rim_highlights)
                         if (const int n = clamp_rim_highlights(wheel); n > 0 && w == 0)
                             LOG_INFO("Car %s: the showroom wheels' highlight layers clamped (%d)", name.c_str(), n);
@@ -1088,12 +1533,12 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
                 // its still face, built and placed as the race's. A showroom rim from the disc, or a mod wheel's GLB showroom
                 // rim when its .ini asks (race_texture = yes); the race wheel a fitted GLB rim (as the race draws it) or the
                 // disc's set.
-                const bool race_rim = fitted_rim ? true : !wheel_set.empty() && w < mdls::read_header(wheel_set).models;
-                if ((menu_set || (menu_rim && opt.showroom_rim_race_texture)) && !opt.showroom_rim_own_colors && race_rim) try {
+                const bool race_rim = fitted ? true : !race_set.empty() && w < mdls::read_header(race_set).models;
+                if ((menu_set || (n.menu_rim && n.race_texture)) && !opt.showroom_rim_own_colors && race_rim) try {
                         scene::Model race;
-                        if (fitted_rim) {
-                            race = *fitted_rim;
-                            if (w & 1) mirror_z(race);
+                        if (fitted) {
+                            race = fitted->rim[w];
+                            if (fitted->mirror[w]) mirror_z(race);
                         } else {
                             mdls::Scene rs;
                             rs.resolve_callbacks = true;
@@ -1102,8 +1547,8 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const
                             gt3r::gtm1::Options o = car_options(opt.frame_alpha);
                             o.node = int(w);
                             o.run.lod = 0;
-                            race = mdls::build_model(wheel_set, o, rs, "wheel");
-                            if (is_mirror_model(wheel_set, w)) mirror_z(race);
+                            race = mdls::build_model(race_set, o, rs, "wheel");
+                            if (is_mirror_model(race_set, w)) mirror_z(race);
                         }
                         // (the tire's width in units of the rim's radius)
                         const float width = spec.rim_radius[axle] > 0 ? spec.tire_width[axle] / spec.rim_radius[axle] : 1.0f;
@@ -1206,6 +1651,8 @@ void CarVisual::build_driver(ByteSpan file, const Options& opt, const std::strin
         const posture::FigureClass cls = posture::figure_class(cockpit.kind);
         if (cls == posture::FigureClass::None) return;
         for (int seat = 0; seat < (cockpit.co_driver ? 2 : 1); ++seat) cockpits_.push_back(posture::read_posture_cockpit(file, seat == 1));
+        // A mod car's own body with its driver on the other side ([model] driver, [car] driver_side): the seats moved across.
+        if (const ModCarBody* mb = opt.mod_body.get(); mb && mb->driver_left) posture::seat_driver(cockpits_, *mb->driver_left);
         driver_models_ = std::make_unique<DriverModels>(*ctx_, set, name, opt.frame_alpha, t_unuploaded ? &unuploaded_ : nullptr);
         moving_driver_ = cls != posture::FigureClass::Board;
         if (moving_driver_) return;
@@ -1512,6 +1959,34 @@ void CarVisual::flush_upload() {
     if (uploading_) uploading_->flush();
 }
 
+namespace {
+
+// The shape's vertex alpha gives the shadow its soft edge.
+scene::Model shadow_model(scene::Model m, u32 rgb, float factor) {
+    for (scene::Mesh& mesh : m.meshes) {
+        for (scene::Vertex& v : mesh.vertices) {
+            const u32 a = u32(std::clamp(float(v.color >> 24) * factor, 0.0f, 255.0f));
+            v.color = rgb | a << 24;
+        }
+        for (scene::Primitive& p : mesh.primitives) {
+            p.flags |= scene::kAlphaBlend | scene::kNoDepthWrite | scene::kUnlit | scene::kDoubleSided;
+            p.flags &= ~u32(scene::kAdditive | scene::kEnvironmentMap | scene::kAlphaTest);
+        }
+    }
+    return m;
+}
+
+} // namespace
+
+void CarVisual::add_icon_shadow(std::vector<render::DrawItem>& items, const Mat4& ground) {
+    // CarIconMaker (0x394394) draws body model 2 alone, in black at full strength, before the car.
+    if (shadow_src_[1].meshes.empty()) return;
+    if (!icon_shadow_) icon_shadow_ = std::make_unique<render::GpuModel>(*ctx_, shadow_model(shadow_src_[1], 0, 1));
+    render::DrawItem shadow{icon_shadow_.get(), ground, 0};
+    shadow.in_order = true;
+    items.push_back(shadow);
+}
+
 void CarVisual::set_shadow(const Shadow& s) {
     shadow_look_ = s;
     shadow_depth_.reset();
@@ -1552,18 +2027,8 @@ void CarVisual::set_shadow(const Shadow& s) {
             continue;
         }
         // The shape's own alpha is the shadow's strength; its color is the course's.
-        scene::Model m = shadow_src_[k];
         const float factor = s.alpha * (k == 0 ? s.light_factor : 1.0f);
-        for (scene::Mesh& mesh : m.meshes) {
-            for (scene::Vertex& v : mesh.vertices) {
-                const u32 a = u32(std::clamp(float(v.color >> 24) * factor, 0.0f, 255.0f));
-                v.color = rgb | a << 24;
-            }
-            for (scene::Primitive& p : mesh.primitives) {
-                p.flags |= scene::kAlphaBlend | scene::kNoDepthWrite | scene::kUnlit | scene::kDoubleSided;
-                p.flags &= ~u32(scene::kAdditive | scene::kEnvironmentMap | scene::kAlphaTest);
-            }
-        }
+        const scene::Model m = shadow_model(shadow_src_[k], rgb, factor);
         shadow_[k] = std::make_unique<render::GpuModel>(*ctx_, m);
         // The lamps' thrown shapes in their records' colors: the same alphas, one model a color other than the course's.
         if (k != 0 || !s.lamps) continue;
@@ -1625,15 +2090,15 @@ size_t CarVisual::triangles(const CarState& s, int lod, int copies, float step) 
         if (lod >= kWheelLevels && far_wheel_face_) break;
         add(brakes_[w].get(), gt3_file_ ? 0 : part_lod);
         if (!wheel_drawn_[w]) continue;
-        const bool turning = wheel_turning(s.wheels[w], step);
+        const bool turning = gt3r::race::rim_spinning_image(wheel_turn(s.wheels[w], step), gt3r::race::kGt4SpinningImage);
         if (lod == 0 && showroom_wheels_[w]) add(showroom_wheels_[w].get(), 0, turning ? copies : 1);
         else add(wheels_[w][turning && wheels_[w][1] ? 1 : 0].get(), std::min(lod, kWheelLevels - 1));
     }
     return n;
 }
 
-void CarVisual::add_items(std::vector<render::DrawItem>& items, const CarState& s, const render::Vec3& eye, float step, const LodView* view, bool wheels,
-                          const Motion* motion) const {
+CarVisual::BodyItems CarVisual::add_items(std::vector<render::DrawItem>& items, const CarState& s, const render::Vec3& eye, float step,
+                                          const LodView* view, bool wheels, const Motion* motion) const {
     const Mat4 body = body_matrix(s);
     const int lod = level(s, eye, view);
     // (a mod's body of its own draws no wheels at any level: its far level keeps the parts the car's has at its last)
@@ -1647,6 +2112,7 @@ void CarVisual::add_items(std::vector<render::DrawItem>& items, const CarState& 
     // The driver (in the car's frame), before the body and its glass.
     if (!still_.empty() && driver_shows(s, eye, view))
         for (const std::unique_ptr<DriverFigure>& d : still_) d->add_items(items, body);
+    const size_t body_first = items.size();
     if (const render::GpuModel* m = body_[s.brake_lamps && body_[1] ? 1 : 0].get()) {
         render::DrawItem it{m, body, lod};
         it.far_whole = true;
@@ -1675,6 +2141,7 @@ void CarVisual::add_items(std::vector<render::DrawItem>& items, const CarState& 
                 }
         }
     }
+    const size_t body_end = items.size();
     if (!link_parts_.empty()) {
         const std::vector<Mat4> frames = link_frames(s, spec_, links_);
         for (size_t k = 0; k < link_parts_.size() && k < frames.size(); ++k)
@@ -1706,19 +2173,31 @@ void CarVisual::add_items(std::vector<render::DrawItem>& items, const CarState& 
             add_brake_items(items, brakes_[size_t(w)].get(), glows_[size_t(w)].get(), brake_glow(s.wheels[w].brake_heat), wheel_frame(s, spec_, w), part_lod);
         }
         if (!wheels || !wheel_drawn_[size_t(w)]) continue;
-        const bool turning = wheel_turning(s.wheels[w], step);
-        const render::GpuModel* wheel = wheels_[size_t(w)][turning ? 1 : 0] ? wheels_[size_t(w)][turning ? 1 : 0].get() : wheels_[size_t(w)][0].get();
         // (The program's matrix at the wheel's callback is in the body's frame: taken into the course's around the body.)
         Mat4 m = wheel_matrix(s, spec_, w);
         if (wheel_program_[size_t(w)].m != Mat4{}.m) m = body * wheel_program_[size_t(w)] * render::inverse(body) * m;
+        // The wheel's turn this step (RaceCarParamSponsor::vf14 x the course's factor). In the main view the camera's car
+        // weighs it by exp(-20 x how far the wheel's centre moved on screen since the last frame, 0x4522D8) and smears its
+        // still face round the axle by it (blur kind 16, 0x453BB0: the mean of 16 copies turned by every sum of a subset
+        // of |turn| / 2, / 4, / 8, / 16); the tire, and the other cars' faces, show their turning pictures past 5 degrees.
+        float turn = wheel_turn(s.wheels[w], step);
+        bool smear = false;
+        if (view && view->view_proj && view->hubs) {
+            const float moved = hub_moved(*view->hubs, w, view->frame, *view->view_proj, m.transform_point({0, 0, 0}));
+            if (view->focus) turn *= std::exp(-20.0f * moved * view->moved_scale), smear = faces_[size_t(w)] && wheels_unfaced_[size_t(w)][0];
+        }
+        const bool turning = gt3r::race::rim_spinning_image(turn, gt3r::race::kGt4SpinningImage);
+        const render::GpuModel* wheel = wheels_[size_t(w)][turning ? 1 : 0] ? wheels_[size_t(w)][turning ? 1 : 0].get() : wheels_[size_t(w)][0].get();
         if (const render::GpuModel* near = showroom_wheels_[size_t(w)].get(); near && lod == 0) {
-            // The showroom wheel, its turning shown by copies of it turned back over the last step's turn about its axle
+            // The showroom wheel, its turning shown by copies of it turned back over the wheel's turn above about its axle
             // (+x; the right wheels' frame turned half a turn about y, so their turn the other way).
+            // (the camera's car at any turn, as the game's smear (kind 16); the others past 5 degrees, where their turning picture shows)
+            const bool spins = view && view->view_proj && view->hubs && view->focus ? turn != 0 : turning;
             render::DrawItem it{near, m, 0};
-            if (turning && !to_body) to_body = render::inverse(body);
+            if (spins && !to_body) to_body = render::inverse(body);
             const gt3r::race::Occluder& cover = has_rim_cover_ ? rim_cover_ : occluder_;
-            if (turning && !rim_hidden(cover, rim_discs_[size_t(w)], *to_body * m, to_body->transform_point(eye)))
-                it.spin_turn = std::clamp(s.wheels[w].spin_rate * step * ((w & 1) ? -1.0f : 1.0f), -6.2831853f, 6.2831853f);
+            if (spins && !rim_hidden(cover, rim_discs_[size_t(w)], *to_body * m, to_body->transform_point(eye)))
+                it.spin_turn = std::clamp(turn * ((w & 1) ? -1.0f : 1.0f), -6.2831853f, 6.2831853f); // (the course's factor in it, and the camera's term on the followed car)
             // The off-screen particles' depth: the race wheel and its tyre at the level this view would draw, in place of
             // the showroom wheel (drawn as turned copies there, which that depth leaves out).
             it.offscreen_depth = 2;
@@ -1737,7 +2216,33 @@ void CarVisual::add_items(std::vector<render::DrawItem>& items, const CarState& 
             }
             continue;
         }
-        if (wheel) items.push_back({wheel, m, std::min(lod, kWheelLevels - 1)});
+        const int level = std::min(lod, kWheelLevels - 1);
+        if (smear && turn != 0) {
+            const auto& unfaced = wheels_unfaced_[size_t(w)];
+            items.push_back({unfaced[turning && unfaced[1] ? 1 : 0].get(), m, level});
+            render::DrawItem face{faces_[size_t(w)].get(), m, level};
+            face.wheel_blur = 2;
+            face.wheel_blur_lod = face_blur_lod_[size_t(w)][size_t(level)];
+            face.wheel_steps = gt3r::race::rim_blur_angles(std::fabs(turn), false);
+            items.push_back(face);
+            continue;
+        }
+        if (wheel) items.push_back({wheel, m, level});
+    }
+    return {body_first, body_end, own_body_, csm_body_ && csm_body_->valid() ? csm_body_.get() : nullptr};
+}
+
+void CarVisual::BodyItems::mark_for_lighting(std::vector<render::DrawItem>& items, size_t car_first, const Mat4& body,
+                                             const Mat4* prev_body, bool shadow_maps) const {
+    gt3r::race::mark_car_items(items, car_first, items.size(), body, prev_body);
+    // Disc bodies without a separate caster (Prologue) cast their own shadows. A glTF body's additive lamps
+    // always use the material's emission and brake ramp, even when the body has no triangles to cast a shadow.
+    if (first == end || (!caster && !glb)) return;
+    for (size_t k = first; k < end; ++k) items[k].cinema_class = 1;
+    if (shadow_maps && caster) {
+        render::DrawItem shadow{caster, body, 0};
+        shadow.cinema_class = 2;
+        items.push_back(shadow);
     }
 }
 

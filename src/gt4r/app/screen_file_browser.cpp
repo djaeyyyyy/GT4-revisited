@@ -29,6 +29,7 @@ public:
 
     bool menu_input_any_device() const override { return true; }
 
+    bool landscape_ui() const override { return true; }
     void update(App& app, double) override {
         build(app);
         if (app.menu().pressed(PadButton::Circle) || app.menu().pressed(PadButton::Triangle)) {
@@ -40,11 +41,10 @@ public:
         build(app);
     }
 
-    void render(App&, Ui& ui) override {
-        ui.header(title(), "");
-        ui.text_center(62, dir_, colors::kDim);
-        rows_.render(ui, {120, 80, 400, 17 * 14});
-        ui.footer("{Cross}: choose  {Circle}: back");
+    void render(App& app, Ui& ui) override {
+        page_header(app, ui, title(), dir_, "Cancel");
+        rows_.render(ui, gt3r::menu_body(ui));
+        ui.footer("{Up/Down} Select   {Cross} Choose   {Triangle} Cancel");
     }
 
 private:
@@ -53,7 +53,6 @@ private:
                         : request_.kind == Request::Kind::OpenFolder ? "Choose a folder"
                         : request_.kind == Request::Kind::SaveFile   ? "Save a file"
                                                                      : "Choose a file";
-        for (char& c : t) c = char(std::toupper(static_cast<unsigned char>(c)));
         return t;
     }
 

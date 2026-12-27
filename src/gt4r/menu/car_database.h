@@ -63,7 +63,7 @@ public:
         std::vector<int> rpm;
         std::vector<float> power, torque;  // in power_unit / torque_unit
         float peak_power = 0, peak_torque = 0;
-        int power_rpm = 0, torque_rpm = 0; // the catalog's speeds of the peaks (0: none)
+        int power_rpm = 0, torque_rpm = 0; // rpm at the chart's peaks, zero if unavailable
         int rev_limit = 0;
         std::string power_unit, torque_unit;
     };
@@ -115,6 +115,7 @@ private:
     static std::string country_name(const std::string& code); // "JP" -> "Japan"
     std::map<std::string, std::string> names_; // car label -> its name to show
     void read_cars();
+    std::optional<Row> custom_rule(SaveEditor& ed, const script::Value& car, const std::string& label, std::string_view rule) const;
 };
 
 } // namespace gt4r::menu

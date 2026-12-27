@@ -39,7 +39,7 @@ SaveCheck check_save(Disc& disc, const Bytes& game, const Bytes& garage, const s
     if (!r.decoded) return r;
     r.payload = size_t(n);
     // (The caller, 0x1CDAC8, moves the payload to the buffer's start.)
-    const size_t size = save::payload_size(japan() ? save::Layout::Japan : save::Layout::Us); // (the release's Status)
+    const size_t size = save::payload_size(japan() ? save::Layout::Japan : running_release() == sim::Release::OnlineTest ? save::Layout::OnlineTest : save::Layout::Us); // (the release's Status)
     const u32 payload = ee.alloc(u32(size) + 64, 64), back = ee.alloc(u32(size) + 64, 64);
     std::memcpy(ee.host_ptr(payload, u32(size)), ee.host_ptr(file + 8, u32(size)), size);
     // (Japan's Status constructor reaches 0x5AA4B0's call of a library routine, 0x5A8BE8, that reads the DMA registers:
@@ -57,7 +57,8 @@ SaveCheck check_save(Disc& disc, const Bytes& game, const Bytes& garage, const s
     for (size_t i = 0; i < size; ++i)
         if (a[i] != b[i] && !r.differ++) r.first = i;
     // The garage's header (0x1CB9B8) against the game's key and serial.
-    const u32 key = get32(a + save::kGarageKeyAt), serial = get32(a + save::kGarageSerialAt);
+    const size_t moved = running_release() == sim::Release::OnlineTest ? save::kTestGarageShift : 0;
+    const u32 key = get32(a + save::kGarageKeyAt + moved), serial = get32(a + save::kGarageSerialAt + moved);
     if (garage.size() < 0x40) return r;
     const u32 header = ee.alloc(0x40, 64);
     std::memcpy(ee.host_ptr(header, 0x40), garage.data(), 0x40);
@@ -66,19 +67,20 @@ SaveCheck check_save(Disc& disc, const Bytes& game, const Bytes& garage, const s
     r.garage = get32(h + 0x38) == key && (get32(h + 0x2C) == serial || get32(h + 0x30) == serial);
     r.money = s64(u64(get32(h)) << 32 | get32(h + 4));
     // The slots: 0x1CEEC0's steps on each.
-    const u32 slot = ee.alloc(save::kSlotSize, 64), mt = ee.alloc(0x9D0, 64), lcg = ee.alloc(16, 64);
+    const size_t slot_bytes = save::garage_slot(garage.size());
+    const u32 slot = ee.alloc(u32(slot_bytes), 64), mt = ee.alloc(0x9D0, 64), lcg = ee.alloc(16, 64);
     for (int i : slots) {
-        const size_t at = 0x40 + size_t(i) * save::kSlotSize;
-        bool good = garage.size() >= at + save::kSlotSize;
+        const size_t at = 0x40 + size_t(i) * slot_bytes;
+        bool good = garage.size() >= at + slot_bytes;
         if (good) {
-            std::memcpy(ee.host_ptr(slot, save::kSlotSize), garage.data() + at, save::kSlotSize);
+            std::memcpy(ee.host_ptr(slot, u32(slot_bytes)), garage.data() + at, slot_bytes);
             ee.call(pa(0x579420), {Arg::ptr(mt), Arg::integer(s32(key + u32(i)))});
-            ee.call(pa(0x1D4BA0), {Arg::ptr(slot), Arg::integer(s32(save::kSlotSize)), Arg::ptr(mt)});
+            ee.call(pa(0x1D4BA0), {Arg::ptr(slot), Arg::integer(s32(slot_bytes)), Arg::ptr(mt)});
             const u32 t = ee.r32(slot), crc = ee.r32(slot + 4);
             ee.call(pa(0x579420), {Arg::ptr(mt), Arg::integer(s32(key ^ t))});
             ee.call(pa(0x5792E8), {Arg::ptr(lcg), Arg::integer(s32(crc))});
-            ee.call(pa(0x5D2750), {Arg::ptr(slot + 8), Arg::integer(s32(save::kSlotSize - 8)), Arg::ptr(mt), Arg::ptr(lcg)});
-            good = u32(ee.call(pa(0x572C90), {Arg::ptr(slot + 8), Arg::integer(s32(save::kSlotChecked))}).v0_s32()) == crc;
+            ee.call(pa(0x5D2750), {Arg::ptr(slot + 8), Arg::integer(s32(slot_bytes - 8)), Arg::ptr(mt), Arg::ptr(lcg)});
+            good = u32(ee.call(pa(0x572C90), {Arg::ptr(slot + 8), Arg::integer(s32(slot_bytes - 0x40))}).v0_s32()) == crc;
         }
         if (!good) r.slots_bad.push_back(i);
     }
@@ -111,7 +113,7 @@ SaveCheck check_prologue_save(Disc& disc, const Bytes& game) {
 
 int run_save_check(Disc& disc, const std::string& path) {
     const bool prologue = prologue::is_prologue(disc);
-    const std::string product = prologue ? "BISCPS-15055" : "BASCUS-97328";
+    const std::string product = disc.info().product;
     std::string why;
     const std::optional<save::EditPlace> place = save::edit_place(path, product, &why);
     const std::optional<save::EditFiles> files = place ? save::read_files(*place, product, &why) : std::nullopt;
@@ -123,9 +125,10 @@ int run_save_check(Disc& disc, const std::string& path) {
     if (!prologue)
         if (const std::optional<Bytes> payload = save::unscramble(files->game, 0)) {
             // The places whose cars have a record and are not the car driven.
-            const s32 riding = s32(get32(payload->data() + 0x135E0));
+            const size_t moved = save::layout_of_product(product) == save::Layout::OnlineTest ? save::kTestGarageShift : 0;
+            const s32 riding = s32(get32(payload->data() + 0x135E0 + moved));
             for (int i = 0; i < 1000; ++i)
-                if (const u32 flags = get32(payload->data() + 0xB8E0 + 0x20 * size_t(i) + 8); (flags & 3) == 3 && i != riding) slots.push_back(i);
+                if (const u32 flags = get32(payload->data() + 0xB8E0 + moved + 0x20 * size_t(i) + 8); (flags & 3) == 3 && i != riding) slots.push_back(i);
         }
     const SaveCheck r = prologue ? check_prologue_save(disc, files->game) : check_save(disc, files->game, files->garage, slots);
     std::printf("the program's reading: file %s, payload %s, written again %zu bytes differ", r.decoded ? "deciphered" : "refused", r.valid ? "valid" : "refused", r.differ);

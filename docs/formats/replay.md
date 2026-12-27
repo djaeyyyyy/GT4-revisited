@@ -28,7 +28,7 @@ names the Japanese disc's B-1 row, 0xA66, where the US row is 0xD82): the event 
 |---|---|---|
 | 0x00 | u32 | the header's size, 0x40 |
 | 0x04 | u32 | the body's size |
-| 0x08 | u16, u16 | 0, 4 (`ReplayData`'s version: 0x44D140 refuses another) |
+| 0x08 | u16, u16 | 0, 4 (`ReplayData`'s version: 0x44D140 refuses another; the online public test's 5, below) |
 | 0x0C | u32 | the key: the body's CRC-32 (standard, 0x572C90) low 24 bits, the body's first byte above |
 | 0x10 | char[0x30] | the serializer's name, `Base` |
 | 0x40 | | the body, enciphered |
@@ -39,7 +39,32 @@ names the Japanese disc's B-1 row, 0xA66, where the US row is 0xD82): the event 
 multiplier, then its divider), with f the 256 floats at 0x655888 and g the float of bits `0x3F000000 | p[s & 0xFF]
 << 16 | p[(s >> 8) & 0xFF] << 8 | p[(s >> 16) & 0xFF]`, p the 256 bytes at 0x655C90 (each byte's bits reversed). A
 body is read when the deciphered bytes give the key again. Rounding toward zero without the console's own multiplier and divider gives other bytes from the first few on:
-the console's rounding is part of the cipher.
+the console's rounding is part of the cipher. The state grows as it goes (most factors are 1 .. 2) and passes the largest IEEE float within
+a few hundred bytes; the console's floats go on past it (their exponent 255 is a number). **PCSX2's** (the original running on that emulator
+writes and reads on it): the multiply rounded toward zero, the divide to nearest, a result past the largest float held at 0x7F7FFFFF, one
+below the least normal 0. ✔ The B-1 best lap the original saved on PCSX2 (the reference card's) deciphers on that to its key, and on no
+other rounding; the console's divide already parts from it at the first byte. So neither reads the other's files. Ours writes on the
+console's arithmetic and reads on it, then on PCSX2's (`CipherMath`; a file read on PCSX2's is written again on it).
+
+**The online public test's** (SCUS-97436; Spec II's program is the same): its `ReplayData` is version 5 and reads that version
+only (0x2E3BB0: the file's +0xA against the class's virtual 4, 0x28C940, which gives 5; +8 against virtual 5, 0), so the
+demonstrations under cn, eu and kr, version 4 as above, do not load there; its one under jp (`jpl0b0001`, the Demio of B-1) is
+version 5. Its own region's tests have none, and its license page hides the Demo button (`LicenseRoot`'s `onInitialize` sets it
+invisible), so a test's Demonstration is not offered there. It lists no demo replays for the Replay Theater either. A replay saved
+there is enciphered with that release's generator ([save.md](save.md)). The cipher is the same.
+
+**Version 5's race header** (`RaceBase` virtual 27, 0x26C150; the entries read back by 0x28BDF0) is 0x1A24 bytes, `GT4M`, +8
+0x40010; +0xC .. +0x958 as below. Its entries are 0x218 bytes from +0x960: +0x000 the equipment record of 0x190 bytes (0x304C50
+copies it; its first 0x169 bytes are laid out as Gran Turismo 4's, then its own: none (-1) at +0x169 and zeros after when reset,
+as the car records of its game data, [save.md](save.md)), +0x190 the condition block (0x20), +0x1B0 the word after the equipment
+(0x100 the player's), +0x1B4 the pedal style, +0x1B5 the driver kind, +0x1B6 .. +0x1B9 the aids' switches, +0x1BC a word ❓,
++0x1C0 the grid place (s16: the entry's place the race reads), +0x1C4 0x20 bytes converted by 0x30A560 ❓, +0x1E4 0x30 bytes ❓.
+The controls flag is at +0x1A20 and the controls follow from +0x1A24, as below. ✔ Ours reads both versions and writes
+`jpl0b0001` again byte for byte (`version_5_replays_read_and_written`). The Online beta's license judge times that
+recording at 11.065 s. Spec II 1.10 has the same file, but its data puts the stop outside the box. With
+`GT4R_FLOATS_OWN=1 GT4R_FLOATS_OURS=1 gt4r_diff <disc> floats demos jpl0b0001` the car follows each disc's own
+program bit for bit on both discs. Only the beta reaches the recorded finish. `license_full_run_ghost` uses a
+separate timed Spec II run and checks the full run and the loaded ghost against the disc's race step and judge.
 
 ## The body
 
@@ -145,6 +170,15 @@ stands at the moment's place; a file without one (the next speed, driver +0x28, 
 start, the car is the player's. Ours runs the test to there with empty records, unseen, then puts the car at the recorder's moment.
 ✔ Test `license_best_laps_end_as_they_were_driven`: the disc's demonstrations cut at that moment, standing and moving starts, end on
 the same times.
+
+**A full license run as a ghost.** The Spec II B-1 card file has one stream from the beginning of the
+countdown and no separate moment. The event, course and car must match the test. Starting the test with its
+recorded equipment and inputs recovers the moment, driver inputs and any remaining hold. The ghost uses
+the frames after that moment through the finish. A failed or incomplete run or a finish time different
+from the recording's is refused. Save Best Run keeps the entire version-5 recording for this case.
+In `gt4r_diff` the disc's own race step ended the imported and app-written runs at 10,081 and 10,099 ms
+respectively, with the same position bits as the simulation at each step.
+
 +0x148 is the music's play list (0x810 bytes) 🔎. The European disc's own (`p`) hold 50 records a second and are raced at 50 steps a second
 (`docs/specs/physics.md` "The releases"): 11 of 11 end on their recorded times.
 
@@ -180,6 +214,16 @@ file of it, in a section `RPLD`: the scrambled `ReplayData` a card's replay file
   at +3 and the pedal at +0x1F (0 let out .. 255 pressed home), so a saved replay or best lap of such a run keeps the pedal; without one
   the records are as above. A best lap's folder stays in the data folder's `memorycard/`: Export to PS2 puts only the game's folder
   on the card.
+- **The version** follows the disc's program. The online public test and Spec II use version 5 for full
+  recordings, including a complete license run saved with Save Best Run. The other releases use version 4.
+  A best lap that starts from a separate recorder header has its own layout. In version 5 that header is
+  0x4994 bytes (0x207B88 copies it, and the loader calls 0x207B20 and 0x207B58). The original
+  writer (0x21D778) puts the car's record, 0x4540 bytes there (0x2B6970), at +0x54 and the contacts (0x400 bytes, zeroed first) at
+  +0x4594. Ours reads such a header: the moment as version 4's, the car's record in v1.01's layout by the places known of it
+  (`sim/online_layout.h` covers 1,055 of v1.01's 1,064 words), the contacts from +0x4594 (test `version_5_best_lap_recorder_read`).
+  The app writes laps that need a separate recorder header in version 4 because part of the version-5 car
+  record is still unknown. The original online program reads only version 5. Full license runs need no
+  separate recorder header and avoid this limitation.
 - Not kept so (states only): runs of other races (events, missions, free runs, time trials), a run whose driver was changed in the pit (command 10), a scripted run driven by the
   computer.
 
@@ -197,7 +241,10 @@ A saved replay plays its race's own record (race_flow.md "Saved replays"); the p
 
 **The original's card**: its replay folder (`BASCUS-97328BemU5YYY` on the reference card, a license run's) has the replay of the folder's name,
 `icon.sys`, `icon0.ico` and a 256-byte `thumbnail`, as the disc's demo folders. The file unscrambles with the replay class's factors and holds a
-`ReplayData` header, so its container is this one; its body does not decipher to its key here, as none of PCSX2's does (the cipher is the
-console's multiplier and divider: physics.md §9b). A replay saved on a console is not at hand ❓. A full
+`ReplayData` header, so its container is this one; its body deciphers on PCSX2's arithmetic (*The cipher*). It is the race's header (B-1,
+`RaceLicense`, 11.166 s) and the controls' count 0 with nothing after it: the recorders' manager's writer (0x346DA0) reserves the count, then
+in its mode 0 writes 0 and recorder 0's stream, in mode 1 the count of its recorders and each one's header and stream, in mode 2 1 and one
+recorder's; in any other mode nothing. The reader (0x346BB8) takes a count of 0 as mode 0 and reads a stream from past such a body. Ours
+reads it as a file without a stream: no ghost. A replay saved on a console is not at hand ❓. A full
 replay's card folder (the letter `R`) is not written here; a best lap's (`B`) is, with its icon and `thumbnail` (save.md "Best lap
 replays", "The icon's picture").

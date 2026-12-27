@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <thread>
 
 using namespace gt4r;
@@ -36,6 +37,8 @@ struct Player {
     std::function<race::CarInput(sim::Session&, s64)> drive;
     std::vector<std::pair<s64, course::Vec3>> own; // our car by the race's clock
     std::vector<std::pair<s64, course::Vec3>> other;
+    std::map<int, std::vector<std::pair<s64, course::Vec3>>> seen; // every car by its id
+    std::unique_ptr<sim::ai::Field> computer;                      // the host's: its CPU cars' drivers
     double started_ms = 0;
     race::PadRecord pad;
     std::optional<gt3r::net::Event> load;
@@ -56,9 +59,15 @@ struct Player {
             pad = pad_of(in[0]);
             in[0] = {};
             in[0].pad = &pad;
+            if (computer) flow.holding() ? computer->hold(in) : computer->drive(in);
             if (flow.holding()) sim->hold_once(in);
             else sim->step_once(in);
             const race::RaceFlow::Events ev = flow.step(sim->cars());
+            if (computer) {
+                std::vector<int> laps;
+                for (size_t i = 0; i < sim->cars().size(); ++i) laps.push_back(flow.car(i).laps_done);
+                race->set_laps(laps);
+            }
             race->after_step(clock(), in[0], flow.car(0).laps_done);
             for (const size_t i : ev.finished) {
                 if (i == 0) race->finished(flow.car(0).finish_units, -1);
@@ -70,6 +79,8 @@ struct Player {
                 return course::Vec3{c.pos.x.host(), c.pos.z.host(), -c.pos.y.host()};
             };
             own.push_back({clock(), at(0)});
+            for (size_t i = 0; i < sim->cars().size(); ++i)
+                if (race->run_here(i) || race->field()->has_state(i)) seen[race->race().cars[race->seats()[i]].id].push_back({clock(), at(i)});
             if (sim->cars().size() > 1 && race->field()->has_state(1)) other.push_back({clock(), at(1)});
         }
     }
@@ -81,6 +92,7 @@ struct Party {
     Player p[2];
     World& w;
     bool relayed;
+    std::vector<std::string> cpu; // the host's CPU cars
     explicit Party(World& world, bool through_relay) : w(world), relayed(through_relay) {}
 
     void pump_relay() {
@@ -116,29 +128,45 @@ struct Party {
         if (!wait([&] { return p[0].net.players().size() == 2 && p[1].net.players().size() == 2; })) return false;
         gt3r::net::Settings st;
         st.course = "tsukuba", st.laps = laps;
+        for (size_t k = 0; k < cpu.size(); ++k) st.cpu.push_back({0, 1, {}});
+        st.cpu_place = 1;
         p[0].net.set_settings(st);
         p[1].net.set_ready(true);
         if (!wait([&] { return p[0].net.all_ready(); })) return false;
         p[0].net.load();
         if (!wait([&] { return p[0].load && p[1].load; })) return false;
-        const std::vector<std::string> labels{"nsx_r_02", "r34_gtr_v2_nur_02"};
+        const std::vector<std::string> players{"nsx_r_02", "r34_gtr_v2_nur_02"};
+        std::vector<std::string> labels;
+        if (p[0].load->grid.size() != players.size() + cpu.size()) return false;
+        for (size_t k = 0, next = 0; k < p[0].load->grid.size(); ++k) {
+            const u8 id = p[0].load->grid[k];
+            labels.push_back(gt3r::net::is_cpu_id(id) ? cpu[size_t(id - gt3r::net::kCpuId)] : players[next++]);
+        }
         std::vector<sim::Entry> all = w.entries(labels);
         for (int m = 0; m < 2; ++m) {
             gt4r::net::OnlineRace o;
-            o.course = "tsukuba", o.rules.laps = laps;
-            for (size_t k = 0; k < 2; ++k) {
+            o.course = "tsukuba", o.rules.laps = laps, o.host = m == 0;
+            for (size_t k = 0; k < labels.size(); ++k) {
                 gt4r::net::RaceCar c;
-                c.id = p[m].load->grid[k], c.player = k ? "Two" : "One", c.label = labels[k];
+                c.id = p[m].load->grid[k], c.label = labels[k];
+                c.cpu = gt3r::net::is_cpu_id(c.id);
+                c.player = c.cpu ? c.label : int(c.id) == p[0].net.my_id() ? "One" : "Two";
                 o.cars.push_back(c);
                 if (int(c.id) == p[m].net.my_id()) o.ours = int(k);
             }
             p[m].race = std::make_unique<gt4r::net::NetRace>(p[m].net, o);
             std::vector<sim::Entry> mine;
-            for (const size_t s : p[m].race->seats()) mine.push_back(all[s]);
+            std::vector<size_t> driven;
+            for (const size_t s : p[m].race->seats()) {
+                if (o.host && o.cars[s].cpu) all[s].control = 2, driven.push_back(mine.size());
+                else all[s].control = 0;
+                mine.push_back(all[s]);
+            }
             p[m].sim = w.session(mine);
             race::FlowSetup fs;
             fs.start = race::StartType::Given, fs.start_seconds = hold_seconds, fs.laps = laps, fs.lap_length = w.road->length;
             p[m].flow.begin(fs, p[m].sim->cars());
+            if (!driven.empty()) p[m].computer = sim::ai::Field::open(*w.disc, "tsukuba", *p[m].sim, driven);
             p[m].race->attach(*p[m].sim);
         }
         return true;
@@ -154,14 +182,17 @@ struct Party {
             FakeClock::ms.store(FakeClock::ms.load() + 1000.0 / 60);
         }
     }
-    // The other car's place on machine m against its owner's at the same race clock.
-    Errors errors(int m) const {
+    // The other car's place on machine m against its owner's at the same race clock; a car's by its id.
+    Errors errors(int m) const { return apart(p[m].other, p[1 - m].own); }
+    Errors errors_of(int id, Player& owner, Player& other) const { return apart(other.seen[id], owner.seen[id]); }
+    using Track = std::vector<std::pair<s64, course::Vec3>>;
+    static Errors apart(const Track& seen, const Track& own) {
         Errors e;
         size_t k = 0;
-        for (const auto& [clock, at] : p[m].other) {
-            while (k < p[1 - m].own.size() && p[1 - m].own[k].first < clock) ++k;
-            if (k >= p[1 - m].own.size() || p[1 - m].own[k].first != clock) continue;
-            const course::Vec3 b = p[1 - m].own[k].second;
+        for (const auto& [clock, at] : seen) {
+            while (k < own.size() && own[k].first < clock) ++k;
+            if (k >= own.size() || own[k].first != clock) continue;
+            const course::Vec3 b = own[k].second;
             e.add(std::sqrt(double(at.x - b.x) * (at.x - b.x) + double(at.y - b.y) * (at.y - b.y) + double(at.z - b.z) * (at.z - b.z)));
         }
         return e;
@@ -281,4 +312,57 @@ TEST(net_session_120hz) {
     }
     std::printf("  a frame moves %.2f to %.2f steps (0.50 even), back %d times\n", least, most, back);
     CHECK(back == 0 && least > 0.3 && most < 0.7);
+}
+
+// The host drives two CPU cars in its race: the guest has them where the host does, hears of their finishes and their laps'
+// end, and nothing of theirs is reported. A hit the guest's machine saw on one is the host's to answer for.
+TEST(net_session_cpu_cars) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    World w(*disc, "tsukuba");
+    Party party(w, false);
+    party.cpu = {"ka_01", "s500_63"};
+    if (!party.start(1, 2, 5000, 0.05f)) {
+        CHECK(false && "the lobby did not start the race");
+        return;
+    }
+    for (Player& q : party.p) q.drive = along_the_road(0.05f);
+    party.frames(15 * 60);
+    Player &host = party.p[0], &guest = party.p[1];
+    const auto mine = host.race->standings(), theirs = guest.race->standings();
+    CHECK(mine.size() == 4 && theirs.size() == 4);
+    if (mine.size() != 4 || theirs.size() != 4) return;
+    for (size_t i = 0; i < 4; ++i) {
+        if (!theirs[i].cpu) continue;
+        size_t h = 0;
+        while (h < 4 && mine[h].id != theirs[i].id) ++h;
+        CHECK(h < 4 && host.race->run_here(h) && !guest.race->run_here(i) && theirs[i].has_state);
+        const Errors e = party.errors_of(theirs[i].id, host, guest);
+        const course::Vec3 from = host.seen[theirs[i].id].front().second, to = host.seen[theirs[i].id].back().second;
+        std::printf("  CPU car %d: drove %.0f m as the crow flies; seen by the guest rms %.2f cm, worst %.1f cm over %llu steps\n", int(theirs[i].id), std::hypot(double(to.x - from.x), double(to.z - from.z)),
+                    e.rms() * 100, e.worst * 100, (unsigned long long)e.n);
+        CHECK(e.n > 500 && e.worst < 0.8 && std::hypot(double(to.x - from.x), double(to.z - from.z)) > 50);
+    }
+    for (Player& q : party.p)
+        for (const auto& m : q.race->take_messages()) CHECK(m.text.rfind("Warning", 0) != 0);
+    // One finishes: the guest has its time.
+    size_t h = 1;
+    while (h < 4 && !mine[h].cpu) ++h;
+    host.race->cpu_finished(h, 222000, 111000);
+    party.frames(20);
+    bool told = false;
+    for (const auto& s : guest.race->standings())
+        if (s.id == mine[h].id) told = s.finished && s.time_units == 222000 && s.best_units == 111000;
+    CHECK(told);
+    // The guest changes to the manual gearbox while driving: the host's prediction of that car has it.
+    guest.sim->set_pedal_style(0, 1);
+    party.frames(20);
+    for (size_t i = 1; i < 4; ++i)
+        if (!mine[i].cpu) CHECK(host.race->field()->remote(i).car()->record(0).pedal_style == 1);
+    // The host leaves: its cars go with it.
+    host.net.close();
+    party.frames(20 * 60 / 4, [&] { return guest.race->lost(); });
+    CHECK(guest.race->lost() && guest.race->all_done() == false);
+    for (const auto& s : guest.race->standings())
+        if (s.cpu) CHECK(s.retired || s.finished);
 }

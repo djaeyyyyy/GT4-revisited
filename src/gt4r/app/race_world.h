@@ -20,6 +20,7 @@
 #include "gt4r/race/replay_effects.h"
 #include "gt4r/race/replay_script.h"
 #include "gt4r/race/simulation.h"
+#include "gt4r/race/spec_ii_switches.h"
 #include "gt4r/net/car_service.h"
 #include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/ai/pit_stops.h"
@@ -69,6 +70,7 @@ struct WorldEntry {
     int start_kind = 0; // a rolling start's kind (RaceFlow's; 0: 2 behind the line, 1 past it); 6 a pit start in its box
     float start_distance = std::numeric_limits<float>::quiet_NaN(); // a rolling start's place (sim::Entry::start_distance)
     std::optional<course::Runway::Place> place; // the car's own start place (a license test's road section: sim::Entry::place)
+    std::optional<sim::ai::Pace::Own> driver_pace; // its computer driver's own percents (an online race's CPU car: net/cpu_skill.h)
     bool remote = false; // another player's car of an online race: posed from its owner's states (net/net_race.h), its driver plans only
 };
 
@@ -95,11 +97,12 @@ struct WorldSetup {
     int lan_wear = -1, lan_boost = 0;
     sim::StepRate rate; // its steps a second: 60, or the 50 of Europe's own recordings (sim/step_rate.h)
     int laps = 0;       // the race's laps (the pit stops' last lap; 0 a run without an end)
+    std::optional<race::SpecIISwitches> spec_ii; // Spec II's switches (race/spec_ii_switches.h); none on another disc. Not in a race's record: how it is seen and heard alone
     int players = 1;    // the first cars are players' (two in the two-player battle), the others the computer's
     bool split_screen = false; // the two-player battle on one screen (its convertibles keep their tops up: race::open_body)
-    // The cars' showroom models (car/menu/<model>, a fitted wheel's wheel/menu/<label>) in place of their race models: Photo
-    // Travel's (docs/formats/photo.md "The car").
-    bool showroom_cars = false;
+    // The cars' race bodies always on their showroom wheels (car/menu/<model>'s, a fitted wheel's wheel/menu/<label>),
+    // whatever the races' option: Photo Travel's (docs/formats/photo.md "The car").
+    bool showroom_wheels = false;
     bool computer_player = false; // the computer drivers drive the player's car too
     u8 computer_cars = 0;         // a bit a player's car (two-player battle): the computer drivers drive it (videos: `ai=1`)
     // The B-spec driver's book (menu::bspec::Book: three tables of 8 x 8) and the course's marks, which give the race's
@@ -110,7 +113,8 @@ struct WorldSetup {
     bool bspec_course_known = false;
     // The game's options (menu::GameState::options: the sound's volumes and output) and the race
     // play list; none: a new game's.
-    std::map<std::string, std::variant<s32, float, std::string>> options;
+    using Options = std::map<std::string, std::variant<s32, float, std::string>>;
+    Options options;
     std::shared_ptr<audio::RacePlaylist> playlist;
     // Ours: the player's own songs play beside the play list's (audio/your_music.h); the songs heard are remembered for the
     // next race's [music] next_race = same (a demonstration's are not).
@@ -336,12 +340,13 @@ public:
         pits_->request(car);
         return true;
     }
-    // An online race: what a pit stop did to car 0 outside its state in the last step (net/car_service.h), oldest first; `after`
+    // An online race: what a pit stop did to a car run here (car 0, the host's CPU cars) outside its state in the last step (net/car_service.h), oldest first; `after`
     // the step (the pit pass, the refuelling) or before it (the stop's timing, with each step's hold counter). Noted once asked.
     struct ServiceNote {
         bool after = false;
         net::ServiceEvent::Kind kind = net::ServiceEvent::Hold;
         u32 value = 0;
+        size_t car = 0;
     };
     void note_service(bool on) { service_on_ = on, service_.clear(); }
     std::vector<ServiceNote> take_service() { return std::exchange(service_, {}); }
@@ -391,8 +396,10 @@ public:
     // Where the car is in a pit visit (0x35BBD8): 0 none, 1 down the lane or waiting for the choice, 2 the stop's start, 3 its work,
     // 4 its end, 5 out of the box to the lane's end.
     int pit_stage(size_t car) const;
-    // The car came out of the pit lane onto the course in the last step (the race display's event 6, 0x35ADF0).
+    // The car triggered START at the pit exit in the last step (A-spec, race display event 6, 0x35ADF0).
     bool left_pits(size_t car) const { return car < left_pits_.size() && left_pits_[car] != 0; }
+    // The race counted the car's stop in the last step (the race display's event 1, 0x35AD10).
+    bool pitted(size_t car) const { return car < pitted_.size() && pitted_[car] != 0; }
     // F +0x62E (the arcade's "Passing pit lane" mark, the pit pass's pad visit): 0 none.
     int pit_mark(size_t car) const { return session_ && car < car_visuals_.size() ? session_->pit_mark(car) : 0; }
     // A car's own start count: the steps it is still held once the race's count has run out (a mission's later starts).
@@ -576,13 +583,14 @@ public:
         float x = 0, y = 0;
         float opacity = 1;
         bool large = false; // the maker's other picture (kind 0: 128 x 64, from the front at an angle)
-        // Kind 0's picture as the gap's display shows it (RaceCarIconDisplay::vf5 0x3A6678): its left 96 x 64 texels in a
-        // box of 64 x 32 units whose middle is (x, y).
+        // Kind 0's picture in the gap's 64 x 32 box centered at (x, y) (RaceCarIconDisplay::vf5 0x3A6678).
         bool gap = false;
+        // The height of the box it is drawn in (0x393790: the picture fills it top to bottom, its width by its own shape);
+        // 0: the picture's own size (64 x 32, `large` 128 x 64).
+        float box_h = 0;
     };
     // A car's paint chip's words (race::paint_chip).
     std::array<u32, 4> paint_chip(size_t car) const;
-    std::pair<float, float> car_size(size_t i) const;
     void draw_icons(Ui& ui, const SDL_FRect& canvas, std::span<const Icon> icons);
     // The gap's car pictures (Icon::gap), every car's made once into a texture of the box's size on `canvas`, as the original
     // makes its pictures before the race: none is made in the race (a size change makes them again at their next drawing).
@@ -658,6 +666,13 @@ public:
         g = -session_->gt4_record(i).speeds.g_follow.host() / 9.81f;
         return true;
     }
+    // The steering as the race display shows it (F +0x45C, +-1, + to the left): none without a steering wheel (F +0x465 0 or 3).
+    std::optional<float> wheel_shown(size_t i) const {
+        if (!session_ || !session_->gt4_rules() || i >= session_->cars().size()) return std::nullopt;
+        const auto& in = session_->gt4_record(i).input;
+        if (in.steer_kind != 0 && in.steer_kind != 3) return std::nullopt;
+        return in.steer_view.host();
+    }
     bool stepless(size_t i) const { return session_ && i < car_visuals_.size() && session_->gt4_record(i).drive.d.kind == 1; }
     // A car's fuel left as a share of its tank (1 without a tank).
     float fuel_share(size_t i) const;
@@ -697,6 +712,16 @@ public:
         bool operator==(const PlayerChoice&) const = default;
     };
     bool set_player(const PlayerChoice& c, size_t player = 0);
+    // The player's gearbox changed while the race runs (an online race's menu).
+    void set_gearbox(bool automatic, size_t player = 0);
+    // Keep the options with the next run's recording. Only a change of rules needs a new simulation.
+    bool set_run_options(int laps, const std::vector<u8>& event_row, const WorldSetup::Options& options) {
+        setup_.options = options;
+        if (setup_.laps == laps && setup_.event_row == event_row) return false;
+        setup_.laps = laps;
+        setup_.event_row = event_row;
+        return true;
+    }
     // A car's parts and settings from the next restart on (Arcade's Quick Tune on the player's car: sim/quick_tune.h).
     void set_equipment(size_t car, const sim::Equipment& eq);
     // The player's car's power as built, PS (0: not known).
@@ -708,8 +733,9 @@ private:
     void open_pit_scene();
     void step_pit_scene();
     // An icon's car as draw_icons places it (a gap's at kind 0's full scale), added to `items`; false without the car.
-    bool icon_items(const Icon& ic, std::vector<gt3r::render::DrawItem>& items) const;
-    gt3r::render::DrawOptions icon_options(float opacity) const;
+    // `light`: toward the icon's light, in its view.
+    bool icon_items(const Icon& ic, std::vector<gt3r::render::DrawItem>& items, gt3r::render::Vec3& light);
+    gt3r::render::DrawOptions icon_options(float opacity, const gt3r::render::Vec3& light);
     bool make_gap_picture(size_t car, int w, int h);
     void release_gap_pictures();
     void open_license_scene();
@@ -757,11 +783,13 @@ private:
     std::unique_ptr<sim::ai::PitStops> pits_; // their pit stops
     bool counts_fuel_ = false;
     mutable std::optional<float> oil_from_;   // the oil's distance its sign lights from
-    std::vector<u8> left_pits_;               // each car came out of the pit lane in the last step (left_pits)
+    std::vector<u8> left_pits_;               // each car's pit-exit START event in the last step (left_pits)
+    std::vector<u8> pitted_;                  // each car's stop was counted in the last step (pitted)
     std::vector<u8> pit_asked_;               // each car's choice was already asked at the last look (pit_offer)
     std::function<std::pair<int, int>(size_t)> tires_fitted_; // (their hook: the kinds on the car)
     std::shared_ptr<const sim::Program> program_; // (what their tire change reads)
-    bool service_on_ = false;                 // car 0's service noted (note_service)
+    bool service_on_ = false;                 // the service of the cars run here noted (note_service)
+    bool notes_service(size_t car) const { return service_on_ && car < setup_.entries.size() && !setup_.entries[car].remote; }
     std::vector<ServiceNote> service_;
     bool bspec_driven_ = false;               // a B-spec driver drove the player's car (its record set)
     bool computer_player_ = false, cars_hidden_ = false;

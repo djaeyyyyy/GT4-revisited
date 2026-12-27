@@ -11,7 +11,8 @@
 namespace gt4r::net {
 
 // A release as it shipped by its region's group: "gt4" for the US and Korean releases, "gt4-eu", "gt4-jp", "gt4-cn" and
-// "gt4-tw" for the others (two groups' releases build the cars they share differently). "gt4:<the files' digest>" for any
+// "gt4-tw" for the others, "gt4-test" for the online public test, "gt4-spec-ii-1.10" for Gran Turismo 4 Spec II (two groups' releases build the cars
+// they share differently). "gt4:<the files' digest>" for any
 // other Gran Turismo 4 disc (a modified copy, an unknown release: only the same files meet). Nothing for Prologue: it has
 // no online races here. The name is what the refusal messages of both sides call it.
 std::optional<gt3r::net::OnlineDisc> online_disc(const DiscInfo& info);

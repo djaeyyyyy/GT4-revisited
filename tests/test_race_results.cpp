@@ -60,6 +60,28 @@ TEST(license_section_places_disc) {
     }
 }
 
+// A license test or mission on a road section takes the section's own split point lists, which no section on the discs has:
+// IA-9's section of Opera Paris (573.5 .. 1566.1 m) shows no section time where the road's first point (576.3 m) lies, as the
+// original's (the base conductor's vf43 / vf44 read the section's record when the course's section is set).
+TEST(race_on_a_section_has_its_own_split_points_disc) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue; // (Prologue's courses have no license sections)
+        const gt3r::Volume::Entry* e = disc->volume().find("crs/paris_tarmac");
+        if (!e) continue;
+        const Bytes data = disc->volume().read(*e);
+        const course::CourseFile f = course::CourseFile::parse(data);
+        const ByteSpan road = f.section(data, course::kSlotRunway);
+        const std::vector<race::RoadSection> sections = race::road_sections(road);
+        CHECK(!sections.empty());
+        if (sections.empty()) continue;
+        const std::vector<float> whole = race::split_points(road, nullptr);
+        CHECK(whole.size() == 2 && std::fabs(whole[0] - 576.3f) < 0.1f);
+        CHECK(sections[0].start < whole[0] && whole[0] < sections[0].goal);
+        CHECK(sections[0].splits.empty() && race::split_points(road, &sections[0]).empty());
+    }
+}
+
 TEST(strobe_external_pictures_disc) {
     if (test::discs().empty()) SKIP("set GT4R_DISC");
     for (const auto& disc : test::discs()) {

@@ -58,3 +58,36 @@ TEST(disc_gt_mode_kcar_cup_length_limit) {
         CHECK(f.clean());
     }
 }
+
+// Spec II's Four Cylinder Shootout by the disc's own pages: its rule is a text of the disc (the engine types "Boxer4,L4"), the
+// Ka '01 enters, the Ford GT does not.
+TEST(disc_spec_ii_four_cylinder_event) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Spec II (GT4R_DISC)");
+    for (const auto& [car, enters] : {std::pair<const char*, bool>{"ka_01", true}, {"ford_gt_05", false}}) {
+        Flow f(*disc);
+        CHECK(f.gt_mode_with_a_car());
+        if (f.page() != "TopRoot") return;
+        menu::GarageEntry e;
+        e.used = true, e.car = car;
+        f.rt->game().riding_car = f.rt->game().add_car(e);
+        f.map_focus("BeginnerHall");
+        f.press({menu::Key::Accept});
+        std::string label;
+        for (int i = 0; i < 40 && f.page() == "EventHallRoot"; ++i) {
+            f.press({menu::Key::Accept});
+            label = f.text_of("label");
+            if (label.find("Four Cylinder") != std::string::npos) break;
+            f.press({menu::Key::Cancel, menu::Key::Down});
+        }
+        CHECK(f.page() == "EventInfoDialog");
+        std::string said;
+        for (int n = 0; n < 4 && !f.rt->race_request() && said.empty(); ++n) {
+            f.press({menu::Key::Accept});
+            if (f.page() == "ConfirmDialog") said = f.text_of("message");
+        }
+        std::printf("  %s: %s, %s\n", car, label.c_str(), f.rt->race_request() ? f.rt->race_request()->race.c_str() : said.c_str());
+        CHECK(f.rt->race_request().has_value() == enters);
+        CHECK(f.clean());
+    }
+}

@@ -565,7 +565,15 @@ TEST(sim_disc_wet_courses) {
         for (int i = 0; i < 600; ++i) {
             const race::CarInput in = driver.drive(1.0f, true);
             s.step_once(std::span<const race::CarInput>(&in, 1));
-            for (const race::WheelState& w : s.cars()[0].wheels) on_wet |= (w.surface & 2) != 0;
+            if (!on_wet) {
+                const auto& car = s.record(0);
+                for (size_t w = 0; w < 4; ++w) {
+                    const u8 flags = s.cars()[0].wheels[w].surface;
+                    if (car.g[w].miss || !(flags & 2)) continue;
+                    on_wet = true;
+                    CHECK(car.g[w].flags == flags && car.w[w].surface_flags == flags);
+                }
+            }
         }
         const race::CarState& c = s.cars()[0];
         if (!on_wet || !(c.speed > 5)) std::printf("  %s: %zu wet triangles, on them %d, speed %.1f\n", name.c_str(), wet, int(on_wet), double(c.speed));

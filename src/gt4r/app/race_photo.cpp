@@ -35,7 +35,6 @@ RacePhotoPause::RacePhotoPause(App& app, RaceHud* hud, Race race, const race::ph
     camera_.begin(shots_[0], kAspect);
     if (game) {
         saturation_option_ = float(game->option_int("photo_saturation"));
-        wide_ = game->option_int("wide_mode") != 0;
         quality_ = photo::jpeg_quality(game->option_text("photo_quality"));
         if (audio::AppSound* sound = app_.sound()) sound->library_ptr()->set_shutter(gt3r::to_lower(game->option_text("photo_shutter")));
     }

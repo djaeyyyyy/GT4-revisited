@@ -9,7 +9,9 @@
 
 #include "gt4r/base/types.h"
 #include "gt4r/formats/replay/demonstration.h"
+#include "gt4r/race/license_rules.h"
 #include "gt4r/race/simulation.h"
+#include "gt4r/race/spec_ii_switches.h"
 #include "gt4r/sim/session.h"
 #include "sim/exact/suspend_chunks.h"
 #include "sim/exact/suspend_container.h"
@@ -24,11 +26,15 @@ namespace gt4r::sim::suspend {
 namespace xs = gt3r::sim::exact::suspend;
 
 // Gran Turismo 4's container: its own start and end marks, and the chunks that may be large (a long race's canonical
-// log, the snapshot, a visit's best run and ghost).
+// log, the snapshot, a visit's best run and ghost), up to 1 GiB each decoded: a 24-hour race's log is about 70 MB with
+// the player's car in B-spec or driven by the computer, about 330 MB driven with an analog stick or wheel. Compressed,
+// the file stays within the container's 256 MiB.
 inline constexpr std::array<xs::ChunkTag, 4> kGt4LargeChunks = {xs::tag("GRCP"), xs::tag("GSNP"), xs::tag("GBRN"), xs::tag("GGHO")};
+inline constexpr u64 kGt4LargeChunkBytes = 1ull << 30;
 inline constexpr xs::ContainerFormat kGt4Container{{'G', 'T', '4', 'S', 'U', 'S', 'P', '1'},
                                                    {'G', 'T', '4', 'S', 'E', 'N', 'D', '1'},
-                                                   kGt4LargeChunks};
+                                                   kGt4LargeChunks,
+                                                   kGt4LargeChunkBytes};
 
 // GCTX's feature flags: what the race uses, so a reader knows before decoding the snapshot.
 constexpr u32 kFeatureFuel = 1u << 0;        // the race counts fuel (its tank filled at the start)
@@ -48,7 +54,19 @@ constexpr u32 kFeatureChampionship = 1u << 13;
 constexpr u32 kFeatureTimeTrial = 1u << 14;
 constexpr u32 kKnownFeatureFlags = 0x7fff;
 
-// GLCH version 1: how the race was asked for (the menus' RaceRequest and what a launch draws or chooses), what the
+// The screen reads distances and race position from the preceding step. The judge
+// counts contacts one step after they occur, separately from its running total.
+struct JudgeState {
+    u8 wrong_way = 0;
+    u32 wrong_prev = 0xBF800000, judge_v = 0xBF800000, goal_prev = 0xBF800000; // float bits, -1 for no reading
+    u32 place = 0;
+    u32 pending_cones = 0;
+    race::LicenseProgress progress;
+
+    bool operator==(const JudgeState&) const = default;
+};
+
+// GLCH version 3: how the race was asked for (the menus' RaceRequest and what a launch draws or chooses), what the
 // race screen itself counts beyond the race's exact state, and the saved game the race belongs to. A resume starts the
 // race through the same launch as the race it was and settles the launch's choices from this chunk, so the finish goes
 // the way of any finish: result, prize, mileage, wear, records. Numeric fields use the request's signed shapes; float
@@ -115,8 +133,7 @@ struct LaunchShell {
     u64 license_line_bits = 0xBFF0000000000000ull; // a license test's: the clock at the line (ms, double bits; -1 none)
     u32 machine_speed_bits = 0;
     u8 machine_line = 0;       // the machine test's finish line taken
-    u8 wrong_way = 0;          // the wrong-way count's state as the screen keeps it
-    u32 cones_met = 0;         // a license test's cones and boards met (the judge's count)
+    JudgeState judge;
     // The laps the screen counted for the player (ms each), the step the current lap began on, the best lap's
     // steps (begin, end), and the first lap's start.
     std::vector<u32> laps_ms;
@@ -130,7 +147,7 @@ struct LaunchShell {
     // ---- the saved game the race belongs to (empty shell for a race without one) ----
     u8 career_linked = 0;   // a GT Mode sequence, or an arcade race in a garage car
     u8 base_save_existed = 0;
-    u8 save_layout = 0;     // 0 Us/Europe, 1 Japan
+    u8 save_layout = 0;     // save::Layout: 0 US/Europe, 1 Japan, 2 OnlineTest (including Spec II)
     std::string save_card_id;  // the card/folder the game is saved in
     u32 garage_key = 0, garage_serial = 0;
     // The save on disk at the launch and the live game at the capture, each hashed over the canonical scoped
@@ -165,8 +182,17 @@ struct LaunchShell {
     std::array<u16, 3 * 64> bspec_book{};
     std::array<u8, 8> bspec_course_marks{};
     u8 bspec_course_known = 0;
-    // The race session's quick work rows the results pages need (the championship's points table), empty without one.
-    Bytes quick_work;
+    // The event page uses the original lap count to scale prizes. `laps` above is the count the race actually runs.
+    s32 menu_laps = -1;
+    std::optional<race::SpecIISwitches> spec_ii;
+    // The route back to the event, including the copy the menus made for the next save.
+    std::vector<std::string> menu_stack;
+    std::string menu_project, menu_page, menu_widget, next_project, next_arg;
+    s32 saved_menu_depth = -1;
+    Bytes saved_menu_stack;
+    // The list itself belongs to the player's options. Keep the progress of the race's current round.
+    s32 playlist_position = 0;
+    Bytes playlist_played;
 };
 
 Bytes encode_launch_shell(const LaunchShell& v);
@@ -183,9 +209,9 @@ struct BestRunChunk {
 Bytes encode_best_run(const BestRunChunk& v);
 BestRunChunk parse_best_run(ByteSpan bytes);
 
-// GGHO version 1: a solo visit's best-lap ghost (exact solo Session snapshot in GSNP bytes plus the recorded frames,
+// GGHO version 2: a solo visit's best-lap ghost (exact solo Session snapshot in GSNP bytes plus the recorded frames,
 // per-step driver/pit context, held start inputs, moment, car record, and split times).
-struct GhostChunk {
+struct GhostLapChunk {
     Bytes seed_snapshot; // GSNP payload of the 1-car solo Session captured at the lap crossing
     std::vector<race::PadRecord> frames;
     s64 ms = -1;
@@ -196,6 +222,19 @@ struct GhostChunk {
     u8 from_line = 0;
     s64 release_at = -1;
     std::vector<race::CarInput> held;
+    Bytes license_run; // the whole best run for Online's license replay, including its countdown
+};
+
+// A visit can have both a saved opponent and a new lap being recorded. During playback a second
+// solo snapshot holds the ghost's current position and driver so a resume need not replay the lap.
+struct GhostChunk {
+    std::optional<GhostLapChunk> best, current;
+    Bytes playing;
+    u32 at = 0;
+    s32 counter = 0, counter_at_start = 0;
+    float start_v = 0;
+    u8 pit_flags = 0;
+    bool enabled = true, shown = true, pads = true, held = false;
 };
 
 Bytes encode_ghost(const GhostChunk& v);

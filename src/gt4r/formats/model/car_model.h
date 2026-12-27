@@ -25,6 +25,11 @@ struct CarFile {
     static bool is_car(ByteSpan d) { return d.size() >= 0x40 && gt3r::has_magic(d, "CAR4"); }
     // Throws FormatError.
     static CarFile parse(ByteSpan file);
+    ByteSpan body_table(ByteSpan file, ByteSpan beside) const {
+        return body_paint && body_paint < file.size() ? file.subspan(body_paint) : beside;
+    }
+    // Apply a resolved (possibly recolored) body table and the car's own wheel table.
+    Bytes painted(ByteSpan file, ByteSpan body_table, u32 paint) const;
 };
 
 // A suspension link (info +0x48: count, offset; 0x38 bytes each): a part of the body drawn in
@@ -52,8 +57,11 @@ TireTops tire_tops(ByteSpan file, const CarFile& c);
 // patches per paint; +0x20 u32 offsets[paints x patches], each -> u32 target (from the model
 // set's start), u32 bytes, the bytes. A paint is put on by copying its patches over the set.
 u32 paint_count(ByteSpan pat);
-// The model set with a paint's patches applied. Throws FormatError.
-Bytes apply_paint(ByteSpan mdls, ByteSpan pat, u32 paint);
+// The whole car file with a paint put on, as the game does it in the file it loaded (0x2F35B0 in SCUS-97436): the body's
+// patches (`pat`, or the file's own table), then the wheels' own table's at the same paint. A patch is not held to its model
+// set: past the body's end it lands in the part after it. A table without that many paints changes nothing (0x2F9978): its
+// part stays as stored (a paint the wheels' table lacks; the RX-8 `mazd0036`'s ninth).
+Bytes painted_file(ByteSpan file, ByteSpan pat, u32 paint);
 
 // Where a car's wheels go, from the database (specdb.h car_wheels()). Index 0 front, 1 rear.
 struct Wheels {

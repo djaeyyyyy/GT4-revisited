@@ -5,13 +5,14 @@
 // `<maker>_carnum`, how many) for each maker of its makers' page, WheelMakerRoot, whose Pane holds a 178 x 58 button per maker
 // named by its key (bridgestone, bbs, dunlop / enkei, falken, oz / rays, speedline, yokohama, three to a row 66 apart), the
 // key the shop opens with (WheelShopRoot::current_wheel_maker = the button's name), its logo
-// image/gtmode/gtauto/logo/<key>.png, and under them the bar `used` (car makers' wheels, `used<NN>_carlist`). A wheel joins
+// image/gtmode/gtauto/logo/<key>.png, and under them the bar `used` (car makers' wheels, `used<NN>_carlist`), in Gran
+// Turismo 4 Spec II below another bar, `maker` (the driven car's maker's, from a script file of its own). A wheel joins
 // the end of its brand's list (the brand's key, gt3r::wheel_brand_key, or its first word's: "OZ Racing" is oz). Any other
 // brand is a maker of its own: its list, and a button after the disc's (the mod's [brand] logo, else its name in the menu
-// font), the `used` bar after them; the Pane is made a scroll window (ScrollWindow > clip > space, as the pages' own) that
-// follows the focus, so any number of makers fit. The shop names a maker's wheel by the text "WheelName" of its label: a car's
-// stock wheels (game/data/wheel_export.h: "<rim>_stock", the rim the car model's own) by the car's name, else the label in
-// capitals.
+// font), the bars after them; the Pane is made a scroll window (ScrollWindow > clip > space, as the pages' own) that
+// follows the focus, so any number of makers fit. The shop names a maker's wheel by the text "WheelName" of its label: a
+// car's stock wheels (game/data/wheel_export.h: "<rim>_stock", the rim the car model's own) by the car's name, else the
+// label in capitals.
 
 #include "gt4r/formats/db/mod_wheels.h"
 #include "gt4r/menu/game_internal.h"
@@ -55,13 +56,19 @@ void add_makers_to_page(Runtime& rt, const std::vector<NewMaker>& makers) {
     if (!pane || !pane->is("Composite")) return; // (made a scroll window already, or not the disc's page)
     const std::shared_ptr<LiveWidget> model = pane->child("yokohama"), used = pane->child("used");
     if (!model || !used) return;
+    // The bars under the makers, the upper first: Spec II has one for the driven car's maker above the car makers' wheels.
+    std::vector<std::shared_ptr<LiveWidget>> bars;
+    if (const std::shared_ptr<LiveWidget> maker = pane->child("maker")) bars.push_back(maker);
+    bars.push_back(used);
     int at = 0;
     for (const auto& c : pane->children)
-        if (c->is_composite() && c != used) ++at;
+        if (c->is_composite() && std::find(bars.begin(), bars.end(), c) == bars.end()) ++at;
     for (const NewMaker& m : makers) {
         if (pane->child(m.key)) continue;
         std::shared_ptr<LiveWidget> b = model->copy();
         b->rename(m.key);
+        b->set_property("tooltip_key", Value::string({}));
+        b->set_property("tooltip_text", Value::string(m.name));
         b->set_property("x", Value::number(float(at % 3) * kColumn)), b->set_property("y", Value::number(float(at / 3) * kRow));
         b->set_property("w", Value::number(kButtonW)), b->set_property("h", Value::number(kButtonH));
         if (const std::shared_ptr<LiveWidget> bg = b->child("bg")) {
@@ -71,19 +78,25 @@ void add_makers_to_page(Runtime& rt, const std::vector<NewMaker>& makers) {
         if (!m.logo)
             if (const std::shared_ptr<LiveWidget> label = used->child("label")) { // the name in the menu font
                 std::shared_ptr<LiveWidget> name = label->copy();
-                name->data.properties.erase(std::remove_if(name->data.properties.begin(), name->data.properties.end(),
-                                                           [](const Property& p) { return p.name == "key"; }),
-                                            name->data.properties.end());
+                // Reparenting a face scales it from its last layout. Forget the bar's dimensions and translation.
+                auto& props = name->data.properties;
+                props.erase(std::remove_if(props.begin(), props.end(), [](const Property& p) {
+                    return p.name == "key" || p.name == "pack_pw" || p.name == "pack_ph";
+                }), props.end());
                 name->set_property("text", Value::string(m.name));
+                name->set_property("align", Value::integer(4));
+                name->set_property("adjust_scale", Value::integer(1));
                 name->set_property("x", Value::number(12)), name->set_property("y", Value::number(17));
                 name->set_property("w", Value::number(kButtonW - 24)), name->set_property("h", Value::number(24));
                 b->append(name);
             }
-        pane->append(b, used.get());
+        pane->append(b, bars.front().get());
         ++at;
     }
     const float rows = float((at + 2) / 3);
-    used->set_property("y", Value::number(rows * kRow));
+    const std::optional<Rect> top = bars.front()->data.rect("geometry");
+    for (const std::shared_ptr<LiveWidget>& b : bars) // (as far from each other as they were)
+        if (const std::optional<Rect> r = b->data.rect("geometry"); r && top) b->set_property("y", Value::number(rows * kRow + r->y - top->y));
     const std::optional<Rect> view = pane->data.rect("geometry");
     const std::optional<Rect> bar = used->data.rect("geometry");
     if (!view || !bar) return;
@@ -105,6 +118,10 @@ void add_makers_to_page(Runtime& rt, const std::vector<NewMaker>& makers) {
     pane->set_property("h", Value::number(std::max(view->h, bar->y + bar->h + 2)));
     clip->append(pane);
     window->append(clip);
+    // The scripts still address Pane::bridgestone for focus and Pane::maker for Spec II's make-specific wheels.
+    // Keep those names bound to the live buttons in the scrolling space.
+    for (const char* key : {"bridgestone", "maker"})
+        if (const auto button = pane->child(key)) window->define(key, Value::of(Kind::Module, button));
     page->append(window, after);
 }
 

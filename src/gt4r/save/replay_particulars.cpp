@@ -35,7 +35,7 @@ std::optional<ReplayParticulars> decode_particulars(ByteSpan file) {
     return p;
 }
 
-Bytes encode_particulars(const ReplayParticulars& p, u32 random) {
+Bytes encode_particulars(const ReplayParticulars& p, u32 random, Coding coding) {
     Bytes b(kPayload, 0);
     auto w32 = [&](size_t at, u32 v) {
         for (int k = 0; k < 4; ++k) b[at + size_t(k)] = u8(v >> (8 * k));
@@ -46,17 +46,18 @@ Bytes encode_particulars(const ReplayParticulars& p, u32 random) {
     w32(0xD0, p.time_ms);
     b[0xD8] = u8(p.mode), b[0xD9] = u8(p.submode);
     w32(0xE0, p.spectator ? 1 : 0), w32(0xE4, p.license ? 1 : 0);
-    return scramble(b, 0, random, FileKind::Info);
+    return scramble(b, 0, random, FileKind::Info, coding);
 }
 
 std::optional<Bytes> rename_particulars(ByteSpan file, const std::string& title) {
     if (file.size() != scrambled_size(kPayload)) return std::nullopt;
-    std::optional<Bytes> b = unscramble(file, 0, FileKind::Info);
+    Coding coding = Coding::Retail;
+    std::optional<Bytes> b = unscramble(file, 0, FileKind::Info, &coding);
     if (!b) return std::nullopt;
     const size_t n = std::min(title.size(), kText - 1);
     std::memset(b->data() + 0x10, 0, kText);
     std::memcpy(b->data() + 0x10, title.data(), n);
-    return scramble(*b, 0, u32(b->size()) * 0x9E3779B9u ^ crc32(*b), FileKind::Info);
+    return scramble(*b, 0, u32(b->size()) * 0x9E3779B9u ^ crc32(*b), FileKind::Info, coding);
 }
 
 } // namespace gt4r::save

@@ -2,6 +2,8 @@
 
 #include "states.h"
 
+#include "collide_check.h"
+
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/ai/bspec_skill.h"
@@ -39,7 +41,6 @@ constexpr u32 kBootCounter = 0x0087FA88; // +1 a vsync since boot
 constexpr u32 kPadRead = 0x426E80;       // RaceInput's virtual +0x40: the pad device's state into the controller's frame (a1)
 constexpr u32 kRaceStep = 0x34DB30;      // (conductor, 0)
 constexpr u32 kRandom = 0x874D50;        // the program's shared random stream
-constexpr u32 kBodySize = 0x4F0;         // a collision body (the manager at conductor + 0xDA6C, bodies from +0xC)
 
 struct StateFiles {
     Bytes ee, scratch, vu0;
@@ -108,33 +109,6 @@ ex::Aids read_aids(Ee& ee, u32 at) {
     }
     for (u32 k = 0; k < 4; ++k) a.on[k] = ee.r8(at + 0x30 + k);
     return a;
-}
-
-void load_body(sim::collide::Body& b, const u8* rec, u32 walls) {
-    auto rd = [&](u32 o) {
-        u32 x;
-        std::memcpy(&x, rec + o, 4);
-        return x;
-    };
-    auto f = [&](u32 o) { return F::raw(rd(o)); };
-    auto wall = [&](u32 o) {
-        const u32 p = rd(o);
-        return p >= walls ? int((p - walls) / 16) : -1;
-    };
-    for (int k = 0; k < 8; ++k) {
-        sim::collide::Point& q = b.p[size_t(k)];
-        const u32 o = 0x008 + 0x44 * u32(k);
-        q.sx = f(o + 0x10), q.sy = f(o + 0x14), q.ex = f(o + 0x18), q.ey = f(o + 0x1C);
-        q.flags = rd(o + 0x20), q.hit = rd(o + 0x24), q.t = f(o + 0x28), q.wall = wall(o + 0x2C);
-        q.tx = f(o + 0x30), q.ty = f(o + 0x34), q.other = int(rd(o + 0x3C)), q.edge = int(rd(o + 0x40));
-    }
-    for (int k = 0; k < 8; ++k) {
-        sim::collide::Edge& e = b.e[size_t(k)];
-        const u32 o = 0x228 + 0x2C * u32(k);
-        e.x1c = rd(o + 0x1C), e.hit = rd(o + 0x20), e.t = f(o + 0x24), e.wall = wall(o + 0x28);
-    }
-    b.have_points = rd(0x3EC), b.enabled = rd(0x430);
-    b.rumble_steps = s32(rd(0x4E0)), b.rumble_level = f(0x4E4), b.sound_steps = s32(rd(0x4E8)), b.sound_level = f(0x4EC);
 }
 
 // A car's record image out of a state's memory.
@@ -329,7 +303,7 @@ StatesResult run_states(Disc& disc, const std::string& state0, const std::string
         return false;
     };
     auto load_ours = [&] {
-        const u32 walls = ee.r32(o.runway + 0x84), manager = o.cond + 0xDA6C;
+        const u32 walls = ee.r32(o.runway + 0x84), manager = o.cond + cond_off(0xDA6C);
         for (int i = 0; i < o.cars; ++i) {
             sim::Record r;
             r.car = session->record(size_t(i));
@@ -337,9 +311,7 @@ StatesResult run_states(Disc& disc, const std::string& state0, const std::string
             r.layout = session->wheel_layout(size_t(i));
             load(r, read_image(ee, o.car(i)));
             session->load_state(size_t(i), r.car, r.x);
-            std::vector<u8> rec(kBodySize);
-            ee.read_bytes(manager + 0xC + kBodySize * u32(i), rec.data(), kBodySize);
-            load_body(session->body(size_t(i)), rec.data(), walls);
+            load_body(ee, manager, i, walls, session->body(size_t(i)));
         }
         session->set_random_state(ee.r32(kRandom));
     };
@@ -354,13 +326,15 @@ StatesResult run_states(Disc& disc, const std::string& state0, const std::string
             if (!road) return res.error = "the course has no road", res;
             std::vector<sim::Entry> entries(size_t(o.cars));
             for (int i = 0; i < o.cars; ++i) {
-                ee.read_bytes(o.entries[size_t(i)] + 0x20, entries[size_t(i)].equipment.bytes.data(), sim::Equipment::kSize);
-                entries[size_t(i)].grid_place = int(ee.r32(o.entries[size_t(i)] + 0x3444));
-                // (the pedal style +0x3448: 0 automatic; the aids' switches +0x3450 ASM, +0x3454 TCS)
-                entries[size_t(i)].automatic = ee.r32(o.entries[size_t(i)] + 0x3448) == 0;
-                entries[size_t(i)].asm_on = ee.r32(o.entries[size_t(i)] + 0x3450) != 0;
-                entries[size_t(i)].tcs_on = ee.r32(o.entries[size_t(i)] + 0x3454) != 0;
-                entries[size_t(i)].wheel_aid = ee.r32(o.entries[size_t(i)] + 0x3458) != 0;
+                const u32 en = o.entries[size_t(i)];
+                const EntryLayout E = entry_layout();
+                ee.read_bytes(en + E.equipment, entries[size_t(i)].equipment.bytes.data(), sim::Equipment::kSize);
+                entries[size_t(i)].grid_place = E.narrow ? int(s16(ee.r16(en + E.start))) : int(ee.r32(en + E.start));
+                // (the pedal style: 0 automatic; the aids' switches ASM, TCS, active steering)
+                entries[size_t(i)].automatic = ee.r8(en + E.pedal) == 0;
+                entries[size_t(i)].asm_on = ee.r8(en + E.aids) != 0;
+                entries[size_t(i)].tcs_on = ee.r8(en + E.aids + E.aid_stride) != 0;
+                entries[size_t(i)].wheel_aid = ee.r8(en + E.aids + 2 * E.aid_stride) != 0;
             }
             session = std::make_unique<sim::Session>(sdb, program, std::make_shared<const course::Runway>(std::move(*road)), entries);
         } catch (const std::exception& e) {

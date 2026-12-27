@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cmath>
+#include <ctime>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -346,9 +347,16 @@ TEST(menu_game_state) {
     g.options["race_laps"] = 5;
     g.options["netconf"] = std::string("a \"b\"");
     g.options["some_ratio"] = 0.25f;
+    g.options_from_text("physical_monitor_size = 0\n");
+    CHECK(g.monitor_params.empty());
+    g.options_from_text("physical_monitor_size = 1 1.25 238.15672 275 205 0.97 1 0 1 2 3\n");
+    CHECK(g.monitor_params.size() == 0x2C);
     menu::GameState h;
     h.option_defaults("jp");
     h.options_from_text(g.options_text());
+    CHECK(h.monitor_params == g.monitor_params);
+    h.options_from_text("physical_monitor_size = 0 2 300\n");
+    CHECK(h.monitor_params == g.monitor_params);
     CHECK(h.option_int("race_laps") == 5 && h.option_text("netconf") == "a \"b\"" && std::get<float>(h.options["some_ratio"]) == 0.25f);
     CHECK(h.option_text("game_zone") == "US"); // the zone by its name (0 UNDEF, 1 JP, 2 US, ...)
 
@@ -552,13 +560,15 @@ TEST(disc_menu_program_tables_shared_per_program) {
 TEST(disc_menu_boot_to_title) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    if (test::spec_ii(*disc)) SKIP("Spec II starts with its language page: disc_spec_ii_start_pages, disc_spec_ii_start_without_a_game");
     Flow f(*disc);
     f.rt->boot();
     CHECK(f.rt->first_project() == "boot" && f.rt->common_project());
     // The main script and the configuration ran: the world the projects expect.
     script::Vm& vm = f.rt->vm();
     CHECK(vm.lookup("game").kind == script::Kind::Object && vm.lookup("manager").kind == script::Kind::Object);
-    CHECK(vm.lookup("UsingLanguages").items() && vm.lookup("UsingLanguages").items()->size() == 1 && vm.lookup("DemoList").items());
+    CHECK(vm.lookup("UsingLanguages").items() && vm.lookup("UsingLanguages").items()->size() == 1);
+    CHECK((vm.lookup("DemoList").items() != nullptr) == !test::online_test(*disc)); // (the public test has no recorded races to show)
     f.rt->start_project("boot");
     f.rt->settle();
     // The load page looked for a saved game, found none and went on to the check page, which
@@ -573,30 +583,53 @@ TEST(disc_menu_boot_to_title) {
     f.press({menu::Key::Left});
     CHECK(f.focus() == "No");
     f.press({menu::Key::Accept});
-    CHECK(f.page() == "ConfirmDialog" && f.focus() == "No"); // "you cannot play GT mode": retry is offered first
-    f.press({menu::Key::Right, menu::Key::Accept});
+    const bool online_test = test::online_test(*disc);
+    if (online_test) { // (no going on without a game: "GT mode is not playable", No, the question again; then the name)
+        CHECK(f.page() == "ConfirmDialog" && f.focus() == "No" && !f.rt->finished());
+        f.press({menu::Key::Accept});
+        for (int i = 0; i < 3 && f.page() != "ConfirmDialog"; ++i) f.press({menu::Key::Accept});
+        CHECK(f.page() == "ConfirmDialog" && f.focus() == "Yes" && !f.rt->finished());
+        f.press({menu::Key::Accept});
+        CHECK(f.page() == "EntryRoot");
+        if (f.page() != "EntryRoot") return;
+        CHECK(f.focus() == "key_enter");
+        f.press({menu::Key::Left});
+        f.press({menu::Key::Accept});
+        CHECK(f.focus_on("key_enter"));
+        for (int i = 0; i < 40 && f.page() != "MovieRoot" && !f.rt->finished(); ++i) f.press({menu::Key::Accept});
+        CHECK(f.rt->game().valid_game_data && f.rt->game().username.size() == 1);
+    } else {
+        CHECK(f.page() == "ConfirmDialog" && f.focus() == "No"); // "you cannot play GT mode": retry is offered first
+        f.press({menu::Key::Right, menu::Key::Accept});
+    }
     CHECK(f.page() == "MovieRoot" && f.rt->open_pages().size() == 1 && !f.rt->cursor_visible());
     f.press({menu::Key::Start});
     CHECK(f.rt->finished() && f.rt->wanted_project() == "arcade" && !f.rt->race_request());
     CHECK(f.rt->advance());
     f.rt->settle();
     CHECK(f.page() == "TopRoot" && f.rt->project()->name() == "arcade" && f.rt->game().last_menu_project == "boot");
-    CHECK(f.focus() == "Arcade" && f.clean());
+    CHECK(f.focus() == (online_test ? "Online" : "Arcade") && f.clean());
     // The title's menu: the script built it (no ending to watch, no arcade machine).
     const menu::LiveWidget* box = f.rt->focused()->parent_widget();
-    CHECK(box && box->is("SelectBox") && box->children.size() == 6 && box->children[1]->name == "GTmode" && box->children[5]->name == "Credit");
+    std::vector<std::string> items;
+    if (box)
+        for (const auto& c : box->children) items.push_back(c->name), std::printf("  title item: %s\n", c->name.c_str());
+    const size_t first = online_test ? 1 : 0; // (Online, above the others)
+    CHECK(box && box->is("SelectBox") && items.size() == 6 + first && items[first] == "Arcade" && items[first + 1] == "GTmode" && items[first + 5] == "Credit");
 }
 
 // With no memory card at all the game says so and goes on.
 TEST(disc_menu_boot_without_card) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    if (test::spec_ii(*disc)) SKIP("Spec II starts with its language page: disc_spec_ii_start_pages, disc_spec_ii_start_without_a_game");
     Flow f(*disc);
     f.rt->game().card.connected = false;
     f.rt->boot();
     f.rt->start_project("boot");
     f.rt->settle();
     CHECK(f.page() == "ConfirmDialog");
+    if (f.page() != "ConfirmDialog") return;
     const std::shared_ptr<menu::LiveWidget> message = f.rt->current_page()->child("Dialog")->child("Message")->child("message");
     CHECK(message && message->data.text("text").find("memory card") != std::string::npos);
     f.press({menu::Key::Accept});                  // continue without a card
@@ -639,6 +672,9 @@ TEST(disc_menu_arcade_to_race) {
     {
         // Each maker's logo at half its picture's size, its own shape: the item takes its picture's
         // size (a composite's adjustSize) before the script halves it.
+        // Even when Spec II sets 16:9 on the language page, the logos must keep the same scale on both axes.
+        const auto wide = f.rt->vm().lookup("main::game::option::wide_mode");
+        CHECK(wide.is_number() && !wide.truthy());
         const std::shared_ptr<menu::LiveWidget> page = f.rt->open_pages().back();
         menu::Project* project = f.rt->project_of(*page);
         const std::shared_ptr<menu::LiveWidget> space = page->child("ScrollWindow")->child("clip")->child("space");
@@ -853,34 +889,36 @@ TEST(disc_menu_new_game_to_gt_mode) {
     Flow f(*disc);
     CHECK(f.boot_to_title());
     if (f.page() != "TopRoot") return;
-    f.press({menu::Key::Down});
-    CHECK(f.focus() == "GTmode");
-    f.press({menu::Key::Accept});
-    CHECK(f.page() == "ConfirmDialog"); // no game data: make it now?
-    f.press({menu::Key::Accept});
-    CHECK(f.rt->finished() && f.rt->wanted_project() == "boot" && f.rt->game().next_menu_arg == "EntryRoot" && f.rt->advance());
-    f.rt->settle();
-    CHECK(f.page() == "EntryRoot" && f.focus() == "key_enter");
-    // Two letters, then enter.
-    f.press({menu::Key::Left, menu::Key::Accept, menu::Key::Left, menu::Key::Accept});
-    const std::string typed = f.rt->current_page()->child("Keyboard")->child("input")->data.text("value");
-    CHECK(typed.size() == 2 && typed[0] >= 'A' && typed[0] <= 'Z' && typed[1] >= 'a' && typed[1] <= 'z'); // the keys turn to small letters after the first
-    f.press({menu::Key::Right, menu::Key::Right});
-    for (int i = 0; i < 6 && f.focus() != "key_enter"; ++i) f.press({menu::Key::Right});
-    CHECK(f.focus() == "key_enter");
-    f.press({menu::Key::Accept});
-    CHECK(f.page() == "ConfirmDialog"); // "is this your name?"
-    // Yes to every question, OK to every notice, until the boot project ends.
-    for (int i = 0; i < 24 && !f.rt->finished(); ++i) f.press({menu::Key::Accept});
-    CHECK(f.rt->finished() && f.rt->game().username == typed && f.rt->game().valid_game_data && f.rt->game().card.has_game_data);
-    CHECK(f.rt->advance());
-    f.rt->settle();
-    CHECK(f.page() == "TopRoot" && f.rt->project()->name() == "arcade");
-    // Now GT mode opens.
-    for (int i = 0; i < 6 && f.focus() != "GTmode"; ++i) f.press({menu::Key::Down});
+    CHECK(test::title_item(*f.rt, "GTmode"));
+    if (!test::online_test(*disc)) { // (its game is made before the title: disc_menu_boot_to_title)
+        f.press({menu::Key::Accept});
+        CHECK(f.page() == "ConfirmDialog"); // no game data: make it now?
+        f.press({menu::Key::Accept});
+        CHECK(f.rt->finished() && f.rt->wanted_project() == "boot" && f.rt->game().next_menu_arg == "EntryRoot" && f.rt->advance());
+        f.rt->settle();
+        CHECK(f.page() == "EntryRoot" && f.focus() == "key_enter");
+        // Two letters, then enter.
+        f.press({menu::Key::Left, menu::Key::Accept, menu::Key::Left, menu::Key::Accept});
+        const std::string typed = f.rt->current_page()->child("Keyboard")->child("input")->data.text("value");
+        CHECK(typed.size() == 2 && typed[0] >= 'A' && typed[0] <= 'Z' && typed[1] >= 'a' && typed[1] <= 'z'); // the keys turn to small letters after the first
+        f.press({menu::Key::Right, menu::Key::Right});
+        for (int i = 0; i < 6 && f.focus() != "key_enter"; ++i) f.press({menu::Key::Right});
+        CHECK(f.focus() == "key_enter");
+        f.press({menu::Key::Accept});
+        CHECK(f.page() == "ConfirmDialog"); // "is this your name?"
+        // Yes to every question, OK to every notice, until the boot project ends.
+        for (int i = 0; i < 24 && !f.rt->finished(); ++i) f.press({menu::Key::Accept});
+        CHECK(f.rt->finished() && f.rt->game().username == typed && f.rt->game().valid_game_data && f.rt->game().card.has_game_data);
+        CHECK(f.rt->advance());
+        f.rt->settle();
+        CHECK(f.page() == "TopRoot" && f.rt->project()->name() == "arcade");
+        // Now GT mode opens.
+        CHECK(test::title_item(*f.rt, "GTmode"));
+    }
     f.press({menu::Key::Accept});
     CHECK(f.rt->finished() && f.rt->wanted_project() == "gtmode" && f.rt->advance());
     f.rt->settle();
+    f.past_messages();
     CHECK(f.page() == "TopRoot" && f.rt->project()->name() == "gtmode" && f.focus() == "Home");
     // The map is larger than the screen: it lies so the focused place is in the middle of the
     // view, and follows the focus.
@@ -907,7 +945,7 @@ TEST(disc_menu_new_game_to_gt_mode) {
     const std::shared_ptr<menu::LiveWidget> top = f.rt->open_pages().back();
     const std::shared_ptr<menu::LiveWidget> money = top->child("Common") ? top->child("Common")->child("Header")->child("Money")->child("label") : nullptr;
     if (money) std::printf("  credits: %s\n", money->data.text("text").c_str());
-    CHECK(money && money->data.text("text") == "10,000");
+    CHECK(money && money->data.text("text") == (test::starting_money(*disc) > 10000 ? "110,000,000" : "10,000"));
     f.press({menu::Key::Accept});
     CHECK(f.page() == "HomeRoot" && f.focus() == "Garage");
     // The home page's numbers: nothing completed, written with one decimal.
@@ -939,9 +977,11 @@ TEST(disc_menu_buy_a_car) {
     CHECK(f.rt->finished() && f.rt->advance()); // then the title
     f.rt->settle();
     CHECK(f.page() == "TopRoot");
-    f.press({menu::Key::Down, menu::Key::Accept});
+    CHECK(test::title_item(*f.rt, "GTmode"));
+    f.press({menu::Key::Accept});
     CHECK(f.rt->finished() && f.rt->wanted_project() == "gtmode" && f.rt->advance());
     f.rt->settle();
+    f.past_messages();
     CHECK(f.page() == "TopRoot" && f.focus() == "Home");
     f.press({menu::Key::Up});
     CHECK(f.focus() == "DealerItaly");
@@ -1008,7 +1048,8 @@ TEST(disc_menu_showroom_colors_keep_the_focus) {
     f.press({menu::Key::Start});
     CHECK(f.rt->finished() && f.rt->advance());
     f.rt->settle();
-    f.press({menu::Key::Down, menu::Key::Accept});
+    CHECK(test::title_item(*f.rt, "GTmode"));
+    f.press({menu::Key::Accept});
     CHECK(f.rt->finished() && f.rt->advance());
     f.rt->settle();
     f.map_focus("DealerItaly");
@@ -1052,16 +1093,14 @@ TEST(disc_menu_game_saved_and_loaded) {
         f.rt->boot();
         f.rt->start_project(f.rt->first_project());
         f.rt->settle();
+        if (test::spec_ii(*disc)) CHECK(f.page() == "LanguageRoot" && f.answer_language());
         CHECK(f.page() == "ConfirmDialog"); // no game on the card
-        f.press({menu::Key::Left, menu::Key::Accept});
-        f.press({menu::Key::Right, menu::Key::Accept});
-        f.press({menu::Key::Start});
-        CHECK(f.rt->advance());
-        f.rt->settle();
+        CHECK(f.boot_to_title());
         name = f.new_game();
         CHECK(!name.empty() && f.rt->project()->name() == "gtmode" && f.clean());
-        const std::string folder = dir + "/memorycard/BASCUS-97328GAMEDATA/";
-        CHECK(std::filesystem::exists(folder + "BASCUS-97328GAMEDATA") && std::filesystem::file_size(folder + "BASCUS-97328GAMEDATA") == 0x3A0C0);
+        const std::string folder = dir + "/memorycard/" + disc->info().product + "GAMEDATA/";
+        CHECK(std::filesystem::exists(folder + disc->info().product + "GAMEDATA") && std::filesystem::file_size(folder + disc->info().product + "GAMEDATA") ==
+                                                                                         save::scrambled_size(save::payload_size(save::layout_of_product(disc->info().product))));
         CHECK(std::filesystem::exists(folder + "garage") && std::filesystem::exists(folder + "icon.sys") && std::filesystem::exists(folder + "icon0.ico"));
     }
     {
@@ -1071,7 +1110,7 @@ TEST(disc_menu_game_saved_and_loaded) {
         f.rt->settle();
         // The boot project loads the game and goes on to the title.
         for (int i = 0; i < 6 && !f.rt->finished(); ++i) f.press({f.page() == "MovieRoot" ? menu::Key::Start : menu::Key::Accept});
-        CHECK(f.rt->finished() && f.rt->game().username == name && f.rt->game().money == 10000 && f.rt->game().card.has_game_data);
+        CHECK(f.rt->finished() && f.rt->game().username == name && f.rt->game().money == test::starting_money(*disc) && f.rt->game().card.has_game_data);
         std::printf("  loaded the game of %s\n", f.rt->game().username.c_str());
         CHECK(f.clean());
     }
@@ -1099,10 +1138,14 @@ TEST(disc_menu_gt_mode_places) {
     // The used car lot of the week: cars with their used prices.
     f.map_focus("UsedCarAsia");
     f.press({menu::Key::Accept});
-    CHECK(f.page() == "UsedCarRoot" && f.focus() == "Item");
-    const std::string price = f.text_of("Price");
-    CHECK(!f.text_of("Name").empty() && price.rfind("Cr.", 0) == 0 && price.size() > 4);
-    std::printf("  used car: %s, %s\n", f.text_of("Name").c_str(), price.c_str());
+    CHECK(f.page() == "UsedCarRoot" && f.focus() == "Item" && f.used_car_for_the_sunday_cup());
+    const auto row = [&f](const char* name) {
+        const auto w = f.rt->focused() ? f.rt->focused()->child(name) : nullptr;
+        return w ? w->data.text("text") : std::string();
+    };
+    const std::string price = row("Price");
+    CHECK(!row("Name").empty() && price.rfind("Cr.", 0) == 0 && price.size() > 4);
+    std::printf("  used car: %s, %s\n", row("Name").c_str(), price.c_str());
     // Bought: its used price paid, driven from now on, with its odometer; a day of the diary.
     {
         const s64 money = g.money;
@@ -1119,6 +1162,8 @@ TEST(disc_menu_gt_mode_places) {
     CHECK(f.page() == "TopRoot");
     f.map_focus("DealerItaly"); // the car bought new is driven again below
     f.rt->game().riding_car = 0;
+    // (Spec II's Sunday Cup takes cars up to 30,000 credits: the new Alfa is refused, the used car enters)
+    const int entered = test::spec_ii(f.disc) ? 1 : 0;
     // The beginners' hall: the Sunday Cup's page has its prizes; OK, the race, the mode, and the
     // race is asked for with the car driven at the event's course.
     f.map_focus("BeginnerHall");
@@ -1126,10 +1171,21 @@ TEST(disc_menu_gt_mode_places) {
     CHECK(f.page() == "EventHallRoot");
     f.press({menu::Key::Accept});
     // (the Japanese disc's prize in its own money, a hundred times, its name in its words)
-    CHECK(f.page() == "EventInfoDialog" && f.focus() == "OK" && (f.disc.info().region == "jp" || (f.text_of("prize") == "600" && f.text_of("label") == "Sunday Cup")));
+    CHECK(f.page() == "EventInfoDialog" && f.focus() == "OK" && (f.disc.info().region == "jp" || (f.text_of("prize") == (test::spec_ii(f.disc) ? "3,000" : "600") && f.text_of("label") == "Sunday Cup")));
     f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
     std::optional<menu::RaceRequest> race = f.rt->race_request();
-    CHECK(race && race->sequence == "solo_event" && race->race == "am_sunday_0001" && race->car == car && race->garage_slot == 0 && !race->course.empty());
+    if (entered) {
+        CHECK(!race && f.page() == "ConfirmDialog");
+        f.press({menu::Key::Accept});
+        for (int i = 0; i < 6 && f.page() != "TopRoot"; ++i) f.press({menu::Key::Cancel});
+        f.rt->game().riding_car = entered;
+        f.map_focus("BeginnerHall");
+        f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
+        race = f.rt->race_request();
+    }
+    if (!race) std::printf("  no race asked for: %s [%s] \"%s\"\n", f.page().c_str(), f.focus().c_str(), f.text_of("message").c_str());
+    else std::printf("  race %s (%s) with %s from place %d, %s\n", race->race.c_str(), race->sequence.c_str(), race->car.c_str(), race->garage_slot, car.c_str());
+    CHECK(race && race->sequence == "solo_event" && race->race == "am_sunday_0001" && race->car == g.garage[size_t(entered)].car && race->garage_slot == entered && !race->course.empty());
     CHECK(f.clean());
     // A license test: its own car and course.
     {
@@ -1247,7 +1303,8 @@ TEST(disc_menu_gt_mode_places) {
             if (menu::LiveWidget* bar = named(*page)) (shown == 30 ? half : full) = bar->get("w").as_float();
         }
         std::printf("  now working: %d frames, the bar %.0f then %.0f wide\n", shown, double(half), double(full));
-        CHECK(shown >= 50 && shown <= 70 && half > 0 && half < full && full > 270);
+        if (test::spec_ii(*disc)) CHECK(shown == 0); // (its shop has no such wait)
+        else CHECK(shown >= 50 && shown <= 70 && half > 0 && half < full && full > 270);
         t.rt->settle();
         t.press({menu::Key::Accept});
         CHECK(t.rt->game().money == money - 1500);
@@ -1298,6 +1355,7 @@ TEST(disc_menu_gt_mode_places) {
 TEST(disc_menu_tune_shop_presses_during_the_wait) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    if (test::spec_ii(*disc)) SKIP("Spec II's tune shop has no wait");
     Flow t(*disc);
     CHECK(t.gt_mode_with_a_car());
     t.map_focus("DealerItaly");
@@ -1387,7 +1445,7 @@ TEST(disc_menu_gt_mode_map_icons_spin) {
     std::vector<std::pair<std::string, menu::LiveWidget*>> icons;
     for (const auto& place : space->children)
         if (const auto bg = place->child("bg"); bg && bg->is("ModelFace")) icons.emplace_back(place->name, bg.get());
-    CHECK(icons.size() == 37);
+    CHECK(icons.size() == size_t(test::spec_ii(*disc) ? 39 : 37)); // (Spec II has the Event Synthesizer's place and a hidden one)
     // The places whose model turns: by about 2 degrees a picture over ten pictures, two seconds after the focus moved (when a
     // place left has eased home).
     auto turning = [&] {
@@ -1429,7 +1487,7 @@ TEST(disc_menu_gt_mode_map_icons_spin) {
 }
 
 // What a finished race gives back (made-up results): an event's prize and place, the race's
-// record, a day of the diary; a license test's result and ranking; then GT mode again.
+// record, a day of the diary (with the best lap); a license test's result and ranking; then GT mode again.
 TEST(disc_menu_race_results) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
@@ -1441,13 +1499,20 @@ TEST(disc_menu_race_results) {
     const u32 today = g.today;
     const s64 prizes = g.total_prize_money;
     menu::RaceResult won;
-    won.race = "am_sunday_0001", won.place = 0, won.time_ms = 185'432, won.distance_m = 8'000, won.garage_slot = g.riding_car, won.score = 30;
+    won.race = "am_sunday_0001", won.place = 0, won.time_ms = 185'432, won.best_lap_ms = 61'204, won.distance_m = 8'000, won.garage_slot = g.riding_car, won.score = 30;
     const float engine = g.garage[0].record->condition(1), body = g.garage[0].record->condition(4);
-    CHECK(f.rt->race_finished(won) == 600);
+    const s64 first_prize = test::spec_ii(*disc) ? 3000 : 600, second_prize = test::spec_ii(*disc) ? 1500 : 500;
+    CHECK(f.rt->race_finished(won) == first_prize);
     // The distance on the engine and the body as the race's step adds it.
     CHECK(g.garage[0].record->condition(1) == engine + 8'000.0f && g.garage[0].record->condition(4) == body + 8'000.0f);
-    CHECK(g.total_prize_money == prizes + 600 && g.rank_counts[1] == 1 && g.today == today + 1 && g.diary.back().type == 3 && g.diary.back().word == 185'432);
+    CHECK(g.total_prize_money == prizes + first_prize && g.rank_counts[1] == 1 && g.today == today + 1 && g.diary.back().type == 3);
+    CHECK(g.diary.back().word == 61'204); // (the day keeps the best lap, not the race's time)
     CHECK(g.garage[0].record->odometer() == 8'000);
+    // The garage's listing refreshes the car driven's columns (0x434FD0), not the odometer it came with (+0x14).
+    const u32 came = g.garage[0].odometer;
+    const Value all[3] = {Value::string("all"), Value::string("all"), Value::string("all")};
+    vm.call(vm.attribute(vm.attribute(vm.lookup("game"), "garage"), "pickup"), all);
+    CHECK(g.garage[0].odometer == came && came != 8'000);
     const Value record = vm.attribute(vm.lookup("game"), "race_record");
     const Value label[1] = {Value::string("am_sunday_0001")};
     const Value unit = vm.call(vm.attribute(record, "getUnit"), label);
@@ -1456,13 +1521,29 @@ TEST(disc_menu_race_results) {
     // best place); in a later sequence it is the last result, and the win stays the best.
     menu::RaceResult second = won;
     second.place = 1;
-    CHECK(f.rt->race_finished(second) == 500 && vm.attribute(unit, "present_result").as_string() == "1");
+    CHECK(f.rt->race_finished(second) == second_prize && vm.attribute(unit, "present_result").as_string() == "1");
     g.race_session = {};
-    CHECK(f.rt->race_finished(second) == 500 && vm.attribute(unit, "result").as_string() == "1" && vm.attribute(unit, "present_result").as_string() == "2");
+    CHECK(f.rt->race_finished(second) == second_prize && vm.attribute(unit, "result").as_string() == "1" && vm.attribute(unit, "present_result").as_string() == "2");
     // Not finished: a race counted as such, no prize.
     menu::RaceResult retired = won;
     retired.finished = false;
+    // Its Result page: "-" for every car with no time, the player's row the grid place's (0x110898).
+    for (int i = 0; i < 6; ++i) {
+        menu::RaceResult::Finisher c;
+        c.entry = i == 4 ? 0 : i < 4 ? i + 1 : i; // (fifth on the road when left)
+        c.car = "ka_01";
+        retired.order.push_back(c);
+    }
+    menu::QuickWork& work = menu::quick_work(g);
+    work.set("playerGridNumber", 5); // (sixth on the grid)
     CHECK(f.rt->race_finished(retired) == 0 && g.rank_counts[0] == 1 && g.diary.back().b1 == 15);
+    CHECK(work.rows.size() == 6 && work.get("playerGridNumber") == 5);
+    const Value quick = vm.call(vm.lookup("menu::MQuickWork"), {});
+    for (int i = 0; i < 6; ++i) {
+        const Value at[1] = {Value::integer(i)};
+        CHECK(vm.call(vm.attribute(quick, "getGridCarName"), at).as_string() == "-");
+        CHECK(vm.call(vm.attribute(quick, "getGridTime"), at).i == menu::QuickWork::kNoTime);
+    }
     // A license run without a grade (failed, or not finished) is kept nowhere (0x1105A8): no unit, no ranking, no day.
     {
         menu::RaceResult failed;
@@ -1534,6 +1615,17 @@ TEST(disc_menu_course_rankings) {
     std::printf("  tsukuba: %d ranked: %s / %s; BestTime %d\n", ranked(), entry(0).c_str(), entry(1).c_str(), int(w.get("BestTime")));
     CHECK(ranked() == 2 && entry(0).rfind("1'01.500", 0) == 0 && entry(1).rfind("1'02.345", 0) == 0 && w.get("BestTime") == 61'500);
     CHECK(entry(0).size() > 9); // the car's name
+    { // The entry's date, the real clock's: year/month/day (0x42E660), day first on Spec II (0x31F728).
+        const std::time_t now = std::time(nullptr);
+        const std::tm tm = *std::localtime(&now);
+        char want[32];
+        if (test::spec_ii(*disc)) std::snprintf(want, sizeof want, "%d/%d/%d", tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900);
+        else std::snprintf(want, sizeof want, "%d/%d/%d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+        const Value at[1] = {Value::integer(0)};
+        const std::string date = vm.call(vm.attribute(unit(), "getDate"), at).as_string();
+        std::printf("  the first's date %s\n", date.c_str());
+        CHECK(date == want);
+    }
     // A machine test: every finished run of the 1000 m test into unit 1.
     run(6, "mt_testcourse", 30'100, false, "mt1000_testcourse");
     run(6, "mt_testcourse", 30'500, false, "mt1000_testcourse");
@@ -1611,22 +1703,31 @@ TEST(disc_menu_packing_keeps_the_layouts) {
         CHECK(e != nullptr);
         if (!e) continue;
         const menu::Widget layout = menu::parse_layout(disc->volume().read(*e));
+        const bool by_sides = menu::packs_by_sides(layout);
         int widgets = 0, moved = 0;
+        std::vector<std::string> pages; // with a widget moved
         for (const menu::Widget& page : layout.children()) {
             const std::shared_ptr<menu::LiveWidget> live = menu::LiveWidget::build(page, nullptr);
-            menu::pack_page(*live);
+            menu::pack_page(*live, by_sides);
             std::function<void(const menu::LiveWidget&, const menu::Widget&)> compare = [&](const menu::LiveWidget& w, const menu::Widget& file) {
                 ++widgets;
                 const std::optional<menu::Rect> a = w.data.rect("geometry"), b = file.rect("geometry");
-                if (a && b && (std::fabs(a->x - b->x) > 0.02f || std::fabs(a->y - b->y) > 0.02f || std::fabs(a->w - b->w) > 0.02f || std::fabs(a->h - b->h) > 0.02f)) {
+                // (a bar's popup by sides: the file keeps the place its pinch had in the author's tool; the program's box puts it at its start)
+                const bool bar_popup = by_sides && w.name == "popup" && w.parent_widget() && (w.parent_widget()->is("SliderBar") || w.parent_widget()->is("ScaleBar"));
+                if (a && b && !bar_popup && (std::fabs(a->x - b->x) > 0.02f || std::fabs(a->y - b->y) > 0.02f || std::fabs(a->w - b->w) > 0.02f || std::fabs(a->h - b->h) > 0.02f)) {
                     if (++moved <= 3) std::printf("  %s %s: %.2f %.2f %.2f %.2f, the file %.2f %.2f %.2f %.2f\n", project, w.path().c_str(), a->x, a->y, a->w, a->h, b->x, b->y, b->w, b->h);
                 }
                 for (size_t i = 0; i < w.children.size() && i < file.children().size(); ++i) compare(*w.children[i], file.children()[i]);
             };
+            const int moved_before = moved;
             compare(*live, page);
+            if (moved != moved_before) pages.push_back(live->name);
         }
-        std::printf("  %s: %d widgets, %d moved\n", project, widgets, moved);
-        CHECK(widgets > 50 && moved == 0);
+        std::printf("  %s: %d widgets, %d moved", project, widgets, moved);
+        for (const std::string& page : pages) std::printf(" %s", page.c_str());
+        std::printf("\n");
+        // (Spec II's own popups are saved with their rows on top of each other: only the packing places them)
+        CHECK(widgets > 50 && pages.size() == (test::spec_ii(*disc) && std::string(project) == "gtmode" ? 4 : 0));
     }
 }
 
@@ -1798,6 +1899,32 @@ TEST(disc_menu_wing_shop_car_face_wing) {
     CHECK(a.clean());
 }
 
+// A car without the body's stiffness work answers -1 for it (a script copying a car's parts copies none), with it 1. The car
+// left when the car driven changes takes its list power from its record: fresh oil shows in the garage's list.
+TEST(disc_menu_garage_stiffness_work_and_list_power) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow a(*disc);
+    CHECK(a.gt_mode_with_a_car());
+    script::Vm& vm = a.rt->vm();
+    const Value garage = vm.attribute(vm.lookup("game"), "garage");
+    const Value riding = vm.attribute(garage, "riding_car");
+    CHECK(call(vm, riding, "getEquipedParts", {Value::integer(31)}).i == -1);
+    call(vm, riding, "setParts", {Value::integer(31), Value::integer(0)});
+    CHECK(call(vm, riding, "getEquipedParts", {Value::integer(31)}).i == 1);
+
+    const s32 first = a.rt->game().riding_car;
+    const u32 before = a.rt->game().garage[size_t(first)].power, weight = a.rt->game().garage[size_t(first)].weight;
+    call(vm, riding, "replaceOil");
+    const Value place = call(vm, garage, "addNewCar", {vm.attribute(riding, "car_code"), Value::integer(0)});
+    CHECK(place.i >= 0 && place.i != first);
+    CHECK(call(vm, garage, "changeRidingCar", {place}).as_string() == "OK");
+    const u32 after = a.rt->game().garage[size_t(first)].power;
+    std::printf("  list power of the car left: %u -> %u\n", before, after);
+    CHECK(after > before && a.rt->game().garage[size_t(first)].weight == weight);
+    CHECK(a.clean());
+}
+
 // The strip at the bottom: an event hall's event puts its description in the shared tip; back on
 // the map the next place focused gives the strip its own words, not the event's.
 TEST(disc_menu_gt_mode_tooltip_follows_the_focus) {
@@ -1826,7 +1953,123 @@ TEST(disc_menu_gt_mode_tooltip_follows_the_focus) {
             f.rt->settle();
             CHECK(tip() != event && tip() != "<no tip>");
         }
+        // A window opened on the map (Spec II's settings) writes its own words there; closed, the place in focus has its
+        // words back without the cursor moving.
+        if (test::spec_ii(*d)) {
+            const std::string home = tip();
+            f.press({menu::Key::Start});
+            f.rt->settle();
+            CHECK(f.rt->current_page() && f.page() != "TopRoot");
+            const std::string window = f.page();
+            f.press({menu::Key::Cancel});
+            for (int i = 0; i < 120 && f.page() == window; ++i) f.frames(1);
+            f.rt->settle();
+            CHECK(f.page() == "TopRoot" && tip() == home);
+        }
         CHECK(f.clean());
     }
     if (!run) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+}
+
+// Full Restoration (Spec II's, a tune shop's Others): a car of no miles has it already; a car with miles and too little money gets the
+// "not enough money" dialog and nothing changes; with the money it is the car new, of no miles, in its place, for the price.
+TEST(disc_menu_full_restoration) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs the Spec II disc (GT4R_DISC)");
+    Flow t(*disc);
+    CHECK(t.gt_mode_with_a_car());
+    menu::GameState& g = t.rt->game();
+    menu::GarageEntry e;
+    e.used = true, e.car = "nismo270r_94", e.odometer = 53'555'000;
+    const s32 used = g.add_car(e);
+    e.used = false, e.odometer = 0;
+    const s32 fresh = g.add_car(e);
+    // The shop's Full Restoration: the item, focused, and Accept; the dialog's words.
+    auto restore = [&]() -> std::string {
+        t.map_focus("DealerJapan");
+        t.press({menu::Key::Accept});
+        if (t.page() != "NationRoot" || !t.focus_on("nissan")) return "no dealer";
+        t.press({menu::Key::Accept});
+        if (t.page() != "DealerRoot" || !t.focus_on("Tuner")) return "no tuner";
+        t.press({menu::Key::Accept});
+        if (t.page() != "TuningRoot" || !t.focus_on("Others")) return "no shop";
+        t.press({menu::Key::Accept});
+        if (t.page() != "TuningApplyRoot") return "no list";
+        std::shared_ptr<menu::LiveWidget> item;
+        for (const auto& c : t.rt->current_page()->child("ScrollBox")->child("SelectBox")->children)
+            if (const auto v = c->find("parts_type"); v && v->value.to_string() == "FULL_RESTORE") item = c;
+        if (!item) return "no restoration";
+        t.rt->set_focus(*t.rt->current_page(), item);
+        t.press({menu::Key::Accept});
+        const std::string said = t.page() == "ConfirmDialog" ? t.text_of("message") : t.page();
+        return said;
+    };
+    auto leave = [&] {
+        for (int i = 0; i < 8 && t.page() != "TopRoot"; ++i) t.press({t.page() == "ConfirmDialog" ? menu::Key::Accept : menu::Key::Cancel});
+        t.rt->settle();
+        return t.page() == "TopRoot";
+    };
+    CHECK(used >= 0 && fresh >= 0 && g.garage_count() == 3);
+    g.riding_car = fresh;
+    const std::string had = restore();
+    g.money = 1000;
+    CHECK(leave());
+    g.riding_car = used;
+    const std::string poor = restore();
+    CHECK(leave() && g.money == 1000 && g.garage_count() == 3);
+    std::printf("  no miles: \"%s\"; 1,000 Cr: \"%s\"\n", had.c_str(), poor.c_str());
+    CHECK(had != poor && !had.empty() && !poor.empty() && had.find("no ") != 0 && poor.find("no ") != 0);
+    // With the money: Buy, yes; a new car of no miles in the garage, the price paid.
+    g.money = 5'000'000;
+    CHECK(!restore().empty() && t.page() == "ConfirmDialog");
+    for (int i = 0; i < 6 && t.page() == "ConfirmDialog"; ++i) t.press({menu::Key::Accept});
+    std::printf("  restored: %d cars, %lld Cr paid\n", g.garage_count(), static_cast<long long>(5'000'000 - g.money));
+    const menu::GarageEntry* now = g.riding_car >= 0 ? &g.garage[size_t(g.riding_car)] : nullptr;
+    CHECK(g.garage_count() == 3 && g.money < 5'000'000 && now && now->car == "nismo270r_94" && now->odometer == 0);
+    CHECK(t.clean());
+}
+
+// Spec II: Japan's Polyphony Digital dealer opens on any one of: missions 35 to 40 won, the Nürburgring 24 Hours won, Formula GT won,
+// the GT World Championship won, a Formula Gran Turismo '04 owned (or the game complete, not made here). None: it is not listed.
+TEST(disc_menu_polyphony_dealer_opens) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs the Spec II disc (GT4R_DISC)");
+    const char* const cases[] = {"", "missions", "en_nur24h_0001", "ex_formula_1200", "pr_gtworld_1000", "car"};
+    for (const std::string c : cases) {
+        Flow t(*disc);
+        CHECK(t.gt_mode_with_a_car());
+        script::Vm& vm = t.rt->vm();
+        const Value record = vm.attribute(vm.lookup("game"), "race_record");
+        auto win = [&](const std::string& code) {
+            const Value unit = call(vm, record, "getUnit", {Value::string(code)});
+            CHECK(!unit.is_nil());
+            if (!unit.is_nil()) assign(vm, unit, "result", Value::string("1"));
+        };
+        if (c == "missions")
+            for (int m = 35; m <= 40; ++m) {
+                char code[16];
+                std::snprintf(code, sizeof code, "l0m%04d", m);
+                win(code);
+            }
+        else if (c == "car") {
+            menu::GarageEntry e;
+            e.car = "formula_gran_turismo_04";
+            CHECK(t.rt->game().add_car(e) >= 0);
+            vm.call(vm.lookup("GTmodeProject::refreshOwnedCars"), {}); // (as the game's garage pages do)
+        } else if (!c.empty()) {
+            const Value code[1] = {Value::string(c)};
+            const Value races = vm.call(vm.lookup("GTmodeProject::extractSubRaceCode"), code);
+            if (vm.call(vm.lookup("GTmodeProject::isChampionship"), code).truthy()) win(c);
+            else if (const std::vector<Value>* list = races.items())
+                for (const Value& r : *list) win(r.to_string());
+            CHECK(vm.call(vm.lookup("GTmodeProject::wonRace"), code).truthy());
+        }
+        t.map_focus("DealerJapan");
+        t.press({menu::Key::Accept});
+        CHECK(t.page() == "NationRoot");
+        const bool listed = t.focus_on("polyphony");
+        std::printf("  %s: %s\n", c.empty() ? "none" : c.c_str(), listed ? "listed" : "not listed");
+        CHECK(listed == !c.empty());
+        CHECK(t.clean());
+    }
 }

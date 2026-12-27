@@ -87,7 +87,7 @@ Value video_json(const settings::Video& v) {
     Value o = Value::empty_object();
     o.set("fullscreen", boolean(v.fullscreen));
     o.set("vsync", boolean(v.vsync));
-    o.set("limit_60fps", boolean(v.limit_60fps));
+    o.set("frame_rate_target", str(gt3r::render::frame_rate_word(v.frame_rate_target)));
     o.set("msaa", v.msaa ? num(double(*v.msaa)) : str("auto"));
     o.set("anisotropy", num(double(v.anisotropy)));
     o.set("texture_compression", boolean(v.texture_compression));

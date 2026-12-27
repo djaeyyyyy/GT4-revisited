@@ -81,9 +81,37 @@ on track; any one of the three is enough. A rim is one of:
   section says: about one unit of radius, the axle along X, the outer face on x = 0 facing +X, textures embedded as
   PNG. The game sizes it to each car and supplies the tire. Only a glTF rim can be reshaped with `[shape]` (depth,
   dish and lip; see [Reshaping a rim](../engine/gt3r/docs/MODDING.md#reshaping-a-rim)).
+  A file without the node names of [Different rims per axle or per wheel](#different-rims-per-axle-or-per-wheel) is one
+  rim for all four wheels: the right wheels show it mirrored.
 
 A wheel is not loaded when its model is missing or in neither format, its label is one of the disc's, or it has a
 `[shape]` on a disc or MDLS rim.
+
+### Different rims per axle or per wheel
+
+One `.glb` can hold a rim per axle or per wheel, told apart by the names of its nodes:
+
+| Node name starts with | The node's meshes are |
+|---|---|
+| `fl`, `fr`, `rl`, `rr`, or `front_left`, `front_right`, `rear_left`, `rear_right` (also `front_l`, `rear_r`, ...) | that wheel's rim |
+| `front` or `rear` as the whole name, or after `wheel` (`wheel_front`, `wheel_rear_lip`) | that axle's rim |
+
+- Each name may follow `wheel` and is read in any case with any separator: `wheel_fl`, `Wheel FL`, `wheel.rear.right.lip`
+  and `rear-l` all count. Only the start of a name counts: `rim_front` and a material's `..._STYLE1_FL` do not.
+  `front` or `rear` followed by another word is a part of a single rim, not an axle: `front_face` and `rear_barrel`
+  stay one rim, while `wheel_front_face` is the front axle's.
+- A node without such a name takes the name of the nearest node above it that has one, so a named empty node can hold
+  the rim's parts. Meshes under no such name are the unnamed rim.
+- Each rim is made as a single rim is: about one unit of radius, centered on the origin, the axle along X, the outer
+  face on x = 0 facing +X. The nodes' own transforms are kept, so the rims overlap in the file; a rim moved aside (four
+  rims laid out next to each other) is drawn that far from its hub.
+- The game turns a right wheel's rim half a turn about the vertical axis so that its outer face looks out. A rim named
+  for a right wheel (`fr`, `rr`, `front_right`, `rear_right`) is drawn as made, so it is modelled as that wheel's outer
+  face looks, facing +X like the left ones. Every other rim drawn on the right is first mirrored front to back.
+- A wheel without its own rim takes, in this order: its axle's rim (mirrored on the right); the rim of the other wheel
+  on its axle, mirrored; the unnamed rim (mirrored on the right); the other axle's rims as they are drawn there.
+- `[shape]` reshapes each rim on its own. The tire, the size and the turning rim (`race_blur`, which may be split the
+  same way or be one rim) work as for a single rim.
 
 ## A car's stock wheels
 

@@ -24,6 +24,7 @@ struct QuickRow {
     int weight = -1; // kg; -1: the car's catalog value
     int tire = 0;   // the scripts' tire index: 0-2 normal, 3-5 sports, 6.. racing
     s64 time_ms = 0x157529FF; // the finish time (the program's "no time" value: none)
+    bool unfinished = false;  // a race the player left: "-" in the car's place (0x110898)
 };
 
 struct QuickWork {
@@ -83,7 +84,14 @@ bool championship_kept(const GameState& game);
 // code names enters them): each entrant's car and paint, 0 the player's, no points. Kept in the series from then on, so a
 // championship left before its first race is saved with the field it would have raced (0x119BD8 writes the six entrants
 // whatever the races run). Nothing when the series already has its entrants (a kept one taken up again).
-void record_championship_field(Runtime& rt, const std::vector<std::pair<std::string, int>>& cars);
+// (Each entrant as a series keeps it: an opponent drawn from the race's pool by its ENEMY_CARS row's code, as the program
+// writes it, else by its car's.)
+struct FieldEntry {
+    std::string car;
+    int paint = 0;
+    std::string enemy; // its ENEMY_CARS row ("": the player's, or none)
+};
+void record_championship_field(Runtime& rt, const std::vector<FieldEntry>& cars);
 // A championship entered again after it was left (its entrants kept in the save, GameState::Series; 0x119AE8, also when it was
 // left before its first race): the field as it was, into the request's entry table (entries 1 .. its opponents: each entrant's
 // car, paint, and the first entry of the race's pool with that car not taken yet, for its parts). False (the request as it was)
@@ -91,7 +99,14 @@ void record_championship_field(Runtime& rt, const std::vector<std::pair<std::str
 // For the championship sequence alone (the caller's to know: the menus' own request, GameState::race, names no sequence).
 bool resumed_championship_field(Runtime& rt, RaceRequest& request);
 // The race menus' work as a sequence makes it anew (0x127E60, then its own fill): what its pages show before a run.
-void start_quick_work(Runtime& rt, const RaceRequest& request);
+enum class QuickStart { NewSequence, ResumeRun };
+void start_quick_work(Runtime& rt, const RaceRequest& request, QuickStart start = QuickStart::NewSequence);
+
+// Arcade's draw of the opponents on a course (ArcadeProject::GameRoot.set_enemy_cars, into the game's race request), "arcade"
+// the project running. On a course with a rolling start the script asks its own list of the courses (CourseData.getCourseInfo)
+// for the course's length: a mod's course, not in it, is given its entry first, its road's length. `large_field` lets the
+// draw pick the course's full field (up to kMaxOpponents) rather than Arcade's five opponents. Throws ScriptError.
+void draw_arcade_opponents(Runtime& rt, const std::string& course, bool large_field = false);
 
 // Every license held (Quick race's game, which unlocks nothing: an event that asks for a license offers A-spec): each test of
 // B, A, IB, IA and S passed with gold in the race units (no rankings written).

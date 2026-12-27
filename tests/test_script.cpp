@@ -92,6 +92,39 @@ TEST(script_reads) {
     CHECK(script::Script::version_of(Bytes{'M', 'D', 'L', 'S', '0', '0', '5', 0}) == 0);
 }
 
+// Version 7: ATTRIBUTE_PUSH takes a path; ATTRIBUTE_EVAL, VARIABLE_EVAL and SOURCE_FILE follow VARIABLE_PUSH.
+TEST(script_reads_version_7) {
+    Writer w;
+    w.b = {'A', 'D', 'C', 'H', '0', '0', '7', 0};
+    w.name("demo.ad"), w.word(0), w.word(2), w.word(2), w.word(5);
+    w.in(1, script::Op::SourceFile), w.name("../share/util.ad");
+    w.in(2, script::Op::VariableEval), w.word(2), w.name("main"), w.name("main::x"), w.word(1);
+    w.in(2, script::Op::AttributeEval), w.word(1), w.name("size");
+    w.in(3, script::Op::AttributePush), w.word(3), w.name("RaceType"), w.name("car"), w.name("RaceType::car");
+    w.in(3, script::Op::Pop);
+    const script::Script s = script::Script::parse(w.b);
+    CHECK(s.version == 7 && s.code.instructions.size() == 5);
+    const auto& in = s.code.instructions;
+    CHECK(in[0].op == script::Op::SourceFile && in[0].text == "../share/util.ad");
+    CHECK(in[1].op == script::Op::VariableEval && in[1].symbols.size() == 2 && in[1].value == 1);
+    CHECK(in[2].op == script::Op::AttributeEval && in[2].text == "size" && in[2].symbols.empty());
+    CHECK(in[3].op == script::Op::AttributePush && in[3].text == "car");
+    CHECK(script::disassemble(s.code).find("VARIABLE_EVAL") != std::string::npos);
+
+    // Version 5 has none of the three.
+    Writer v5;
+    v5.b = {'A', 'D', 'C', 'H', '0', '0', '5', 0};
+    v5.name("demo.ad"), v5.word(0), v5.word(0), v5.word(0), v5.word(1);
+    v5.in(1, script::Op::SourceFile), v5.name("x.ad");
+    bool failed = false;
+    try {
+        script::Script::parse(v5.b);
+    } catch (const FormatError&) {
+        failed = true;
+    }
+    CHECK(failed);
+}
+
 TEST(disc_scripts_read) {
     if (test::reference_discs().empty()) SKIP("set GT4R_DISC");
     for (const auto& disc : test::reference_discs()) {

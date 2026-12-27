@@ -14,6 +14,8 @@
 //   modulated by it: the picture itself holds the scenery at full strength.
 
 #include "gt4r/base/types.h"
+#include "gt4r/formats/course/course_file.h"
+#include "gt4r/formats/model/mdls.h"
 #include "race/wet_road.h"
 #include "render/math3d.h"
 #include "render/view3d.h"
@@ -37,13 +39,21 @@ float road_reflection_extent(int size, int blur);
 // The composite's color as the GS bytes the program makes from Env0 +0xC10..+0xC1C (0x4AA1D8).
 std::array<u8, 3> road_reflection_color(ByteSpan env0);
 
+// Whether the program runs the pass on a course: with a mirrored scenery (slot 9) or a reflection sky (slot 50).
+bool has_road_reflection(const course::CourseFile& file, ByteSpan data);
+// The course file the shared engine's pass takes (its layout of 48 offsets): slots 9 and 13 converted, their lists 10 and 14 as
+// they are. Without slot 9 the sky's set stands in its place, so that the pass loads; it is not drawn from there
+// (RoadReflection::load's `scenery`). Throws on a set that does not parse.
+Bytes road_reflection_course(const course::CourseFile& file, ByteSpan data, const mdls::Scene& scene);
+
 class RoadReflection {
 public:
     RoadReflection();
     ~RoadReflection();
     // `course`: the course file of slots 9, 10, 13, 14 (CourseScene::reflection_course); `env0` the course's Env0. Without
     // `gt4` (Prologue, whose program's pass is not read) the shared engine's pass is used as it is.
-    bool load(gt3r::render::GpuContext& ctx, const gt3r::Vfs& vfs, ByteSpan course, ByteSpan env0, bool gt4 = true);
+    // `scenery` false: the course has no slot 9 and its sky's set stands there (the pass runs with the sky and the cars).
+    bool load(gt3r::render::GpuContext& ctx, const gt3r::Vfs& vfs, ByteSpan course, ByteSpan env0, bool gt4 = true, bool scenery = true);
     // Whether GT4's blur and composite are used (the buffer then holds the scenery at full strength).
     bool gt4() const { return gt4_; }
     bool active() const { return wet_.active(); }
@@ -55,7 +65,7 @@ public:
     gt3r::race::ClutAnimations& clut_animations() { return wet_.clut_animations(); }
     int blur() const { return blur_; }
     void add_buffer_items(std::vector<gt3r::render::DrawItem>& items, const gt3r::render::Mat4& view, const gt3r::render::Vec3& eye) {
-        wet_.add_buffer_items(items, view, eye, {});
+        if (scenery_) wet_.add_buffer_items(items, view, eye, {});
     }
     // The picture and its blur passes; the texture to lay over the frame (null on failure).
     SDL_GPUTexture* render(gt3r::render::View3D& view3d, const gt3r::render::Mat4& view, const gt3r::render::Mat4& proj,
@@ -77,7 +87,7 @@ private:
     gt3r::race::WetRoad wet_;
     gt3r::render::GpuContext* ctx_ = nullptr;
     int width_ = 64, height_ = 64, blur_ = 0;
-    bool gt4_ = true;
+    bool gt4_ = true, scenery_ = true;
     std::array<u8, 3> color_{128, 128, 128};
     std::unique_ptr<gt3r::render::GpuModel> blur_quad_;
     Composite composites_[2]; // per view frustum (VR's two eyes)

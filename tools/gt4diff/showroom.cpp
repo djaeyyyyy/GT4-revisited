@@ -10,7 +10,9 @@
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/game_opponents.h"
 
+#include <array>
 #include <cmath>
+#include <stdexcept>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -18,21 +20,36 @@
 namespace gt4r::diff {
 
 namespace {
-constexpr u32 kShowroomBuild = 0x364868; // (ShowRoomCar, car parameter, condition or 0)
-constexpr u32 kShowroomSize = 0x1800;    // the car ShowRoomCar's constructor (0x364760) allocates
-constexpr u32 kEvaluation = 0x15E0, kPower = 0x1700, kTorque = 0x1704;
-constexpr u32 kQsort = 0x5A4BF8, kOrder = 0x130660, kSearch = 0x130618, kDraw = 0x130690, kDirt = 0x1307E8;
-constexpr u32 kGenerator = 0x874D50; // the program's generator's state
-constexpr u32 kArcadeTables = 0x623800; // the tables the program opens when first asked (0x447A78): ARCADEINFO_NORMAL, _TUNED
-constexpr u32 kTableCtor = 0x448F18, kTableOpen = 0x4490F8;
-constexpr u32 kEntry = 0x44;
-constexpr Pa kConditionFactor{0x350868}, kConditionLimits{0x620320}; // (limits, condition block)          // a candidate: its label (0x40 bytes), its evaluation
+constexpr Pa kShowroomBuild{0x364868}; // (ShowRoomCar, car parameter, condition or 0, course kind)
+constexpr Pa kQsort{0x5A4BF8}, kOrder{0x130660}, kSearch{0x130618}, kDraw{0x130690}, kDirt{0x1307E8};
+constexpr Pa kGenerator{0x874D50};
+constexpr Pa kArcadeTables{0x623800}; // ARCADEINFO_NORMAL, _TUNED
+constexpr Pa kTableCtor{0x448F18}, kTableOpen{0x4490F8};
+constexpr u32 kEntry = 0x44; // a candidate's label (0x40 bytes) and evaluation
+constexpr Pa kConditionFactor{0x350868}, kConditionLimits{0x620320};
 
 double relative(float a, float b) {
     const double d = std::fabs(double(a) - double(b)), m = std::fmax(std::fabs(double(a)), std::fabs(double(b)));
     return m > 0 ? d / m : 0;
 }
 } // namespace
+
+ShowroomCar::ShowroomCar(Ee& ee)
+    : ee_(ee), online_(running_release() == sim::Release::OnlineTest), object_(ee.alloc(0x10)), car_(ee.alloc(online_ ? 0x1868 : 0x1800)) {
+    // Online allocates its own car on every build (0x228100).
+    if (online_) ee.hle(0x522708, [car = car_](Ee& e) { e.set_v0(car); }, "ShowRoomCar's allocation");
+}
+
+ShowroomCar::Figures ShowroomCar::build(u32 equipment, u32 condition) {
+    static const std::array<u8, 0x1868> zeros{};
+    ee_.write_bytes(car_, ByteSpan(zeros).first(online_ ? 0x1868 : 0x1800));
+    ee_.w32(object_, online_ ? 0 : car_), ee_.w8(object_ + 4, 0);
+    ee_.call(kShowroomBuild, {Arg::ptr(object_), Arg::ptr(equipment), Arg::ptr(condition), Arg::integer(0)}, 400'000'000);
+    const u32 car = ee_.r32(object_);
+    if (car != car_) throw std::runtime_error("ShowRoomCar did not return its allocated car");
+    const u32 power = car + (online_ ? 0x1768 : 0x1700), block = car + 0x600;
+    return {ee_.r32(power), ee_.r32(power + 4), ee_.r32(block + block_off(0xFE0)), ee_.r16(block + block_off(0x1048))};
+}
 
 ShowroomResult run_showroom(Disc& disc, bool print, size_t limit) {
     ShowroomResult result;
@@ -43,7 +60,8 @@ ShowroomResult run_showroom(Disc& disc, bool print, size_t limit) {
     Ee ee;
     boot(ee, disc, sdb);
     const sim::Showroom ours(sdb, program);
-    const u32 eq_at = ee.alloc(0x200), object = ee.alloc(0x10), car = ee.alloc(kShowroomSize);
+    const u32 eq_at = ee.alloc(0x200);
+    ShowroomCar car(ee);
     size_t shown = 0;
     for (const db::CarEntry& c : sdb.cars()) {
         if (limit && result.cars >= limit) break;
@@ -51,11 +69,10 @@ ShowroomResult run_showroom(Disc& disc, bool print, size_t limit) {
         if (!sim::stock_car(sdb, program, c.label, eq)) continue;
         ++result.cars;
         for (u32 o = 0; o < 0x200; o += 4) ee.w32(eq_at + o, 0);
-        for (u32 o = 0; o < kShowroomSize; o += 4) ee.w32(car + o, 0);
-        ee.w32(object, car), ee.w8(object + 4, 0);
+        ShowroomCar::Figures fig;
         try {
             ee.call(kSetCar, {Arg::ptr(eq_at), Arg::integer(db::part_id(0, c.id))}, 50'000'000);
-            ee.call(kShowroomBuild, {Arg::ptr(object), Arg::ptr(eq_at), Arg::integer(0)}, 400'000'000);
+            fig = car.build(eq_at, 0);
         } catch (const std::exception& e) {
             if (print && shown++ < 5) std::printf("  %s: the program's build stopped: %s\n", c.label.c_str(), e.what());
             continue;
@@ -63,10 +80,10 @@ ShowroomResult run_showroom(Disc& disc, bool print, size_t limit) {
         const std::optional<sim::ShowroomFigures> f = ours.figures(eq);
         if (!f) continue;
         ++result.built;
-        const u32 ev = ee.r32(car + kEvaluation), pw = ee.r32(car + kPower), tq = ee.r32(car + kTorque);
+        const u32 ev = fig.evaluation, pw = fig.power, tq = fig.torque;
         const bool ev_ok = ev == f->evaluation.bits, pw_ok = pw == f->power.bits, tq_ok = tq == f->torque.bits;
         result.evaluation_equal += ev_ok, result.power_equal += pw_ok, result.torque_equal += tq_ok;
-        const float ev_t = ee.rf(car + kEvaluation), pw_t = ee.rf(car + kPower);
+        const float ev_t = gt3r::ee::to_host(ev), pw_t = gt3r::ee::to_host(pw);
         const double rev = relative(ev_t, gt3r::ee::to_host(f->evaluation.bits)), rpw = relative(pw_t, gt3r::ee::to_host(f->power.bits));
         if (rev > result.worst_evaluation) result.worst_evaluation = rev;
         if (rpw > result.worst_power) result.worst_power = rpw;
@@ -75,7 +92,7 @@ ShowroomResult run_showroom(Disc& disc, bool print, size_t limit) {
         if (print && ((!ev_ok || !pw_ok || !tq_ok) || std::getenv("GT4R_SHOWROOM_LIST")) && shown++ < (std::getenv("GT4R_SHOWROOM_LIST") ? 100000u : 12u))
             std::printf("  %-28s evaluation %.7g / ours %.7g, power %.7g / %.7g, torque %.7g / %.7g\n", c.label.c_str(), double(ev_t),
                         double(gt3r::ee::to_host(f->evaluation.bits)), double(pw_t), double(gt3r::ee::to_host(f->power.bits)),
-                        double(ee.rf(car + kTorque)), double(gt3r::ee::to_host(f->torque.bits)));
+                        double(gt3r::ee::to_host(tq)), double(gt3r::ee::to_host(f->torque.bits)));
     }
     // The engine condition's factor on made-up condition blocks.
     {
@@ -102,14 +119,11 @@ ShowroomResult run_showroom(Disc& disc, bool print, size_t limit) {
                 for (u32 k = 0; k < 0x20; k += 4) ee.w32(cond + k, 0);
                 ee.wf(cond + 4, e), ee.wf(cond + 8, o);
                 for (u32 k = 0; k < 0x200; k += 4) ee.w32(eq_at + k, 0);
-                for (u32 k = 0; k < kShowroomSize; k += 4) ee.w32(car + k, 0);
-                ee.w32(object, car), ee.w8(object + 4, 0);
                 ee.call(kSetCar, {Arg::ptr(eq_at), Arg::integer(db::part_id(0, c.id))}, 50'000'000);
-                ee.call(kShowroomBuild, {Arg::ptr(object), Arg::ptr(eq_at), Arg::ptr(cond)}, 400'000'000);
+                const auto fig = car.build(eq_at, cond);
                 const std::optional<sim::ShowroomFigures> f = ours.figures(eq, sim::engine_condition(program, sim::F(e), sim::F(o), false));
                 ++result.worn;
-                result.worn_equal += f && ee.r32(car + kPower) == f->power.bits && ee.r32(car + kEvaluation) == f->evaluation.bits &&
-                                     s16(ee.r16(car + 0x1648)) == f->weight;
+                result.worn_equal += f && fig.power == f->power.bits && fig.evaluation == f->evaluation.bits && s16(fig.weight) == f->weight;
             }
         }
     }
@@ -177,7 +191,7 @@ PickerResult run_picker(Disc& disc, bool print) {
         ee.w32(kGenerator, seed);
         for (u32 i = 0; i < 16; ++i) ee.w32(out + 4 * i, 0x5A5A5A5A);
         ee.call(kDraw, {Arg::integer(lo), Arg::integer(hi), Arg::ptr(out), Arg::integer(count), Arg::integer(exclude)}, 5'000'000);
-        menu::ProgramRandom g{seed};
+        menu::ProgramRandom g{seed, running_release() == sim::Release::OnlineTest};
         const std::vector<int> ours = op::draw(g, lo, hi, count, exclude);
         bool same = ee.r32(kGenerator) == g.s;
         for (int i = 0; i < count; ++i) same = same && s32(ee.r32(out + 4 * u32(i))) == ours[size_t(i)];
@@ -252,7 +266,7 @@ ChartsResult run_charts(Disc& disc, bool print) {
     Ee ee;
     boot(ee, disc, sdb);
     const sim::Showroom ours(sdb, program);
-    constexpr u32 kSpecBuilder = 0x4413C8, kEngineChart = 0x34B960; // (0x34B960 makes the gear chart 0x34B8E8 makes, too)
+    constexpr Pa kSpecBuilder{0x4413C8}, kEngineChart{0x34B960}; // (0x34B960 makes the gear chart 0x34B8E8 makes, too)
     const u32 eq_at = ee.alloc(0x200), spec_at = ee.alloc(0x600), out = ee.alloc(0x200), gears = ee.alloc(0x100), cond = ee.alloc(0x20);
     size_t shown = 0;
     for (const db::CarEntry& c : sdb.cars()) {

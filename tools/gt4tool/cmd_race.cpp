@@ -175,7 +175,8 @@ int race_car(Disc& disc, const Args& a) {
     else if (const gt3r::Volume::Entry* p = disc.volume().find("car/lod/" + a[1] + ".pat")) pat_file = disc.volume().read(*p), pat = pat_file;
     const u32 paint = a.size() > 2 ? u32(std::atoi(a[2].c_str())) : 0;
     std::printf("%u paints\n", car::paint_count(pat));
-    const Bytes body = car::paint_count(pat) ? car::apply_paint(ByteSpan(file).subspan(c.body), pat, paint) : Bytes(file.begin() + c.body, file.end());
+    const Bytes painted = car::painted_file(file, pat, paint);
+    const ByteSpan body = ByteSpan(painted).subspan(c.body);
     const mdls::Header h = mdls::read_header(body);
     std::printf("body: %u models, %u shapes, %u materials, %u variations, %u texture sets x %u lists\n", h.models, h.shapes, h.materials, h.variations,
                 h.texture_sets, h.texture_lists);
@@ -275,12 +276,13 @@ int race_license_rules(Disc& disc, const Args& a) {
     db::SpecDb sdb(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
     const db::RaceEvents ev(sdb, read);
     const std::string prefix = a.size() > 1 ? a[1] : "";
+    const bool online_test = disc.info().game == Game::GT4 && sim::Program::load(disc).release() == sim::Release::OnlineTest;
     std::printf("%-16s %-22s kind opp x41 secs x4a cones wall car  laps sect  start m  km/h  (places 1 .. 5: m, km/h)\n", "event", "course");
     for (const std::string& label : ev.labels()) {
         if (label.rfind(prefix, 0) != 0) continue;
         const std::optional<db::RaceEvent> e = ev.event(label);
         if (!e) continue;
-        const race::LicenseRules r = race::LicenseRules::from_row(e->bytes);
+        const race::LicenseRules r = race::LicenseRules::from_row(e->bytes, online_test);
         if (prefix.empty() && !r.any()) continue;
         std::printf("%-16s %-22s %4d %3d %3d %4d %3d %5d %4d %4d %4d %4d", label.c_str(), e->course.c_str(), r.kind, r.opponents, r.x41, r.time_limit,
                     r.x4a, r.pylons, r.wall_limit, r.car_limit, e->laps, r.section);

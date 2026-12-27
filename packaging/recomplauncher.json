@@ -13,7 +13,8 @@
   ],
   "start": {
     "program": ["gt4r.exe", "gt4r.app", "bin/gt4r"],
-    "args": ["{input:game}"]
+    "args": ["{input:game}"],
+    "opens": "game"
   },
   "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/config.ini" }] }],
   "settings": [
@@ -132,13 +133,14 @@
     },
     {
       "id": "frame-rate",
-      "label": "Frame rate",
-      "help": "60 fps: for displays faster than 60 Hz.",
+      "label": "Frame rate target",
+      "help": "30 fps can save battery. 60 fps is recommended for driving. Unlimited follows VSync when enabled.",
       "choices": [
-        { "label": "The display's", "set": { "video/limit_60fps": "off" } },
-        { "label": "60 fps", "set": { "video/limit_60fps": "on" } }
+        { "label": "30 fps", "set": { "video/frame_rate_target": "30" } },
+        { "label": "60 fps", "set": { "video/frame_rate_target": "60" } },
+        { "label": "Unlimited", "set": { "video/frame_rate_target": "unlimited" } }
       ],
-      "defaults": { "video/limit_60fps": "off" }
+      "defaults": { "video/frame_rate_target": "unlimited" }
     },
     {
       "id": "anisotropic",
@@ -177,5 +179,20 @@
   "actions": [
     { "id": "mods", "label": "Mods", "help": "Mods: each in a folder of its own with its mod.ini.", "open": "mods" },
     { "id": "screenshots", "label": "Screenshots", "help": "Pictures saved with F12.", "open": "screenshots" }
-  ]
+  ],
+  "system": {
+    "windows": {
+      "minimum": {
+        "os": "Windows x64",
+        "gpu": "Vulkan, or on GPUs without it OpenGL ES through ANGLE (Direct3D 11), which the package includes"
+      }
+    },
+    "linux": {
+      "minimum": { "os": "Linux x86-64", "gpu": "Vulkan or OpenGL ES 3.0" }
+    },
+    "macos": {
+      "version": "12",
+      "minimum": { "os": "macOS 12 or later", "cpu": "Apple Silicon" }
+    }
+  }
 }

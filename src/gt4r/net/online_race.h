@@ -26,6 +26,11 @@ struct RaceCar {
     bool automatic = true, asm_on = true, tcs_on = true, wheel_aid = false; // its owner's
     u8 driver = 0;       // sim::Entry::driver: 0 a pad, 1 and 2 the steering wheels
     u64 digest = 0;      // net::param_digest of the car (equal on every machine)
+    bool stand_in = false; // a mod car this machine lacks: its donor, as sold, shows where it is
+    // A CPU car of the host's (id gt3r::net::kCpuId + k, `player` its car's name): the host's computer drives it by `cpu_driver`
+    // (net/cpu_skill.h pack_cpu_driver), everyone else poses it from the host's states.
+    bool cpu = false;
+    std::array<u8, 16> cpu_driver{};
 };
 
 // The race's rules, the host's (menu native getBattleSettingRace, 0x161F28: the 2-player battle's options).
@@ -44,6 +49,7 @@ struct OnlineRace {
     RaceRules rules;
     std::vector<RaceCar> cars; // in grid order, the pole first
     int ours = 0;              // this machine's index in cars
+    bool host = false;         // this machine is the host's: it runs the CPU cars
     u16 round = 0;             // the lobby's round (the host's record): a car's service section of another race is not taken
 };
 

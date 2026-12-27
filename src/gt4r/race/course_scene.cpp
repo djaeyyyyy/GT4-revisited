@@ -2,6 +2,7 @@
 #include "gt4r/race/car_light.h"
 #include "gt4r/race/gadget_bodies.h"
 #include "gt4r/race/picture_scale.h"
+#include "gt4r/race/road_reflection.h"
 
 #include "gt4r/formats/course/runway_gtrw.h"
 
@@ -371,28 +372,13 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     vis_[size_t(View::Photo)] = gt3r::course::Visibility::parse(file_.section(data_, course::kSlotPhotoVis));
     env_vis_ = gt3r::course::Visibility::parse(file_.section(data_, course::kSlotEnvironment + 1));
 
-    // The road reflection: the scenery stored mirrored below the road (slot 9) and the road as its
-    // mask (slot 13), handed to the shared engine's pass as a course file of its own layout (48
-    // offsets; the sets converted, the lists as they are).
-    if (mdls::is_mdls(file_.section(data_, course::kSlotReflection))) {
+    // The road reflection: the sets of the shared engine's pass, and the sky of its buffer.
+    if (has_road_reflection(file_, data_)) {
         try {
             mdls::Scene sc;
             sc.color_scale = stored_color_scale(color_scale_);
-            Bytes out(48 * 4, 0);
-            auto put = [&](int slot, ByteSpan bytes) {
-                if (bytes.empty()) return;
-                while (out.size() & 15) out.push_back(0);
-                const u32 at = u32(out.size());
-                std::memcpy(out.data() + size_t(slot) * 4, &at, 4);
-                out.insert(out.end(), bytes.begin(), bytes.end());
-            };
-            put(course::kSlotReflection, mdls::to_gtm1(file_.section(data_, course::kSlotReflection), nullptr, sc));
-            put(course::kSlotReflection + 1, file_.section(data_, course::kSlotReflection + 1));
-            if (mdls::is_mdls(file_.section(data_, course::kSlotReflectionMask))) {
-                put(course::kSlotReflectionMask, mdls::to_gtm1(file_.section(data_, course::kSlotReflectionMask), nullptr, sc));
-                put(course::kSlotReflectionMask + 1, file_.section(data_, course::kSlotReflectionMask + 1));
-            }
-            reflection_course_ = std::move(out);
+            reflection_course_ = road_reflection_course(file_, data_, sc);
+            reflection_scenery_ = mdls::is_mdls(file_.section(data_, course::kSlotReflection));
             reflection_sky_ = build(ctx, course::kSlotSkyReflection, name + "/reflection_sky", false, false);
             if (env.size() >= 0xC20) {
                 float v[4];

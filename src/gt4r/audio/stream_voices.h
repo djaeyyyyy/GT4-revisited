@@ -60,7 +60,8 @@ public:
     static constexpr double kAhead = 4.0;
     // The clock the loader keeps ahead of, in seconds: the steady clock when none is given (a mixer
     // rendering in real time); a mixer rendered by hand, or faster than real time, gives the time it
-    // has rendered. Called on the loader's thread; applies from the next play().
+    // has rendered. Sampled when the voices start, pause and resume, and by the loader.
+    // The callback must be safe on both threads. Applies from the next play().
     void set_clock(std::function<double()> seconds) { clock_ = std::move(seconds); }
     // Seconds of the playing piece read so far (0 when it was read whole at its start, or after
     // stop()).
@@ -75,7 +76,12 @@ private:
         std::mutex m; // the voices; the loader waits on cv with it
         std::condition_variable cv;
         std::atomic<bool> cancel{false};   // stopped: the loader ends, and keys no voices
-        std::atomic<bool> held{false};     // paused: the loader's clock of the voices stops too
+        // Protected by m. Count only the intervals in which the voices run, even if
+        // a whole pause or an entire playing interval fits between two loader polls.
+        std::function<double()> clock;
+        double played = 0, started = 0;
+        bool held = false;
+        double elapsed() const { return held ? played : played + (clock() - started); }
         std::atomic<bool> starting{false}; // its start being read (async)
         std::atomic<bool> ended{false};    // its loader returned
         std::atomic<size_t> read{0};       // blocks read
@@ -92,7 +98,6 @@ private:
     gt3r::VoiceMixer& mixer_;
     gt3r::Vfs& vfs_;
     std::shared_ptr<Piece> piece_;
-    bool paused_ = false;
     bool async_start_ = false;
     std::thread loader_;
     struct Retired {

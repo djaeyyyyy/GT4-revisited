@@ -19,7 +19,9 @@ namespace rules = sim::rules;
 u32 car_a0(Ee& e) { return u32(e.a(0)); }
 
 rules::AidTables aid_tables(Ee& ee) {
-    return rules::aid_tables([&](u32 a) { return ee.r32(a); }, [&](u32 a) { return ee.r8(a); });
+    rules::AidTables g = with_tables(ee, [](auto w, auto b) { return rules::aid_tables(w, b); });
+    g.japan = japan(), g.online_test = running_release() == sim::Release::OnlineTest; // (the running program's rules)
+    return g;
 }
 
 // An aid block in the interpreter's memory.
@@ -39,15 +41,15 @@ ex::Aids read_aids(Ee& ee, u32 at) {
 // The computer driver's aid block of the car at `car` (0x463BE0 on its driver object, car + 0x14).
 u32 driver_block_at(Ee& ee, u32 car) {
     const u32 drv = car + sim::layout::kDriver;
-    const u32 pb = ee.r32(0x10000 + 4 * u32(ee.r8(ee.r32(drv + 0xE8) + 0x544)) + ee.r32(drv + 0xE4) + 0x24);
+    const u32 pb = ee.r32(cond_off(0x10024) + 4 * u32(ee.r8(ee.r32(drv + 0xE8) + car_off(0x544))) + ee.r32(drv + 0xE4));
     return pb + 0x24;
 }
 
 // What the phase reads of the race, from the car's conductor.
 rules::AidRace aid_race(Ee& ee, u32 car) {
     rules::AidRace r;
-    const u32 cond = ee.r32(car + 4), rule = cond + 0xF818;
-    const u8 kind = ee.r8(cond + 0x10000 - 0x3423);
+    const u32 cond = ee.r32(car + 4), rule = cond + cond_off(0xF818);
+    const u8 kind = ee.r8(cond + cond_off(0x10000 - 0x3423));
     r.course_kind = kind == 2 ? 1 : kind == 3 ? 2 : 0;
     r.speed_cap = {ee.r8(rule + 0x42), ee.r8(rule + 0x43)};
     r.start_cap = ee.r8(rule + 0x4B), r.fuel_cap = ee.r8(rule + 0x4C);
@@ -55,10 +57,11 @@ rules::AidRace aid_race(Ee& ee, u32 car) {
     if (r.start_speed == 0) {
         // The conductor's virtual +0x30: the single-player conductor's (0x358248) answers 0.
         const u32 vf = ee.r32(ee.r32(cond + kCondVtable) + 0x30 + 4);
-        r.start_speed = vf == 0x358248 ? ee.r8(cond + 0x10000 - 0x79A + ee.r8(car + kF + 0x440)) : ee.r8(rule + 0x4E);
+        r.start_speed = vf == pa_or_0(0x358248) ? ee.r8(cond + cond_off(0x10000 - 0x79A) + ee.r8(car + car_off(kF + 0x440))) : ee.r8(rule + 0x4E);
     }
-    const u32 course = ee.r32(cond + kCondCourse);
+    const u32 course = ee.r32(cond + cond_off(kCondCourse));
     r.lap_length = F::raw(ee.r32(ee.r32(ee.r32(course + 4) + 0xDC) + 0x14));
+    if (running_release() == sim::Release::OnlineTest) r.driver_speed = ee.r8(car + 0x56); // (its driver's limit, D + 0x42)
     return r;
 }
 
@@ -98,12 +101,14 @@ template <class Fn> F slip_lookup(Ee& ee, Fn&& fn) {
 // ASCC switches 0x6224A6 .. A8 turned (0, 0, 1); 32: the ASCC switches (1, 0, 1); 64: driver kind 1 and no laps
 // over steps 300 .. 700 and a rolling start's speed of 80 km/h.
 u32 vary(Ee& ee, u32 mask) {
-    const u32 car = u32(ee.a(0)), F_ = car + kF, P = ee.r32(car + 0x10), cond = ee.r32(car + 4);
+    const u32 car = u32(ee.a(0)), P = ee.r32(car + 0x10), cond = ee.r32(car + 4);
+    const auto fo = [car](u32 o) { return car + car_off(kF + o); }; // (a place of the car's state)
+    const auto po = [P](u32 o) { return P + block_off(o); };         // (of its parameter block)
     static std::map<u32, int> calls;
     const int n = calls[car]++;
     if (mask & 1) {
         const float fl[] = {1.5f, 0.05f, 2.0f, 0, 2.5f, 0.02f, 1.8f, 0, 3.0f, 2.0f, 0.3f, 0.8f};
-        const u32 at = P + 0x1098;
+        const u32 at = po(0x1098);
         const u32 fo[] = {0x00, 0x04, 0x08, 0, 0x10, 0x14, 0x18, 0, 0x20, 0x24, 0x28, 0x2C};
         for (int k = 0; k < 12; ++k)
             if (k != 3 && k != 7) ee.wf(at + fo[k], fl[k]);
@@ -111,27 +116,34 @@ u32 vary(Ee& ee, u32 mask) {
         for (u32 k = 0; k < 4; ++k) ee.w8(at + 0x0C + k, wh[k]), ee.w8(at + 0x1C + k, wh[4 + k]), ee.w8(at + 0x30 + k, 1);
     }
     if (mask & 2) {
-        ee.w8(0x620DEF, 0), ee.w8(0x620DED, 50), ee.w8(0x620DEE, 30);
-        for (u32 k = 0; k < 4; ++k) ee.w8(0x620E0C + k, 1);
-        ee.wf(0x6202A0, 0.5f), ee.wf(0x6202A4, 1.2f), ee.wf(0x6202A8, 0.8f);
+        ee.w8(da(0x620DEF), 0), ee.w8(da(0x620DED), 50), ee.w8(da(0x620DEE), 30);
+        for (u32 k = 0; k < 4; ++k) ee.w8(da(0x620E0C + k), 1);
+        ee.wf(da(0x6202A0), 0.5f), ee.wf(da(0x6202A4), 1.2f), ee.wf(da(0x6202A8), 0.8f);
         ee.w8(car + 0x55, 1), ee.w8(car + 0x81, 3);
     }
     if (mask & 4) {
-        ee.w8(cond + 0xF818 + 0x42, 120), ee.w8(cond + 0xF818 + 0x4B, 60), ee.w8(cond + 0xF818 + 0x4C, 30);
-        if (n == 0) ee.w16(F_ + 0x60E, 600);
-        ee.wf(F_ + 0x4CC, 50.0f), ee.wf(F_ + 0x4D0, n >= 700 ? 0.0f : 20.0f);
-        ee.w8(F_ + 0x5C3, n >= 900 && n < 960 ? 1 : 0);
-        ee.w8(F_ + 0x4E5, ee.r8(F_ + 0x4E5) | 2), ee.w8(P + 0x32, 2);
+        ee.w8(cond + cond_off(0xF818 + 0x42), 120), ee.w8(cond + cond_off(0xF818 + 0x4B), 60), ee.w8(cond + cond_off(0xF818 + 0x4C), 30);
+        if (n == 0) ee.w16(fo(0x60E), 600);
+        ee.wf(fo(0x4CC), 50.0f), ee.wf(fo(0x4D0), n >= 700 ? 0.0f : 20.0f);
+        ee.w8(fo(0x5C3), n >= 900 && n < 960 ? 1 : 0);
+        ee.w8(fo(0x4E5), ee.r8(fo(0x4E5)) | 2), ee.w8(po(0x32), 2);
     }
-    if (mask & 8) ee.w8(cond + 0x10000 - 0x3423, 2);
-    if (mask & 16) ee.w8(0x6224A6, 0), ee.w8(0x6224A7, 0), ee.w8(0x6224A8, 1);
-    if (mask & 32) ee.w8(0x6224A6, 1), ee.w8(0x6224A7, 0), ee.w8(0x6224A8, 1);
+    if (mask & 8) ee.w8(cond + cond_off(0x10000 - 0x3423), 2);
+    if (mask & 16) ee.w8(da(0x6224A6), 0), ee.w8(da(0x6224A7), 0), ee.w8(da(0x6224A8), 1);
+    if (mask & 32) ee.w8(da(0x6224A6), 1), ee.w8(da(0x6224A7), 0), ee.w8(da(0x6224A8), 1);
     if (mask & 64) { // driver kind 1 over steps 300 .. 700, with a rolling start's speed of 80 km/h for the car
-        ee.w8(F_ + 0x467, n >= 300 && n < 700 ? 1 : 0);
-        if (n >= 300 && n < 700) ee.w16(F_ + 0x4AC, 0);
-        ee.w8(cond + 0x10000 - 0x79A + ee.r8(F_ + 0x440), 80);
+        ee.w8(fo(0x467), n >= 300 && n < 700 ? 1 : 0);
+        if (n >= 300 && n < 700) ee.w16(fo(0x4AC), 0);
+        ee.w8(cond + cond_off(0x10000 - 0x79A) + ee.r8(fo(0x440)), 80);
     }
     return 0; // (no comparison of its own)
+}
+
+// The online public test's start pace, kept per car in its conductor (+0x20A6A + the car's index: the state, +0x20A64: the
+// pace), into our record.
+void load_pace(TapCall& t, u32 car) {
+    const u32 cond = t.ee.r32(car + 4), i = t.ee.r8(car + car_off(kF + 0x440));
+    t.rec.x.aids.pace_state = t.ee.r8(cond + 0x20A6A + i), t.rec.x.aids.pace_speed = t.ee.r8(cond + 0x20A64 + i);
 }
 
 } // namespace
@@ -148,7 +160,7 @@ void add_taps_aids(Taps& taps) {
                   if (!told) {
                       told = true;
                       s8 b[5];
-                      for (u32 k = 0; k < 5; ++k) b[k] = s8(t.ee.r8(rules::kTcsClassBytes + k));
+                      for (u32 k = 0; k < 5; ++k) b[k] = s8(t.ee.r8(da(rules::kTcsClassBytes) + k));
                       const std::array<F, 5> made = rules::tcs_classes(b);
                       bool same = true;
                       for (size_t k = 0; k < 5; ++k) same = same && made[k].bits == g.tcs_class[k].bits;
@@ -165,6 +177,7 @@ void add_taps_aids(Taps& taps) {
                   }
                   const u32 drv = driver_block_at(t.ee, u32(t.ee.a(0)));
                   const ex::Aids d = read_aids(t.ee, drv);
+                  if (running_release() == sim::Release::OnlineTest) load_pace(t, u32(t.ee.a(0)));
                   rules::aids(t.car, t.rec.x.aids, t.rec.x.tires, t.rec.x.drive, t.rec.layout, g, aid_race(t.ee, u32(t.ee.a(0))), &d);
               }});
     taps.add({0x3F71E8, "aids: indicators", car_a0,
@@ -194,6 +207,14 @@ void add_taps_aids(Taps& taps) {
                   t.ret_f("returns", rules::hold_throttle(t.car, t.rec.x.aids, t.rec.x.drive, F::raw(t.ee.fpr[12])));
               }});
     taps.add({0x3F7880, "aids: start pace", car_a0, [](TapCall& t) {
+                  if (running_release() == sim::Release::OnlineTest) {
+                      // (its 0x20DCF0 answers the car's kept state, and with a place given and a state, its pace there)
+                      load_pace(t, u32(t.ee.a(0)));
+                      const rules::AidExtra& x = t.rec.x.aids;
+                      t.ret_i("returns", u32(s32(gt3r::s8(x.pace_state))));
+                      if (x.pace_state != 0 && t.ee.a(1) != 0) t.mem_i("speed", u32(t.ee.a(1)), x.pace_speed);
+                      return;
+                  }
                   u32 speed = 0;
                   t.ret_i("returns", u32(rules::start_pace(t.car, aid_race(t.ee, u32(t.ee.a(0))), speed)));
                   if (t.ee.a(1) != 0 && t.ee.r32(u32(t.ee.a(1))) == 0) t.mem_i("speed", u32(t.ee.a(1)), speed);

@@ -4,6 +4,7 @@
 // saves"): what the Replay Theater's rows show. Scrambled as the other files (save/codec.h, FileKind::Info).
 
 #include "gt4r/base/types.h"
+#include "gt4r/save/codec.h"
 
 #include <optional>
 #include <string>
@@ -30,7 +31,7 @@ inline constexpr const char* kReplayModes[] = {
 
 std::optional<ReplayParticulars> decode_particulars(ByteSpan file);
 // The file of them (scrambled with `random`).
-Bytes encode_particulars(const ReplayParticulars& p, u32 random);
+Bytes encode_particulars(const ReplayParticulars& p, u32 random, Coding coding = Coding::Retail);
 // The file with the title changed (its other bytes kept); none when it is no such file.
 std::optional<Bytes> rename_particulars(ByteSpan file, const std::string& title);
 

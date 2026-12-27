@@ -142,9 +142,7 @@ TEST(best_lap_replay_follows_its_lap) {
             std::vector<race::CarState> path;
             for (int k = 0; k < lead + n; ++k) {
                 if (k == lead) {
-                    sim::Record r;
-                    r.car = a->record(0), r.x = a->gt4_record(0), r.layout = a->wheel_layout(0);
-                    sim::store_car_record(r, record);
+                    sim::store_car_record(a->whole_record(0), record);
                     field->store_plan(0, record);
                 }
                 race::CarInput in = line.drive(1.0f, true);
@@ -155,8 +153,7 @@ TEST(best_lap_replay_follows_its_lap) {
                 field->step(*a, {&p, 1}, -1, 0);
                 if (k >= lead) frames.push_back(now), path.push_back(a->cars()[0]);
             }
-            sim::Record r;
-            r.car = b->record(0), r.x = b->gt4_record(0), r.layout = b->wheel_layout(0);
+            sim::Record r = b->whole_record(0);
             sim::load_car_record(r, record);
             b->load_moment(0, r.car, r.x);
             played->load_plan(0, record);

@@ -52,6 +52,38 @@ TEST(app_log_names_both_trees) {
     gt3r::set_app_identity({});
 }
 
+TEST(attribution_survives_rebranding) {
+    auto b = gt3r::build_info();
+    b.source.repository = "github.com/example/another-app";
+    b.engine.repository = "github.com/example/another-engine";
+    CHECK(b.source.fork() && b.engine.fork());
+    CHECK(b.attribution.project == "GT4R" && b.attribution.verifies(b.source));
+    CHECK(b.engine_attribution.project == "GT3R" && b.engine_attribution.verifies(b.engine));
+    CHECK(!b.attribution.verifies(b.engine));
+    const auto text = gt3r::format_build_info(b, "Another App", "1.0");
+    CHECK(text.starts_with("Another App 1.0\n" + b.source.copyright));
+    CHECK(text.find(b.source.upstream) != std::string::npos);
+    CHECK(text.find(b.engine.upstream) != std::string::npos);
+    auto changed = b.source;
+    changed.upstream = changed.repository;
+    CHECK(!b.attribution.verifies(changed));
+    changed = b.source;
+    changed.copyright.clear();
+    CHECK(!b.attribution.verifies(changed));
+    auto policy = b.attribution;
+    policy.preserve_authorship = false;
+    CHECK(!policy.verifies(b.source));
+    policy = b.attribution;
+    ++policy.schema;
+    CHECK(!policy.verifies(b.source));
+    policy = b.attribution;
+    policy.project = "AnotherApp";
+    CHECK(!policy.verifies(b.source));
+    policy = b.attribution;
+    policy.digest.clear();
+    CHECK(!policy.verifies(b.source));
+}
+
 // A portable.ini beside a macOS app bundle, not inside it: the folder holding gt4r.app from SDL's base path (the engine's
 // app_bundle_folder, which user_data_dir reads).
 TEST(app_folder_beside_the_bundle) {

@@ -31,22 +31,32 @@ constexpr u32 kCourse = 0x10000 - 0x3428;  // conductor +: the course object
 constexpr u32 kPylonsHit = 0x1003C;        // conductor +: the pylons a license test's car has hit (s16)
 constexpr u32 kPenalty = 0x35FCC8, kLicense = 0x35FE80, kLicenseVirtual = 0x3F6938, kMissionVirtual = 0x3F7038;
 
+bool online_test() { return running_release() == sim::Release::OnlineTest; }
+
 F f(Ee& ee, int r) { return F::raw(ee.fpr[r]); }
-u32 car_at(u32 cond, u32 i) { return cond + kCar0 + kCarSize * i; }
+u32 car_at(u32 cond, u32 i) { return cond_car(cond, int(i)); }
 u32 cond_of(Ee& ee, u32 car) { return ee.r32(car + 4); }
 u32 car_a0(Ee& e) { return u32(e.a(0)); }
 u32 car_a1(Ee& e) { return u32(e.a(1)); }
 
 rules::MoodTables mood_tables(Ee& ee) {
-    return rules::mood_tables([&](u32 a) { return ee.r8(a); });
+    return rules::mood_tables([&](u32 a) { return ee.r8(da(a)); });
 }
 std::array<u32, 32> soft_materials(Ee& ee) {
     std::array<u32, 32> s{};
-    for (u32 m = 0; m < 32; ++m) s[m] = ee.r32(rules::kSoftMaterials + 4 * m);
+    const u32 at = da(rules::kSoftMaterials); // (24 surfaces' words; the ones past them are read where the routines would)
+    for (u32 m = 0; m < 32; ++m) s[m] = ee.r32(at + 4 * m);
     return s;
 }
+rules::BumpTables bump_tables(Ee& ee) {
+    const std::array<u32, 32> soft = soft_materials(ee);
+    rules::BumpTables b = rules::bump_tables(
+        [&](u32 a) { return a >= rules::kSoftMaterials && a < rules::kSoftMaterials + 0x80 ? soft[(a - rules::kSoftMaterials) / 4] : ee.r32(da(a)); },
+        [&](u32 a) { return ee.r8(da(a)); });
+    return b;
+}
 rules::HitRules hit_rules(Ee& ee, u32 cond) {
-    return rules::hit_rules([&](u32 o) { return ee.r8(cond + rules::kRuleBlock + o); });
+    return rules::hit_rules([&](u32 o) { return ee.r8(cond + cond_off(rules::kRuleBlock + o)); });
 }
 rules::WearRules wear_rules(Ee& ee, u32 cond) {
     u8 b[0x6C];
@@ -55,34 +65,36 @@ rules::WearRules wear_rules(Ee& ee, u32 cond) {
 }
 // The course's lap length (0x34C230: the course object's road (+0x04, then +0xDC), its +0x14).
 F lap_length(Ee& ee, u32 cond) {
-    const u32 course = ee.r32(cond + kCourse);
+    const u32 course = ee.r32(cond + cond_off(kCourse));
     return F::raw(ee.r32(ee.r32(ee.r32(course + 4) + 0xDC) + 0x14));
 }
 rules::PassBy pass_by(Ee& ee, u32 cond) {
     rules::PassBy p;
     for (u32 i = 0; i < 6; ++i)
         for (u32 j = 0; j < 6; ++j) {
-            p.state[i][j] = ee.r8(cond + rules::kPassByStates + 6 * i + j);
-            p.laps[i][j] = s8(ee.r8(cond + rules::kGapLaps + 6 * i + j));
-            p.gap[i][j] = F::raw(ee.r32(cond + rules::kGaps + 4 * (6 * i + j)));
+            p.state[i][j] = ee.r8(cond + cond_off(rules::kPassByStates + 6 * i + j));
+            p.laps[i][j] = s8(ee.r8(cond + cond_off(rules::kGapLaps + 6 * i + j)));
+            p.gap[i][j] = F::raw(ee.r32(cond + cond_off(rules::kGaps + 4 * (6 * i + j))));
         }
     return p;
 }
-// The conductor's judge of a hit, by its virtual +0x190 (the vtable at conductor + 0x10140, {s16 offset, routine} slots).
+// The conductor's judge of a hit, by its virtual 50 (+0x190; the online public test's virtual 53, +0x1A8) (the vtable
+// at conductor + 0x10140, {s16 offset, routine} slots).
 rules::Judge judge_of(Ee& ee, u32 cond) {
-    const u32 routine = ee.r32(ee.r32(cond + kCondVtable) + 0x190 + 4);
-    if (routine == kPenalty || routine == kMissionVirtual) return rules::Judge::Penalty;
-    if (routine == kLicenseVirtual) return rules::Judge::License;
+    const u32 slot = online_test() ? 0x1A8 : 0x190;
+    const u32 routine = ee.r32(ee.r32(cond + kCondVtable) + slot + 4);
+    if (routine == pa_or_0(kPenalty) || routine == pa_or_0(kMissionVirtual)) return rules::Judge::Penalty;
+    if (routine == pa_or_0(kLicenseVirtual)) return rules::Judge::License;
     return rules::Judge::None;
 }
 
 // A computer driver's grip by tire class (0x467470: control source 1 / 2 or a driver kind; its parameter block +0xA8).
 std::optional<std::array<F, 3>> driver_grip_of(TapCall& t) {
-    const u32 car = t.race.car(t.car_index), S = car + kF;
-    const s8 control = s8(t.ee.r8(S + 0x466));
-    if (control != 1 && control != 2 && t.ee.r8(S + 0x467) == 0) return std::nullopt;
+    const u32 car = t.race.car(t.car_index);
+    const s8 control = s8(t.ee.r8(car + car_off(kF + 0x466)));
+    if (control != 1 && control != 2 && t.ee.r8(car + car_off(kF + 0x467)) == 0) return std::nullopt;
     const u32 d = car + 0x14, v0 = t.ee.r32(d + 0xE8), a1 = t.ee.r32(d + 0xE4);
-    const u32 pb = t.ee.r32(a1 + 4 * u32(t.ee.r8(v0 + 0x544)) + 0x10024);
+    const u32 pb = t.ee.r32(a1 + cond_off(0x10024 + 4 * u32(t.ee.r8(v0 + car_off(0x544)))));
     std::array<F, 3> g;
     for (u32 k = 0; k < 3; ++k) g[k] = F::raw(t.ee.r32(pb + 0xA8 + 4 * k));
     return g;
@@ -95,7 +107,8 @@ const rules::Tables& tables(TapCall& t) {
     if (!made) {
         Bytes image(kBssStart - 0x100000);
         t.ee.read_bytes(0x100000, image.data(), u32(image.size()));
-        const sim::Program program = sim::Program::from_image(std::move(image), 0x100000);
+        // (the online public test's: the disc's, which names its own rules)
+        const sim::Program program = online_test() && t.race.disc ? sim::Program::load(*t.race.disc) : sim::Program::from_image(std::move(image), 0x100000);
         made = std::make_unique<rules::Tables>(rules::tables(program, t.inputs.statics));
         std::printf("  phases: the race's tables %s\n", program.known() ? "from the program" : "(no known program: the engine's)");
     }
@@ -103,8 +116,8 @@ const rules::Tables& tables(TapCall& t) {
     now = *made;
     const u32 cond = cond_of(t.ee, t.race.car(t.car_index));
     now.wear = wear_rules(t.ee, cond);
-    now.aero = {F::raw(t.ee.r32(rules::kAeroGlobals - 4)), F::raw(t.ee.r32(rules::kAeroGlobals)), F::raw(t.ee.r32(rules::kAeroGlobals + 4)),
-                F::raw(t.ee.r32(rules::kAeroGlobals + 8)), F::raw(t.ee.r32(rules::kAeroGlobals + 12))};
+    now.aero = {F::raw(t.ee.r32(da(rules::kAeroGlobals - 4))), F::raw(t.ee.r32(da(rules::kAeroGlobals))), F::raw(t.ee.r32(da(rules::kAeroGlobals + 4))),
+                F::raw(t.ee.r32(da(rules::kAeroGlobals + 8))), F::raw(t.ee.r32(da(rules::kAeroGlobals + 12)))};
     return now;
 }
 
@@ -112,6 +125,10 @@ const rules::Tables& tables(TapCall& t) {
 // block in $s1).
 u32 class_caller_car(Ee& e) {
     const u32 ra = e.g32(31);
+    if (online_test()) { // (its 0x223368 in $s6 and 0x223530 in $s1)
+        if (ra >= 0x223368 && ra < 0x22352C) return e.g32(22);
+        return ra >= 0x223530 && ra < 0x223768 ? e.g32(17) : 0;
+    }
     if (ra >= kPenalty && ra < kPenalty + 0x1B4) return e.g32(22);
     if (ra >= kLicense && ra < kLicense + 0x130) return e.g32(17) - kF;
     return 0;
@@ -151,7 +168,7 @@ void add_branch_counts(Taps& taps) {
 
 struct Split {
     const char* name;
-    u32 entry, jump, frame; // the routine, its tail jump, its frame's size
+    u32 entry, jump, frame; // the routine, its tail jump, its frame's size (the running program's)
     std::function<u32(Ee&)> car_of;
     std::function<void(TapCall&)> ours;
     std::vector<std::string> skip;
@@ -201,7 +218,7 @@ void split_enter(Ee& ee, size_t k) {
     const Image before = read_image(ee, car);
     load(p.mine, before);
     u8 row[rules::kWheelLayoutSize];
-    ee.read_bytes(rules::kWheelLayouts + rules::kWheelLayoutSize * before.params[0x30], row, sizeof row);
+    ee.read_bytes(da(rules::kWheelLayouts) + rules::kWheelLayoutSize * before.params[0x30], row, sizeof row);
     p.mine.layout = rules::wheel_layout(row);
     TapCall call{ee, *run.race, index, p.mine, p.mine.car, *run.inputs, {}};
     s.ours(call);
@@ -263,8 +280,13 @@ void install_splits(TapCall& t) {
     // GT4R_PHASES_POD: every car given the category with moods (P + 0x32 = 1; no car of the disc has it), to run phases 3
     // and 6 and the hits' moods.
     if (std::getenv("GT4R_PHASES_POD"))
-        for (int i = 0; i < t.race.cars; ++i) t.ee.w8(t.race.params(i) + 0x32, sim::rules::kPodCategory);
+        for (int i = 0; i < t.race.cars; ++i) t.ee.w8(t.race.params(i) + block_off(0x32), sim::rules::kPodCategory);
     if (std::getenv("GT4R_PHASES_POD")) t.rec.x.aids.mark_mode = t.rec.x.wear.category = sim::rules::kPodCategory;
+    // GT4R_PHASES_LICENSE: the conductor's judge of a hit the license tests' (a race without them has the penalty's).
+    if (std::getenv("GT4R_PHASES_LICENSE")) {
+        const u32 slot = online_test() ? 0x1A8 : 0x190;
+        t.ee.w32(t.ee.r32(cond_of(t.ee, t.race.car(0)) + cond_off(0x10140)) + slot + 4, pa(kLicenseVirtual));
+    }
     for (size_t k = 0; k < splits().size(); ++k) {
         t.ee.add_probe(splits()[k].entry, [k](Ee& ee) { split_enter(ee, k); });
         t.ee.add_probe(splits()[k].jump, [k](Ee& ee) { split_jump(ee, k); });
@@ -293,30 +315,31 @@ void add_taps_phases(Taps& taps) {
         if (!printing) printing = true, std::atexit(print_splits);
         splits().clear(), split_stats_store().clear();
         split_run() = {};
-        add_split({"phases: prep", 0x357700, 0x3577E4, 0x30, car_a0, [](TapCall& t) {
+        const bool test = online_test(); // (its routines' own places)
+        add_split({"phases: prep", test ? 0x21A2D8u : 0x357700u, test ? 0x21A454u : 0x3577E4u, test ? 0x40u : 0x30u, car_a0, [](TapCall& t) {
                        const auto g = driver_grip_of(t);
                        rules::prep(t.car, t.rec.x, t.rec.layout, tables(t), g ? &*g : nullptr);
                    },
                    {"w.slip_dir", "w.slip_fade"}}); // (the slip angles: the tail call 0x357690, the step's own tap)
-        add_split({"phases: hit", 0x350530, 0x350654, 0x30, car_a0, [](TapCall& t) {
+        add_split({"phases: hit", test ? 0x213188u : 0x350530u, test ? 0x2132D8u : 0x350654u, 0x30, car_a0, [](TapCall& t) {
                        const u32 cond = cond_of(t.ee, t.race.car(t.car_index));
-                       s16 pylons = s16(t.ee.r16(cond + kPylonsHit));
+                       s16 pylons = s16(t.ee.r16(cond + cond_off(kPylonsHit)));
                        const rules::PhaseExtra was = t.rec.x.phases;
                        rules::hit(t.car, t.rec.x, mood_tables(t.ee), hit_rules(t.ee, cond), judge_of(t.ee, cond), &pylons, s32(t.ee.a(1)), s32(t.ee.a(2)), f(t.ee, 12));
                        // (the pad's record: the tail call 0x350328, its own tap)
                        t.rec.x.phases.hit = was.hit, t.rec.x.phases.hit_kind = was.hit_kind, t.rec.x.phases.hit_part = was.hit_part;
-                       t.mem_i("pylons hit", cond + kPylonsHit, u16(pylons), 2);
+                       t.mem_i("pylons hit", cond + cond_off(kPylonsHit), u16(pylons), 2);
                    },
                    {}});
         // (phase 1 and phase 18 at their returns: the step's own taps at their entries, step.cpp, run the engine's
         // save_previous and the bumps alone)
-        add_split({"phases: save previous", 0x343ED0, 0x344034, 0x20, car_a0, [](TapCall& t) { rules::save_previous(t.car, t.rec.layout); }, {}});
-        add_split({"phases: course out", 0x369888, 0x369B40, 0x70, car_a0,
+        add_split({"phases: save previous", test ? 0x204A18u : 0x343ED0u, test ? 0x204B84u : 0x344034u, 0x20, car_a0, [](TapCall& t) { rules::save_previous(t.car, t.rec.layout); }, {}});
+        add_split({"phases: course out", test ? 0x22DBF8u : 0x369888u, test ? 0x22DEB0u : 0x369B40u, 0x70, car_a0,
                    [](TapCall& t) {
                        std::array<u8, 4> surface{}, material{};
                        for (size_t w = 0; w < 4; ++w)
                            material[w] = t.car.g[w].material, surface[w] = u8(sim::surface_index(t.car.g[w].material, t.car.g[w].flags));
-                       const rules::BumpTables b = rules::bump_tables([&](u32 a) { return t.ee.r32(a); }, [&](u32 a) { return t.ee.r8(a); });
+                       const rules::BumpTables b = bump_tables(t.ee);
                        rules::road_bumps(t.car, t.rec.layout, b, surface, material);
                        rules::course_out(t.car, t.rec.x, t.rec.layout, b.soft);
                    },
@@ -331,7 +354,7 @@ void add_taps_phases(Taps& taps) {
     // ---- phase 3: the moods (with the rival's level from the race's pass-by states) ----
     taps.add({0x35CA60, "phases: moods", car_a0, [](TapCall& t) {
                   const u32 cond = cond_of(t.ee, t.race.car(t.car_index));
-                  const s32 n = s32(t.ee.r32(cond + kCount));
+                  const s32 n = s32(t.ee.r32(cond + cond_off(kCount)));
                   const s32 rival = rules::rival_level(pass_by(t.ee, cond), t.car_index, n, lap_length(t.ee, cond));
                   rules::moods(t.car, t.rec.x, mood_tables(t.ee), t.rec.layout, soft_materials(t.ee), rival);
               }});
@@ -344,7 +367,7 @@ void add_taps_phases(Taps& taps) {
               [](TapCall& t) {
                   const u32 cond = t.ee.r32(u32(t.ee.a(0)));
                   s32 who = -1;
-                  const s32 n = s32(t.ee.r32(cond + kCount));
+                  const s32 n = s32(t.ee.r32(cond + cond_off(kCount)));
                   t.ret_i("returns", u32(rules::rival_level(pass_by(t.ee, cond), t.car_index, n, lap_length(t.ee, cond), &who)));
                   t.mem_i("rival", u32(t.ee.a(2)), u32(who));
               }});
@@ -357,9 +380,9 @@ void add_taps_phases(Taps& taps) {
     // count up (before the tap below reads the record).
     if (std::getenv("GT4R_PHASES_HANDBRAKE"))
         taps.add({0x35D1D0, "(phases: handbrake)", [](Ee& e) {
-                      const u32 S = u32(e.a(0)) + kF;
-                      const float v = e.rf(S + 0x53C);
-                      if (v * v < 0.07f) e.wf(S + 0x490, 1.0f);
+                      const u32 car = u32(e.a(0));
+                      const float v = e.rf(car + car_off(kF + 0x53C));
+                      if (v * v < 0.07f) e.wf(car + car_off(kF + 0x490), 1.0f);
                       return 0u;
                   }, [](TapCall&) {}});
     taps.add({0x35D1D0, "phases: stop count", car_a0, [](TapCall& t) { rules::stop_count(t.car, t.rec.x); }});
@@ -383,9 +406,9 @@ void add_taps_phases(Taps& taps) {
               }});
     taps.add({kLicense, "phases: hit license", car_a1, [](TapCall& t) {
                   const u32 cond = u32(t.ee.a(0));
-                  s16 pylons = s16(t.ee.r16(cond + kPylonsHit));
+                  s16 pylons = s16(t.ee.r16(cond + cond_off(kPylonsHit)));
                   rules::license_judge(t.car, t.rec.x, hit_rules(t.ee, cond), pylons, s32(t.ee.a(2)), s32(t.ee.a(3)), f(t.ee, 12));
-                  t.mem_i("pylons hit", cond + kPylonsHit, u16(pylons), 2);
+                  t.mem_i("pylons hit", cond + cond_off(kPylonsHit), u16(pylons), 2);
               }});
     taps.add({0x35FBC8, "phases: hit part class", class_caller_car, [](TapCall& t) { t.ret_i("returns", u32(rules::part_class(s32(t.ee.a(0))))); }});
     // (0x35CF40, 0x35CF88, 0x35D0C0, the hit's moods: a car with moods ends them in a jump to 0x35C848, sharing its return;

@@ -21,14 +21,15 @@ namespace rules = sim::rules;
 
 constexpr u32 kForce = 0x353EE8, kForceReturn = 0x34456C; // (the phase's instruction after the call)
 constexpr u32 kCourseKind = 0x10000 - 0x3423;
-constexpr u32 kRaceAverage = 0x318; // the race object's virtual the LAN battle's mean answers
+// the race object's virtual the LAN battle's mean answers (the online public test's +0x328)
+u32 race_average() { return running_release() == sim::Release::OnlineTest ? 0x328 : 0x318; }
 // Places in the program's start-up code nothing of a race runs, for the variations' stand-ins: the controller's wheel
 // options (its virtual +0x20 of the table at controller + 0xD0) and a race object's virtual answering 1.
 constexpr u32 kStubOptions = 0x10000C, kStubOne = 0x100010;
 
 u32 car_a0(Ee& e) { return u32(e.a(0)); }
 u32 cond_of(Ee& ee, u32 car) { return ee.r32(car + 4); }
-u32 pad_block(Ee& ee, u32 car) { return cond_of(ee, car) + rules::kPadBlock + rules::kPadSize * ee.r8(car + kF + 0x440); }
+u32 pad_block(Ee& ee, u32 car) { return cond_of(ee, car) + cond_off(rules::kPadBlock) + rules::kPadSize * ee.r8(car + car_off(kF + 0x440)); }
 u32 controller_vt(Ee& ee, u32 car) { return ee.r32(ee.r32(car + 0xC) + 0xD0); }
 u32 race_vt(Ee& ee, u32 car) { return ee.r32(ee.r32(ee.r32(car) + 0x84) + 0x64); }
 
@@ -36,19 +37,19 @@ u32 race_vt(Ee& ee, u32 car) { return ee.r32(ee.r32(ee.r32(car) + 0x84) + 0x64);
 u64 g_seen[4] = {};
 
 rules::ForceTables force_tables(Ee& ee) {
-    return rules::read_force_tables([&](u32 a) { return ee.r32(a); }, [&](u32 a) { return ee.r8(a); });
+    return with_tables(ee, [](auto w, auto b) { return rules::read_force_tables(w, b); });
 }
 rules::SteerTables steer_tables(Ee& ee) {
-    return rules::steer_tables([&](u32 a) { return ee.r32(a); }, [&](u32 a) { return ee.r8(a); });
+    return with_tables(ee, [](auto w, auto b) { return rules::steer_tables(w, b); });
 }
 
 s16 g_strength = 1, g_turn = 1; // what kStubOptions answers
 
 rules::ForceRace force_race(Ee& ee, u32 car) {
     rules::ForceRace r;
-    const u8 k = ee.r8(cond_of(ee, car) + kCourseKind);
+    const u8 k = ee.r8(cond_of(ee, car) + cond_off(kCourseKind));
     r.loose = k == 2 || k == 3; // (0x34C998: 0xFF reads 0; 2 → 1, 3 → 2)
-    r.lan_average = ee.r32(race_vt(ee, car) + kRaceAverage + 4) == kStubOne;
+    r.lan_average = ee.r32(race_vt(ee, car) + race_average() + 4) == kStubOne;
     if (ee.r32(controller_vt(ee, car) + 0x20 + 4) == kStubOptions) r.strength = g_strength, r.turn_factor = g_turn;
     return r;
 }
@@ -141,45 +142,47 @@ u32 vary(Ee& ee, int mode) {
             skipped = true, calls.clear(), g_saved.clear();
             return 0;
         }
-        ee.add_probe(kForceReturn, [](Ee& e) { restore(e); });
+        ee.add_probe(pa(kForceReturn), [](Ee& e) { restore(e); });
         ee.hle(kStubOptions, [](Ee& e) { e.w16(u32(e.a(1)), u16(g_strength)), e.w16(u32(e.a(1)) + 2, u16(g_turn)); }, "wheel options");
         ee.hle(kStubOne, [](Ee& e) { e.set_v0(1); }, "race object virtual (1)");
         skipped = false;
     }
-    const u32 car = u32(ee.a(0)), P = ee.r32(car + 0x10), F_ = car + kF, cond = cond_of(ee, car);
+    const u32 car = u32(ee.a(0)), P = ee.r32(car + 0x10), cond = cond_of(ee, car);
     const int n = calls[car]++;
+    const auto fo = [car](u32 o) { return car + car_off(kF + o); }; // (a place of the car's state)
+    const auto po = [P](u32 o) { return P + block_off(o); };         // (of its parameter block)
     const u32 vt = controller_vt(ee, car), rvt = race_vt(ee, car), pad = pad_block(ee, car);
     // (the pad block's bytes the force clears, filled)
     for (u32 o = 8; o < 0x10; ++o) ee.w8(pad + o, u8(0x50 + o));
     auto frame_steer = [&](s16 now, s16 last, s16 seen_last) {
-        put16(ee, F_ + 0x454, u16(now)), put16(ee, F_ + 0x456, u16(last)), put16(ee, F_ + 0x45A, u16(seen_last));
+        put16(ee, fo(0x454), u16(now)), put16(ee, fo(0x456), u16(last)), put16(ee, fo(0x45A), u16(seen_last));
     };
     switch (mode) {
     case 1: { // the controller kinds
-        put8(ee, F_ + 0x465, u8((n / 40) % 4));
-        put8(ee, P + 0x10D3, u8((n / 100) % 2));
-        put8(ee, cond + kCourseKind, u8((n / 75) % 5 == 4 ? 0xFF : (n / 75) % 5));
+        put8(ee, fo(0x465), u8((n / 40) % 4));
+        put8(ee, po(0x10D3), u8((n / 100) % 2));
+        put8(ee, cond + cond_off(kCourseKind), u8((n / 75) % 5 == 4 ? 0xFF : (n / 75) % 5));
         put32(ee, vt + 0x20 + 4, kStubOptions), g_strength = s16((n / 30) % 3), g_turn = s16((n / 90) % 2);
-        if ((n / 200) % 2) put32(ee, rvt + kRaceAverage + 4, kStubOne);
+        if ((n / 200) % 2) put32(ee, rvt + race_average() + 4, kStubOne);
         const s16 now = s16(wave(n, 50) * 3000.0f), last = s16(wave(n + 3 + (n / 13) % 5, 50) * 3000.0f);
         frame_steer(now, (n / 7) % 3 == 0 ? now : last, s16(-last / 2));
-        putf(ee, F_ + 0x468, wave(n, 64) * 0.3f);
-        if (n % 120 == 5) ee.w8(F_ + 0x633, 30);
-        if (n % 120 == 60) ee.w8(F_ + 0x633, 3);
+        putf(ee, fo(0x468), wave(n, 64) * 0.3f);
+        if (n % 120 == 5) ee.w8(fo(0x633), 30);
+        if (n % 120 == 60) ee.w8(fo(0x633), 3);
         break;
     }
     case 2: { // a computer's car
-        put8(ee, F_ + 0x466, u8(n % 3 == 0 ? 1 : n % 3 == 1 ? 2 : 0));
-        put8(ee, F_ + 0x467, u8(n % 3 == 2 ? ((n / 3) % 2 ? 3 : 0) : 0));
-        put8(ee, F_ + 0x465, u8((n / 5) % 2 ? 3 : (n / 10) % 3));
+        put8(ee, fo(0x466), u8(n % 3 == 0 ? 1 : n % 3 == 1 ? 2 : 0));
+        put8(ee, fo(0x467), u8(n % 3 == 2 ? ((n / 3) % 2 ? 3 : 0) : 0));
+        put8(ee, fo(0x465), u8((n / 5) % 2 ? 3 : (n / 10) % 3));
         const s16 s = (n / 4) % 6 == 0 ? s16(4100 * 2) : (n / 4) % 6 == 1 ? s16(-8200) : s16(wave(n, 40) * 4096.0f);
         frame_steer(s, s16(s / 2), 0);
-        if (n % 50 == 7) ee.w8(F_ + 0x633, 12);
+        if (n % 50 == 7) ee.w8(fo(0x633), 12);
         break;
     }
     case 3: { // the tables' switches
         for (u32 m = 0; m < 3; ++m) {
-            const u32 T = rules::kForceTables + rules::kForceModeSize * m;
+            const u32 T = da(rules::kForceTables + rules::kForceModeSize * m);
             put8(ee, T + 0x7C, u8((n / 30 + m) % 4));
             if ((n / 60) % 2) {
                 put8(ee, T + 0x50, 1);
@@ -190,29 +193,29 @@ u32 vary(Ee& ee, int mode) {
             putf(ee, T + 0x20, -0.1f), putf(ee, T + 0x24, 0.3f), putf(ee, T + 0x28, 0.8f);
             putf(ee, T + 4, (n / 25) % 2 ? 0.4f : 1.6f), putf(ee, T + 8, 0.7f);
         }
-        put8(ee, F_ + 0x465, u8((n / 20) % 4));
-        put8(ee, P + 0x10D3, u8((n / 70) % 2));
-        put8(ee, cond + kCourseKind, u8((n / 90) % 4));
+        put8(ee, fo(0x465), u8((n / 20) % 4));
+        put8(ee, po(0x10D3), u8((n / 70) % 2));
+        put8(ee, cond + cond_off(kCourseKind), u8((n / 90) % 4));
         put32(ee, vt + 0x20 + 4, kStubOptions), g_strength = s16((n / 15) % 3), g_turn = 1;
         break;
     }
     case 4: { // the steering offset's term
-        put32(ee, rules::kSteerSettings, u32(1 + (n / 50) % 2));
-        put8(ee, rules::kOffsetFeel, u8((n / 150) % 3));
+        put32(ee, da(rules::kSteerSettings), u32(1 + (n / 50) % 2));
+        put8(ee, da(rules::kOffsetFeel), u8((n / 150) % 3));
         for (u32 w = 0; w < 4; ++w) {
-            const u32 W = car + sim::layout::kWheel0 + sim::layout::kWheelSize * w;
+            const u32 W = car + car_off(sim::layout::kWheel0 + sim::layout::kWheelSize * w);
             putf(ee, W + 0x1C, wave(n + int(w) * 7, 36) * 0.05f), putf(ee, W + 0x18, wave(n + 11, 22) * 0.4f);
         }
-        if ((n / 25) % 2) putf(ee, F_ + 0x544, 0.1f), putf(ee, F_ + 0x548, -0.2f);
-        put8(ee, F_ + 0x465, u8((n / 100) % 2 ? 3 : 1));
-        put8(ee, P + 0x10D3, u8((n / 200) % 2));
+        if ((n / 25) % 2) putf(ee, fo(0x544), 0.1f), putf(ee, fo(0x548), -0.2f);
+        put8(ee, fo(0x465), u8((n / 100) % 2 ? 3 : 1));
+        put8(ee, po(0x10D3), u8((n / 200) % 2));
         break;
     }
     case 5: { // slow driving
-        putf(ee, F_ + 0x544, (n / 20) % 2 ? 0.3f : 0.6f), putf(ee, F_ + 0x548, 0.1f);
-        putf(ee, F_ + 0x468, wave(n, 30) * 0.2f);
-        put8(ee, F_ + 0x465, u8((n / 60) % 2 ? 3 : 0));
-        put32(ee, rules::kSteerSettings, 1), put8(ee, rules::kOffsetFeel, (n / 120) % 2 ? 2 : 0); // (the race's switch 1: slow is the offset's)
+        putf(ee, fo(0x544), (n / 20) % 2 ? 0.3f : 0.6f), putf(ee, fo(0x548), 0.1f);
+        putf(ee, fo(0x468), wave(n, 30) * 0.2f);
+        put8(ee, fo(0x465), u8((n / 60) % 2 ? 3 : 0));
+        put32(ee, da(rules::kSteerSettings), 1), put8(ee, da(rules::kOffsetFeel), (n / 120) % 2 ? 2 : 0); // (the race's switch 1: slow is the offset's)
         break;
     }
     default:
@@ -258,7 +261,7 @@ void add_taps_force(Taps& taps) {
                   rules::steer_force(t.car, t.rec.x, t.rec.layout, k, g, force_race(ee, car));
                   t.mem_i("pad force", b + 2, t.rec.x.force.out, 1);
                   // A player's car: the force x 127 whole, which the program still holds in $f0 at the return.
-                  const bool computer = u8(ee.r8(car + kF + 0x466) - 1) < 2 || ee.r8(car + kF + 0x467) != 0;
+                  const bool computer = u8(ee.r8(car + car_off(kF + 0x466)) - 1) < 2 || ee.r8(car + car_off(kF + 0x467)) != 0;
                   if (!computer) {
                       t.ret_f("force x 127", t.rec.x.force.scaled);
                       const float v = t.rec.x.force.scaled.host();

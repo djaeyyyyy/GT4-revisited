@@ -1,5 +1,7 @@
 #include "gt4r/race/car_pose.h"
 
+#include "race/wheel_fx.h"
+
 #include <algorithm>
 #include <array>
 
@@ -93,6 +95,14 @@ std::vector<Mat4> link_frames(const CarState& s, const CarSpec& spec, const std:
         out.push_back(basis(x, render::cross(z, x), z, p[0]));
     }
     return out;
+}
+
+float hub_moved(HubTrack& track, int w, int frame, const Mat4& view_proj, const render::Vec3& centre) {
+    std::array<float, 2>& last = track.ndc[size_t(w)];
+    const bool seen = track.frame[size_t(w)] == frame - 1;
+    const float moved = gt3r::race::hub_moved_on_screen(last, view_proj, centre);
+    track.frame[size_t(w)] = frame;
+    return seen ? moved : 0.0f;
 }
 
 bool wheel_turning(const WheelState& w, float step) { return std::fabs(w.spin_rate * step) * (180.0f / kPi) > 5.0f; }

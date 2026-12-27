@@ -41,6 +41,10 @@ struct FaceView {
     bool perfect_dark = false; // no light at all
 };
 FaceView face_view(const Widget& face);
+// A motion's lights at time t in place of the face's: each one's place as the direction toward it, in the world, with its
+// ambient, diffuse and specular; the others off (the motion library's light opcodes, 0x42D024 on).
+struct StageMotion;
+void light_by_motion(FaceView& view, const StageMotion& motion, float t);
 
 struct CarFaceSettings {
     FaceView view;

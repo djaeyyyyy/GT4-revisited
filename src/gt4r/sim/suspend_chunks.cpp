@@ -1,6 +1,7 @@
 #include "gt4r/sim/suspend_chunks.h"
 
 #include <bit>
+#include <cmath>
 #include <cstring>
 
 namespace gt4r::sim::suspend {
@@ -18,6 +19,21 @@ constexpr size_t kMaxLapRows = 65536;
 constexpr size_t kMaxBlobBytes = 1 << 20;
 
 void validate_launch_shell(const LaunchShell& v) {
+    need(v.menu_laps >= -1, "invalid GLCH menu laps");
+    if (v.spec_ii) {
+        const race::SpecIISwitches& s = *v.spec_ii;
+        need(int(s.gauges) >= -1 && int(s.gauges) <= 1 && s.transmission_volume >= 0 && s.transmission_volume <= 3,
+             "invalid GLCH Spec II switches");
+    }
+    size_t depth = 0;
+    for (const std::string& name : v.menu_stack) {
+        depth += name.size() + 1;
+        need(depth <= 0xFF && name.find('\0') == std::string::npos, "invalid GLCH menu stack");
+    }
+    need((v.saved_menu_stack.empty() || v.saved_menu_stack.size() == 0x100) && v.saved_menu_depth >= -1 &&
+             v.saved_menu_depth <= int(v.saved_menu_stack.size()), "invalid GLCH saved menu stack");
+    need(v.playlist_position >= 0 && v.playlist_position <= 128 && v.playlist_played.size() <= 128, "invalid GLCH playlist");
+    for (u8 played : v.playlist_played) need(played <= 1, "invalid GLCH played flag");
     need(v.entries.size() <= kMaxEntries, "GLCH entries over cap");
     need(v.entry_paints.size() == v.entries.size() || v.entry_paints.empty(), "GLCH entry paints do not match the entries");
     need(v.entry_enemies.size() == v.entries.size() || v.entry_enemies.empty(), "GLCH entry enemies do not match the entries");
@@ -31,10 +47,15 @@ void validate_launch_shell(const LaunchShell& v) {
     need(v.hand_over_step >= -1, "invalid GLCH hand-over step");
     need(v.player_was_held <= 1, "invalid GLCH held byte");
     need(v.bspec_start_valid <= 1, "invalid GLCH bspec start flag");
-    need(v.machine_line <= 1 && v.wrong_way <= 1, "invalid GLCH shell switch");
+    const JudgeState& j = v.judge;
+    need(v.machine_line <= 1 && j.wrong_way <= 1, "invalid GLCH shell switch");
+    need(std::isfinite(std::bit_cast<float>(j.wrong_prev)) && std::isfinite(std::bit_cast<float>(j.judge_v)) &&
+             std::isfinite(std::bit_cast<float>(j.goal_prev)), "invalid GLCH previous distance");
+    need(j.place <= (v.entries.empty() ? kMaxEntries : v.entries.size()), "invalid GLCH previous place");
+    need(j.pending_cones <= 4096 && j.progress.valid(), "invalid GLCH license progress");
     need(v.laps_ms.size() <= kMaxLapRows, "GLCH lap rows over cap");
     need(v.career_linked <= 1 && v.base_save_existed <= 1, "invalid GLCH career switch");
-    need(v.save_layout <= 1, "invalid GLCH save layout");
+    need(v.save_layout <= 2, "invalid GLCH save layout");
     need(v.series_entrants.size() <= kMaxEntries, "GLCH series entrants over cap");
     need(v.series_entrant_paints.size() == v.series_entrants.size() || v.series_entrant_paints.empty(),
          "GLCH series entrant paints do not match entrants");
@@ -143,8 +164,12 @@ Bytes encode_launch_shell(const LaunchShell& v) {
     w.u32v(v.top_speed_bits);
     w.u64v(v.license_line_bits);
     w.u32v(v.machine_speed_bits);
-    w.u8v(v.machine_line), w.u8v(v.wrong_way);
-    w.u32v(v.cones_met);
+    const JudgeState& j = v.judge;
+    w.u8v(v.machine_line), w.u8v(j.wrong_way);
+    w.u32v(j.wrong_prev), w.u32v(j.judge_v), w.u32v(j.goal_prev);
+    w.u32v(j.place), w.u32v(j.pending_cones);
+    w.s32v(j.progress.cones), w.s32v(j.progress.wrong_steps);
+    w.s32v(j.progress.contact_steps), w.s32v(j.progress.contact_timer), w.s32v(j.progress.frames);
     uints(w, v.laps_ms, kMaxLapRows);
     w.u32v(v.lap_begin_step), w.u32v(v.best_lap_begin), w.u32v(v.best_lap_end), w.u32v(v.lap_first);
     w.u64v(u64(v.best_run_ms)), w.u64v(u64(v.ghost_ms));
@@ -174,7 +199,18 @@ Bytes encode_launch_shell(const LaunchShell& v) {
     for (u16 x : v.bspec_book) w.u16v(x);
     fixed_bytes(w, v.bspec_course_marks.data(), v.bspec_course_marks.size());
     w.u8v(v.bspec_course_known);
-    w.bytes32(v.quick_work, kMaxBlobBytes);
+    w.s32v(v.menu_laps);
+    w.u8v(v.spec_ii ? 1 : 0);
+    if (v.spec_ii) {
+        const race::SpecIISwitches& s = *v.spec_ii;
+        w.u8v(s.bonnet_view), w.u8v(s.roof_view), w.u8v(s.interior_view), w.u8v(s.raised_view);
+        w.u8v(s.loose_chase), w.u8v(s.trigger_pressure), w.u8v(s.any_category);
+        w.s32v(s32(s.gauges)), w.s32v(s.transmission_volume), w.s32v(s.laps);
+    }
+    strings(w, v.menu_stack, 0xFF);
+    w.str32(v.menu_project), w.str32(v.menu_page), w.str32(v.menu_widget), w.str32(v.next_project), w.str32(v.next_arg);
+    w.s32v(v.saved_menu_depth), w.bytes32(v.saved_menu_stack, 0x100);
+    w.s32v(v.playlist_position), w.bytes32(v.playlist_played, 128);
     return w.finish();
 }
 
@@ -223,8 +259,12 @@ LaunchShell parse_launch_shell(ByteSpan bytes) {
     v.top_speed_bits = r.u32v();
     v.license_line_bits = r.u64v();
     v.machine_speed_bits = r.u32v();
-    v.machine_line = r.u8v(), v.wrong_way = r.u8v();
-    v.cones_met = r.u32v();
+    JudgeState& j = v.judge;
+    v.machine_line = r.u8v(), j.wrong_way = r.u8v();
+    j.wrong_prev = r.u32v(), j.judge_v = r.u32v(), j.goal_prev = r.u32v();
+    j.place = r.u32v(), j.pending_cones = r.u32v();
+    j.progress.cones = r.s32v(), j.progress.wrong_steps = r.s32v();
+    j.progress.contact_steps = r.s32v(), j.progress.contact_timer = r.s32v(), j.progress.frames = r.s32v();
     v.laps_ms = uints(r, kMaxLapRows);
     v.lap_begin_step = r.u32v(), v.best_lap_begin = r.u32v(), v.best_lap_end = r.u32v(), v.lap_first = r.u32v();
     v.best_run_ms = s64(r.u64v()), v.ghost_ms = s64(r.u64v());
@@ -232,7 +272,7 @@ LaunchShell parse_launch_shell(ByteSpan bytes) {
     // The saved game the race belongs to.
     v.career_linked = r.u8v(), v.base_save_existed = r.u8v(), v.save_layout = r.u8v();
     need(v.career_linked <= 1 && v.base_save_existed <= 1, "invalid GLCH career switch");
-    need(v.save_layout <= 1, "invalid GLCH save layout");
+    need(v.save_layout <= 2, "invalid GLCH save layout");
     v.save_card_id = r.str32();
     v.garage_key = r.u32v(), v.garage_serial = r.u32v();
     {
@@ -265,7 +305,25 @@ LaunchShell parse_launch_shell(ByteSpan bytes) {
     }
     v.bspec_course_known = r.u8v();
     need(v.bspec_course_known <= 1, "invalid GLCH bspec course byte");
-    v.quick_work = r.bytes32(kMaxBlobBytes);
+    v.menu_laps = r.s32v();
+    const auto flag = [&r] {
+        const u8 value = r.u8v();
+        need(value <= 1, "invalid GLCH Spec II flag");
+        return value != 0;
+    };
+    if (flag()) {
+        race::SpecIISwitches& s = v.spec_ii.emplace();
+        s.bonnet_view = flag(), s.roof_view = flag(), s.interior_view = flag(), s.raised_view = flag();
+        s.loose_chase = flag(), s.trigger_pressure = flag(), s.any_category = flag();
+        const s32 gauges = r.s32v();
+        need(gauges >= -1 && gauges <= 1, "invalid GLCH gauge mode");
+        s.gauges = race::SpecIISwitches::Gauges(gauges);
+        s.transmission_volume = r.s32v(), s.laps = r.s32v();
+    }
+    v.menu_stack = strings(r, 0xFF);
+    v.menu_project = r.str32(), v.menu_page = r.str32(), v.menu_widget = r.str32(), v.next_project = r.str32(), v.next_arg = r.str32();
+    v.saved_menu_depth = r.s32v(), v.saved_menu_stack = r.bytes32(0x100);
+    v.playlist_position = r.s32v(), v.playlist_played = r.bytes32(128);
     r.require_done("GLCH");
     validate_launch_shell(v);
     return v;
@@ -287,17 +345,28 @@ void validate_best_run(const BestRunChunk& v) {
     for (s64 x : v.current_sections) need(x >= -1, "invalid GBRN current section time");
 }
 
-void validate_ghost(const GhostChunk& v) {
+void validate_lap(const GhostLapChunk& v, bool best) {
     need(!v.seed_snapshot.empty() && v.seed_snapshot.size() <= kMaxGhostBlobBytes, "invalid GGHO seed snapshot size");
     need(v.record.size() <= kMaxGhostBlobBytes, "GGHO record over cap");
-    need(v.ms > 0, "invalid GGHO lap time");
+    need(v.license_run.size() <= kMaxGhostBlobBytes, "GGHO license run over cap");
+    need(best ? (v.ms > 0 && !v.frames.empty()) : (v.ms == -1 && v.license_run.empty()), "invalid GGHO lap time");
     need(v.frames.size() <= kMaxGhostFrames, "GGHO frame count over cap");
     need(v.sections.size() <= kMaxBestRunSections, "GGHO sections over cap");
     for (s64 x : v.sections) need(x >= -1, "invalid GGHO section time");
     need(v.given.empty() || v.given.size() == v.frames.size(), "GGHO given count does not match frames");
     need(v.held.size() <= v.frames.size(), "GGHO held count exceeds frames");
     need(v.from_line <= 1, "invalid GGHO from_line flag");
-    need(v.release_at == -1 || (v.release_at >= 0 && size_t(v.release_at) < v.frames.size()), "invalid GGHO release_at index");
+    need(v.release_at == -1 || (v.release_at >= 0 && v.release_at == s64(v.held.size()) - 1), "invalid GGHO release_at index");
+}
+
+void validate_ghost(const GhostChunk& v) {
+    need(v.best || v.current, "empty GGHO");
+    if (v.best) validate_lap(*v.best, true);
+    if (v.current) validate_lap(*v.current, false);
+    need(v.enabled || (!v.current && v.playing.empty()), "disabled GGHO has an active lap");
+    need(std::isfinite(v.start_v), "invalid GGHO lap start");
+    if (v.playing.empty()) need(v.at == 0, "GGHO cursor without playback");
+    else need(v.best && v.current && v.at <= v.best->frames.size(), "invalid GGHO playback cursor");
 }
 
 } // namespace
@@ -335,11 +404,9 @@ BestRunChunk parse_best_run(ByteSpan bytes) {
     return v;
 }
 
-Bytes encode_ghost(const GhostChunk& v) {
-    validate_ghost(v);
-    Writer w;
-    fixed_bytes(w, kGhostMagic.data(), kGhostMagic.size());
-    w.u32v(1);
+namespace {
+
+void write_lap(Writer& w, const GhostLapChunk& v) {
     w.bytes32(v.seed_snapshot, kMaxGhostBlobBytes);
     w.u64v(u64(v.ms));
     w.u32v(u32(v.sections.size()));
@@ -367,15 +434,11 @@ Bytes encode_ghost(const GhostChunk& v) {
         w.u32v(std::bit_cast<u32>(in.steer_angle));
         w.u8v(in.shift_lock), w.u8v(in.control);
     }
-    return w.finish();
+    w.bytes32(v.license_run, kMaxGhostBlobBytes);
 }
 
-GhostChunk parse_ghost(ByteSpan bytes) {
-    Reader r(bytes);
-    const Bytes magic = r.bytes(kGhostMagic.size());
-    need(std::equal(magic.begin(), magic.end(), kGhostMagic.begin()), "bad GGHO magic");
-    need(r.u32v() == 1, "unsupported GGHO version");
-    GhostChunk v;
+GhostLapChunk read_lap(Reader& r) {
+    GhostLapChunk v;
     v.seed_snapshot = r.bytes32(kMaxGhostBlobBytes);
     v.ms = s64(r.u64v());
     const u32 sn = r.u32v();
@@ -424,6 +487,45 @@ GhostChunk parse_ghost(ByteSpan bytes) {
         in.control = r.u8v();
         v.held.push_back(in);
     }
+    v.license_run = r.bytes32(kMaxGhostBlobBytes);
+    return v;
+}
+
+} // namespace
+
+Bytes encode_ghost(const GhostChunk& v) {
+    validate_ghost(v);
+    Writer w;
+    fixed_bytes(w, kGhostMagic.data(), kGhostMagic.size());
+    w.u32v(2);
+    w.u8v(v.best ? 1 : 0);
+    if (v.best) write_lap(w, *v.best);
+    w.u8v(v.current ? 1 : 0);
+    if (v.current) write_lap(w, *v.current);
+    w.bytes32(v.playing, kMaxGhostBlobBytes);
+    w.u32v(v.at), w.s32v(v.counter), w.s32v(v.counter_at_start);
+    w.u32v(std::bit_cast<u32>(v.start_v)), w.u8v(v.pit_flags);
+    w.u8v(v.enabled), w.u8v(v.shown), w.u8v(v.pads), w.u8v(v.held);
+    return w.finish();
+}
+
+GhostChunk parse_ghost(ByteSpan bytes) {
+    Reader r(bytes);
+    const Bytes magic = r.bytes(kGhostMagic.size());
+    need(std::equal(magic.begin(), magic.end(), kGhostMagic.begin()), "bad GGHO magic");
+    need(r.u32v() == 2, "unsupported GGHO version");
+    const auto flag = [&] {
+        const u8 n = r.u8v();
+        need(n <= 1, "invalid GGHO flag");
+        return n != 0;
+    };
+    GhostChunk v;
+    if (flag()) v.best = read_lap(r);
+    if (flag()) v.current = read_lap(r);
+    v.playing = r.bytes32(kMaxGhostBlobBytes);
+    v.at = r.u32v(), v.counter = r.s32v(), v.counter_at_start = r.s32v();
+    v.start_v = std::bit_cast<float>(r.u32v()), v.pit_flags = r.u8v();
+    v.enabled = flag(), v.shown = flag(), v.pads = flag(), v.held = flag();
     r.require_done("GGHO");
     validate_ghost(v);
     return v;

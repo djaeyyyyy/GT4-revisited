@@ -55,13 +55,15 @@ struct SkinVertex {
     bool packed = false;
     s32 ipos[3] = {0, 0, 0}, inormal[3] = {0, 0, 0}, iweight[4] = {0, 0, 0, 0};
     float scale = 1.0f;
+    u32 weight_unit = 0x3C010204u; // what an integer weight is multiplied by, a float's bits: 1/127, the unpacks' layout 1/128
 };
 struct SkinBlock {
     u32 dest = 0; // where the normals go in VU memory: 0x80 (lit), 0x40 (reflection pass), 0 none
     std::vector<SkinVertex> vertices;
     size_t end = 0; // the byte after the block
 };
-// The block at `at` (a packet's offset + its quadwords x 16). Throws FormatError.
+// The block at `at` (a packet's offset + its quadwords x 16). A packed block is stored as groups of vertices, or (the online
+// public test's disc) as VIF unpacks; its bytes say which. Throws FormatError.
 SkinBlock read_skin_block(ByteSpan mdls, size_t at, bool packed);
 
 // Every skinned vertex of a set by its stored position and normal (the floats to_gtm1 writes), so

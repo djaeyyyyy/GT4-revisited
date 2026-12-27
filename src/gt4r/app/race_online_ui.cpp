@@ -1,10 +1,9 @@
 #include "gt4r/app/race_online_ui.h"
 
 #include "gt4r/net/net_race.h"
-#include "gt4r/race/race_display.h"
-#include "gt4r/race/race_flow.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numeric>
 
@@ -12,18 +11,9 @@ namespace gt4r {
 
 namespace {
 
-// Text over the race's picture: its dark copy under it.
-void shadowed(Ui& ui, float x, float y, const std::string& s, Color c) {
-    ui.text(x + 1, y + 1, s, Color{0, 0, 0, u8(c.a * 3 / 4)});
-    ui.text(x, y, s, c);
-}
-
-std::string racing_names(const net::NetRace& net) {
-    std::string out;
-    for (const net::NetRace::Standing& s : net.standings())
-        if (!s.finished && !s.retired && !s.ours) out += (out.empty() ? "" : ", ") + s.player;
-    return out;
-}
+constexpr float kListTop = 122;                           // the players' list: under the lap times
+constexpr std::array<const char*, 4> kRows{"Resume", "Camera", "Gearbox", "Retire (back to lobby)"};
+constexpr std::array<OnlineRaceUi::Choice, 4> kChoices{OnlineRaceUi::Choice::Resume, OnlineRaceUi::Choice::Camera, OnlineRaceUi::Choice::Gearbox, OnlineRaceUi::Choice::Retire};
 
 } // namespace
 
@@ -32,91 +22,94 @@ void OnlineRaceUi::frame(net::NetRace& net, double dt) {
     messages_.tick(dt);
 }
 
-void OnlineRaceUi::draw_race(Ui& ui, const net::NetRace& net, const std::vector<Label>& labels, const std::vector<int>& places) {
-    const std::vector<net::NetRace::Standing> cars = net.standings();
-    // The names, the far ones first.
-    std::vector<Label> order = labels;
-    std::stable_sort(order.begin(), order.end(), [](const Label& a, const Label& b) { return a.distance > b.distance; });
-    for (const Label& l : order) {
-        if (!l.seen || l.car >= cars.size() || cars[l.car].ours || cars[l.car].retired || l.distance > 150) continue;
-        const net::NetRace::Standing& c = cars[l.car];
-        const float fade = std::clamp((150 - l.distance) / 40, 0.0f, 1.0f);
-        const float w = Ui::text_width(c.player) + 8;
-        const u8 a = u8((c.ghost ? 110 : 220) * fade);
-        ui.fill_round(l.x - w / 2, l.y - 13, w, 13, 3, Color{0, 0, 0, u8(a / 2)});
-        ui.text(l.x - w / 2 + 4, l.y - 12, c.player, Color{255, 255, 255, a});
-    }
-    // The players in race order.
-    std::vector<size_t> by_place(cars.size());
-    std::iota(by_place.begin(), by_place.end(), size_t(0));
-    std::stable_sort(by_place.begin(), by_place.end(), [&](size_t a, size_t b) { return a < places.size() && b < places.size() && places[a] < places[b]; });
-    float y = 122;
-    for (size_t k = 0; k < by_place.size(); ++k) {
-        const net::NetRace::Standing& c = cars[by_place[k]];
-        const Color color = c.retired ? Color{150, 150, 150, 160} : c.ours ? Color{255, 214, 90, 235} : Color{255, 255, 255, 220};
+void OnlineRaceUi::draw_race(Ui& ui, const net::NetRace& net, const std::vector<gt3r::OnlineRaceLabel>& labels, const std::vector<int>& places) {
+    std::vector<gt3r::OnlineRaceCar> cars;
+    for (const net::NetRace::Standing& s : net.standings()) {
+        gt3r::OnlineRaceCar c;
+        c.name = s.player;
+        c.ours = s.ours, c.retired = s.retired, c.finished = s.finished, c.ghost = s.ghost;
         // (with the map's letter: the car's entry)
-        std::string line = std::to_string(k + 1) + "  " + Ui::elide(c.player, 92) + (by_place[k] < net.seats().size() ? std::string("  ") + char('A' + std::min<size_t>(net.seats()[by_place[k]], 25)) : std::string());
-        if (c.retired) line += "  out";
-        else if (c.finished) line += "  finished";
-        else if (const std::string why = c.ghost ? c.ghost_reason : ""; !why.empty() && why != "the start" && why != "finished") line += why.rfind("round trip", 0) == 0 ? "  (slow link)" : "  (" + why + ")";
-        shadowed(ui, ui.width() - 8 - Ui::text_width(line), y, line, color);
-        y += 12;
+        if (s.car < net.seats().size()) c.letter = char('A' + std::min<size_t>(net.seats()[s.car], 25));
+        if (s.ghost && std::string(s.ghost_reason).rfind("round trip", 0) == 0) c.note = "slow link";
+        cars.push_back(std::move(c));
     }
-    float my = 262;
-    for (const net::RaceMessages::Line& m : messages_.lines()) {
-        const u8 a = u8(255 * m.opacity);
-        ui.text_center(my + 1, m.text, Color{0, 0, 0, u8(a * 3 / 4)});
-        ui.text_center(my, m.text, Color{255, 255, 255, a});
-        my += 13;
-    }
+    std::vector<size_t> order(cars.size());
+    std::iota(order.begin(), order.end(), size_t(0));
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return a < places.size() && b < places.size() && places[a] < places[b]; });
+    gt3r::draw_online_names(ui, cars, labels);
+    gt3r::draw_online_list(ui, cars, order, ui.width() - 8, kListTop);
 }
 
-void OnlineRaceUi::draw_waiting(Ui& ui, const net::NetRace& net) {
-    if (net.phase() == net::NetRace::Phase::Racing || net.phase() == net::NetRace::Phase::Over || (net.phase() == net::NetRace::Phase::Ready && net.start_in() < 0.3)) return;
-    const char* text = net.phase() == net::NetRace::Phase::Loading ? "Waiting for the other players..." : "Everyone is here.";
-    const float w = Ui::text_width(text) + 24;
-    ui.fill_round((ui.width() - w) / 2, 250, w, 20, 5, Color{0, 0, 0, 160});
-    ui.text_center(254, text, colors::kText);
+void OnlineRaceUi::draw_messages(Ui& ui, const net::NetRace& net) {
+    float y = 80;
+    auto line = [&](const std::string& text, float opacity) {
+        const float w = std::ceil(Ui::text_width(text)) + 16, x = std::floor((ui.width() - w) / 2);
+        ui.fill(x, y, w, 18, Color{0, 0, 0, u8(170 * opacity)});
+        ui.text(x + 8, y + 5, text, Color{colors::kText.r, colors::kText.g, colors::kText.b, u8(255 * opacity)});
+        y += 20;
+    };
+    if (net.phase() == net::NetRace::Phase::Loading) line("Waiting for the other players...", 1);
+    else if (net.phase() == net::NetRace::Phase::Ready) line("Get ready!", 1);
+    for (const net::RaceMessages::Line& m : messages_.lines()) line(m.text, m.opacity);
 }
 
-void OnlineRaceUi::draw_pause(Ui& ui, bool host, bool leaving) {
-    const float w = 340, h = 84, x = (ui.width() - w) / 2, y = 130;
-    ui.fill_round(x, y, w, h, 6, Color{12, 14, 20, 225});
-    ui.frame_round(x, y, w, h, 6, 1, colors::kOutline);
-    ui.text_center(y + 10, "The race goes on", colors::kAccent);
-    if (leaving) {
-        ui.text_center(y + 30, host ? "Leave the race? The others race on; the lobby stays." : "Leave the race? The lobby stays.", colors::kText);
-        ui.text_center(y + 58, "{Cross}: leave   {Triangle}: race on", colors::kDim);
-    } else {
-        ui.text_center(y + 30, "It stops for nobody: the car rolls on without you.", colors::kDim);
-        ui.text_center(y + 58, "{Start}: race on   {Square}: leave the race", colors::kDim);
+void OnlineRaceUi::draw_pause_note(Ui& ui) {
+    // (under the window: the mirror and the time are above it)
+    const std::string note = "Online: the race goes on, your car has no input";
+    const float nw = std::ceil(Ui::text_width(note)) + 16, nx = std::floor((ui.width() - nw) / 2);
+    ui.fill(nx, 222, nw, 18, Color{0, 0, 0, 170});
+    ui.text(nx + 8, 227, note, colors::kAccent);
+    const float w = ui.touch() ? 110 : 145;
+    options_ = {ui.safe().right() - w - 5, ui.safe().y + 4, w, ui.touch() ? 46.0f : 32.0f};
+    gt3r::menu_button(ui, options_, ui.touch() ? "More options" : "{Select} More options");
+    ui.touch_first(options_);
+}
+
+bool OnlineRaceUi::options_tapped(const App& app) const {
+    for (const auto& a : app.pointer())
+        if (a.kind == gt3r::MenuAction::Kind::Click && options_.contains(a.x, a.y)) return true;
+    return false;
+}
+
+OnlineRaceUi::Choice OnlineRaceUi::update_list(App& app, const MenuInput& m) {
+    using Kind = gt3r::MenuAction::Kind;
+    if (retire_.active()) return retire_.update(m, app.pointer()) ? Choice::Retire : Choice::None;
+    for (const auto& a : app.pointer()) {
+        if (a.kind == Kind::Back) return Choice::Resume;
+        if (a.kind != Kind::Hover && a.kind != Kind::Click) continue;
+        const auto* hit = hits_.at(a.x, a.y);
+        if (!hit) continue;
+        row_ = hit->id;
+        if (a.kind == Kind::Click) {
+            if (kChoices[size_t(row_)] != Choice::Retire) return kChoices[size_t(row_)];
+            retire_.ask("Retire from the race?", "You will return to the lobby.", "Retire");
+            return Choice::None;
+        }
     }
+    const int n = int(kRows.size());
+    row_ = (row_ + m.vertical() + n) % n;
+    if (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Start)) return Choice::Resume;
+    return m.pressed(PadButton::Cross) ? kChoices[size_t(row_)] : Choice::None;
 }
 
-void OnlineRaceUi::draw_results_hint(Ui& ui, const net::NetRace& net, bool host) {
-    std::string line;
-    if (net.lost()) line = "The connection was lost.   {Cross}: back to the menus";
-    else if (net.all_done()) line = host ? "{Cross}: everyone back to the lobby" : "The host takes everyone back to the lobby.   {Cross}: wait in the menus";
-    else line = "Still racing: " + racing_names(net) + (host ? "   {Square}: end the race now" : "   {Cross}: wait in the menus");
-    ui.fill(0, Ui::kHeight - 18, ui.width(), 18, Color{0, 0, 0, 170});
-    ui.text_center(Ui::kHeight - 14, line, colors::kText);
-}
-
-void OnlineRaceUi::draw_left(Ui& ui, const net::NetRace& net, bool host) {
-    std::vector<net::NetRace::Standing> cars = net.standings();
-    std::stable_sort(cars.begin(), cars.end(), [](const auto& a, const auto& b) {
-        if (a.finished != b.finished) return a.finished;
-        return a.finished && a.time_units < b.time_units;
-    });
-    const float w = 360, h = 44 + 16 * float(cars.size()), x = (ui.width() - w) / 2, y = 90;
-    ui.fill_round(x, y, w, h, 6, Color{12, 14, 20, 215});
-    ui.text_center(y + 10, "You left the race", colors::kAccent);
-    for (size_t i = 0; i < cars.size(); ++i) {
-        const float ry = y + 32 + 16 * float(i);
-        ui.text(x + 14, ry, cars[i].player, cars[i].ours ? colors::kAccent : colors::kText);
-        ui.text_right(x + w - 14, ry, cars[i].finished ? race::format_lap_time(cars[i].time_units / 3) : cars[i].retired ? std::string("out") : std::string("racing"), colors::kDim);
+void OnlineRaceUi::draw_list(Ui& ui, const std::string& view, bool automatic) {
+    const auto& p = ui.palette();
+    const float pitch = ui.touch() ? 46 : 30;
+    const float w = std::min(ui.safe().w - 16, 380.0f), h = 44 + pitch * float(kRows.size());
+    const float x = ui.safe().x + (ui.safe().w - w) / 2, y = ui.safe().y + (ui.safe().h - h) / 2;
+    ui.fill(0, 0, ui.width(), ui.height(), Color{0,0,0,126});
+    ui.fill(x, y, w, h, p.paper);
+    ui.gradient({x, y, w, 44}, p.chrome, p.panel);
+    ui.label({x + 12, y, w - 24, 44}, "Online race in progress", 19, p.ink, 0, gt3r::FontFace::Title);
+    hits_.clear();
+    for (size_t i = 0; i < kRows.size(); ++i) {
+        const gt3r::UiRect r{x, y + 44 + float(i) * pitch, w, pitch};
+        const std::string value = kChoices[i] == Choice::Camera ? view :
+                                  kChoices[i] == Choice::Gearbox ? automatic ? "Automatic" : "Manual" : "";
+        gt3r::menu_row(ui, r, kChoices[i] == Choice::Retire ? "Retire to lobby" : kRows[i], value, int(i) == row_, true);
+        hits_.add(r, int(i));
     }
-    draw_results_hint(ui, net, host);
+    retire_.draw(ui);
 }
 
 } // namespace gt4r

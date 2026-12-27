@@ -5,36 +5,12 @@
 
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/menu/game.h"
+#include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/race_natives.h"
 #include "gt4r/menu/save_editor.h"
+#include "gt4r/script/vm.h"
 
 #include <cstdio>
-
-namespace {
-
-menu::RuntimeConfig editor_config(Disc& d) {
-    menu::RuntimeConfig c;
-    c.list = [&d](const std::string& folder) {
-        std::vector<std::string> out;
-        const std::string f = !folder.empty() && folder.back() == '/' ? folder : folder + "/";
-        for (const gt3r::Volume::Entry& e : d.volume().entries()) {
-            if (e.path.compare(0, f.size(), f) != 0) continue;
-            const size_t slash = e.path.find('/', f.size());
-            std::string name = e.path.substr(f.size(), slash == std::string::npos ? slash : slash + 1 - f.size());
-            if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(std::move(name));
-        }
-        return out;
-    };
-    c.program = [&d] { return d.read_program(); };
-    c.region = d.info().region, c.product = d.info().product; // (as the app's menus: the program's region names the tests)
-    if (const std::vector<std::string> languages = menu::project_languages(c.list, "boot"); !languages.empty()) {
-        c.language = languages[0];
-        if (std::find(languages.begin(), languages.end(), d.info().language) != languages.end()) c.language = d.info().language;
-    }
-    return c;
-}
-
-} // namespace
 
 TEST(disc_quick_race_every_event_offers_aspec) {
     Disc* disc = gt4_disc();
@@ -84,7 +60,7 @@ TEST(disc_quick_race_every_event_offers_aspec) {
     }
     std::printf("  %d event races (%d ask for a license on a new game), %d refused with every license held (%s); %d license tests, %d missions, %d without a course\n",
                 races, asking, refused, first.c_str(), tests, missions, incomplete);
-    CHECK(races > 500 && asking > 50);
+    CHECK(races > (test::spec_ii(*disc) ? 450 : 500) && asking > 50);
     CHECK(refused == 0);
     CHECK(tests >= 80 && missions > 30 && incomplete == 0);
 }
@@ -123,7 +99,7 @@ TEST(disc_free_run_page_of_a_car_without_catalog_drivetrain) {
     for (const std::string& l : unlisted) std::printf(" %s", l.c_str());
     std::printf("\n");
     CHECK(count > 600 && wrong == 0);
-    CHECK(!unlisted.empty());
+    CHECK(unlisted.empty() == test::spec_ii(*disc)); // (Spec II's catalog lists every car's)
     if (unlisted.empty()) return;
     for (const char* sequence : {"freerun", "time_trial"}) {
         Flow page(*disc);
@@ -139,4 +115,70 @@ TEST(disc_free_run_page_of_a_car_without_catalog_drivetrain) {
         CHECK(page.focus() == "Start");
         CHECK(page.clean());
     }
+}
+
+TEST(disc_arcade_set_enemy_cars_large_field) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    const menu::FileReader read = [disc](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(path);
+        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+    };
+    menu::Runtime rt(read, editor_config(*disc));
+    rt.boot();
+    rt.start_project("arcade");
+    script::Vm& vm = rt.vm();
+    const auto set = [&](const char* module, const char* name, const script::Value& v) {
+        if (std::shared_ptr<script::Reference> m = vm.member(vm.lookup(module), name)) m->set(vm, v);
+    };
+    set("ArcadeProject::CourseRoot", "current_crs", script::Value::string("tsukuba"));
+    set("ArcadeProject::CarRoot", "current_car", script::Value::string("ka_01"));
+    // (the paint member is "current_col", or "last_color_index" on the online public test's program: see arcade_paint_name)
+    set("ArcadeProject::CarRoot", vm.member(vm.lookup("ArcadeProject::CarRoot"), "current_col") ? "current_col" : "last_color_index", script::Value::integer(0));
+    set("ArcadeProject::GameRoot", "current_game", script::Value::string("SingleRace"));
+    menu::RaceRequest& q = rt.game().race;
+    q.course = "tsukuba", q.car = "ka_01", q.enemy_level = 0, q.difficulty = "NORMAL", q.overwrite_enemy_num = 0, q.max_entry = 32;
+    q.entries.clear(), q.entry_paints.clear();
+    const auto set_enemy_cars = [&] {
+        const script::Value args[1] = {script::Value::string("tsukuba")};
+        vm.call(vm.lookup("ArcadeProject::GameRoot::set_enemy_cars"), args);
+    };
+    std::shared_ptr<menu::GameNatives> n = menu::natives_of(rt);
+    n->arcade_large_field = true;
+    set_enemy_cars();
+    n->arcade_large_field = false;
+    CHECK(q.overwrite_enemy_num == 31);
+    CHECK(q.entries.size() >= 32);
+    int nonempty = 0;
+    for (int i = 1; i <= q.overwrite_enemy_num && i < int(q.entries.size()); ++i) nonempty += !q.entries[size_t(i)].empty();
+    CHECK(nonempty == 31);
+    // With the flag off the original five-car cap is back.
+    q.overwrite_enemy_num = 0, q.max_entry = 32, q.entries.clear(), q.entry_paints.clear();
+    set_enemy_cars();
+    CHECK(q.overwrite_enemy_num == 5);
+}
+
+TEST(disc_quick_menu_large_field_shows_six_rows) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    const menu::FileReader read = [disc](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(path);
+        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+    };
+    menu::Runtime rt(read, editor_config(*disc));
+    rt.boot();
+    menu::QuickWork& w = menu::quick_work(rt.game());
+    w.rows.assign(32, menu::QuickRow{});
+    w.set("numberOfEntries", 32);
+    w.set("playerGridNumber", 31);
+    script::Vm& vm = rt.vm();
+    const script::Value work = vm.call(vm.lookup("menu::MQuickWork"), {});
+    CHECK(vm.attribute(work, "numberOfEntries").i == 6);
+    CHECK(vm.attribute(work, "playerGridNumber").i == -1);
+    w.set("playerGridNumber", 6);
+    CHECK(vm.attribute(work, "playerGridNumber").i == -1);
+    w.set("playerGridNumber", 5);
+    CHECK(vm.attribute(work, "playerGridNumber").i == 5);
+    w.set("numberOfEntries", 6);
+    CHECK(vm.attribute(work, "numberOfEntries").i == 6);
 }

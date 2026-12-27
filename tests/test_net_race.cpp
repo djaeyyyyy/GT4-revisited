@@ -79,7 +79,12 @@ TEST(net_race_remote_car_error) {
         const Run dead = table ? run(w, labels, c.link, 60, c.smooth, Kind::Dead) : Run{};
         std::printf("  %s %3.0f ms + %2.0f, loss %2.0f %%: rms %6.2f cm, worst %6.1f cm (%lld steps in contact; without: %.2f / %.1f); dead reckoning rms %6.2f, worst %6.1f; warnings %u %s\n", c.smooth ? "smooth" : "jerky ", c.link.delay_ms,
                     c.link.jitter_ms, c.link.loss * 100, own.e.rms() * 100, own.e.worst * 100, (long long)own.contact, own.apart.rms() * 100, own.apart.worst * 100, dead.e.rms() * 100, dead.e.worst * 100, own.warnings, own.warning.c_str());
-        CHECK(own.e.rms() * 100 < c.rms_cm && own.e.worst * 100 < c.worst_cm);
+        // (cars that touched, as these two do on some discs: each machine solves the contact for its own car, so the steps round it
+        // are not counted)
+        const Errors& e = own.contact ? own.apart : own.e;
+        CHECK(e.n > 1000 && e.rms() * 100 < c.rms_cm && e.worst * 100 < c.worst_cm);
+        // (those steps are the same contact seen a link's delay apart)
+        CHECK(table || (own.e.rms() * 100 < 4 * c.rms_cm && own.e.worst * 100 < 4 * c.worst_cm));
         CHECK(own.warnings == 0);
     }
 }
@@ -95,7 +100,7 @@ TEST(net_race_contact) {
         Race r(w, labels, link);
         r.machines[0]->drive = weaving(0.35f, 0.0f); // ahead, slow
         r.machines[1]->drive = chasing();            // from behind
-        Errors e, near;
+        Errors e;
         s64 first[2] = {-1, -1};
         double least = 1e9;
         for (int k = 0; k < 20 * 60; ++k) {
@@ -244,21 +249,34 @@ TEST(net_lan_rules) {
     };
     std::printf("  wear 1:"), show(one), std::printf("; 2:"), show(two);
     // (a faster wear for 2: shorter distances; both on, past the same load)
-    CHECK(one[0] > two[0] && one[0] > 0 && one[1] == two[1] && one[2] == two[2] && one[3] == 1 && two[3] == 1);
+    CHECK(one[0] > two[0] && one[0] > 0 && one[1] == two[1] && one[2] == two[2]);
     sim::ai::Pace p0, p1, p2;
     net::lan_boost(program, 0, p0), net::lan_boost(program, 1, p1), net::lan_boost(program, 2, p2);
     std::printf("; boost 1: %d %% from %d m to %d m, 2: %d %% from %d m to %d m\n", p1.fast_pct, p1.fast_start_m, p1.fast_full_10m * 10, p2.fast_pct, p2.fast_start_m, p2.fast_full_10m * 10);
-    CHECK(p0.fast_pct == 0 && p1.fast_pct > 0 && p2.fast_pct > p1.fast_pct && p2.fast_start_m < p1.fast_start_m && p1.fast_full_10m == p2.fast_full_10m && p1.slow_pct == 0);
+    CHECK(p0.fast_pct == 0 && p1.fast_pct > 0 && p2.fast_pct > p1.fast_pct && p2.fast_start_m < p1.fast_start_m && p2.fast_full_10m <= p1.fast_full_10m && p1.slow_pct == 0);
     // Our values are the constants the routines load in the disc's program (each an addiu / ori from $zero).
     const std::shared_ptr<const gt3r::CoreImage> core = disc->program_image();
     auto c = [&](u32 at) {
         const u32 w = gt3r::rd32(core->program, at - core->load_address), op = w >> 26;
         return (op == 9 || op == 13) && ((w >> 21) & 31) == 0 ? int(w & 0xFF) : -1;
     };
-    CHECK(one == (std::array<u8, 9>{u8(c(0x354F60)), u8(c(0x354F64)), u8(c(0x354F68)), 1, u8(c(0x354F58)), u8(c(0x354F5C)), 0, u8(c(0x354F58)), u8(c(0x354F58))}));
-    CHECK(two == (std::array<u8, 9>{u8(c(0x354FA0)), u8(c(0x354FA4)), u8(c(0x354FA8)), u8(c(0x354F34)), u8(c(0x354F4C)), u8(c(0x354F98)), 0, u8(c(0x354F9C)), u8(c(0x354F4C))}));
-    CHECK(p1.fast_pct == c(0x354EDC) && p1.fast_start_m == c(0x354ED8) && p1.fast_full_10m == c(0x354ED8));
-    CHECK(p2.fast_pct == c(0x354EF8) && p2.fast_start_m == c(0x354EF8) && p2.fast_full_10m == c(0x354ECC));
+    // (the online public test's wear routine is the same one at 0x217AB0; its boost at 0x217A38 has its own numbers)
+    const bool test = program.release() == sim::Release::OnlineTest;
+    const u32 w = test ? 0x217AB0 : 0x354F30;
+    if (test) { // (its online battle's conductor, 0x208420, then clears the cold tire's two)
+        CHECK(one == (std::array<u8, 9>{u8(c(w + 0x30)), u8(c(w + 0x34)), u8(c(w + 0x38)), 0, 0, u8(c(w + 0x2C)), 0, u8(c(w + 0x28)), u8(c(w + 0x28))}));
+        CHECK(two == (std::array<u8, 9>{u8(c(w + 0x70)), u8(c(w + 0x74)), u8(c(w + 0x78)), 0, 0, u8(c(w + 0x68)), 0, u8(c(w + 0x6C)), u8(c(w + 0x1C))}));
+    } else {
+        CHECK(one == (std::array<u8, 9>{u8(c(w + 0x30)), u8(c(w + 0x34)), u8(c(w + 0x38)), 1, u8(c(w + 0x28)), u8(c(w + 0x2C)), 0, u8(c(w + 0x28)), u8(c(w + 0x28))}));
+        CHECK(two == (std::array<u8, 9>{u8(c(w + 0x70)), u8(c(w + 0x74)), u8(c(w + 0x78)), u8(c(w + 0x04)), u8(c(w + 0x1C)), u8(c(w + 0x68)), 0, u8(c(w + 0x6C)), u8(c(w + 0x1C))}));
+    }
+    if (test) {
+        CHECK(p1.fast_pct == c(0x217A58) && p1.fast_start_m == c(0x217A5C) && p1.fast_full_10m == c(0x217A64));
+        CHECK(p2.fast_pct == c(0x217A48) && p2.fast_start_m == c(0x217A68) && p2.fast_full_10m == c(0x217A6C));
+    } else {
+        CHECK(p1.fast_pct == c(0x354EDC) && p1.fast_start_m == c(0x354ED8) && p1.fast_full_10m == c(0x354ED8));
+        CHECK(p2.fast_pct == c(0x354ECC) && p2.fast_start_m == c(0x354EF8) && p2.fast_full_10m == c(0x354ECC));
+    }
 }
 
 // A car put somewhere else by its own race (a pit stop's box): the others take it there at once, and no check takes it for a

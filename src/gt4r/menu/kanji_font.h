@@ -51,11 +51,13 @@ struct KanjiFont {
 // The double-byte font a language's menus load, the first of these the disc has: Gran Turismo
 // 4 picks `jp_menu.kf`, `kr_menu.kf` or `tw_menu.kf` by its region and none for the US and
 // Europe (0x108D80), the Simplified Chinese program `cn_menu.kf` (0x108DD8 in SCCS-60002); Prologue `unicode.kf` for Japanese, `big5.kf` for Chinese (0x4439D8).
-// `language` is a project's language folder ("JP", "TW", "US").
-std::vector<std::string> kanji_font_paths(std::string_view language);
+// `language` is a project's language folder ("JP", "TW", "US"). `online_test`: the online public test's program, which loads
+// Japan's for the US and Europe too (0x105728 in SCUS-97436).
+std::vector<std::string> kanji_font_paths(std::string_view language, bool online_test = false);
 // The double-byte font a Gran Turismo 4 program's race display loads by its region (0x108D80, its race choice):
-// "font/jp_race.kf", "font/kr_race.kf", "font/tw_race.kf", "font/cn_race.kf"; empty for "us" and "uk".
-std::string race_kanji_font_path(std::string_view region);
+// "font/jp_race.kf", "font/kr_race.kf", "font/tw_race.kf", "font/cn_race.kf"; empty for "us" and "uk",
+// except in the online public test's program (`online_test`), which loads Japan's for them.
+std::string race_kanji_font_path(std::string_view region, bool online_test = false);
 // The system font file a Gran Turismo 4 program loads by its region (0x108CB8): "font/kr_system.fnt" for "kr",
 // "font/tw_system.fnt" for "tw", "font/cn_system.fnt" for "cn", "font/system.fnt" for any other (Japan's too). Every
 // Prologue has "font/system.fnt" alone.

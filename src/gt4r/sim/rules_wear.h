@@ -73,7 +73,8 @@ template <class X, class V> void wear_fields(X& x, V&& v) {
 // wheel not on surface 1 wears (+0xAC) by its sliding measure (more for a braked or driven wheel's slip, at most +0x24) x
 // its tire record's wear rate x its load term (P + 0x1088 + 4 axle + load x P + 0x1090 + 4 axle, at least 0) x the step,
 // and shows that rate x 255 (at most 255) in its level.
-void tire_wear(ex::Car& c, WearExtra& x, const TireExtra& t, const WheelLayout& l, const WearRules& k);
+// The online public test's (0x215B18, `online_test`) adds to the sliding measure half the wheel's camber force over its peak force.
+void tire_wear(ex::Car& c, WearExtra& x, const TireExtra& t, const WheelLayout& l, const WearRules& k, bool online_test = false);
 
 // 0x367C90 (the conductor's configuration, 0x34CA20): the block cleared (0x3678A8); the second wear's rules from the
 // program's table 0x620B60 when `second_on` (0x367AF8: the conductor's virtual +0x58, 1 for a single race, off on a loose
@@ -94,16 +95,12 @@ void new_tire(ex::Car& c, WearExtra& x, int wheel, const WearRules& k);
 // false (nothing done) with both wears off or on the pit lane.
 bool wear_grip(ex::Car& c, WearExtra& x, const TireExtra& t, const WheelLayout& l, const WearRules& k);
 
-// 0x579330: the program's shared random stream (its state at 0x874D50): state x 17 + 17, the value the state xor the state with
-// its halves swapped. 0x578598 / 0x579398: that as a float in 0 .. 1 (built from its bits) times `scale`.
-u32 random_next(u32& state);
-F random_float(u32& state, F scale);
-constexpr u32 kRandomState = 0x874D50;
+constexpr u32 kRandomState = 0x874D50; // the program's shared random stream's state (ProgramRandom; 0x579398)
 
 // 0x35A678 (phase 22): each wheel's flap (wheel +0xC0, its rate +0xC4): a pendulum on a spring of 500 and a damping of 10,
 // pushed toward a random target in -1 .. 1 whose reach grows with the hub's speed (a tenth of it, at most 2, less 1), within
-// -1 .. 1.
-void flaps(ex::Car& c, const WheelLayout& l, u32& random_state);
+// -1 .. 1. (The online public test takes the console's clock as each number's state; here the stream goes on.)
+void flaps(ex::Car& c, const WheelLayout& l, u32& random_state, bool online_test = false);
 
 // 0x3F38D8 (phase 11): each wheel's brake heat (wheel +0xA4): heating by the axle's brake torque times its
 // tire's radius, the brake pressure and the rim's speed (none while the brake pedal is up), cooling by the speed

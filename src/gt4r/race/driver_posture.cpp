@@ -98,6 +98,23 @@ Cockpit read_posture_cockpit(ByteSpan file, bool co_driver) {
     return c;
 }
 
+void move_to_other_side(Cockpit& c) {
+    const V3 move{-c.seat.x + -c.seat.x, f(0), f(0)};
+    c.wheel = c.wheel + move;
+    c.pedal[0] = c.pedal[0] + move;
+    c.pedal[1] = c.pedal[1] + move;
+    c.seat = c.seat + move;
+    for (V3* p : {&c.lever, &c.place_6c, &c.place_third}) p->x = -p->x;
+}
+
+bool seat_driver(std::vector<Cockpit>& seats, bool left) {
+    if (seats.empty()) return false;
+    const Cockpit& driver = seats[0];
+    if (driver.handlebars || driver.seat.x == f(0) || (driver.seat.x < f(0)) == left) return false;
+    for (Cockpit& c : seats) move_to_other_side(c);
+    return true;
+}
+
 DriverRecord blend_records(const DriverRecord& a, const DriverRecord& b, F t) {
     if (t == f(0)) return a;
     if (t == f(1)) return b;
@@ -313,7 +330,7 @@ PostureInput driving_posture(const Cockpit& c, const DriverRecord& r, V3 pos, V3
     k.chest_offset_world = {zero, chest_up, zero};
     const int hand = set_places(p, c, V3{zero, seat_up, seat_back});
     p.lever[1] = turned_about(c.place_6c);
-    p.lever[2] = style == 3 ? turned_about({f(0.512999952f), f(1.02199996f), f(-0.104999997f)}) : turned_about(c.place_6c);
+    p.lever[2] = style == 3 ? turned_about(c.place_third) : turned_about(c.place_6c);
     if (!c.handlebars) {
         k.wrist_phase[0][hand] = r.at(0xB4);
         k.wrist_phase[1][hand] = r.at(0xCC);

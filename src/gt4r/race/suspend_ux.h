@@ -24,7 +24,6 @@ enum class ManualCaptureResultAction { StayPaused, ExitWithoutResult };
 inline ManualCaptureResultAction manual_capture_result_action(bool checkpoint_written) {
     return checkpoint_written ? ManualCaptureResultAction::ExitWithoutResult : ManualCaptureResultAction::StayPaused;
 }
-inline const char* manual_capture_menu_item() { return "SUSPEND & EXIT"; }
 
 // Writer codec policy, matching GT3R #766 (zstd-3 for manual/diagnostic, zlib-1 for background/close).
 inline gt3r::sim::exact::suspend::Compression manual_compression_codec() {

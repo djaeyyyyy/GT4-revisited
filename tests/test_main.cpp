@@ -10,12 +10,14 @@
 #include "test_framework.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 #if defined(_WIN32)
@@ -167,6 +169,34 @@ std::string run_command(std::string cmd, int& status) {
     return text;
 }
 
+// A crashed worker can leave only timestamped log lines. Accept the entire summary or none of its numbers.
+bool batch_summary(std::string_view line, size_t count, int& ran, int& skipped, int& failed) {
+    if (line.ends_with('\r')) line.remove_suffix(1);
+    auto field = [&](int& n, std::string_view suffix) {
+        auto [end, error] = std::from_chars(line.data(), line.data() + line.size(), n);
+        if (error != std::errc{} || n < 0) return false;
+        line.remove_prefix(size_t(end - line.data()));
+        if (!line.starts_with(suffix)) return false;
+        line.remove_prefix(suffix.size());
+        return true;
+    };
+    int r, s, f;
+    if (!field(r, " run, ") || !field(s, " skipped, ") || !field(f, " failed checks") || !line.empty() || size_t(r) + size_t(s) != count)
+        return false;
+    ran = r, skipped = s, failed = f;
+    return true;
+}
+
+TEST(test_runner_batch_summary) {
+    int ran = 0, skipped = 0, failed = 0;
+    CHECK(!batch_summary("2026-12-21 16:37:17.302 gt4r_tests", 3, ran, skipped, failed));
+    CHECK(!batch_summary("2 run, 1 skipped, 0", 3, ran, skipped, failed));
+    CHECK(!batch_summary("2 run, 1 skipped, 0 failed checks", 4, ran, skipped, failed));
+    CHECK(ran == 0 && skipped == 0 && failed == 0);
+    CHECK(batch_summary("2 run, 1 skipped, 5 failed checks\r", 3, ran, skipped, failed));
+    CHECK(ran == 2 && skipped == 1 && failed == 5);
+}
+
 // -j: the tests run in `jobs` processes at a time, each a run of this program on a batch of them (--tests). Each worker
 // takes the next batch as its process ends, the batches shrinking toward the end (a share of what is left), so a long test
 // holds up only its own worker. The batches are of a shuffled order (always the same one): a file's tests are neighbors
@@ -203,8 +233,7 @@ int run_parallel(const char* self, std::vector<size_t> tests, int jobs) {
                 for (size_t end = text.size(); end > 0 && !summary;) {
                     const size_t nl = text.rfind('\n', end - 1);
                     const size_t start = nl == std::string::npos ? 0 : nl + 1;
-                    const std::string line = text.substr(start, end - start);
-                    summary = std::sscanf(line.c_str(), "%d run, %d skipped, %d failed checks", &r, &s, &f) == 3;
+                    summary = batch_summary(std::string_view(text).substr(start, end - start), count, r, s, f);
                     if (summary) at = start, len = end - start;
                     end = nl == std::string::npos ? 0 : nl;
                 }
@@ -215,7 +244,7 @@ int run_parallel(const char* self, std::vector<size_t> tests, int jobs) {
                 if (!summary) {
                     std::printf("FAIL a batch of %zu tests (from %s) ended without its summary (exit status %d)\n", count,
                                 gt4r::test::registry()[tests[first]].name, status);
-                    f = std::max(f, 1);
+                    f = 1;
                 } else if (status != 0 && f == 0) {
                     std::printf("FAIL a batch of %zu tests (from %s): exit status %d\n", count,
                                 gt4r::test::registry()[tests[first]].name, status);
@@ -285,6 +314,7 @@ int main(int argc, char** argv) {
             ++skipped;
             std::printf("skip %s (%s)\n", t.name, s.reason);
         } catch (const std::exception& e) {
+            ++ran;
             ++failures();
             std::printf("FAIL %s: %s\n", t.name, e.what());
         }

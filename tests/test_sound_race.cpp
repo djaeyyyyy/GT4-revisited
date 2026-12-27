@@ -86,12 +86,12 @@ TEST(sound_race_playlist) {
     empty.resume(3);
     CHECK(empty.next() == -1);
     // The program's random numbers: 2^31 is 0.5, 2^30 a quarter, and the state steps by 17 s + 17.
-    CHECK(audio::RacePlaylist::random_float(0x80000000u) == 0.5f && audio::RacePlaylist::random_float(0x40000000u) == 0.25f);
-    u32 state = 1;
-    const u32 r = audio::RacePlaylist::random_step(state);
-    CHECK(state == 34 && r == (34u ^ (34u << 16)));
+    CHECK(ProgramRandom::float_bits(0x80000000u) == 0x3F000000u && ProgramRandom::float_bits(0x40000000u) == 0x3E800000u);
+    ProgramRandom random{1};
+    const u32 r = random.step();
+    CHECK(random.s == 34 && r == (34u ^ (34u << 16)));
     for (int i = 0; i < 1000; ++i) {
-        const float f = audio::RacePlaylist::random_float(audio::RacePlaylist::random_step(state));
+        const float f = random.next01();
         CHECK(f >= 0.0f && f < 1.0f);
     }
     // Shuffled: each of the enabled rows has one place of 0..n-1, and the same seed the same order.
@@ -106,6 +106,18 @@ TEST(sound_race_playlist) {
     std::sort(places.begin(), places.end());
     CHECK((places == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7}));
     CHECK(a.seed() == b.seed() && a.seed() != 0x1234);
+    // The online public test draws another order from the same seed, and still one place for each enabled row.
+    audio::RacePlaylist o = audio::RacePlaylist::in_order(20, {1, 3, 4, 8, 9, 10, 15, 19});
+    o.set_shuffle(true, 0x1234, true);
+    o.build();
+    bool same = true;
+    std::vector<int> theirs;
+    for (size_t i = 0; i < o.rows().size(); ++i) {
+        same = same && o.rows()[i].order == a.rows()[i].order;
+        if (o.rows()[i].enabled) theirs.push_back(o.rows()[i].order);
+    }
+    std::sort(theirs.begin(), theirs.end());
+    CHECK(!same && theirs == places && o.seed() != a.seed());
 }
 
 // The game record's options as the race takes them (the option page's names for the output).
@@ -329,6 +341,10 @@ TEST(sound_race_tables_on_disc) {
         CHECK(near(t.mic(audio::OutputMode::Stereo, 1).slope, 0.1, 1e-6) && near(t.mic(audio::OutputMode::Surround, 2).slope, 0.16, 1e-6));
         CHECK(near(t.params.engine_level, 0.1, 1e-6) && near(t.params.exhaust_level, 0.1, 1e-6));
         CHECK(near(t.params.turbine_level, 0.2, 1e-6) && near(t.params.blowoff_scale, 2.5, 1e-6));
+        // The slipstream's share taken off the wind: all of it, the online public test's 0.8 (its wind group's eighth byte).
+        const bool online_test = sim::Program::load(*disc).release() == sim::Release::OnlineTest;
+        CHECK(near(t.params.wind_share, online_test ? 0.8 : 1.0, 1e-6));
+        CHECK(t.online_test == online_test);
     }
 }
 

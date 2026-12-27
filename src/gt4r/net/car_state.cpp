@@ -14,18 +14,6 @@ using gt3r::s8;
 
 namespace {
 
-constexpr float kRate = 1024.0f, kRim = 128.0f, kSusp = 65536.0f; // (the wire's units: net::CarMotion)
-
-s16 fixed(F v, float scale) {
-    const double x = double(v.host()) * double(scale);
-    if (!(std::fabs(x) < 32767.0)) return x > 0 ? s16(32767) : s16(-32768);
-    return s16(std::lround(x));
-}
-// A value the wire has in fixed units: kept as it is when it is that already.
-void put(F& v, s16 sent, float scale) {
-    if (fixed(v, scale) != sent) v = F(float(sent) / scale);
-}
-
 } // namespace
 
 CarMotion car_motion(const sim::Session& s, size_t car) {
@@ -38,13 +26,14 @@ CarMotion car_motion(const sim::Session& s, size_t car) {
     m.omega = c.omega.bits;
     m.steer_cmd = c.steer_cmd.bits;
     m.axle_speed = {c.axle_speed[0].bits, c.axle_speed[1].bits};
-    m.pitch_rate = fixed(c.pitch_rate, kRate), m.roll_rate = fixed(c.roll_rate, kRate);
-    for (size_t i = 0; i < 4; ++i) m.rim_speed[i] = fixed(c.w[i].rim_speed, kRim), m.susp[i] = fixed(c.w[i].susp, kSusp);
+    m.pitch_rate = c.pitch_rate.bits, m.roll_rate = c.roll_rate.bits;
+    for (size_t i = 0; i < 4; ++i) m.rim_speed[i] = c.w[i].rim_speed.bits, m.susp[i] = c.w[i].susp.bits;
     m.gear = c.gear, m.clutch = c.clutch;
     return m;
 }
 
-float put_motion(sim::Session& s, size_t car, const CarMotion& m) {
+float put_motion(sim::Session& s, size_t car, const CarMotion& sent) {
+    const CarMotion m = gt3r::net::bounded(sent); // (a forged rate, rim speed or suspension past what a car can have)
     ex::Car c = s.record(car);
     const ex::Vec3 was = c.pos;
     c.pos = {F::raw(m.pos[0]), F::raw(m.pos[1]), F::raw(m.pos[2])};
@@ -55,8 +44,8 @@ float put_motion(sim::Session& s, size_t car, const CarMotion& m) {
     c.omega = F::raw(m.omega);
     c.steer_cmd = F::raw(m.steer_cmd);
     c.axle_speed = {F::raw(m.axle_speed[0]), F::raw(m.axle_speed[1])};
-    put(c.pitch_rate, m.pitch_rate, kRate), put(c.roll_rate, m.roll_rate, kRate);
-    for (size_t i = 0; i < 4; ++i) put(c.w[i].rim_speed, m.rim_speed[i], kRim), put(c.w[i].susp, m.susp[i], kSusp);
+    c.pitch_rate = F::raw(m.pitch_rate), c.roll_rate = F::raw(m.roll_rate);
+    for (size_t i = 0; i < 4; ++i) c.w[i].rim_speed = F::raw(m.rim_speed[i]), c.w[i].susp = F::raw(m.susp[i]);
     c.gear = m.gear, c.clutch = m.clutch;
     const double dx = double(c.pos.x.host()) - double(was.x.host()), dy = double(c.pos.y.host()) - double(was.y.host()), dz = double(c.pos.z.host()) - double(was.z.host());
     const bool moved = c.pos.x.bits != was.x.bits || c.pos.y.bits != was.y.bits || c.pos.z.bits != was.z.bits;

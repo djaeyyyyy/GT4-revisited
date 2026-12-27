@@ -358,7 +358,7 @@ TEST(disc_prologue_roads) {
             const course::Runway::Triangle& tr = r->triangles[t];
             const course::Vec3 &p = r->vertices[tr.v[0]].pos, &q = r->vertices[tr.v[1]].pos, &s = r->vertices[tr.v[2]].pos;
             const float x = (p.x + q.x + s.x) / 3, z = (p.z + q.z + s.z) / 3;
-            const int c = r->cluster_at(x, z);
+            const int c = r->cluster_at(x, z, (p.y + q.y + s.y) / 3);
             ++tris;
             if (c >= 0)
                 for (u16 k : r->clusters[size_t(c)].triangles) found += k == t;

@@ -310,6 +310,22 @@ PointerHit pointer_hit(Runtime& rt, const std::vector<DrawnBox>& drawn, float x,
     return hit_in(rt, drawn, focus_candidates(*page, false), x, y);
 }
 
+bool pointer_car_view(Runtime& rt, const std::vector<DrawnBox>& drawn, float x, float y) {
+    const LiveWidget* page = rt.current_page();
+    if (!page || !page->members.count("zoom_range") || !page->members.count("onTick") || !taking(rt)) return false;
+    if (pointer_hit(rt, drawn, x, y).kind != PointerHit::Kind::None) return false;
+    // The car fills the page behind its controls. Leave even the gaps between thumbnails to their list.
+    for (auto it = drawn.rbegin(); it != drawn.rend(); ++it) {
+        if (!it->widget || !inside(it->box, x, y) || it->alive.expired()) continue;
+        const LiveWidget& w = *it->widget;
+        if (w.is("ScrollBox") || w.is("ListBox") || is_select_box(w)) return false;
+        if (w.is("CarFace"))
+            for (const LiveWidget* up = w.parent_widget(); up; up = up->parent_widget())
+                if (up == page) return true;
+    }
+    return false;
+}
+
 bool pointer_hover(Runtime& rt, const std::vector<DrawnBox>& drawn, float x, float y) {
     if (!taking(rt) || open_bar(rt)) return false;
     const PointerHit h = pointer_hit(rt, drawn, x, y);

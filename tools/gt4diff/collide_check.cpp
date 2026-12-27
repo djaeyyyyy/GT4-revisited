@@ -24,7 +24,17 @@ using gt3r::ee::F;
 namespace {
 
 constexpr u32 kCollide = 0x45BB60, kQuery = 0x3E5A30;
-constexpr u32 kBodySize = 0x4F0;
+constexpr u32 kBodySize = 0x4F0; // (v1.01's; the running program's: body_size())
+
+// Body i of the manager at m, read in v1.01's layout (the online public test's members 4 bytes later: a word of its own first).
+std::vector<u8> read_body(Ee& ee, u32 m, int i) {
+    const u32 at = m + 0xC + body_size() * u32(i);
+    std::vector<u8> own(body_size()), rec(kBodySize);
+    ee.read_bytes(at, own.data(), body_size());
+    for (u32 o = 0; o < kBodySize; o += 4) std::memcpy(&rec[o], &own[body_off(o)], 4);
+    return rec;
+}
+u32 body_at(u32 m, int i, u32 us) { return m + 0xC + body_size() * u32(i) + body_off(us); }
 
 // Each member of a body with its place in the record: kind 0 a float, 1 a word, 2 a wall point's pointer, 3 a car's
 // pointer, 4 the bodies' pointer (not kept).
@@ -124,6 +134,19 @@ struct Cmp {
 
 } // namespace
 
+void load_body(Ee& ee, u32 manager, int i, u32 walls, cl::Body& body) {
+    const std::vector<u8> rec = read_body(ee, manager, i);
+    Loader l{rec, walls};
+    body_fields(body, l);
+}
+
+void compare_body(Ee& ee, u32 manager, int i, u32 walls, const cl::Body& ours, const std::function<void(const std::string&, double, double)>& off_by) {
+    cl::Body theirs = ours;
+    load_body(ee, manager, i, walls, theirs);
+    Cmp cmp{off_by, ours, theirs};
+    body_fields(theirs, cmp);
+}
+
 CollideCheck::CollideCheck(Ee& ee, const OrigRace& race, Disc& disc, const std::string& course) : ee_(ee), race_(race) {
     const gt3r::Volume::Entry* file = disc.volume().find("crs/" + course);
     if (!file) return;
@@ -137,8 +160,8 @@ CollideCheck::~CollideCheck() = default;
 
 void CollideCheck::install(bool bodies, bool queries) {
     if (!walls_) return;
-    if (bodies) ee_.add_probe(kCollide, [this](Ee&) { enter_step(); });
-    if (queries) ee_.add_probe(kQuery, [this](Ee&) { enter_query(); });
+    if (bodies) ee_.add_probe(pa(kCollide), [this](Ee&) { enter_step(); });
+    if (queries) ee_.add_probe(pa(kQuery), [this](Ee&) { enter_query(); });
 }
 
 void CollideCheck::note(const std::string& name, double theirs, double ours, const char* where) {
@@ -157,23 +180,20 @@ void CollideCheck::shove(u32 m, int n) {
     // program's race goes on from it: the next steps' holds and separations are compared too).
     if (shove_every_ <= 0 || (calls_ + 1) % u64(shove_every_) != 0) return;
     const int i = int(shoves_++ % u64(n));
-    const u32 bi = m + 0xC + kBodySize * u32(i);
-    auto rf = [&](u32 a) { return ee_.rf(a); };
+    auto rf = [&](int k, u32 o) { return ee_.rf(body_at(m, k, o)); };
     int best = -1;
     float best_d2 = 400;
     for (int j = 0; j < n; ++j) {
         if (j == i) continue;
-        const u32 bj = m + 0xC + kBodySize * u32(j);
-        const float dx = rf(bj + 0x454) - rf(bi + 0x454), dy = rf(bj + 0x458) - rf(bi + 0x458), dz = rf(bj + 0x45C) - rf(bi + 0x45C);
+        const float dx = rf(j, 0x454) - rf(i, 0x454), dy = rf(j, 0x458) - rf(i, 0x458), dz = rf(j, 0x45C) - rf(i, 0x45C);
         const float d2 = dx * dx + dy * dy;
         if (std::fabs(dz) < 4 && d2 < best_d2) best_d2 = d2, best = j;
     }
     if (best < 0 || best_d2 <= 0) return;
-    const u32 bj = m + 0xC + kBodySize * u32(best);
     const float d = std::sqrt(best_d2);
-    const float ux = (rf(bj + 0x454) - rf(bi + 0x454)) / d, uy = (rf(bj + 0x458) - rf(bi + 0x458)) / d;
-    ee_.wf(bi + 0x460, rf(bi + 0x460) + float(shove_speed_) * ux);
-    ee_.wf(bi + 0x464, rf(bi + 0x464) + float(shove_speed_) * uy);
+    const float ux = (rf(best, 0x454) - rf(i, 0x454)) / d, uy = (rf(best, 0x458) - rf(i, 0x458)) / d;
+    ee_.wf(body_at(m, i, 0x460), rf(i, 0x460) + float(shove_speed_) * ux);
+    ee_.wf(body_at(m, i, 0x464), rf(i, 0x464) + float(shove_speed_) * uy);
 }
 
 void CollideCheck::enter_step() {
@@ -188,18 +208,18 @@ void CollideCheck::enter_step() {
     p.cars.resize(size_t(n));
     p.rumble.resize(size_t(n));
     for (int i = 0; i < n; ++i) {
-        std::vector<u8> rec(kBodySize);
-        ee_.read_bytes(m + 0xC + kBodySize * u32(i), rec.data(), kBodySize);
+        const std::vector<u8> rec = read_body(ee_, m, i);
         Loader l{rec, walls};
         body_fields(p.bodies[size_t(i)], l);
-        const u32 car = ee_.r32(m + 0xC + kBodySize * u32(i) + 0x450), F4 = car + 0x104;
+        const u32 car = rd(rec, 0x450);
+        auto F4 = [&](u32 o) { return car + car_off(0x104 + o); };
         cl::CarIn& in = p.cars[size_t(i)];
-        in.dt = F::raw(ee_.r32(F4 + 0x448));
-        in.ghost = ee_.r8(F4 + 0x441) != 0 || ee_.r8(car + 0x14 + 0x1C) == 4;
-        in.player = ee_.r8(F4 + 0x466) == 0 && ee_.r8(F4 + 0x467) == 0;
-        in.steer = F::raw(ee_.r32(F4 + 0x45C));
-        p.rumble[size_t(i)] = F::raw(ee_.r32(F4 + 0x610));
-        p.car_addr.push_back(F4);
+        in.dt = F::raw(ee_.r32(F4(0x448)));
+        in.ghost = ee_.r8(F4(0x441)) != 0 || ee_.r8(car + 0x14 + 0x1C) == 4;
+        in.player = ee_.r8(F4(0x466)) == 0 && ee_.r8(F4(0x467)) == 0;
+        in.steer = F::raw(ee_.r32(F4(0x45C)));
+        p.rumble[size_t(i)] = F::raw(ee_.r32(F4(0x610)));
+        p.car_addr.push_back(F4(0x610));
     }
     for (int i = 0; i < n; ++i) p.cars[size_t(i)].rumble = &p.rumble[size_t(i)];
     cl::step_all(p.bodies, p.cars, *walls_);
@@ -221,8 +241,7 @@ void CollideCheck::leave_step(u32 ra) {
     bool clean = true, wall = false, car = false;
     char where[64];
     for (size_t i = 0; i < p.bodies.size(); ++i) {
-        std::vector<u8> rec(kBodySize);
-        ee_.read_bytes(p.manager + 0xC + kBodySize * u32(i), rec.data(), kBodySize);
+        const std::vector<u8> rec = read_body(ee_, p.manager, int(i));
         cl::Body theirs = p.bodies[i];
         Loader l{rec, walls};
         body_fields(theirs, l);
@@ -230,7 +249,7 @@ void CollideCheck::leave_step(u32 ra) {
         std::snprintf(where, sizeof where, "body %zu, call %llu", i, static_cast<unsigned long long>(calls_));
         Cmp cmp{[&](const std::string& n, double a, double b) { clean = false, note(n, a, b, where); }, p.bodies[i], theirs};
         body_fields(theirs, cmp);
-        const F r = F::raw(ee_.r32(p.car_addr[i] + 0x610));
+        const F r = F::raw(ee_.r32(p.car_addr[i]));
         if (r.bits != p.rumble[i].bits) clean = false, note("car rumble", r.host(), p.rumble[i].host(), where);
     }
     clean_ += clean;
@@ -276,8 +295,9 @@ void CollideCheck::leave_query(u32 ra) {
         cmp("attr a", ee_.r32(a + 0x14), h.attr_a), cmp("attr b", ee_.r32(a + 0x18), h.attr_b);
         cmp("normal.x", ee_.r32(a + 0x1C), h.normal.x), cmp("normal.y", ee_.r32(a + 0x20), h.normal.y), cmp("normal.z", ee_.r32(a + 0x24), h.normal.z);
         cmp("plane", ee_.r32(a + 0x28), h.plane_d);
-        if (s16(ee_.r16(a + 0x2C)) != h.triangle) clean = false, qnote("triangle", s16(ee_.r16(a + 0x2C)), h.triangle, where);
-        if (s16(ee_.r16(a + 0x2E)) != h.cluster) clean = false, qnote("cluster", s16(ee_.r16(a + 0x2E)), h.cluster, where);
+        const s16 tri = s16(ee_.r16(a + hit_off(0x2C))), cluster = s16(ee_.r16(a + hit_off(0x2E)));
+        if (tri != h.triangle) clean = false, qnote("triangle", tri, h.triangle, where);
+        if (cluster != h.cluster) clean = false, qnote("cluster", cluster, h.cluster, where);
     }
     qclean_ += clean;
 }

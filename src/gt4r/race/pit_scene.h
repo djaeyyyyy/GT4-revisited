@@ -3,7 +3,7 @@
 // The pit crew (pit/pit_001; the program's scene at 0x3CEB90 .. 0x3D2C48): for the car watched, four men with the
 // tires, one with the fuel and one with the sign, round its box from the time it is on the pit lane until it has left
 // it, their motions by the stop's stage, the wheels they carry and the wheel guns' and hose's sounds.
-// docs/formats/race_flow.md "The pit crew".
+// docs/formats/pit_scene.md
 
 #include "gt4r/base/types.h"
 #include "gt4r/formats/model/mdls_skin.h"
@@ -67,6 +67,10 @@ public:
     // A simulation step of `dt` for all the cars; `shown` the car watched (-1 none): its crew's sounds are told to
     // `sound` (the names of the race's effects).
     void step(std::span<const Car> cars, int shown, float dt, const std::function<void(const char*)>& sound);
+    // A man's clock after a step from `before` to `t` (the sequence's own step) toward the number `want`. The marks a man waits
+    // at (the entries numbered `want`, two frames long) loop on their own, turning between their two frames each 1/60 s step;
+    // a man who has reached a mark's end stands still in its last frame, the pose the next movement begins from.
+    static float hold_at_mark(const menu::SkeletonMotion::Sequence& q, float before, float t, int want);
     // A hose runs (the held refuelling sound).
     bool hose() const { return hose_; }
 
@@ -78,6 +82,7 @@ public:
     void add_items(std::vector<render::DrawItem>& items, std::vector<Wheel>& wheels, size_t car);
     // The car's own wheels are off (the scene draws all of them).
     bool wheels_off(size_t car) const { return active(car) && cars_[car].stage == 3; }
+    int stage(size_t car) const { return car < cars_.size() ? cars_[car].stage : 0; }
     // Whether the car's crew is out: while the pit's camera is on it (0x3D25B0).
     bool active(size_t car) const { return car < cars_.size() && cars_[car].stage > 0 && cars_[car].camera_number >= 5; }
 
@@ -138,6 +143,18 @@ private:
         } sway[4]; // the air hoses'
         float turn_out[4] = {1, 1, 1, 1}, turn_in[4] = {0, 0, 0, 0}; // how far the wheels taken off / put on follow the hub's turn
     };
+
+public:
+    // A replay keyframe keeps the motions and cameras of every car, including the next random pick.
+    struct Running {
+        std::vector<Stop> cars;
+        u32 seed = 1;
+        bool hose = false;
+    };
+    Running running() const { return {cars_, seed_, hose_}; }
+    void set_running(const Running& r) { cars_ = r.cars, seed_ = r.seed, hose_ = r.hose; }
+
+private:
     int number(const Stop& c, int k) const; // the motion's number a man is sent to (-1: not there)
     void waiting_places(Stop& c);
     void working_places(Stop& c);

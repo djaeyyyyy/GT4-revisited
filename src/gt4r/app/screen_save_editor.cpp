@@ -40,10 +40,6 @@ using gt3r::UiRect;
 using menu::GameState;
 using menu::SaveEditor;
 
-constexpr float kRowH = 17;
-constexpr int kShown = 16;
-constexpr float kListX = 20, kListW = 400, kListY = 46;
-
 std::string with_commas(s64 v) {
     std::string s = std::to_string(v < 0 ? -v : v);
     for (int i = int(s.size()) - 3; i > 0; i -= 3) s.insert(size_t(i), ",");
@@ -85,7 +81,9 @@ struct Row {
     std::string square_hint{}; // "{Square}: ..."
     const char* cross_hint = "open"; // what Cross does
     std::string car{}; // a car shown beside the list (its label)
-    bool selectable() const { return kind != Kind::Heading && kind != Kind::Info; }
+    std::vector<std::string> options{};
+    int current = 0;
+    std::function<void(int)> choose{};
 };
 
 struct Page {
@@ -99,7 +97,7 @@ class SaveEditorScreen : public Screen {
 public:
     SaveEditorScreen(App& app, std::string card) : app_(app), prologue_(app.disc() && app.disc()->info().game == Game::Prologue) {
         product_ = app.disc() ? app.disc()->info().product : "BASCUS-97328";
-        std::string data = app.save_dir();
+        std::string data = app.games_dir();
         while (data.size() > 1 && (data.back() == '/' || data.back() == '\\')) data.pop_back();
         data_dir_ = data;
         if (db::SpecDb* sdb = app.db()) codes_ = save::database_codes(*sdb);
@@ -117,7 +115,8 @@ public:
         return ends(".ps2") || ends(".mcd") || ends("gamedata");
     }
 
-    void on_event(App&, const SDL_Event& e) override {
+    bool landscape_ui() const override { return true; }
+    void on_event(App& app, const SDL_Event& e) override {
         if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) {
             if (takes_dropped_file(e.drop.data)) dropped_ = e.drop.data;
             return;
@@ -129,6 +128,11 @@ public:
             if (pad_.active) pad_.key(e.key), typed_wait_ = 12;
             else if (text_.active) text_.key(e.key), typed_wait_ = 12;
             else if (picker_.active) picker_.key(e.key), typed_wait_ = 12;
+            else if (editing() && !confirm_.active && !fields_.choosing() && !files_.waiting()) {
+                const bool was_focused = sections_.focused;
+                if (int d = sections_.key_event(e, app.menu(), stack_.size() > 1)) return turn(d);
+                if (was_focused && !sections_.focused) fields_.reveal();
+            }
         }
     }
 
@@ -138,7 +142,7 @@ public:
         const MenuInput& m = app.menu();
         // Keys typed into a field are not also the pad's.
         if (typed_wait_ > 0) --typed_wait_;
-        pointer(app);
+        if (popup_pointer(app)) return;
         if (confirm_.active) return confirm_.update(m);
         if (typed_wait_ > 0) return;
         if (pad_.active) return pad_.update(m);
@@ -146,19 +150,33 @@ public:
         if (picker_.active) return picker_.update(m);
         if (!editing()) return update_list(app, m);
         rebuild();
-        if (m.pressed(PadButton::R1)) return turn(1);
-        if (m.pressed(PadButton::L1)) return turn(-1);
-        if (m.pressed(PadButton::Start)) return save();
-        if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return back();
-        Page& p = page();
-        if (const int v = m.vertical()) move(p, v);
-        if (p.sel < 0 || p.sel >= int(rows_.size())) return;
-        Row& r = rows_[size_t(p.sel)];
-        if (!r.selectable() || !r.enabled) return;
-        if (const int h = m.horizontal()) {
-            if (r.change) r.change(h), touch();
-        } else if (m.pressed(PadButton::Cross)) activate(r);
-        else if (m.pressed(PadButton::Square) && r.square) r.square(), touch();
+        if (!fields_.choosing()) {
+            if (m.pressed(PadButton::R1)) return turn(1);
+            if (m.pressed(PadButton::L1)) return turn(-1);
+            if (m.pressed(PadButton::Start)) return save();
+            if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return back();
+            const int next = sections_.input(app.pointer(), app.menu_dt());
+            if (next >= 0 && next < int(tabs().size())) {
+                sections_.focused = false;
+                if (tab_ == next && stack_.size() == 1) return fields_.reveal();
+                tab_ = next;
+                return open_tab();
+            }
+            for (const auto& a : app.pointer()) {
+                if (a.kind != gt3r::MenuAction::Kind::Click) continue;
+                if (save_button_.contains(a.x, a.y)) return save();
+                sections_.focused = false;
+            }
+            if (sections_.focused) {
+                if (m.vertical()) return turn(m.vertical());
+                if (m.horizontal() > 0 || m.pressed(PadButton::Cross)) {
+                    sections_.focused = false;
+                    return fields_.reveal();
+                }
+                if (app.pointer().empty()) return;
+            }
+        }
+        fields_.update(app);
     }
 
     void render(App& app, Ui& ui) override {
@@ -181,9 +199,11 @@ private:
     std::string product_, data_dir_;
     save::Codes codes_;
 
-    enum Hit { kRow = 1, kTab, kBack, kSave, kLess, kMore, kListItem };
     HitList hits_;
-    DragScroll drag_;
+    gt3r::MenuSections sections_;
+    gt3r::MenuList slots_;
+    UiRect save_button_{};
+    PageRows fields_;
     int typed_wait_ = 0;
     CarIcon pictures_;
     ChoicePopup picker_;
@@ -191,38 +211,31 @@ private:
     TextPopup text_;
     QuestionPopup confirm_;
 
-    void pointer(App& app) {
-        for (const PointerInput::Action& a : app.pointer()) {
-            const gt3r::HitArea* h = hits_.at(a.x, a.y);
+    // Only the top sheet sees a click. An answer may immediately open another
+    // question, load a save or return to the calling page.
+    bool popup_pointer(App& app) {
+        if (!(picker_.active || pad_.active || text_.active || confirm_.active)) return false;
+        if (picker_.active) picker_.scroll.tick(app.menu_dt());
+        for (const auto& a : app.pointer()) {
             using K = PointerInput::Action::Kind;
-            const bool popup = picker_.active || pad_.active || text_.active || confirm_.active;
-            if (a.kind == K::Wheel || a.kind == K::Drag || a.kind == K::DragEnd) {
-                // The wheel two rows a step; a drag that started on a list's rows (or the open list's) moves it with the finger.
-                int steps = 0;
-                if (a.kind == K::Wheel) steps = int(std::lround(a.wheel)) * 2;
-                else {
-                    const gt3r::HitArea* from = hits_.at(a.sx, a.sy);
-                    const bool on_rows = from && (picker_.active ? from->id == kPopupItem : !popup && (from->id == kRow || from->id == kLess || from->id == kMore || from->id == kListItem));
-                    steps = drag_.feed(a, on_rows, kRowH);
-                    if (!steps) continue;
-                    if (!picker_.active && !editing()) steps *= 2; // (the card list moves its selection: half a step a row below)
-                }
-                if (picker_.active) picker_.wheel(steps);
-                else if (!popup && editing()) page().top = std::clamp(page().top - steps, 0, std::max(0, int(rows_.size()) - kShown));
-                else if (!popup) list_sel_ = std::clamp(list_sel_ - steps / 2, 0, int(list_.size()) + 1);
-                continue;
+            if (picker_.active) {
+                if (a.kind != K::Hover) picker_.held = -1;
+                if (picker_.scroll.input(a)) continue;
             }
-            // (The right button and the header's "< Back" are the pad's Triangle this frame: App::iterate.)
-            if (a.kind == K::Back) continue;
-            if (a.kind != K::Hover && a.kind != K::Click) continue;
+            if (a.kind != K::Click && a.kind != K::Hover && a.kind != K::Press) continue;
             const bool click = a.kind == K::Click;
+            const auto* h = hits_.at(a.x, a.y);
             if (!h) {
-                if (click && picker_.active && !app.on_back_button(a.x, a.y)) picker_.close(); // (beside the list)
+                if (click && picker_.active && !app.on_back_button(a.x, a.y)) {
+                    picker_.cancel();
+                    return true;
+                }
                 continue;
             }
             switch (h->id) {
             case kPopupItem:
-                picker_.sel = h->arg;
+                if (a.kind == K::Press) picker_.held = h->arg;
+                else picker_.sel = h->arg;
                 if (click) picker_.choose(h->arg);
                 break;
             case kPopupKey:
@@ -230,37 +243,19 @@ private:
                 if (click) pad_.active ? pad_.press(h->arg) : text_.press(h->arg);
                 break;
             case kPopupAnswer:
-                confirm_.focus = h->arg;
+                if (a.kind != K::Press) confirm_.focus = h->arg;
                 if (click) confirm_.answer(h->arg);
                 break;
-            case kTab:
-                if (click) tab_ = h->arg, open_tab();
+            case kPopupCancel:
+                if (!click) break;
+                if (picker_.active) picker_.cancel();
+                else pad_.active = text_.active = false;
                 break;
-            case kSave:
-                if (click) save();
-                break;
-            case kListItem:
-                list_sel_ = h->arg;
-                if (click) choose_listed();
-                break;
-            case kRow:
-            case kLess:
-            case kMore:
-                if (h->arg < 0 || h->arg >= int(rows_.size()) || !rows_[size_t(h->arg)].selectable()) break;
-                page().sel = h->arg;
-                if (click) {
-                    Row& r = rows_[size_t(h->arg)];
-                    if (!r.enabled) break;
-                    if (h->id != kRow && r.change) {
-                        const std::function<void(int)> f = r.change;
-                        f(h->id == kMore ? 1 : -1), touch();
-                    } else activate(r);
-                }
-                break;
-            default: break;
+            default: continue;
             }
-            if (click) break; // (what was drawn may have changed)
+            if (click) return true;
         }
+        return false;
     }
 
     // ---- The list of saves ---------------------------------------------------------------------------------------------
@@ -269,7 +264,6 @@ private:
         bool readable = true;
     };
     std::vector<Listed> list_;
-    int list_sel_ = 0, list_top_ = 0;
     std::string message_; // what went wrong, or what was done
     bool bad_ = false;
 
@@ -281,7 +275,7 @@ private:
                 Listed l;
                 l.card = g.card, l.readable = g.readable;
                 l.label = g.readable ? (g.name.empty() ? "(no name)" : g.name) : "(does not read)";
-                if (g.current) l.label += ", the game being played";
+                if (g.current) l.label += "   (current)";
                 if (g.readable && !prologue_) l.value = credits(g.money) + ", " + times(g.cars, "car", "cars");
                 if (g.when) {
                     const std::tm tm = *std::localtime(&g.when);
@@ -291,46 +285,37 @@ private:
                 }
                 list_.push_back(std::move(l));
             }
-        list_sel_ = std::clamp(list_sel_, 0, int(list_.size()) + 1);
+        slots_.selected = std::clamp(slots_.selected, 0, int(list_.size()) + 1);
     }
 
     void update_list(App& app, const MenuInput& m) {
-        const int count = int(list_.size()) + 2;
-        if (const int v = m.vertical()) list_sel_ = std::clamp(list_sel_ + v, 0, count - 1);
         if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return app.pop();
-        if (m.pressed(PadButton::Cross)) choose_listed();
+        if (slots_.update(m, app.pointer(), app.menu_dt(), int(list_.size()) + 2) >= 0) choose_listed();
     }
     void choose_listed() {
         message_.clear(), bad_ = false;
-        if (list_sel_ < int(list_.size())) open_card(list_[size_t(list_sel_)].card);
-        else if (list_sel_ == int(list_.size())) {
+        if (slots_.selected < int(list_.size())) open_card(list_[size_t(slots_.selected)].card);
+        else if (slots_.selected == int(list_.size())) {
             static const SDL_DialogFileFilter kFilters[] = {{"Memory card images", "ps2;mcd"}, {"All files", "*"}};
             files_.open_file(app_, kFilters, 2);
         } else files_.open_folder(app_);
     }
 
     void render_list(Ui& ui) {
-        page_header(app_, ui, "SAVE EDITOR", app_.disc() ? app_.disc()->info().description : std::string());
-        const int count = int(list_.size()) + 2;
-        list_top_ = std::clamp(list_top_, std::max(0, list_sel_ - kShown + 1), list_sel_);
-        for (int i = list_top_; i < std::min(count, list_top_ + kShown); ++i) {
-            const float y = 34 + float(i - list_top_) * kRowH;
-            const bool on = i == list_sel_, other = i >= int(list_.size());
-            ui.fill_round(kListX, y - 3, 600, 15, 3, on ? colors::kHighlight : colors::kPanel);
-            ui.text(kListX + 10, y, other ? std::string(i == int(list_.size()) ? "Another save: a memory card image (.ps2, .mcd) or a save's game data file" : "Another save: its folder") : Ui::elide(list_[size_t(i)].label, 270), on ? colors::kText : colors::kDim);
-            if (!other) ui.text_right(kListX + 592, y, Ui::elide(list_[size_t(i)].value, 310), list_[size_t(i)].readable ? colors::kDim : colors::kBad);
-            hits_.add({kListX, y - 3, 600, kRowH}, kListItem, i);
-        }
-        if (list_.empty()) ui.text(kListX + 10, 34 + kRowH * 2.5f, "There is no saved game here yet.", colors::kDim);
-        message(ui);
-        ui.footer("{Up/Down}: select  {Cross}: open  {Triangle}: back");
+        page_header(app_, ui, "Save editor", app_.disc() ? app_.disc()->info().description : std::string());
+        const auto body = gt3r::menu_message(ui, gt3r::menu_body(ui), message_, bad_);
+        slots_.draw(ui, body, int(list_.size()) + 2, [&](int i, UiRect r, bool selected, bool held) {
+            if (i >= int(list_.size())) {
+                const char* action = i == int(list_.size()) ? "Open a memory card or game data file" : "Open a save folder";
+                gt3r::menu_row(ui, r, action, ">", selected, false, true, held);
+                return;
+            }
+            const auto& item = list_[size_t(i)];
+            gt3r::menu_row(ui, r, item.label, item.value, selected, false, item.readable, held);
+        });
+        ui.footer("{Up/Down} Select   {Cross} Open   {Triangle} Back");
     }
 
-    void message(Ui& ui) {
-        if (message_.empty()) return;
-        float y = Ui::kHeight - 29 - 12 * float(Ui::wrap(message_, 600).size() - 1);
-        for (const std::string& line : Ui::wrap(message_, 600)) ui.text(kListX, y, line, bad_ ? colors::kBad : colors::kGood), y += 12;
-    }
     void fail(std::string text) { message_ = std::move(text), bad_ = true; }
     void done(std::string text) { message_ = std::move(text), bad_ = false; }
 
@@ -401,6 +386,7 @@ private:
         tab_ = 0, stack_.clear(), open_tab(), dirty_ = true;
     }
     void close() {
+        sections_.reset();
         document_.reset(), stack_.clear(), rows_.clear(), edited_ = false;
         read_list();
     }
@@ -411,12 +397,12 @@ private:
         take_state();
         if (!document_->changed()) {
             edited_ = false;
-            return done("There is nothing to save: no change was made.");
+            return done("No changes to save.");
         }
         const save::SaveDocument::Written w = document_->write((std::filesystem::path(data_dir_) / "backups").string());
         if (!w.ok) return fail(w.message + (w.backup.empty() ? std::string() : " The backup is in " + w.backup));
         edited_ = false;
-        done("Saved. The save as it was is kept in " + w.backup);
+        done("Saved. Backup in " + w.backup);
     }
 
     void back() {
@@ -428,12 +414,12 @@ private:
         }
         take_state();
         if (edited_ && document_->changed()) {
-            confirm_.open("This save has changes that are not written.", {{"Save them", [this] {
+            confirm_.open("Save changes to " + title_ + "?", {{"Save", [this] {
                                                                      save();
                                                                      if (!bad_) close();
                                                                  }},
-                                                                {"Leave without saving", [this] { close(); }},
-                                                                {"Stay", [] {}}});
+                                                                {"Discard changes", [this] { close(); }},
+                                                                {"Keep editing", [] {}}});
             return;
         }
         close();
@@ -450,8 +436,15 @@ private:
         return {"Career", "Garage", "Licenses", "Events", "Missions", "Prizes", "Records", "Arcade"};
     }
     Page& page() { return stack_.back(); }
-    void push(std::string title, std::function<void()> build) { stack_.push_back({std::move(title), std::move(build)}), dirty_ = true, message_.clear(); }
+    void push(std::string title, std::function<void()> build) {
+        page().sel = fields_.selected;
+        page().top = fields_.scroll.first;
+        stack_.push_back({std::move(title), std::move(build)});
+        dirty_ = true;
+        message_.clear();
+    }
     void open_tab() {
+        fields_ = {};
         stack_.clear();
         message_.clear();
         const std::string name = tabs()[size_t(tab_)];
@@ -484,53 +477,40 @@ private:
         } catch (const std::exception& e) {
             fail(e.what());
         }
-        if (p.sel >= int(rows_.size())) p.sel = int(rows_.size()) - 1;
-        if (p.sel < 0 || !rows_[size_t(p.sel)].selectable()) {
-            int at = std::max(p.sel, 0);
-            p.sel = -1;
-            for (int i = at; i < int(rows_.size()) && p.sel < 0; ++i)
-                if (rows_[size_t(i)].selectable()) p.sel = i;
-            for (int i = std::min(at, int(rows_.size()) - 1); i >= 0 && p.sel < 0; --i)
-                if (rows_[size_t(i)].selectable()) p.sel = i;
-        }
-        show(p);
-    }
-    void show(Page& p) {
-        const int n = int(rows_.size());
-        if (p.sel >= 0) {
-            // (a heading over the row stays in the picture)
-            const int above = p.sel > 0 && !rows_[size_t(p.sel - 1)].selectable() ? p.sel - 1 : p.sel;
-            if (above < p.top) p.top = above;
-            if (p.sel >= p.top + kShown) p.top = p.sel - kShown + 1;
-        }
-        p.top = std::clamp(p.top, 0, std::max(0, n - kShown));
-    }
-    void move(Page& p, int v) {
-        for (int i = p.sel + v; i >= 0 && i < int(rows_.size()); i += v)
-            if (rows_[size_t(i)].selectable()) {
-                p.sel = i;
-                break;
+        fields_.rows.clear();
+        fields_.selected = p.sel;
+        fields_.scroll.first = p.top;
+        fields_.reveal();
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            const Row& r = rows_[i];
+            PageRow& field = fields_.rows.emplace_back();
+            field.kind = r.kind == Row::Kind::Info ? PageRow::Kind::Info : r.kind == Row::Kind::Heading ? PageRow::Kind::Heading :
+                         r.change ? PageRow::Kind::Choice : PageRow::Kind::Action;
+            field.label = r.label;
+            field.value = r.value;
+            field.enabled = r.enabled;
+            if (r.swatch) field.swatch = {r.rgb[0], r.rgb[1], r.rgb[2]};
+            if (r.activate) {
+                field.press = [this, f = r.activate] { f(); touch(); };
+                field.press_hint = r.kind == Row::Kind::Number ? "Enter" : r.cross_hint;
             }
-        if (v < 0 && p.sel >= 0) { // (at the first row: what is over it shows)
-            bool first = true;
-            for (int i = 0; i < p.sel; ++i) first = first && !rows_[size_t(i)].selectable();
-            if (first) p.top = 0;
+            if (r.change) field.change = [this, f = r.change](int d) { f(d); touch(); };
+            if (r.choose) {
+                field.options = r.options;
+                field.current = size_t(std::max(r.current, 0));
+                field.choose = [this, f = r.choose](size_t n) { f(int(n)); touch(); };
+                field.options_on_tap = true;
+                if (!field.press) field.press = [this, f = r.change] { f(1); touch(); };
+            }
+            if (r.square) {
+                field.other = [this, f = r.square] { f(); touch(); };
+                const size_t start = r.square_hint.find_first_not_of(": ", r.square_hint.starts_with("{Square}") ? 8 : 0);
+                if (start != std::string::npos) field.other_hint = r.square_hint.substr(start);
+                if (!field.other_hint.empty()) field.other_hint[0] = char(std::toupper(static_cast<unsigned char>(field.other_hint[0])));
+            }
         }
-        show(p);
-    }
-    void activate(Row& r) {
-        if (!r.selectable() || !r.enabled) return;
-        if (r.activate) {
-            const std::function<void()> f = r.activate; // (the rows may be made again by it)
-            f();
-        } else if (r.change) {
-            const std::function<void(int)> f = r.change;
-            f(1);
-        }
-        touch();
     }
 
-    // Row makers.
     void heading(std::string label) { rows_.push_back({Row::Kind::Heading, std::move(label), {}, {}}); }
     void info(std::string label, std::string value, std::string hint = {}) { rows_.push_back({Row::Kind::Info, std::move(label), std::move(value), std::move(hint)}); }
     Row& link(std::string label, std::string value, std::string hint, std::function<void()> f) {
@@ -542,7 +522,11 @@ private:
     Row& choice(std::string label, const std::vector<std::string>& options, int now, std::function<void(int)> set, std::string hint = {}) {
         Row r{Row::Kind::Choice, std::move(label), now >= 0 && now < int(options.size()) ? options[size_t(now)] : std::string("-"), std::move(hint)};
         const int n = int(options.size());
+        r.options = options;
+        r.current = now;
+        r.choose = [this, set, now](int i) { if (i != now) set(i), changed(); };
         r.change = [this, now, n, set = std::move(set)](int d) {
+            if (!n) return;
             const int to = now < 0 ? (d > 0 ? 0 : n - 1) : (now + d + n) % n;
             if (to != now) set(to), changed();
         };
@@ -563,88 +547,37 @@ private:
 
     void render_pages(Ui& ui) {
         rebuild();
-        page_header(app_, ui, "SAVE EDITOR", title_ + (edited_ ? "  (changed, not saved)" : ""));
-        float x = kListX;
-        const std::vector<std::string> names = tabs();
-        for (size_t i = 0; i < names.size(); ++i) {
-            const float w = ui.tab(x, 23, 15, names[i], int(i) == tab_, false);
-            hits_.add({x, 23, w, 15}, kTab, int(i));
-            x += w + 4;
-        }
-        const UiRect save_button{556, 23, 64, 15};
-        ui.button(save_button, "Save", false, false, edited_);
-        hits_.add(save_button, kSave);
         Page& p = page();
-        const int n = int(rows_.size());
-        for (int i = p.top; i < std::min(n, p.top + kShown); ++i) {
-            const Row& r = rows_[size_t(i)];
-            const float y = kListY + float(i - p.top) * kRowH;
-            const bool on = i == p.sel;
-            if (r.kind == Row::Kind::Heading) {
-                ui.text(kListX + 2, y, Ui::elide(r.label, kListW), colors::kAccent);
-                continue;
-            }
-            if (r.selectable()) {
-                ui.fill_round(kListX, y - 3, kListW, 15, 3, on ? colors::kHighlight : colors::kPanel);
-                hits_.add({kListX, y - 3, kListW, kRowH}, kRow, i);
-            }
-            const Color c = !r.enabled ? Color{90, 90, 100} : r.selectable() ? (on ? colors::kText : colors::kDim) : colors::kDim;
-            float right = kListX + kListW - 8;
-            if (on && r.enabled && r.change) {
-                ui.text_right(right, y, ">", colors::kAccent);
-                hits_.add({right - 10, y - 3, 18, kRowH}, kMore, i);
-                right -= 12;
-            } else if (r.kind == Row::Kind::Link && r.enabled) {
-                ui.text_right(right, y, ">", on ? colors::kAccent : colors::kDim);
-                right -= 12;
-            }
-            const std::string value = Ui::elide(r.value, 230);
-            const float vw = value.empty() ? 0 : Ui::text_width(value);
-            ui.text_right(right, y, value, r.accent ? colors::kAccent : c);
-            float left = right - vw;
-            if (r.swatch) {
-                ui.fill_round(left - 18, y - 1, 14, 10, 2, Color{r.rgb[0], r.rgb[1], r.rgb[2]});
-                ui.frame_round(left - 18, y - 1, 14, 10, 2, 1, colors::kOutline);
-                left -= 18;
-            }
-            if (on && r.enabled && r.change) {
-                ui.text_right(left - 6, y, "<", colors::kAccent);
-                hits_.add({left - 18, y - 3, 18, kRowH}, kLess, i);
-                left -= 16;
-            }
-            ui.text(kListX + 10, y, Ui::elide(r.label, std::max(60.0f, left - kListX - 18)), c);
+        const auto& header = ui.safe();
+        save_button_ = {header.right() - 104, header.y, 104, ui.header_height()};
+        UiRect back;
+        const std::string identity = prologue_ ? title_ :
+            state().username + "    " + credits(state().money) + "    Day " + with_commas(editor_->days() + 1) +
+            "    " + times(state().garage_count(), "car", "cars");
+        const std::string heading = stack_.size() > 1 ? p.title : "Save editor";
+        const Row* current = fields_.selected >= 0 && fields_.selected < int(rows_.size()) ? &rows_[size_t(fields_.selected)] : nullptr;
+        const std::string& car = current && !current->car.empty() ? current->car : p.car;
+        const bool icon = !car.empty() && header.w >= 680;
+        gt3r::menu_header(ui, heading, identity, &back, "Back", save_button_.x - (icon ? 76 : 0));
+        app_.set_back_button(back);
+        gt3r::menu_button(ui, save_button_, edited_ ? "Save *" : "Save", false, edited_);
+        const auto tabs_text = tabs();
+        std::vector<const char*> names;
+        for (const auto& name : tabs_text) names.push_back(name.c_str());
+        auto body = sections_.draw(ui, gt3r::menu_body(ui), names, tab_);
+        if (icon) {
+            pictures_.draw(app_, car, save_button_.x - 69, header.y + 4);
         }
-        if (n > kShown) ui.scrollbar({kListX, kListY - 3, kListW + 8, kShown * kRowH}, float(n) * kRowH, float(p.top) * kRowH);
-        // Beside the list: what the row is.
-        const float px = 440, pw = 180;
-        float y = kListY;
-        if (stack_.size() > 1) {
-            for (const std::string& line : Ui::wrap(page().title, pw)) ui.text(px, y, line, colors::kAccent), y += 12;
-            y += 4;
-        }
-        std::string foot = "{Up/Down}: select";
-        if (p.sel >= 0 && p.sel < n) {
-            const Row& r = rows_[size_t(p.sel)];
-            for (const std::string& line : Ui::wrap(r.hint, pw)) ui.text(px, y, line, colors::kDim), y += 12;
-            if (r.enabled) {
-                if (r.change) foot += "  {Left/Right}: change";
-                if (r.activate) foot += std::string("  {Cross}: ") + (r.kind == Row::Kind::Number ? "type it" : r.cross_hint);
-                if (r.square && !r.square_hint.empty()) foot += "  " + r.square_hint;
-            }
-        }
-        if (!picker_.active) {
-            const std::string& car = p.sel >= 0 && p.sel < n && !rows_[size_t(p.sel)].car.empty() ? rows_[size_t(p.sel)].car : p.car;
-            if (!car.empty()) pictures_.draw(app_, car, px, y + 4);
-        }
-        if (!prologue_) {
-            y = kListY + 12 * kRowH;
-            ui.text(px, y, Ui::elide(state().username, pw), colors::kText), y += 14;
-            ui.text(px, y, credits(state().money), colors::kDim), y += 12;
-            ui.text(px, y, "Day " + with_commas(editor_->days() + 1), colors::kDim), y += 12;
-            ui.text(px, y, times(state().garage_count(), "car", "cars"), colors::kDim);
-        }
-        message(ui);
-        ui.footer(foot + "  {L1} {R1}: page  {Start}: save  {Triangle}: back");
+        if (!message_.empty()) body = gt3r::menu_message(ui, body, message_, bad_);
+        else if (!sections_.focused && current && !current->hint.empty()) body = gt3r::menu_message(ui, body, current->hint, false, 2);
+        fields_.render(ui, body, !sections_.focused);
+        p.sel = fields_.selected;
+        p.top = fields_.scroll.first;
+        const std::string hint = sections_.focused ? "{Up/Down} Section   {Cross} Open" : fields_.hint();
+        const bool to_sections = Ui::prompts_keyboard() && !sections_.focused && stack_.size() == 1;
+        const auto cycle = Ui::prompts_keyboard() ? "   {L1|Tab} Next section" : "   {L1} {R1} Section";
+        ui.footer(hint + cycle + "   {Start} Save" + (to_sections ? "   {Triangle|Escape} Sections" : "   {Triangle} Back"));
+        fields_.overlay(ui);
     }
 
     // ---- Career --------------------------------------------------------------------------------------------------------
@@ -697,7 +630,7 @@ private:
         choice("Licenses from Prologue", {"Can still be brought over", "Already brought over"}, s.withdrawn_gt4p != 0, [this](int i) { state().withdrawn_gt4p = i; });
         if (const std::string c = e.championship_under_way(); !c.empty())
             link("Championship under way", c, "Give it up: it starts again from its first race.", [this, c] {
-                confirm_.open("Give up " + c + "?", {{"Give it up", [this] { editor_->abandon_championship(), changed(); }}, {"Keep it", [] {}}});
+                confirm_.open("Leave " + c + "?", {{"Cancel", {}}, {"Leave championship", [this] { editor_->abandon_championship(), changed(); }}});
             });
         if (const int sold = e.used_sold())
             link("Used cars sold this week", times(sold, "car", "cars"), "Put them back on sale.", [this] { editor_->restock_used(), changed(); }).cross_hint = "choose";
@@ -737,12 +670,12 @@ private:
     }
     void remove_car(int slot) {
         const std::string name = editor_->car_name(state().garage[size_t(slot)].car);
-        confirm_.open("Remove the " + name + " from the garage?" + (slot == state().riding_car ? " It is your car now." : ""), {{"Remove it", [this, slot] {
-                                                                                                                                      editor_->remove_car(slot);
-                                                                                                                                      if (stack_.size() > 1) stack_.pop_back();
-                                                                                                                                      changed();
-                                                                                                                                  }},
-                                                                                                                                 {"Keep it", [] {}}});
+        confirm_.open("Remove " + name + " from the garage?" + (slot == state().riding_car ? " This is your current car." : ""),
+                      {{"Cancel", {}}, {"Remove car", [this, slot] {
+                           editor_->remove_car(slot);
+                           if (stack_.size() > 1) stack_.pop_back();
+                           changed();
+                       }}});
     }
     // Adding a car: its maker, the car, its paint; Triangle in each goes back to the list before, on the one chosen there.
     void pick_maker(int at = 0) {
@@ -1124,14 +1057,14 @@ private:
             if (r.at != at || r.machine != machine) continue;
             for (size_t i = 0; i < r.entries.size(); ++i) {
                 Row& row = link(std::to_string(i + 1) + ". " + (r.entries[i].car.empty() ? "-" : r.entries[i].car), record_value(r, i), r.entries[i].date.empty() ? "" : "Set on " + r.entries[i].date + ".", [this, r, i] {
-                    confirm_.open("Delete this time?", {{"Delete it", [this, r, i] { editor_->delete_entry(r, i), changed(); }}, {"Keep it", [] {}}});
+                    confirm_.open("Delete this time?", {{"Cancel", {}}, {"Delete time", [this, r, i] { editor_->delete_entry(r, i), changed(); }}});
                 });
                 row.cross_hint = "delete it";
             }
             if (r.entries.empty()) info("No times are kept", "");
             else
                 link("Delete every time", "", "", [this, r] {
-                    confirm_.open("Delete every time of " + r.name + "?", {{"Delete them", [this, r] { editor_->clear_record(r), changed(); }}, {"Keep them", [] {}}});
+                    confirm_.open("Delete every time for " + r.name + "?", {{"Cancel", {}}, {"Delete all", [this, r] { editor_->clear_record(r), changed(); }}});
                 });
         }
     }

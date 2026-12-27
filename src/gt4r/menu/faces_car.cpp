@@ -1,4 +1,5 @@
 #include "gt4r/menu/faces_car.h"
+#include "gt4r/menu/stage_motion.h"
 
 #include <algorithm>
 #include <cmath>
@@ -58,6 +59,23 @@ FaceView face_view(const Widget& w) {
         read_color(w, p + "sdw", l.sdw, 4);
     }
     return v;
+}
+
+void light_by_motion(FaceView& view, const StageMotion& motion, float t) {
+    for (int i = 0; i < 3; ++i) {
+        const auto it = motion.lights.find(i);
+        FaceLight& l = view.lights[i];
+        l.on = it != motion.lights.end();
+        if (!l.on) continue;
+        const StageMotion::Light& ml = it->second;
+        for (int k = 0; k < 3; ++k) {
+            l.pos[k] = motion.at(ml.position[size_t(k)], t);
+            l.amb[k] = motion.at(ml.ambient[size_t(k)], t);
+            l.dif[k] = motion.at(ml.diffuse[size_t(k)], t);
+            l.spe[k] = motion.at(ml.specular[size_t(k)], t);
+        }
+        l.pos[3] = 0;
+    }
 }
 
 CarFaceSettings car_face_settings(const Widget& w) {

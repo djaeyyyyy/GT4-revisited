@@ -69,6 +69,10 @@ using script::Vm;
 namespace {
 
 
+// The quick projects' grid pages have six rows (Arcade's field), and index them with the quick work's entry count and
+// the player's place. Larger port-only fields show the top six and mark the player only when in them.
+constexpr s32 kMenuGridRows = 6;
+
 // A time in ms as the quick pages write it: M'SS.mmm, with hours H:MM'SS.mmm; no time: the
 // font's dashes (character 0x7F).
 std::string quick_time_text(s32 ms) {
@@ -201,8 +205,21 @@ void install_race_natives(Runtime& rt, script::Module& menu) {
                 });
                 continue;
             }
+            if (n == "numberOfEntries") {
+                o->property(n, [work] { return number(std::min(work().get("numberOfEntries"), kMenuGridRows)); }, [work, n](const Value& v) {
+                    work().set(n, script::value_int(v));
+                });
+                continue;
+            }
+            if (n == "playerGridNumber") {
+                o->property(n, [work] {
+                    const s32 p = work().get("playerGridNumber");
+                    return number(p >= 0 && p < kMenuGridRows ? p : -1);
+                }, [work, n](const Value& v) { work().set(n, script::value_int(v)); });
+                continue;
+            }
             o->property(n, [work, n] { return number(work().get(n)); }, [work, n](const Value& v) {
-                work().set(n, v.kind == Kind::Int ? v.i : v.kind == Kind::Float ? s32(v.f) : s32(v.truthy()));
+                work().set(n, script::value_int(v));
             });
         }
         // selectedCommand: a command's name (an unknown one is COMMAND_NOTHING).
@@ -220,6 +237,7 @@ void install_race_natives(Runtime& rt, script::Module& menu) {
         };
         o->method("getGridCarName", [r, row](Vm& vm, const Value&, Args a) {
             const QuickRow* q = row(a);
+            if (q && q->unfinished) return text("-");
             if (!q || q->car.empty()) return text("");
             return text(vm.attribute(make_car_object(*r, q->car, q->paint), "short_name").to_string()); // (0x120238 -> 0x445450: CAR_NAME +0x08)
         });

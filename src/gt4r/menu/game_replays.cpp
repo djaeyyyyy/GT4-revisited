@@ -278,6 +278,68 @@ std::string replay_of(Runtime& rt, u64 entry) {
     return {};
 }
 
+// The online public test's USB flash drive: the data folder's usb/, where its Replay Theater's two USB commands copy a replay to and
+// from (copyToUSB; getReplayInfoFromUSB, copyFromUSB). A copy keeps the replay's name: a file, or the folder of one of Gran
+// Turismo 4's own. The drive's replay is the last one put there. The results are the program's names for them (0x1A9318).
+std::string usb_dir(Runtime& rt) { return rt.data_dir().empty() ? std::string() : (std::filesystem::path(rt.data_dir()) / "usb").string(); }
+
+bool in_own_folder(const std::filesystem::path& p) { return p.filename() == p.parent_path().filename(); }
+
+// The files of a replay's folder into another: all of them read before one is written, so that one that cannot be read leaves what is there.
+bool copy_files(const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::vector<std::pair<std::string, Bytes>> files;
+    for (const host::HostDirEntry& e : host::entries(from.string())) {
+        if (e.dir) continue;
+        files.emplace_back(e.name, read_file(from / e.name));
+        if (files.back().second.empty()) return false;
+    }
+    for (const auto& [name, bytes] : files)
+        if (!write_file(to / name, bytes)) return false;
+    return !files.empty();
+}
+
+std::string copy_to_usb(Runtime& rt, const std::string& path) {
+    const std::string dir = usb_dir(rt);
+    if (dir.empty() || !host::make_dirs(dir)) return "USB_INTERFACE_ERROR";
+    const std::filesystem::path from(path);
+    if (!in_own_folder(from)) {
+        const Bytes b = read_file(from);
+        return b.empty() ? "FILE_NOT_FOUND" : write_file(std::filesystem::path(dir) / from.filename(), b) ? "OK" : "USB_WRITE_ERROR";
+    }
+    const std::filesystem::path to = std::filesystem::path(dir) / from.filename();
+    if (!host::make_dirs(to.string())) return "USB_WRITE_ERROR";
+    return copy_files(from.parent_path(), to) ? "OK" : "USB_WRITE_ERROR";
+}
+
+// The replay on the drive ("": none).
+std::string usb_replay(Runtime& rt) {
+    const std::string dir = usb_dir(rt);
+    std::string last;
+    std::time_t newest = 0;
+    if (dir.empty()) return last;
+    for (const host::HostDirEntry& e : host::entries(dir)) {
+        const std::filesystem::path p = e.dir ? std::filesystem::path(dir) / e.name / e.name : std::filesystem::path(dir) / e.name;
+        const std::optional<u64> size = host::size(p.string());
+        if (!size || !(p.extension() == ".gt4rrep" || is_own_replay(p, *size))) continue;
+        if (const std::time_t t = host::mtime(p.string()).value_or(0); last.empty() || t > newest) last = p.string(), newest = t;
+    }
+    return last;
+}
+
+std::string copy_from_usb(Runtime& rt) {
+    const std::string path = usb_replay(rt);
+    if (path.empty()) return usb_dir(rt).empty() ? "USB_INTERFACE_ERROR" : "USB_READ_NOFILE_ERROR";
+    const std::filesystem::path from(path), dir = std::filesystem::path(rt.data_dir()) / "replays";
+    if (!host::make_dirs(dir.string())) return "DEVICE_ERROR";
+    if (in_own_folder(from)) {
+        const std::filesystem::path to = dir / from.filename();
+        if (!host::make_dirs(to.string())) return "DEVICE_ERROR";
+        return copy_files(from.parent_path(), to) ? "OK" : "DEVICE_ERROR";
+    }
+    const Bytes b = read_file(from);
+    return !b.empty() && write_file(dir / from.filename(), b) ? "OK" : "DEVICE_ERROR";
+}
+
 // A replay's file object for the list's row `path` (`files`: the manager's list, which remove takes it from; `over`: the
 // replay a save writes over).
 std::shared_ptr<ListedFile> replay_file_object(GameNatives* np, const std::string& path, std::shared_ptr<std::vector<std::string>> files,
@@ -320,6 +382,7 @@ std::shared_ptr<ListedFile> replay_file_object(GameNatives* np, const std::strin
         s->replay_file = path;
         return text("OK");
     });
+    f->method("copyToUSB", [np, path](Vm&, const Value&, Args) { return text(copy_to_usb(np->rt, path)); });
     f->method("remove", [files, path](Vm&, const Value&, Args) {
         const bool gone = remove_replay(path);
         if (files) files->erase(std::remove(files->begin(), files->end(), path), files->end());
@@ -419,11 +482,29 @@ void install_replay_list(GameNatives& n, Object& manager, const std::string& mod
         f->method("readSize", [](Vm&, const Value&, Args) { return number(0); });
         fresh = object_value(f);
     }
+    else if (mode == "MODE_LOAD_REPLAY" && save::online_test_product(card_product(n.rt))) {
+        // The replay a USB flash drive holds, to be copied to the card: [result, KB, kind of replay].
+        auto f = std::make_shared<ListedFile>("MMemoryCardFile");
+        f->method("getReplayInfoFromUSB", [np](Vm&, const Value&, Args) {
+            const std::string path = usb_replay(np->rt);
+            if (path.empty()) return Value::array({text(usb_dir(np->rt).empty() ? "USB_INTERFACE_ERROR" : "USB_READ_NOFILE_ERROR"), number(0), text("")});
+            const Bytes b = read_file(path);
+            const ReplayRow row = race::ReplayFile::is_replay(b) ? rebuilt_row(*np, path, b) : own_row(*np, path, b);
+            return Value::array({text(row.valid ? "OK" : "USB_READ_INVALID_ERROR"), number(row.kb), text(row.best_lap ? "best_replay" : "full_replay")});
+        });
+        f->method("format", [](Vm&, const Value&, Args) { return number(1); });
+        f->method("copyFromUSB", [np, files, mode](Vm&, const Value&, Args) {
+            const std::string r = copy_from_usb(np->rt);
+            *files = replays_for(*np, mode);
+            return text(r);
+        });
+        fresh = object_value(f);
+    }
     manager.method("getNewFile", [fresh](Vm&, const Value&, Args) { return fresh; });
     // saveNew(manager, name) of the new file writes it: over the row chosen when the scripts asked that row first (isExist).
     auto over = std::make_shared<std::string>();
     auto made = std::make_shared<std::map<std::string, std::shared_ptr<ListedFile>>>();
-    if (fresh.p) {
+    if (fresh.p && s->pending_replay) {
         const std::shared_ptr<Object> f = fresh.as<Object>();
         std::weak_ptr<Object> weak = f;
         auto save = [s, files, over, made, weak, np, mode](Vm&, const Value&, Args) {

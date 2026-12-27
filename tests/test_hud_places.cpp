@@ -54,6 +54,14 @@ TEST(gt4_display_text_starts) {
     CHECK(std::fabs(race::frame_place(side, 320, 0).x - 320) < 0.01f && std::fabs(race::frame_place(side, -320.0f / 3, 0).x) < 0.01f);
 }
 
+// The panel's lift (the display + 0x6C): in display mode 1 (B-spec) the panel, the steering picture and the status line are
+// drawn 30 higher, the help strip's 42 less min(0.3 x 42, 12). ✔ The original's B-spec race at Autumn Ring Mini Reverse: the
+// status line's baseline at about 372 of the canvas (400 less 30), the speed's plate above the strip.
+TEST(gt4_display_panel_lift_in_bspec) {
+    CHECK(race::panel_lift(true) == 30.0f);
+    CHECK(race::panel_lift(false) == 0.0f);
+}
+
 // The whole line as the race display draws it: GT4's own text layout (menu::layout_menu_text, one line, the pen's whole as the
 // width) placed by race::text_start, as race_hud's draw_text does. ✔ Every glyph of the original's race display in a GS dump of
 // the Tsukuba race (03-race, the first corner; frame pixels, lines of 448): the lap time "0'30.900" (RaceTimeDisplay: the element
@@ -66,7 +74,7 @@ TEST(gt4_display_text_starts) {
 TEST(disc_gt4_display_texts_land_as_the_original) {
     Disc* gt4 = nullptr;
     for (const auto& disc : test::discs())
-        if (disc->info().game == Game::GT4 && disc->info().region == "us") gt4 = disc.get();
+        if (disc->info().game == Game::GT4 && disc->info().region == "us" && !test::online_test(*disc)) gt4 = disc.get();
     if (!gt4) SKIP("set GT4R_DISC to the US Gran Turismo 4 disc (the dump's; Japan's fonts have other steps)");
     gt3r::Vfs vfs(&gt4->volume());
     const std::optional<Bytes> file = vfs.read("font/system.fnt");

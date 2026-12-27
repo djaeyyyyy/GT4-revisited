@@ -9,6 +9,7 @@
 //     tree         the pages shown: widgets, their places and texts
 //     focus=NAME   the focus put on the shown page's widget of that name ("a/b": b inside a)
 //     state        the game's state: what is available, where the menus go, the race set up
+//     option=NAME  an option's value as text (entrance_addr: Spec II's settings)
 //     card=none | card=empty | card=saved    the memory card's state (before the project starts)
 //     credits=N                              the player's credits (before the project starts)
 //     all          every car and course available (before the project starts)
@@ -91,6 +92,7 @@ int cmd_menu_run(Disc& disc, const std::vector<std::string>& a) {
     if (!languages.empty()) config.language = languages[0];
     if (const char* dir = std::getenv("GT4R_DATA_DIR")) config.data_dir = dir;
     menu::Runtime rt(disc_reader(disc), config);
+    rt.console_wide_mode = true; // Inspect the original script layout, including the Screen option.
     rt.trace_calls = std::getenv("GT4R_MENU_TRACE") != nullptr;
     size_t shown = 0;
     auto report = [&](const std::string& after) {
@@ -134,6 +136,10 @@ int cmd_menu_run(Disc& disc, const std::vector<std::string>& a) {
                         g.major_menu_project.c_str(), g.major_menu_page.c_str());
             std::printf("   race: course \"%s\" car \"%s\" paint %d laps %d difficulty %s entries %d race \"%s\"\n", g.race.course.c_str(), g.race.car.c_str(),
                         g.race.paint, g.race.laps, g.race.difficulty.c_str(), g.race.max_entry, g.race.race.c_str());
+            continue;
+        }
+        if (k.rfind("option=", 0) == 0) {
+            std::printf("   option %s = \"%s\"\n", k.c_str() + 7, rt.game().option_text(k.substr(7)).c_str());
             continue;
         }
         if (k == "tree") {
