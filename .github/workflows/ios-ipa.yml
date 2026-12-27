@@ -7,12 +7,12 @@ on:
         description: 'Pilih runner virtual macOS'
         required: true
         type: choice
-        default: 'macos-15'
+        default: 'macos-14'
         options:
-          - macos-15       # Apple Silicon (M1/M2/M3) - direkomendasikan
-          - macos-14       # Apple Silicon (M1)
-          - macos-13       # Intel x86_64 (lebih lambat)
-          - macos-latest   # Otomatis ke versi macOS stabil terbaru
+          - macos-15        # Apple Silicon (M1/M2/M3) - terbaru
+          - macos-14        # Apple Silicon (M1) - stabil
+          - macos-13        # Intel x86_64
+          - macos-latest    # Otomatis stabil terbaru
       build_type:
         description: 'CMake Build Type'
         required: true
@@ -21,16 +21,24 @@ on:
         options:
           - Release
           - RelWithDebInfo
-      run_host_tests:
-        description: 'Jalankan gt4r_tests tanpa disc (verifikasi paritas)'
+      xcode_version:
+        description: 'Versi Xcode (opsional, kosongkan untuk default runner)'
+        required: false
+        type: string
+        default: ''
+      skip_brew_update:
+        description: 'Lewati brew update (lebih cepat & hindari error network)'
         required: false
         type: boolean
-        default: false
+        default: true
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
 
 jobs:
   build-ios:
-    name: Build iOS ARM64 (${{ inputs.macos_runner || 'macos-15' }})
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    name: Build iOS ARM64 on ${{ inputs.macos_runner || 'macos-14' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-14' }}
 
     steps:
       - name: Checkout repository & submodules
@@ -39,44 +47,86 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Tampilkan info macOS & Xcode
+      - name: Pilih versi Xcode (jika ditentukan)
+        if: ${{ inputs.xcode_version != '' }}
         run: |
+          XCODE_APP="/Applications/Xcode_${{ inputs.xcode_version }}.app"
+          if [ -d "$XCODE_APP" ]; then
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+            echo "Menggunakan Xcode: $XCODE_APP"
+          else
+            echo "::warning::$XCODE_APP tidak ditemukan, menggunakan Xcode default runner."
+          fi
+
+      - name: Diagnostik Environment Runner (Intel / Apple Silicon)
+        run: |
+          echo "=== OS & Arsitektur Host ==="
           sw_vers
           uname -m
+          echo "=== Xcode & iOS SDK ==="
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Install dependencies (CMake & Ninja)
         run: |
-          brew update
-          brew install cmake ninja pkg-config
+          if [ "${{ inputs.skip_brew_update }}" != "true" ]; then
+            brew update
+          fi
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+          command -v pkg-config >/dev/null 2>&1 || brew install pkg-config
 
-      - name: Configure CMake (iOS ARM64 - Ninja)
+          cmake --version
+          ninja --version
+
+      - name: Configure CMake (iOS ARM64 - Ninja Unsigned)
         run: |
           IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          # Pastikan compiler menggunakan clang dari SDK iPhoneOS
+          CC_BIN=$(xcrun --sdk iphoneos -f clang)
+          CXX_BIN=$(xcrun --sdk iphoneos -f clang++)
+
           cmake -B build-ios -G Ninja \
             -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_SYSTEM_PROCESSOR=arm64 \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_OSX_SYSROOT="${IOS_SDK}" \
+            -DCMAKE_C_COMPILER="${CC_BIN}" \
+            -DCMAKE_CXX_COMPILER="${CXX_BIN}" \
             -DCMAKE_BUILD_TYPE=${{ inputs.build_type || 'Release' }} \
             -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
-            -DSDL_GPU=ON \
-            -DSDL_METAL=ON
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="" \
+            -DBUILD_TESTING=OFF
 
       - name: Build target iOS
         run: |
-          cmake --build build-ios --config ${{ inputs.build_type \vert{}\vert{} 'Release' }} -j$(sysctl -n hw.ncpu)
+          CORES=$(sysctl -n hw.ncpu)
+          echo "Memulai kompilasi dengan ${CORES} core..."
+          cmake --build build-ios --config ${{ inputs.build_type || 'Release' }} -j"${CORES}"
 
       - name: Kemas menjadi Unsigned .ipa
         run: |
-          # Cari file .app hasil build di dalam build-ios
-          APP_PATH=$(find build-ios -maxdepth 3 -name "*.app" | head -n 1)
+          APP_PATH=$(find build-ios -maxdepth 4 -name "*.app" | head -n 1)
           if [ -z "$APP_PATH" ]; then
             echo "::error::Tidak ditemukan bundle .app di direktori build-ios."
+            echo "Isi direktori build-ios:"
+            find build-ios -maxdepth 3
             exit 1
           fi
           echo "Ditemukan bundle: $APP_PATH"
 
+          rm -rf Payload GT4-Revisited-iOS-unsigned.ipa
           mkdir -p Payload
-          cp
+          cp -R "$APP_PATH" Payload/
+          zip -r9 GT4-Revisited-iOS-unsigned.ipa Payload
+
+      - name: Upload Artifact (.ipa)
+        uses: actions/upload-artifact@v4
+        with:
+          name: GT4-Revisited-iOS-${{ inputs.macos_runner }}-${{ inputs.build_type }}
+          path: GT4-Revisited-iOS-unsigned.ipa
+          retention-days: 14
