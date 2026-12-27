@@ -1,0 +1,127 @@
+name: iOS Build (Unsigned IPA)
+
+# Unsigned iOS arm64 .ipa for sideloading (LiveContainer / SideStore).
+# Based on docs/BUILDING.md "iOS" and CI's `ios` job in build.yml:
+# Ninja generator, -DCMAKE_SYSTEM_NAME=iOS, target `gt4r`, iOS 16.0+.
+# No signing, no certificates, no local Mac needed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: 'Runner macOS (macos-13 = Intel x86_64, cross-compile ke arm64)'
+        required: true
+        type: choice
+        default: 'macos-13'
+        options:
+          - macos-13
+          - macos-14
+          - macos-15
+          - macos-latest
+      build_type:
+        description: 'CMake build type'
+        required: true
+        type: choice
+        default: 'Release'
+        options:
+          - Release
+          - RelWithDebInfo
+      xcode_version:
+        description: 'Versi Xcode, mis. 15.2 (kosong = default runner)'
+        required: false
+        type: string
+        default: ''
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
+jobs:
+  build-ios:
+    name: iOS arm64 unsigned on ${{ inputs.macos_runner }}
+    runs-on: ${{ inputs.macos_runner }}
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout (with engine/gt3r submodule)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Select Xcode (optional)
+        if: ${{ inputs.xcode_version != '' }}
+        run: |
+          XCODE_APP="/Applications/Xcode_${{ inputs.xcode_version }}.app"
+          if [ ! -d "$XCODE_APP" ]; then
+            echo "::error::$XCODE_APP not found. Installed:"
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+
+      - name: Runner diagnostics
+        run: |
+          sw_vers
+          echo "Host arch: $(uname -m)"
+          xcodebuild -version
+          echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-path)"
+
+      - name: Install CMake and Ninja
+        run: |
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+          cmake --version
+          ninja --version
+
+      - name: Configure (iOS arm64, Ninja, unsigned)
+        run: |
+          IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          CC_BIN="$(xcrun --sdk iphoneos -f clang)"
+          CXX_BIN="$(xcrun --sdk iphoneos -f clang++)"
+          # (the project needs 3.21+; iOS 16.0 is the deployment target CI uses)
+          cmake -S . -B build-ios -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+            -DCMAKE_OSX_SYSROOT="${IOS_SDK}" \
+            -DCMAKE_C_COMPILER="${CC_BIN}" \
+            -DCMAKE_CXX_COMPILER="${CXX_BIN}" \
+            -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="" \
+            -DBUILD_TESTING=OFF \
+            -DGT4R_BUILD_TESTS=OFF \
+            -DGT4R_BUILD_TOOLS=OFF
+
+      - name: Build target gt4r
+        run: cmake --build build-ios --target gt4r -j "$(sysctl -n hw.ncpu)"
+
+      - name: Package unsigned .ipa
+        run: |
+          APP_PATH="$(find build-ios -maxdepth 3 -type d -name 'gt4r.app' | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::gt4r.app not found in build-ios"
+            find build-ios -maxdepth 3 -name '*.app'
+            exit 1
+          fi
+          echo "Bundle: $APP_PATH"
+          file "$APP_PATH/gt4r" || true
+          lipo -info "$APP_PATH/gt4r" || true
+
+          rm -rf Payload GT4-Revisited-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry9 GT4-Revisited-unsigned.ipa Payload
+          ls -lh GT4-Revisited-unsigned.ipa
+          shasum -a 256 GT4-Revisited-unsigned.ipa
+
+      - name: Upload .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: GT4-Revisited-iOS-arm64-unsigned-${{ inputs.macos_runner }}-${{ inputs.build_type }}
+          path: GT4-Revisited-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
