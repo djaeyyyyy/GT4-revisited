@@ -9,12 +9,12 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: 'Runner macOS (macos-13 = Intel x86_64, cross-compile ke arm64)'
+        description: 'Runner macOS (macos-15-intel = Intel x86_64, cross-compile ke arm64)'
         required: true
         type: choice
-        default: 'macos-13'
+        default: 'macos-15-intel'
         options:
-          - macos-13
+          - macos-15-intel
           - macos-14
           - macos-15
           - macos-latest
