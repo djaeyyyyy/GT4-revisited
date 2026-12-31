@@ -24,7 +24,7 @@ struct RaceGlobals {
     u8 awd_gain; // +0x0F0 (0x620308) four wheel drive system 3's gain (%)
     u8 awd_capacity; // +0x0F1 (0x620309) its capacity (x 10 kgf m)
     u8 awd5_negative_full; // +0x0F2 (0x62030A) four wheel drive system 5's switch: a negative torque gives minus the full transfer
-    u8 other_f3; // +0x0F3 (0x62030B) (not read) ❓ read by GT4R
+    u8 other_f3; // +0x0F3 (0x62030B) (fetched with kAwdFade's bytes from 0x62030A, not used)
     F awd_fade_start; // +0x0F4 (0x62030C) its fade's start
     std::array<u8, 4> awd_fade_start_pct; // +0x0F8 (0x620310) ... from these bytes (%)
     F awd_fade_floor; // +0x0FC (0x620314) its fade's floor
@@ -446,7 +446,7 @@ struct MaterialArea {
     std::array<u8, 6> loose_setup; // +0x080 (0x6224A0) a rally car's changes on a loose course
     std::array<u8, 2> ascc_switches; // +0x086 (0x6224A6) the ASCC's switches
     u8 ascc_switch; // +0x088 (0x6224A8) the ASCC switch
-    std::array<u8, 7> other_89; // +0x089 (0x6224A9) (read with the soft flags) ❓ read by GT4R
+    std::array<u8, 7> other_89; // +0x089 (0x6224A9) (read with the soft flags: rules_body's 32 words from 0x622430)
     std::array<u8, 480> slide; // +0x090 (0x6224B0) the slide effects' bytes (rules_effects kSlideBytes: +0xA0 measure, +0x28 kind ..)
     std::array<u8, 48> cue; // +0x270 (0x622690) the view cue's bytes (rules_feel kCueBytes)
 };

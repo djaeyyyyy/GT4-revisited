@@ -67,18 +67,18 @@ void two_bones(Bone& one, Bone& two, V3 side, V3 start, V3 target, V3 a, V3 b, F
     two.q = turned(q, n, f(kPi) - bend);
 }
 
-// The angles of three bones a, b, c that span d, the outer two alike (0x420190): at each end and between.
-void chain_angles(F& o0, F& o1, F& o2, F& o3, F a, F b, F c, F d) {
+// The angles of three bones a, b, c that span d, the outer two alike (0x420190): `o0` the angle between each two of them
+// (the two are alike) and `o3` the angle at the start.
+void chain_angles(F& o0, F& o3, F a, F b, F c, F d) {
     const F bb = b * b, s = a + c, t = s * f(-2);
     const F disc = ((bb * t) * t) - (((a * f(16)) * c) * (((((a * a) + bb) + (c * c)) - (d * d)) - ((a + a) * c)));
     if (disc < f(0)) {
         if (b < s) {
-            o0 = o1 = f(kHalfPi) - asin(b / s);
-            o2 = f(4.71238852f) - o0;
+            o0 = f(kHalfPi) - asin(b / s);
             o3 = f(kHalfPi) - o0;
         } else {
-            o0 = o1 = f(0);
-            o2 = o3 = f(kPi);
+            o0 = f(0);
+            o3 = f(kPi);
         }
         return;
     }
@@ -90,14 +90,13 @@ void chain_angles(F& o0, F& o1, F& o2, F& o3, F a, F b, F c, F d) {
     else if (in2 && (x1 < lo || hi < x1)) x = x2;
     else if (in1 && in2) x = ee::min(x1, x2);
     else x = f(-1);
-    o0 = o1 = ee::abs(f(kHalfPi) - asin(x));
+    o0 = ee::abs(f(kHalfPi) - asin(x));
     const F sn = ee::sin(o0);
     F vx = b - (s * x), vy = (a - c) * sn;
     const F r = ee::rsqrt(f(1), (vx * vx) + (vy * vy));
     vx = vx * r, vy = vy * r;
     const F wx = -x, wy = sn;
     o3 = ee::abs(f(kHalfPi) - asin(clamp((vx * wx) + (vy * wy), f(-1), f(1)))); // 0x4234D8
-    o2 = ((f(kTwoPi) - o0) - o1) - o3;
 }
 
 // The spine's three bones from `start` to `target`, bent across `side` (0x420AA8).
@@ -105,8 +104,8 @@ void chain(Bone& one, Bone& two, Bone& three, V3 side, V3 start, V3 target, V3 a
     const V3 d = target - start;
     const F len = ee::sqrt(dot(d, d));
     const F inv = f(1) / len;
-    F o0, o1, o2, o3;
-    chain_angles(o0, o1, o2, o3, la, lb, lc, len);
+    F o0, o3;
+    chain_angles(o0, o3, la, lb, lc, len);
     const V3 along = d * inv;
     V3 n = normalized(cross(along, side));
     const V3 across = rotate(axis_angle(n, f(kHalfPi)), along);
@@ -119,7 +118,7 @@ void chain(Bone& one, Bone& two, Bone& three, V3 side, V3 start, V3 target, V3 a
     two.pos = e1;
     two.q = q;
     const V3 e2 = bone_end(two);
-    q = turned(q, n, f(kPi) - o1);
+    q = turned(q, n, f(kPi) - o0);
     three.pos = e2;
     three.q = q;
 }
@@ -196,20 +195,6 @@ void solve_arms(Controls& c, Skeleton& s, const Target& t) { // 0x41D140
     const V3 axis[2] = {axis_x(), -axis_x()};
     s[kLClavicle].pos = apply(chest, scap.left);
     s[kRClavicle].pos = apply(chest, scap.right);
-    if (c.auto_clavicle) {
-        const V3 reach[2] = {{s[kLClavicle].len, f(0), f(0)}, {-s[kRClavicle].len, f(0), f(0)}};
-        const V3 joint[2] = {scap.left, scap.right};
-        for (int k = 0; k < 2; ++k) {
-            const V3 d = t.hand[k] - apply(chest, joint[k] + reach[k]);
-            const F sum = (s[kUpper[k]].len + s[kFore[k]].len) + s[kHand[k]].len;
-            const F ratio = clamp(dot(d, d) / (sum * sum), f(0), f(1));
-            F far = f(0);
-            if (!(ratio < f(0.5f))) far = (ratio - f(0.5f)) + (ratio - f(0.5f));
-            const F range = f(0.314159214f) - f(0);
-            c.clavicle[k] = clamp(((far + ((c.elbow[k] - f(0.5f)) * f(0.299999982f))) + ((c.grip_side[k] - f(0.5f)) * f(0.049999997f))) * range,
-                                  f(0), f(0.314159214f));
-        }
-    }
     const Quat turn[2] = {about_y_z(-c.clavicle[0], c.clavicle_forward[0]), about_y_z(c.clavicle[1], -c.clavicle_forward[1])};
     V3 shoulder[2], side[2];
     for (int k = 0; k < 2; ++k) {
@@ -441,23 +426,8 @@ F recline_for(const Controls& c, const Skeleton& s, F d) {
     return f(0) < y ? c.recline - y : c.recline;
 }
 
-F phase_blend(const Controls& c) { // 0x416EB0
-    const F p = c.phase;
-    if (f(0) <= p && p <= f(1)) return (c.phase_steer[0] * (f(1) - p)) + (c.phase_steer[1] * p);
-    if (p <= f(2)) {
-        const F q = p - f(1);
-        return (c.phase_steer[1] * (f(1) - q)) + (c.phase_steer[2] * q);
-    }
-    if (p <= f(3)) {
-        const F q = p - f(2);
-        return (c.phase_steer[2] * (f(1) - q)) + (c.phase_steer[0] * q);
-    }
-    return f(0);
-}
-
 // The hands' solvers as the controls choose them (the first half of 0x4173B0).
 void solve_hands(Controls& c, const Places& p, HandSolve (&h)[2]) {
-    const F blend = phase_blend(c);
     h[0].side = 0;
     h[1].side = 1;
     if (!c.arms) {
@@ -470,7 +440,7 @@ void solve_hands(Controls& c, const Places& p, HandSolve (&h)[2]) {
         for (HandSolve& x : h) free_hand(x, p);
     } else {
         V3 offset{};
-        F out{}, along{}, right{}, left{};
+        F out{}, right{}, left{}, blend{};
         const F ph = c.phase;
         int from = -1;
         F part{};
@@ -482,26 +452,22 @@ void solve_hands(Controls& c, const Places& p, HandSolve (&h)[2]) {
             const F rest = f(1) - part;
             offset = (c.gesture_offset[from] * rest) + (c.gesture_offset[to] * part);
             out = (c.gesture_grip[from][0] * rest) + (c.gesture_grip[to][0] * part);
-            along = (c.gesture_grip[from][1] * rest) + (c.gesture_grip[to][1] * part);
             left = ((c.wrist_phase[from][0] * rest) + (c.wrist_phase[to][0] * part)) - c.wrist_base[0];
             right = ((c.wrist_phase[from][1] * rest) + (c.wrist_phase[to][1] * part)) - c.wrist_base[1];
+            blend = (c.phase_steer[from] * rest) + (c.phase_steer[to] * part); // 0x416EB0
         }
         c.keep_hands = 0;
         for (int k = 0; k < 2; ++k) {
             if (shifts(p, k)) {
                 h[k].offset = offset;
                 h[k].weight[0] = out;
-                h[k].weight[1] = along;
                 h[k].out = c.grip_out[k];
                 h[k].back = c.grip_back[k];
             }
             h[k].wrist_add = k ? right : left;
             h[k].grip_kind = c.grip_kind;
         }
-        int raised[2];
-        for (int k = 0; k < 2; ++k) raised[k] = single_hand(h[k], c.grip_from[k], c.grip_to[k], p, c.grip_blend[k], blend);
-        h[0].raised = raised[0];
-        h[1].raised = raised[1];
+        for (int k = 0; k < 2; ++k) h[k].raised = single_hand(h[k], c.grip_from[k], c.grip_to[k], p, c.grip_blend[k], blend);
     }
     for (int k = 0; k < 2; ++k) {
         int r = h[k].raised;

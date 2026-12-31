@@ -968,8 +968,8 @@ when its gain and size are over 0 and it is further than 1 m, in its colour x at
 or I), depth-tested; a bar lamp only the halo, drawn through the 2 x 2 matrix with columns H (x, y) and H b / |x| (-y, x) of
 its projected axis x (scaled (a - b) + b / |x|), as Gran Turismo 3's. The glows are depth-tested at full visibility in the
 several-view draw (race +0xA30) and weighed by the occlusion queries otherwise. Here the occlusion box is a grid of rays
-against the scenery and the bodies of the cars the view draws (`CarVisual::occluder`: the body's opaque triangles at its
-nearest level), so a car hides the lamps behind it. ❓ The engine draws the bar halo as an ellipse
+against the scenery and the cars the view draws (`CarVisual::occluder`: the body's opaque triangles at its nearest level and
+each wheel a closed cylinder where it stands), so a car hides the lamps behind it. ❓ The engine draws the bar halo as an ellipse
 along the screen's axes (its own note), not turned with the lamp's axis. See "The picture's scale" for their strength.
 
 ## Cones and boards: `GDGT` (slot 47) and the road's gadget records

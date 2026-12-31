@@ -908,7 +908,7 @@ What it showed past the list above:
   surface's factor 0x620984 x the weight and the downforces) and the drag; 50 m/s for a one-speed box. A stepless box of
   kind 1's hold speed (D +0x30) is the lower of the peak power's rpm (0x34F3F8) and the up-shift speed less 500.
 - **P +0x10DC** (0x3F3278): by the spec's kind +0x120 and a turbo, from the table 0x622320's two powers (x 10 PS): 0 below
-  the first, 0.75 from the second, 0.25 .. 0.75 between. **P +0xFE0** (0x3F86E8): the fourth root of the base grip
+  the first, 0.75 from the second, 0.25 .. 0.75 between. **P +0xFE0** (0x3F86E8): the eighth root of the base grip
   squared x the (peak power + the motors' extra)² x the square root of the peak torque over the mass^1.5, x the downforce's
   half less the drag plus 1, x the axle grips' mean, / 2.5, within 0.01 .. 1.
 - **The engine condition's limits** (0x350678, the program's 0x620320 ..): L0 = -(byte +0xD0 x 100,000), L1 = +0xD1 x 0.001,
@@ -1450,6 +1450,9 @@ far as the harness can tell; the clock's start or the file's time word is the op
   / 255 and +0x0F (bits 0-6) / 127 weighted (V1 by -P2 . (D x P0), V2 by P1 . (D x P0), over their sum
   with D . (P1 x P2)) and clamped to 0 .. 1, the unit normal (N x rsqrt), the plane -(n . V0), +0x2C the
   triangle, +0x2E its cluster. Ours (`RoadGround::query`) is this in the PlayStation 2's arithmetic.
+  Each node has the same box on every walk, so the road stores its split coordinate once. A course
+  distance lookup only needs the cluster's checkpoint list and can stop at its first accepted triangle.
+  A wheel contact still compares every candidate in that cluster to find the earliest hit.
 - The wheel's ground record (car + 0x7B8 + 0x34 w): +0x00 the query point, +0x0C the triangle and its
   cluster (cluster << 16 | triangle; wheel 0's is the car's F +0x4A8, the collision step's hint), +0x10
   height, +0x14 / +0x18 the two values, +0x1C normal, +0x28 plane, +0x30 1 when nothing was found (the
@@ -1520,7 +1523,7 @@ rules in the PlayStation 2's arithmetic), fed with Gran Turismo 4's data:
 | Spec → parameter block | `convert.*` (`sim::convert`, `sim::build_record`) | Gran Turismo 4 (§4.3): the converter 0x361908 and every routine it calls, in the program's arithmetic: the whole 0x1100-byte block equal to the program's in every word on all 722 cars, as sold and with a computer's car's inputs, a power cap, a worn engine, ballast and the entry's percentages (§9). The step's record is read out of the block: the engine mirror's members by their places, the mirror's members the block keeps in another shape made from Gran Turismo 4's (the 24-point curve thinned to 16 points, 7 forward gears at most, the tire records' 24 surfaces folded to 16 rows, the steering and camber curves, the inverse masses: the engine's routines that still run read these), and Gran Turismo 4's own part. The engine's converter does not run in a race (`exact_bridge.*`: `core_spec` serves Prologue's spec; `gt4_params` and `gt4_extras` only the `gt4r_diff params` check) |
 | Program tables | `program.*`, `program_tables.*`, `program_code.*`, `rules::tables` | Gran Turismo 4's own on every Gran Turismo 4 disc: the tables the simulation, the computer drivers and the race's rules read are values in our code (`program_tables_values.inc`: 15 areas, 6,196 bytes, SCUS-97328 v1.01's, named fields, a pinned hash; each release's own over them, "The releases" in §5), served by their v1.01 address (`sim::Program::b`); a read outside them gives 0 and is logged. The disc's program is checked against them once: v1.01 at their places, another build where the routines that address each table put it (masked-code hashes, `ProgramCode`: no loaded value hashed, an index added to an upper half followed; one to three routines a table); a table that differs or is not found is logged (`gt4tool tables`). ✔ v1.01 bit for bit; a copy with the code and data moved finds every table at its new place (test `disc_program_tables_found_by_their_routines`); Europe's SCES-51719 and Japan's SCPS-17001 equal their own (test `disc_program_tables_per_release`). The race's globals the start makes (`rules::tables`, the converter's, `speed_tables`, `wear_rules_block`) are made from them. `core_program` (the engine's `ProgramData`) holds no Gran Turismo 3 value: Gran Turismo 4's static block and soft materials (the rest 0) on a Gran Turismo 4 disc, Prologue's own tables (program_prologue.h) on a Prologue disc. A program that is neither Gran Turismo 4's nor a placed Prologue build races nothing ("this release is not supported yet") |
 | Releases | `sim::Release`, `program_tables.cpp` (`own_values`, `kGaps`, `kRates`), `car_spec.cpp`, `convert.cpp` `europe_share`, `race/license_rules.cpp`, `sim/ai/demo_driver.*` (`rate`) | US v1.01's rules on its disc. Europe's own rules on its disc, at 60 steps a second (its inertia floors, its converter's scale bytes, its stopping box), its 50 Hz step counts served as v1.01's, the same in seconds; its own recordings played by time as a check. Japan's tables (oil limit, the shorter static block) on its disc; ❓ Japan's own routines (TCS, slipstream, ground, AI, the lap step and more, "The releases" in §5) still run v1.01's |
-| The road query (0x3E5A30 with 0x3E5BC8 / 0x3E5FD8), surface index | `ground.*` | Gran Turismo 4 (§6), in the PlayStation 2's arithmetic: equal to the program's answer at every call (§9) |
+| The road query (0x3E5A30 with 0x3E5BC8 / 0x3E5FD8), surface index | `ground.*` | Gran Turismo 4 (§6), in the PlayStation 2's arithmetic: equal to the program's answer at every call (§9); triangles that the side tests are certain to turn down are left out by their outline from above (`road_sift.h`, with the bound on the rounding) |
 | The collision step (phase 13: 0x3F4B20, 0x45BB60 and its routines, 0x3F4C18; the walls near a body, 0x395A38 / 0x3E6A58) | `collide.*` through `session.cpp` | Gran Turismo 4 (§7): every body field equal to the program's at every call (§9); the bodies built as 0x45B978 builds them |
 | The query points (phase 16, 0x3697A8), the steep ground's normal (phase 17, 0x344458), the wheels' surfaces as 24-row indexes, wheel 0's triangle as the collision step's hint (phase 18), the ground's frame (phase 19, 0x35D350) | `rules_body.*`, `session.cpp` | Gran Turismo 4 (§6) |
 | The aerodynamics (phase 4, 0x3F3090 with 0x3F2DB8; its globals as 0x3F2F78 and the converter's coefficients as 0x3621B0 make them) and F +0x5BC | `rules_chassis.*`, `exact_bridge.*`, `rules_step.*` | Gran Turismo 4 (§5) |
@@ -1547,7 +1550,11 @@ programs on drawn inputs, test `disc_bump_wave_and_low_speed_hold_equal_the_prog
 packets (0x3F1148, 0x3F12B0, 0x3F1368). The frame a player's pad or wheel gives and the pad block's sending (0x354A78):
 [input.md](input.md). Judged or ours:
 
-- Phase 13: a body's driver on line 4 (0x343BF0) is not known to the session: such a car still meets the others.
+- In phase 13 (0x343BF0) on grids larger than six, car contact turns off when all four wheels are on the marked
+  pit surface or the driver is on the stop line (kind 3, including a car lifted for service). Walls still apply.
+  Contact resumes once the last wheel leaves the pit surface and the car's collision outline clears the other
+  cars. This applies to local and remote cars regardless of driver. Six cars or fewer and older recordings keep
+  the previous behavior, where the driver's line 4 was not passed to the session and the car could still meet the others.
 - The hybrid state and a category 1 car's state share car +0x788 in the program; ours are two members.
 - The constructor's hold steps run every car as a pad's: F +0x633 runs out for a computer's car too (the program leaves it
   at 30; only the steering force reads it).

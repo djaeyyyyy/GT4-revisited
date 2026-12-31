@@ -21,16 +21,6 @@
 
 using namespace gt4r;
 
-namespace {
-
-Disc* full_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
-} // namespace
-
 // A car a computer drives: the frame's steering / 32 from 0x80 (doubled for a kind 6 wheel), within the byte; the start's
 // release count left alone.
 TEST(sim_force_computer_car) {
@@ -55,7 +45,7 @@ TEST(sim_force_computer_car) {
 }
 
 TEST(sim_force_tables_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb sdb = diff::open_db(*disc);
     diff::Ee ee;
@@ -94,7 +84,7 @@ TEST(sim_force_tables_equal) {
 }
 
 TEST(sim_force_step_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The program's own race step with ours in place at every call of the force: a pad car from its standing start (the
     // release count) through the step's run, with each variation of GT4R_FORCE_VARY on the NSX at Tsukuba, and other cars
@@ -128,7 +118,7 @@ TEST(sim_force_step_equal) {
 // byte; a computer's car without a frame's steering stays centered. (A computer's car's count is not checked: the constructor's
 // hold steps drive every car as the pad's, which counts it down; the program's stays at 30.)
 TEST(sim_force_session) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb sdb = diff::open_db(*disc);
     const sim::Program program = sim::Program::load(*disc);

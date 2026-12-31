@@ -113,12 +113,11 @@ int sound_session_wav(Disc& disc, const std::vector<std::string>& a) {
     const audio::SoundListener::Kind kind = view == "incar" ? audio::SoundListener::Kind::InCar
                                             : view == "other" ? audio::SoundListener::Kind::Other
                                                               : audio::SoundListener::Kind::Chase;
-    race::CarInput in;
     int step = 0;
     std::printf("   time    rpm gear  km/h  thr  engine exhaust  levels  crowds   at (m)\n");
     for (const Phase& p : script) {
         const int steps = int(p.seconds * 60.0 + 0.5);
-        in = race::CarInput{};
+        race::CarInput in;
         if (p.what == "hold" || p.what == "brake") in.brake = 1;
         else if (p.what == "full") in.throttle = 1;
         else if (p.what == "half") in.throttle = 0.5f;
@@ -127,8 +126,7 @@ int sound_session_wav(Disc& disc, const std::vector<std::string>& a) {
             return 2;
         }
         s.advance(steps, [&](int) {
-            const race::CarInput inputs[] = {in};
-            session->step_once(inputs);
+            session->step_once({&in, 1});
             const race::CarState& car = session->cars()[0];
             sound.update(*session, audio::listener_at(car, kind), 0);
             if (step % 6 == 0) {

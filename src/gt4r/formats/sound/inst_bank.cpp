@@ -167,10 +167,8 @@ u16 pitch_for_offset(int offset) {
 }
 
 u16 game_pitch_for_spu(u16 spu) {
-    // The shared mixer converts with pitch * 0xEB3 >> 12.
-    u32 g = (u32(spu) * 4096 + 0xEB2) / 0xEB3;
-    while (g > 0 && (g * 0xEB3) >> 12 > spu) --g;
-    while ((g * 0xEB3) >> 12 < spu) ++g;
+    // The shared mixer converts with pitch * 0xEB3 >> 12; the quotient rounded up is the smallest pitch it converts to `spu`.
+    const u32 g = (u32(spu) * 4096 + 0xEB2) / 0xEB3;
     return u16(std::min<u32>(g, 0xFFFF));
 }
 

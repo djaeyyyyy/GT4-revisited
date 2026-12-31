@@ -80,6 +80,15 @@ menu::FileReader reader(Disc& d, const std::string& list) {
 }
 std::unique_ptr<menu::Runtime> menus_with(Disc& d, const std::string& list) { return std::make_unique<menu::Runtime>(reader(d, list), menus_config(d)); }
 
+// The first widget named `name` below `w` (depth first).
+std::shared_ptr<menu::LiveWidget> named(const menu::LiveWidget& w, const std::string& name) {
+    for (const auto& c : w.children) {
+        if (c->name == name) return c;
+        if (std::shared_ptr<menu::LiveWidget> found = named(*c, name)) return found;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 TEST(mod_maker_file) {
@@ -132,19 +141,10 @@ TEST(disc_mod_maker_dealer) {
         for (menu::Key k : keys) rt->key(k), rt->settle();
     };
     auto page = [&] { return rt->current_page() ? rt->current_page()->name : std::string(); };
-    auto focus = [&] { return rt->focused() ? rt->focused()->name : std::string(); };
     menu::GameState& game = rt->game();
     game.card.has_game_data = true, game.username = "Player", game.money = 500000;
-    rt->boot();
-    rt->start_project(rt->first_project());
-    rt->settle();
-    if (page() == "MovieRoot") press({menu::Key::Start});
-    CHECK(rt->finished() && rt->advance());
-    rt->settle();
-    CHECK(test::title_item(*rt, "GTmode"));
-    press({menu::Key::Accept});
-    CHECK(rt->finished() && rt->wanted_project() == "gtmode" && rt->advance());
-    rt->settle();
+    saved_game_to_title(*rt);
+    title_to_gt_mode(*rt);
     // The car's row: the maker's numbers and country.
     menu::Database& d = menu::natives_of(*rt)->db();
     const db::ModMakerDef* v = d.db ? d.db->mod_makers().by_key("voltra") : nullptr;
@@ -162,15 +162,7 @@ TEST(disc_mod_maker_dealer) {
     rt->set_focus(*rt->current_page(), rt->current_page()->child("ScrollWindow")->child("clip")->child("space")->child("DealerUSA"));
     press({menu::Key::Accept});
     CHECK(page() == "NationRoot");
-    std::shared_ptr<menu::LiveWidget> item;
-    std::function<void(menu::LiveWidget&)> find = [&](menu::LiveWidget& w) {
-        for (const auto& c : w.children) {
-            if (item) return;
-            if (c->name == "voltra") item = c;
-            else find(*c);
-        }
-    };
-    find(*rt->current_page());
+    const std::shared_ptr<menu::LiveWidget> item = named(*rt->current_page(), "voltra");
     CHECK(item != nullptr);
     if (!item) return;
     const std::shared_ptr<menu::LiveWidget> title = item->child("title");
@@ -230,14 +222,7 @@ TEST(disc_spec_ii_mod_maker_dealer_pictures) {
         f.map_focus("DealerUSA");
         f.press({menu::Key::Accept});
         CHECK(f.page() == "NationRoot");
-        std::shared_ptr<menu::LiveWidget> item;
-        std::function<void(menu::LiveWidget&)> find = [&](menu::LiveWidget& w) {
-            for (const auto& child : w.children) {
-                if (child->name == "voltra") item = child;
-                else if (!item) find(*child);
-            }
-        };
-        find(*f.rt->current_page());
+        const std::shared_ptr<menu::LiveWidget> item = named(*f.rt->current_page(), "voltra");
         CHECK(item != nullptr);
         if (!item) return;
         std::set<std::string> seen;
@@ -311,12 +296,7 @@ TEST(disc_mod_maker_arcade) {
     };
     auto page = [&] { return rt->current_page() ? rt->current_page()->name : std::string(); };
     rt->game().card.has_game_data = true, rt->game().username = "Player";
-    rt->boot();
-    rt->start_project(rt->first_project());
-    rt->settle();
-    if (page() == "MovieRoot") press({menu::Key::Start});
-    CHECK(rt->finished() && rt->advance());
-    rt->settle();
+    saved_game_to_title(*rt);
     CHECK(test::title_item(*rt, "Arcade"));
     press({menu::Key::Accept}); // Arcade: single race
     press({menu::Key::Accept}); // a category

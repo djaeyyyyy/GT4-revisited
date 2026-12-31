@@ -57,9 +57,7 @@ Run run(World& w, std::span<const std::string> labels, const Link& link, int sec
 
 // The remote car against its owner's, at several delays and losses (GT4R_NET_TABLE=1: every one of the specification's table).
 TEST(net_race_remote_car_error) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     const std::vector<std::string> labels{"nsx_r_02", "r34_gtr_v2_nur_02"};
     const bool table = std::getenv("GT4R_NET_TABLE") != nullptr;
     struct Case {
@@ -92,9 +90,7 @@ TEST(net_race_remote_car_error) {
 // A car driven into the one ahead: both machines feel the hit (each solves it for its own car), the cars do not pass through
 // each other, and the impulse the other machine sent is not applied where ours saw it too.
 TEST(net_race_contact) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     const std::vector<std::string> labels{"nsx_r_02", "r34_gtr_v2_nur_02"};
     for (const Link& link : {Link{0, 0, 0}, Link{50, 5, 0.02}, Link{100, 10, 0.05}}) {
         Race r(w, labels, link);
@@ -125,9 +121,7 @@ TEST(net_race_contact) {
 
 // What a posed car does to ours and not to itself, and what a ghost does not.
 TEST(net_race_posed_car) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     std::vector<sim::Entry> e = w.entries(std::vector<std::string>{"nsx_r_02", "r34_gtr_v2_nur_02"});
     for (const bool ghost : {false, true}) {
         std::unique_ptr<sim::Session> s = w.session(e);
@@ -184,9 +178,7 @@ TEST(net_race_posed_car) {
 
 // Our machine's frames stall and its steps come in a burst: the other car is where it was at our race's time, and no warning.
 TEST(net_race_stalled_machine) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     const std::vector<std::string> labels{"nsx_r_02", "r34_gtr_v2_nur_02"};
     Race r(w, labels, {20, 4, 0});
     r.machines[0]->drive = weaving(1.0f, 0.2f), r.machines[1]->drive = weaving(1.0f, 0.2f, 1);
@@ -218,9 +210,7 @@ TEST(net_race_stalled_machine) {
 
 // Six machines, a car each, all on one wire.
 TEST(net_race_six_cars) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     const std::vector<std::string> labels{"nsx_r_02", "r34_gtr_v2_nur_02", "mtr_gmv_04", "prius_g_02", "s500_63", "civic_r_98"};
     Race r(w, labels, {40, 8, 0.02}, 120);
     for (size_t m = 0; m < r.machines.size(); ++m) r.machines[m]->drive = weaving(1.0f, 0.15f, double(m));
@@ -249,7 +239,7 @@ TEST(net_lan_rules) {
     };
     std::printf("  wear 1:"), show(one), std::printf("; 2:"), show(two);
     // (a faster wear for 2: shorter distances; both on, past the same load)
-    CHECK(one[0] > two[0] && one[0] > 0 && one[1] == two[1] && one[2] == two[2]);
+    CHECK(one[0] > two[0] && two[0] > 0 && one[1] == two[1] && one[2] == two[2]);
     sim::ai::Pace p0, p1, p2;
     net::lan_boost(program, 0, p0), net::lan_boost(program, 1, p1), net::lan_boost(program, 2, p2);
     std::printf("; boost 1: %d %% from %d m to %d m, 2: %d %% from %d m to %d m\n", p1.fast_pct, p1.fast_start_m, p1.fast_full_10m * 10, p2.fast_pct, p2.fast_start_m, p2.fast_full_10m * 10);
@@ -282,9 +272,7 @@ TEST(net_lan_rules) {
 // A car put somewhere else by its own race (a pit stop's box): the others take it there at once, and no check takes it for a
 // teleport.
 TEST(net_race_car_put) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     Race r(w, std::vector<std::string>{"nsx_r_02", "r34_gtr_v2_nur_02"}, {50, 5, 0.02});
     r.machines[0]->drive = weaving(1.0f, 0), r.machines[1]->drive = weaving(0.8f, 0);
     for (int k = 0; k < 600; ++k) r.step_all();
@@ -302,9 +290,7 @@ TEST(net_race_car_put) {
 
 // States no game sends: refused, or taken without harm.
 TEST(net_race_hostile_states) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     Race r(w, std::vector<std::string>{"nsx_r_02", "prius_g_02"}, {});
     r.machines[0]->drive = weaving(1.0f, 0), r.machines[1]->drive = weaving(1.0f, 0);
     for (int k = 0; k < 60; ++k) r.step_all();
@@ -342,9 +328,7 @@ TEST(net_race_hostile_states) {
 
 // What a remote car costs: its prediction's steps.
 TEST(net_race_prediction_cost) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     Race r(w, std::vector<std::string>{"nsx_r_02", "r34_gtr_v2_nur_02"}, {});
     r.machines[0]->drive = weaving(1.0f, 0), r.machines[1]->drive = weaving(1.0f, 0);
     for (int k = 0; k < 300; ++k) r.step_all();

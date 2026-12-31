@@ -53,7 +53,6 @@ struct Driver {
     // Power on with a card that holds no game (the European disc's language chosen first): no to making one, on past what cannot be saved,
     // the opening movie skipped: the title. The online public test goes no further without a game (its No only asks again): it is made here.
     bool boot_to_title() {
-        rt.boot();
         rt.start_project(rt.first_project());
         rt.settle();
         // (the European disc asks for the language first: the one the page focuses, the menus')
@@ -221,9 +220,8 @@ int completion_permille(Runtime& rt) {
     return items && !items->empty() ? int((*items)[0].as_float()) : -1;
 }
 
-ProgressPlan default_progress_plan(Runtime& rt) {
+ProgressPlan default_progress_plan(Runtime&) {
     ProgressPlan plan;
-    (void)rt;
     // A small car, a four-wheel drive sedan, sports cars front- and mid-engined, a racing car,
     // and a four-wheel drive sports car driven (the US disc's labels; the ones it has are kept).
     const char* const wanted[] = {"panda_super_ie_90", "impreza_wrx_sti_02", "rx8_03", "nsx_r_02", "ford_gt_05", "r390_race_98", "r34_gtr_v2_nur_02"};
@@ -311,16 +309,15 @@ ProgressReport play_progress(Runtime& rt, const ProgressPlan& plan) {
                                 (d.win_event(run.event, won_car, run.race, run.place) ? "place " + std::to_string(run.place + 1) : "no such race"));
         // More events won until the completion asked for: the event data's other lists in turn.
         int done = completion_permille(rt);
+        const Value all = d.project("EventData::AllEvents");
+        const std::vector<Value>* lists = all.items();
         {
             std::string names;
-            const std::vector<Value>* lists = d.project("EventData::AllEvents").items();
             for (size_t i = 0; lists && i < lists->size(); ++i)
                 if (const std::vector<Value>* e = (*lists)[i].items(); e && !e->empty()) names += " " + (*e)[0].to_string() + "(" + std::to_string(e->size() - 1) + ")";
             out.steps.push_back("event lists:" + names);
         }
         if (plan.completion_permille > 0 && done < plan.completion_permille) {
-            const Value all = d.project("EventData::AllEvents");
-            const std::vector<Value>* lists = all.items();
             for (size_t i = 0; lists && i < lists->size() && done < plan.completion_permille; ++i) {
                 const std::vector<Value>* events = (*lists)[i].items();
                 if (!events || events->empty()) continue;

@@ -3,6 +3,7 @@
 // are the widgets' own rectangles in drawing order (the app's come from its drawer).
 
 #include "menu_run_flow.h"
+#include "menu_script.h"
 
 #include "gt4r/app/menu_pointer.h"
 #include "gt4r/menu/faces_car.h"
@@ -12,14 +13,18 @@
 #include "gt4r/menu/runtime_internal.h"
 
 #include <string>
+#include <string_view>
 
 using namespace gt4r;
 using script::Value;
 
 namespace {
 
-menu::FileReader no_files() {
-    return [](const std::string&) -> std::optional<Bytes> { return std::nullopt; };
+// The layout's page Top, opened.
+std::shared_ptr<menu::LiveWidget> open_top(menu::Runtime& rt, std::string_view layout) {
+    const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(layout))->child("Top");
+    rt.open_page(top, true);
+    return top;
 }
 
 void add_boxes(const std::shared_ptr<menu::LiveWidget>& w, std::vector<menu::DrawnBox>& out) {
@@ -59,8 +64,7 @@ const char* kButtons = R"(Project {
 
 TEST(menu_pointer_tap_focuses_then_chooses) {
     menu::Runtime rt(no_files());
-    const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(std::string_view(kButtons)))->child("Top");
-    rt.open_page(top, true);
+    const std::shared_ptr<menu::LiveWidget> top = open_top(rt, kButtons);
     rt.settle();
     const std::shared_ptr<menu::LiveWidget> a = top->child("A"), b = top->child("B");
     int a_on = 0, b_on = 0, cancel = 0;
@@ -125,16 +129,14 @@ const char* kList = R"(Project {
 	}
 })";
 
-Value call(script::Vm& vm, const Value& of, const char* method, std::vector<Value> args = {}) { return vm.call(vm.attribute(of, method), args); }
 int focus_index(script::Vm& vm, const std::shared_ptr<menu::LiveWidget>& list) { return int(vm.attribute(menu::widget_value(list), "focus_index").as_float()); }
 
 } // namespace
 
 TEST(menu_pointer_list_rows_tap_wheel_drag) {
     menu::Runtime rt(no_files());
-    const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(std::string_view(kList)))->child("Top");
+    const std::shared_ptr<menu::LiveWidget> top = open_top(rt, kList);
     script::Vm& vm = rt.vm();
-    rt.open_page(top, true);
     const std::shared_ptr<menu::LiveWidget> list = top->child("List");
     const Value lv = menu::widget_value(list);
     call(vm, lv, "setItemTemplate", {rt.context(), menu::widget_value(top->child("Row"))});
@@ -328,8 +330,7 @@ std::string option_layout() {
 
 TEST(menu_pointer_open_option_list) {
     menu::Runtime rt(no_files());
-    const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(option_layout()))->child("Top");
-    rt.open_page(top, true);
+    const std::shared_ptr<menu::LiveWidget> top = open_top(rt, option_layout());
     rt.settle();
     const std::shared_ptr<menu::LiveWidget> m = top->child("Menu"), other = top->child("Other");
     int changed = -1;
@@ -392,9 +393,8 @@ const char* kScrollBox = R"(Project {
 
 TEST(menu_pointer_scroll_box_arrows) {
     menu::Runtime rt(no_files());
-    const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(std::string_view(kScrollBox)))->child("Top");
+    const std::shared_ptr<menu::LiveWidget> top = open_top(rt, kScrollBox);
     script::Vm& vm = rt.vm();
-    rt.open_page(top, true);
     const std::shared_ptr<menu::LiveWidget> list = top->child("Scroll")->child("List");
     const Value lv = menu::widget_value(list);
     call(vm, lv, "setItemTemplate", {rt.context(), menu::widget_value(top->child("Row"))});
@@ -438,12 +438,11 @@ const char* kMap = R"(Project {
 
 TEST(menu_pointer_drags_the_map) {
     menu::Runtime rt(no_files());
-    const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(std::string_view(kMap)))->child("Top");
-    rt.open_page(top, true);
+    const std::shared_ptr<menu::LiveWidget> top = open_top(rt, kMap);
     rt.settle();
     const std::shared_ptr<menu::LiveWidget> map = top->child("Map"), space = map->child("clip")->child("space");
     CHECK(rt.focused() == space->child("West").get());
-    // A drag left by 500: the space follows, held (the window does not pull it back to the focus) and kept in the clip.
+    // A drag left by 300, then by 900 in all: the space follows, held (the window does not pull it back to the focus) and kept in the clip.
     menu::PointerDrag drag;
     CHECK(menu::pointer_drag(rt, boxes_of(top), drag, 600, 100, 300, 100, false));
     CHECK(space->get("x").as_float() == -300);
@@ -486,9 +485,8 @@ float number(script::Vm& vm, const std::shared_ptr<menu::LiveWidget>& w, const c
 // keys land on (a slider's index on its step from min, or max; a scale bar's value on its step), told as a key tells it.
 TEST(menu_pointer_bars_tap_and_drag) {
     menu::Runtime rt(no_files());
-    const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(std::string_view(kBars)))->child("Top");
+    const std::shared_ptr<menu::LiveWidget> top = open_top(rt, kBars);
     script::Vm& vm = rt.vm();
-    rt.open_page(top, true);
     const std::shared_ptr<menu::LiveWidget> slider = top->child("Slider"), scale = top->child("Scale");
     int slider_told = 0, scale_told = 0;
     count(slider, "onValueChanged", slider_told), count(scale, "onValueChanged", scale_told);
@@ -556,9 +554,8 @@ const char* kPopupBars = R"(Project {
 // stays; open, the drag sets the value over the popup. A tap off the open bar closes it, keeping the value.
 TEST(menu_pointer_popup_bars_drag_only_while_open) {
     menu::Runtime rt(no_files());
-    const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(std::string_view(kPopupBars)))->child("Top");
+    const std::shared_ptr<menu::LiveWidget> top = open_top(rt, kPopupBars);
     script::Vm& vm = rt.vm();
-    rt.open_page(top, true);
     const std::shared_ptr<menu::LiveWidget> space = top->child("Map")->child("clip")->child("space");
     const std::shared_ptr<menu::LiveWidget> slider = space->child("Slider"), scale = top->child("Scale");
     assign(vm, slider, "range", Value::array({Value::integer(0), Value::integer(9)}));

@@ -43,10 +43,7 @@ bool DemoScore::race_exact() const {
 std::vector<std::string> demonstration_labels(Disc& disc) {
     db::SpecDb sdb = open_db(disc);
     gt3r::Volume* vol = &disc.volume();
-    const db::RaceEvents events(sdb, [vol](const std::string& p) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* f = vol->find(p);
-        return f ? std::optional<Bytes>(vol->read(*f)) : std::nullopt;
-    });
+    const db::RaceEvents events(sdb, disc_reader(disc));
     std::vector<std::string> out;
     // (another region's file of a test whose row this disc keeps under its own region's letters: the online public test's)
     for (const std::string& n : vol->list_dir("replay/license"))
@@ -84,11 +81,7 @@ static DemoScore play_recording(Disc& disc, const replay::Demonstration& recordi
     const replay::Demonstration* d = &recording;
     if (d->streams.empty()) return r.error = "no controls", r;
     db::SpecDb sdb = open_db(disc);
-    gt3r::Volume* vol = &disc.volume();
-    const db::RaceEvents events(sdb, [vol](const std::string& p) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* f = vol->find(p);
-        return f ? std::optional<Bytes>(vol->read(*f)) : std::nullopt;
-    });
+    const db::RaceEvents events(sdb, disc_reader(disc));
     // (the file's own event code may be another region's row of the same test: the label names the event)
     auto ev = std::getenv("GT4R_FLOATS_BY_CODE") ? events.event(u32(d->code_b0)) : events.event(label);
     if (!ev) ev = events.event(u32(d->code_b0));
@@ -249,15 +242,12 @@ static DemoScore play_recording(Disc& disc, const replay::Demonstration& recordi
     // GT4R_FLOATS_TAPS=1: every routine of ours tapped in at each of the program's calls (step.cpp's taps), the report at
     // the end (where ours and the program part on a demonstration).
     std::unique_ptr<Taps> taps;
-    std::unique_ptr<sim::Program> tap_program;
     std::unique_ptr<ex::RaceInputs> tap_inputs;
     if (std::getenv("GT4R_FLOATS_TAPS")) {
-        tap_program = std::make_unique<sim::Program>(sim::Program::load(disc));
-        set_step_program(tap_program.get());
-        tap_inputs = std::make_unique<ex::RaceInputs>(ex::race_inputs(sim::core_program(*tap_program), ex::Conductor::SinglePlayer, ex::RaceConfig{}, false, 0));
+        set_step_program(&program);
+        tap_inputs = std::make_unique<ex::RaceInputs>(ex::race_inputs(sim::core_program(program), ex::Conductor::SinglePlayer, ex::RaceConfig{}, false, 0));
         taps = std::make_unique<Taps>(ee, o, *tap_inputs);
         add_step_taps(*taps), add_taps_aids(*taps), add_taps_steer(*taps), add_taps_input(*taps), add_taps_start(*taps);
-        add_taps_near(*taps), add_taps_phases(*taps);
     }
     // A free run's recording starts at its lap's line: the car's state as the recorder kept it (RaceFreeRun::vf153, 0x359D40: the race
     // clock's, the car's record and collision body, its times and crossings), no hold.
@@ -373,7 +363,7 @@ int run_floats(Disc& disc, const std::vector<std::string>& args) {
     if (const char* e = std::getenv("GT4R_FLOATS_EXTRA")) opt.extra = std::atoi(e);
     opt.verbose = std::getenv("GT4R_FLOATS_VERBOSE") != nullptr;
     opt.ours = std::getenv("GT4R_FLOATS_OURS") != nullptr;
-    if (what == "replays") return run_floats_replays(disc, std::vector<std::string>(args.begin() + 1, args.end()));
+    if (what == "replays") return run_floats_replays(disc, std::vector<std::string>(args.begin() + 1, args.end()), opt);
     if (what == "beside") {
         if (args.size() < 2) return std::fprintf(stderr, "floats beside needs a demonstration label\n"), 1;
         int status = 0;

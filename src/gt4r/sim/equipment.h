@@ -90,6 +90,40 @@ struct Equipment {
     void set_h(u32 o, u16 v) { bytes[o] = u8(v), bytes[o + 1] = u8(v >> 8); }
 };
 
+// The default parts' places in the equipment and the parts table each takes (the tables 1 .. 26).
+struct PartSlot {
+    u32 slot;
+    db::PartTable table;
+};
+inline constexpr PartSlot kPartSlots[26] = {
+    {Equipment::Brake, db::PartTable::Brake},
+    {Equipment::BrakeController, db::PartTable::BrakeController},
+    {Equipment::Chassis, db::PartTable::Chassis},
+    {Equipment::Engine, db::PartTable::Engine},
+    {Equipment::Drivetrain, db::PartTable::Drivetrain},
+    {Equipment::Gear, db::PartTable::Gear},
+    {Equipment::Suspension, db::PartTable::Suspension},
+    {Equipment::Lsd, db::PartTable::Lsd},
+    {Equipment::FrontTire, db::PartTable::FrontTire},
+    {Equipment::RearTire, db::PartTable::RearTire},
+    {Equipment::Steer, db::PartTable::Steer},
+    {Equipment::Lightweight, db::PartTable::Lightweight},
+    {Equipment::RacingModify, db::PartTable::RacingModify},
+    {Equipment::PortPolish, db::PartTable::PortPolish},
+    {Equipment::EngineBalance, db::PartTable::EngineBalance},
+    {Equipment::Displacement, db::PartTable::Displacement},
+    {Equipment::Computer, db::PartTable::Computer},
+    {Equipment::NaTune, db::PartTable::NaTune},
+    {Equipment::TurbineKit, db::PartTable::TurbineKit},
+    {Equipment::Flywheel, db::PartTable::Flywheel},
+    {Equipment::Clutch, db::PartTable::Clutch},
+    {Equipment::PropellerShaft, db::PartTable::PropellerShaft},
+    {Equipment::Muffler, db::PartTable::Muffler},
+    {Equipment::Intercooler, db::PartTable::Intercooler},
+    {Equipment::Ascc, db::PartTable::Ascc},
+    {Equipment::Tcsc, db::PartTable::Tcsc},
+};
+
 // A car as sold (the program's set-car routine): its default parts, then each part's default settings
 // clamped to the part's range. False when the database has no such car.
 bool stock_equipment(db::SpecDb& db, const std::string& car_label, Equipment& out);

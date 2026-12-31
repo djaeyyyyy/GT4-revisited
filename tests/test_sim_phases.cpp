@@ -22,12 +22,6 @@ std::vector<StepTap> phase_split_results(); // (taps_phases.cpp: the checks at a
 
 namespace {
 
-Disc* full_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
 // Every tap and check of the phases' routines equal at every call; `least`: the checks that must have been called.
 void check_run(const char* car, const diff::StepResult& r, std::initializer_list<const char*> least) {
     std::vector<diff::StepTap> all = r.taps;
@@ -49,7 +43,7 @@ void check_run(const char* car, const diff::StepResult& r, std::initializer_list
 } // namespace
 
 TEST(sim_phases_mood_tables_and_pods) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb sdb = diff::open_db(*disc);
     const sim::Program program = sim::Program::load(*disc);
@@ -80,7 +74,7 @@ TEST(sim_phases_mood_tables_and_pods) {
 }
 
 TEST(sim_phases_equal_in_the_step) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // A car without moods: phase 1, 2, 3 (its early return), 6, the preparation and its parts, the hit record's clearing and the
     // wall hits of the test drive at Tsukuba.

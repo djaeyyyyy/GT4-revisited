@@ -6,10 +6,6 @@
 
 namespace gt4r::menu {
 
-namespace {
-
-} // namespace
-
 // A list of numbers as the layout writes it (`[3] { digit {0} ... }`) or a script set it.
 int face_floats(const Widget& w, const char* name, float* out, int n) {
     const Property* p = w.find(name);
@@ -29,7 +25,6 @@ int face_floats(const Widget& w, const char* name, float* out, int n) {
 }
 
 namespace {
-void read_floats(const Widget& w, const char* name, float* out, int n) { face_floats(w, name, out, n); }
 // A colour of the layout (0..255) as the program keeps it (0..1). ❓ The reader's exact scaling.
 void read_color(const Widget& w, const std::string& name, float* out, int n) {
     if (const std::optional<Rgba> c = w.color(name)) {
@@ -44,15 +39,15 @@ FaceView face_view(const Widget& w) {
     FaceView v;
     v.view_angle = w.number("view_angle", v.view_angle);
     v.near = w.number("near", v.near), v.far = w.number("far", v.far);
-    read_floats(w, "camera_trans", v.camera_trans, 3);
-    read_floats(w, "camera_rotate", v.camera_rotate, 3);
+    face_floats(w, "camera_trans", v.camera_trans, 3);
+    face_floats(w, "camera_rotate", v.camera_rotate, 3);
     read_color(w, "world_ambient", v.world_ambient, 3);
     v.perfect_dark = w.number("perfect_dark") != 0;
     for (int i = 0; i < 3; ++i) {
         FaceLight& l = v.lights[i];
         const std::string p = "l" + std::to_string(i) + "_";
         l.on = w.number(p + "enable", i == 0 ? 1.0f : 0.0f) != 0;
-        read_floats(w, (p + "pos").c_str(), l.pos, 4);
+        face_floats(w, (p + "pos").c_str(), l.pos, 4);
         read_color(w, p + "amb", l.amb, 3);
         read_color(w, p + "dif", l.dif, 3);
         read_color(w, p + "spe", l.spe, 3);
@@ -83,8 +78,8 @@ CarFaceSettings car_face_settings(const Widget& w) {
     s.view = face_view(w);
     s.env_image = w.text("image_path");
     s.quality_level = int(w.number("quality_level", 1));
-    read_floats(w, "trans", s.trans, 3);
-    read_floats(w, "rotate", s.rotate, 3);
+    face_floats(w, "trans", s.trans, 3);
+    face_floats(w, "rotate", s.rotate, 3);
     s.mirror = w.number("mirror", 1) != 0;
     // The layout gives a number, the scripts "normal" / "advanced" (the table at 0x618890).
     const std::string action = w.text("action_type");

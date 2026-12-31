@@ -22,8 +22,6 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  column-gap: 10px;
-  row-gap: 4px;
   margin: 0 0 10px;
   position: relative;
 }
@@ -58,8 +56,6 @@ body {
 #bar .picker {
   position: relative;
   min-width: 0;
-  max-width: 210px;
-  flex: 1;
   border: 1px solid var(--border, #8886);
   border-radius: 8px;
 }
@@ -94,7 +90,6 @@ body {
 }
 #bar .push button {
   gap: 6px;
-  font-weight: 500;
 }
 #bar svg {
   width: 17px;
@@ -103,13 +98,6 @@ body {
 #bar {
   column-gap: 8px;
   row-gap: 6px;
-}
-#bar button,
-#bar select {
-  height: 40px;
-}
-#bar .set {
-  padding: 2px;
 }
 #bar .picker {
   flex: 1 1 140px;
@@ -218,7 +206,6 @@ body {
   --deep: #09172b;
   --dark: #10233e;
   --rowline: #adceff29;
-  --rowfill: #c5e0ff07;
   --panel: #192f4d;
   --primary: #1559ae;
   --text: #192536;
@@ -233,9 +220,6 @@ body {
   --pressText: #111f32;
   --danger: #ad1729;
   --mark: #c72032;
-  --sel: linear-gradient(180deg, #3284d6 0%, #135cae 55%, #10488a 100%);
-  --chrome: linear-gradient(168deg, #20416c, #112d50 63%, #071933);
-  --backdrop: linear-gradient(121deg, #0b192e, #152d4c);
   --header: 48px;
   --r: 46px;
   --edge: clamp(12px, 2.1cqw, 28px);
@@ -258,9 +242,6 @@ body {
   --primary: #ac2515;
   --ink: #fbfbff;
   --rowline: #8d94d64d;
-  --sel: linear-gradient(100deg, #8e0f19, #e43809 65%, #7f1211aa);
-  --chrome: linear-gradient(166deg, #302f70, #121337 65%, #080b20);
-  --backdrop: radial-gradient(ellipse at 80% -15%, #454992, #1c2049 53%, #0b0c23);
   --paper: #181b39;
   --light: #23264a;
   --text: #f7f8ff;
@@ -282,17 +263,12 @@ body {
   --primary: #aa151d;
   --ink: #fff;
   --rowline: #ffffff29;
-  --sel: linear-gradient(108deg, #951115, #c11f24 75%, #951115);
-  --chrome: linear-gradient(175deg, #383b3d, #1e2023 65%, #101114);
-  --backdrop: linear-gradient(125deg, #141619, #2e3134);
   --paper: #fcfcfc;
   --light: #e6e7e8;
   --text: #17191c;
   --faint: #565b60;
   --key: #ad1d20;
   --line: #171a1e30;
-  --bright: #ff9696;
-  --hot: #f24137;
   --press: #bb111b;
   --pressText: white;
   --danger: #ae1725;
@@ -380,8 +356,6 @@ body {
   z-index: 2;
 }
 #prototype .top h1 {
-  font: 600 clamp(19px, 2.9cqw, 30px) / 1 var(--display);
-  letter-spacing: 0.008em;
   min-width: 0;
   margin: 0 8px 2px 0;
   white-space: nowrap;
@@ -410,8 +384,6 @@ body {
 }
 #prototype .tool {
   padding: 0 12px;
-  min-width: 45px;
-  min-height: 44px;
   white-space: nowrap;
   font-size: 15px;
   gap: 6px;
@@ -434,15 +406,10 @@ body {
 
 #prototype .top .count {
   color: var(--muted);
-  font: 600 14px var(--display);
-  letter-spacing: 0.05em;
   white-space: nowrap;
-  text-transform: uppercase;
 }
 #prototype .primary,
 #prototype .secondary {
-  min-height: 44px;
-  min-width: 44px;
   padding: 0 18px;
   color: var(--pressText);
   background: var(--press);
@@ -456,7 +423,6 @@ body {
 }
 #prototype .top .primary {
   align-self: center;
-  height: calc(100% - 4px);
   padding: 0 18px;
   margin-left: 6px;
   white-space: nowrap;
@@ -494,10 +460,8 @@ body {
   display: none;
   position: absolute;
   z-index: 3;
-  width: 4px;
   top: 3px;
   bottom: 3px;
-  right: 3px;
   background: #7082a449;
   border-radius: 3px;
   pointer-events: none;
@@ -563,7 +527,6 @@ body {
   height: clamp(35px, 9.9cqh, 50px);
   align-items: center;
   justify-content: space-evenly;
-  background: linear-gradient(#ffffff10, #0c244208), var(--chrome);
   color: var(--ink);
   font: 600 22px var(--display);
 }
@@ -581,7 +544,6 @@ body {
 }
 #prototype .measures small {
   font: 500 13px var(--body);
-  color: #cedbee;
 }
 #prototype .subnav {
   display: flex;
@@ -589,11 +551,9 @@ body {
   align-items: stretch;
   background: var(--light);
   box-shadow: inset 0 -1px var(--line);
-  min-height: 44px;
 }
 #prototype .subnav button {
   flex: 1;
-  font-size: 16px;
   color: var(--faint);
   background: transparent;
   white-space: nowrap;
@@ -696,20 +656,17 @@ body {
   color: #132945;
   padding: 0 0 0 10px;
   margin: 0 0 0 7px;
-  height: 44px;
   gap: 8px;
 }
 #prototype .searchbox input {
   flex: 1;
   font: 500 17px var(--body);
   padding: 0 4px;
-  min-height: 44px;
   user-select: text;
   color: inherit;
 }
 #prototype .searchbox button {
   min-width: 44px;
-  min-height: 44px;
 }
 #prototype .empty {
   margin: auto;
@@ -747,15 +704,11 @@ body {
   flex: 0 0 clamp(162px, 26%, 320px);
   background: var(--backdrop);
 }
-#prototype .groupnav .roll {
-  padding-right: 7px;
-}
 #prototype .groupnav button {
   height: var(--r);
   width: 100%;
   padding: 0 var(--edge);
   border-bottom: 1px solid var(--rowline);
-  font-size: clamp(16px, 2.25cqw, 22px);
   justify-content: flex-start;
   gap: 10px;
   text-align: left;
@@ -791,7 +744,6 @@ body {
   text-align: left;
   padding: 0 10px 0 var(--edge);
   gap: 10px;
-  font-size: clamp(16px, 2.2cqw, 21px);
   justify-content: space-between;
 }
 #prototype .fieldText {
@@ -800,13 +752,11 @@ body {
   overflow-wrap: anywhere;
   display: block;
   padding: 7px 0 6px;
-  line-height: 1.1;
   text-align: left;
 }
 #prototype .fieldText small {
   display: block;
   color: var(--faint);
-  font-size: clamp(13px, 1.85cqw, 16px);
   margin: 3px 0 0;
   line-height: 1.15;
 }
@@ -822,7 +772,6 @@ body {
   font: 600 clamp(16px, 2.4cqw, 22px) / 1.1 var(--display);
   color: var(--key);
   text-align: right;
-  max-width: 55%;
   overflow-wrap: anywhere;
   padding-block: 4px;
 }
@@ -845,15 +794,11 @@ body {
   padding-right: 8px;
 }
 #prototype .splitAct .extra {
-  min-width: 44px;
-  min-height: 44px;
   padding: 0 8px;
   color: var(--key);
 }
 #prototype .field .pill {
   display: flex;
-  width: 50px;
-  height: 24px;
   border-radius: 18px;
   background: #647181;
   justify-content: flex-end;
@@ -871,8 +816,6 @@ body {
   top: 3px;
   left: 3px;
   border-radius: 50%;
-  width: 18px;
-  height: 18px;
   background: white;
   box-shadow: 0 1px 3px #0004;
 }
@@ -891,8 +834,6 @@ body {
   flex-shrink: 0;
 }
 #prototype .field .step button {
-  min-height: 44px;
-  min-width: 44px;
   color: var(--key);
 }
 #prototype .field .step button::before {
@@ -907,7 +848,6 @@ body {
   font: 600 19px var(--display);
   justify-content: center;
   text-align: center;
-  min-width: 44px;
 }
 #prototype .step .amount::before {
   display: none;
@@ -989,12 +929,10 @@ body {
 #prototype .routeName {
   background: #0003;
   color: var(--ink);
-  font: 600 19px var(--display);
   display: flex;
   justify-content: space-between;
   align-items: center;
   padding: 0 var(--edge);
-  height: 44px;
   width: 100%;
   flex-shrink: 0;
 }
@@ -1010,23 +948,10 @@ body {
   justify-content: center;
   align-items: center;
   text-align: center;
-  gap: 7px;
-  padding: 16px;
-  background: var(--backdrop);
 }
-#prototype .benchmark strong {
-  font: 600 31px/1.1 var(--display);
-}
-
 #prototype .benchmark .ic {
-  width: 40px;
-  height: 40px;
   color: var(--bright);
   stroke-width: 1.25;
-}
-#prototype .benchmark .tiny {
-  color: var(--muted);
-  font-size: 15px;
 }
 
 #prototype .benchmark .gauge {
@@ -1085,10 +1010,8 @@ body {
 }
 #prototype .gridLine {
   display: grid;
-  grid-template-columns: 24px 64px minmax(0, 1fr) 34px;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
   border-bottom: 1px solid var(--line);
   padding: 4px var(--edge);
 }
@@ -1134,12 +1057,6 @@ body {
   width: 31px;
   height: 31px;
   stroke-width: 1.5;
-}
-#prototype .field strong {
-  font-size: 18px;
-}
-#prototype .pale .warning {
-  color: var(--danger);
 }
 #prototype .field.burn .ic {
   color: var(--danger);
@@ -1216,9 +1133,6 @@ body {
 #prototype input[type='range'] {
   min-height: 44px;
 }
-#prototype .field .value {
-  max-width: 56%;
-}
 #prototype .film {
   position: relative;
   flex: 1;
@@ -1229,7 +1143,6 @@ body {
   isolation: isolate;
   overflow: hidden;
   color: white;
-  background: var(--dark);
 }
 #prototype .film .filmName {
   position: absolute;
@@ -1254,10 +1167,6 @@ body {
 }
 #prototype .film .filmBar > * {
   flex-shrink: 0;
-}
-#prototype .filmBar button {
-  min-height: 44px;
-  min-width: 44px;
 }
 #prototype .filmBar button.center {
   background: var(--press);
@@ -1285,7 +1194,6 @@ body {
 #prototype .film .finder {
   pointer-events: none;
   position: absolute;
-  inset: 7% 6% calc(7% + 48px);
   --border-line: linear-gradient(white, white);
   background:
     var(--border-line) left top/1px 15px,
@@ -1327,7 +1235,6 @@ body {
   max-width: clamp(268px, 41%, 400px);
   margin-right: auto;
   color: white;
-  background: linear-gradient(95deg, #060d1df5 25%, #060d1da8);
   --key: var(--bright);
   --line: var(--rowline);
   --faint: var(--muted);
@@ -1510,10 +1417,8 @@ body {
   justify-content: flex-start;
   text-align: left;
   padding: 8px 16px;
-  font-size: 16px;
   width: 100%;
   gap: 10px;
-  min-height: max(44px, var(--r));
   border-bottom: 1px solid var(--line);
 }
 #prototype .drawer .option .ic {
@@ -1762,9 +1667,6 @@ body {
   min-height: var(--hit);
   height: var(--hit);
 }
-#prototype .field input[type='range'] {
-  height: var(--hit);
-}
 #prototype .field .pill {
   width: 49px;
   height: 22px;
@@ -1841,11 +1743,6 @@ body {
 #prototype .filmName {
   font-style: normal;
 }
-#prototype .record {
-  align-items: center;
-  justify-content: center;
-}
-
 #prototype .film .finder {
   --guide: clamp(6%, calc(8% * var(--enlarge, 1)), 23%);
   inset: var(--guide) var(--guide) calc(var(--guide) + 48px);
@@ -1854,12 +1751,6 @@ body {
 #prototype .filmBar button {
   min-width: var(--hit);
   min-height: var(--hit);
-}
-#prototype .filmBar input {
-  min-width: var(--hit);
-}
-#prototype .film .filmBar .selection {
-  font-size: 15px;
 }
 #prototype .groupnav .roll {
   padding-right: 0;
@@ -2097,10 +1988,6 @@ body {
 #prototype:not([data-input='touch']) .unit.chosen:not([data-nav]) {
   background: var(--panel);
   box-shadow: inset 3px 0 var(--bright);
-}
-#prototype[data-input='touch'] .groupnav .chosen {
-  background: var(--sel);
-  box-shadow: inset 4px 0 var(--marker);
 }
 #prototype .showcase {
   display: flex;
@@ -2901,7 +2788,6 @@ body:has(#review.expanded) {
     bike: 'M9 16a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm14 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM19 16l-4-12h-3m3 4-5 2H6L3 8M5 16h7l5-6M10 10l2 6',
     save: 'M3 3h14l4 4v14H3ZM7 3v6h9V3M7 21v-8h10v8',
     settings: 'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 4v4h4V4ZM14 10v4h4v-4ZM6 16v4h4v-4Z',
-    home: 'M3 11 12 3l9 8M5 9v12h5v-6h4v6h5V9',
     import: 'M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5',
     flag: 'M4 21V4m0 0c7-5 9 5 17 0v10c-8 5-10-5-17 0M10 3.5v10m5-8V15M4 9c7-5 9 5 17 0',
     edit: 'M4 16 17 3l4 4L8 20l-5 1ZM14 6l4 4',
@@ -2985,7 +2871,7 @@ body:has(#review.expanded) {
       turned = turn.getAttribute('aria-pressed') === 'true';
       scale = Math.min(
         width / (turned ? h : w),
-        turned ? 1.32 : fit ? Math.max(0.7, (window.innerHeight - bar.offsetHeight - 42) / h) : 2.5,
+        turned ? 1.32 : Math.max(0.7, (window.innerHeight - bar.offsetHeight - 42) / h),
       );
     }
     stage.classList.toggle('turned', turned);
@@ -3230,7 +3116,6 @@ body:has(#review.expanded) {
     rivals: id === 'tt' ? 3 : 5,
     opponents: {},
     slot: 0,
-    paint: 0,
     ready: false,
     raceName: 'Club race',
     eventName: id === 'tt' ? 'Lightweight cup' : 'Sunday cup',
@@ -3257,9 +3142,7 @@ body:has(#review.expanded) {
     frame: 'Trackside',
     trackNo: 2,
     mods: ['Endurance colors', 'Circuit signs', 'Garage soundtrack', 'Racing wheels', 'Clear gauges'],
-    reorder: false,
     zoom: 1,
-    points: 0,
   });
   const states = { g4: fresh('g4'), g3: fresh('g3'), tt: fresh('tt') };
   let game = 'g4',
@@ -3304,11 +3187,8 @@ body:has(#review.expanded) {
       test: 'Performance test',
       grid: 'Starting grid',
       viewer: 'Model viewer',
-      setup: 'Open disc image',
-      camera: 'Camera editor',
       list: 'Events',
       bind: 'Button mapping',
-      network: 'Join a race',
     }[k] ||
     'Revisited';
 
@@ -3660,38 +3540,8 @@ body:has(#review.expanded) {
       render({ see: true });
       return;
     }
-    if (s.page === 'edit' && s.edited) {
-      confirm(
-        'Discard changes?',
-        'Changes to ' + s.slots[s.save][0] + ' have not been saved.',
-        'Discard',
-        () => {
-          s.edited = false;
-          popRoute();
-        },
-        true,
-      );
-      return;
-    }
-    if (
-      s.page === 'touch' &&
-      s.dragLayout &&
-      JSON.stringify(s.dragLayout) !== JSON.stringify(s.layoutSaved || presets())
-    ) {
-      confirm(
-        'Discard layout?',
-        'Your last saved layout will be kept.',
-        'Discard',
-        () => {
-          s.dragLayout = null;
-          popRoute();
-        },
-        true,
-      );
-      return;
-    }
     if (s.page === 'home') return;
-    popRoute();
+    reviewJump(popRoute, false);
   }
   function setPage(k) {
     if (k === s.page) return;
@@ -3707,12 +3557,11 @@ body:has(#review.expanded) {
   function clampValue(label, v) {
     return s.sliders[label] ?? v;
   }
-  function setChoice(label, values, start, fn) {
+  function setChoice(label, values, start) {
     const outer = opened;
     if (!outer) {
       choose(label, values, pickSetting(label, start), (v) => {
         s.picks[label] = v;
-        fn?.(v);
       });
       return;
     }
@@ -3727,7 +3576,6 @@ body:has(#review.expanded) {
             String(v),
             () => {
               s.picks[label] = v;
-              fn?.(v);
               restoreOuter();
             },
             { here: v === pickSetting(label, start), noarrow: true },
@@ -4047,7 +3895,6 @@ body:has(#review.expanded) {
     }[c.name.replace(/ RM$/, '')];
     const chooseBike = () => {
       s.car = c.id;
-      s.paint = 0;
       go('quick');
     };
     const details =
@@ -4098,7 +3945,6 @@ body:has(#review.expanded) {
   function chooseVehicle(id) {
     if (s.pickSlot < 0) {
       s.car = id;
-      s.paint = 0;
     } else {
       s.opponents[s.pickSlot] = id;
     }
@@ -4384,7 +4230,6 @@ body:has(#review.expanded) {
               go(k);
             },
             'launchItem' + (k === 'entry' ? ' play' : ''),
-            'data-go="' + k + '"',
           );
         })
         .join('')}</section>`;
@@ -4416,13 +4261,13 @@ body:has(#review.expanded) {
       (last ? icon(last) : '');
     return btn(label + (value !== '' ? ', ' + value : ''), body, fn, 'field ' + className, attr);
   }
-  function selectField(label, values, start, fn = null, sub = '') {
-    return field(label, pickSetting(label, start), () => setChoice(label, values, start, fn), { last: 'down', sub });
+  function selectField(label, values, start, sub = '') {
+    return field(label, pickSetting(label, start), () => setChoice(label, values, start), { last: 'down', sub });
   }
   function altField(base, morelabel, morefn) {
     return '<div class="splitAct">' + base + btn(morelabel, icon('more'), morefn, 'extra') + '</div>';
   }
-  function toggle(label, initial, sub = '', fn = null) {
+  function toggle(label, initial, sub = '') {
     const on = toggleValue(label, initial);
     return btn(
       label,
@@ -4436,7 +4281,6 @@ body:has(#review.expanded) {
         '</span>',
       () => {
         s.flags[label] = !on;
-        fn?.(!on);
         if (opened) {
           const scroll = one('.roll', float)?.scrollTop || 0;
           const previous = opened;
@@ -4596,7 +4440,6 @@ body:has(#review.expanded) {
                 'Riding mode',
                 ['Normal', 'Semi-Pro', 'Professional'],
                 'Normal',
-                null,
                 'Changes apply on retry',
               )
             : '') +
@@ -4624,7 +4467,6 @@ body:has(#review.expanded) {
             'On-screen controls',
             ['Show on touch', 'Always shown', 'Never shown'],
             'Show on touch',
-            null,
             'Revisited menus use direct touch',
           ) +
           selectField(
@@ -5229,7 +5071,6 @@ body:has(#review.expanded) {
               (v) => {
                 s.code = v.toUpperCase().slice(0, 12);
                 s.ready = false;
-                s.host = false;
               },
               false,
               'Sample lobby · no network connection',
@@ -5245,7 +5086,6 @@ body:has(#review.expanded) {
                 () => {
                   s.code = 'LAN';
                   s.ready = false;
-                  s.host = false;
                   closePanel();
                   render();
                 },
@@ -5259,7 +5099,6 @@ body:has(#review.expanded) {
           () => {
             s.code = 'ABCD-EFGH';
             s.ready = false;
-            s.host = true;
             closePanel();
             render();
           },
@@ -5355,9 +5194,7 @@ body:has(#review.expanded) {
     );
   }
   function saves() {
-    const t = isTT(),
-      label = t ? 'rider' : 'save',
-      single = t ? 'bike' : 'car';
+    const t = isTT();
     const add = () =>
       textAsk(t ? 'New rider' : 'New game', '', 'Create', (n) => {
         s.slots.push([n, t ? 'Novice' : 'Day 1', t ? 1 : 0, 'Today']);
@@ -5762,7 +5599,6 @@ body:has(#review.expanded) {
         primary(
           'Open disc image',
           () => {
-            s.folder = '';
             go('files');
           },
           'folder',
@@ -5870,7 +5706,6 @@ body:has(#review.expanded) {
         return;
       }
       handoff(n, 'The preview leaves files on your device untouched.', 'Done', () => {
-        s.folder = '';
         popRoute();
       });
     };
@@ -5887,7 +5722,6 @@ body:has(#review.expanded) {
           'close',
           'Cancel',
           () => {
-            s.folder = '';
             popRoute();
           },
           true,
@@ -6439,10 +6273,9 @@ body:has(#review.expanded) {
     }
     const vertical = key === 'ArrowUp' || key === 'ArrowDown',
       sign = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1;
-    const rect = (n) => logicalRect(n);
     function distance(n) {
       if (el === n) return Infinity;
-      const c = rect(n);
+      const c = logicalRect(n);
       const a = vertical ? b.y + b.height / 2 : b.x + b.width / 2,
         t = vertical ? c.y + c.height / 2 : c.x + c.width / 2;
       let main = (t - a) * sign;
@@ -6509,7 +6342,7 @@ body:has(#review.expanded) {
       scope = opened ? float : surface;
     if (key === 'Escape') {
       e.preventDefault();
-      if (!opened && s.page === 'home' && expanded) fit?.click();
+      if (!opened && s.page === 'home' && expanded) fit.click();
       else back();
       return;
     }
@@ -6800,17 +6633,15 @@ body:has(#review.expanded) {
     if (see) reveal(one('.groupnav .chosen', surface));
     const el = one('.searchbox input', surface);
     if (el && !keep) {
+      const searched = () => {
+        s.search = el.value;
+        s.positions[s.page] = 0;
+        render({ search: true });
+      };
       el.addEventListener('input', (ev) => {
-        if (ev.isComposing) return;
-        s.search = el.value;
-        s.positions[s.page] = 0;
-        render({ search: true });
+        if (!ev.isComposing) searched();
       });
-      el.addEventListener('compositionend', () => {
-        s.search = el.value;
-        s.positions[s.page] = 0;
-        render({ search: true });
-      });
+      el.addEventListener('compositionend', searched);
       el.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !ev.isComposing) {
           s.searching = false;
@@ -6865,17 +6696,19 @@ body:has(#review.expanded) {
     }
     render({ see: true });
   }
-  function reviewJump(fn) {
+  // Runs fn, first asking whether to discard unsaved changes on the editor or touch layout pages. From the review bar
+  // (`review`): also the scene control kept in step, and the editor's draft dropped with its changes.
+  function reviewJump(fn, review = true) {
     closePanel(false);
     if (s.page === 'edit' && s.edited) {
-      syncScene();
+      if (review) syncScene();
       confirm(
         'Discard changes?',
         'Changes to ' + s.slots[s.save][0] + ' have not been saved.',
         'Discard',
         () => {
           s.edited = false;
-          s.draft = null;
+          if (review) s.draft = null;
           fn();
         },
         true,
@@ -6887,7 +6720,7 @@ body:has(#review.expanded) {
       s.dragLayout &&
       JSON.stringify(s.dragLayout) !== JSON.stringify(s.layoutSaved || presets())
     ) {
-      syncScene();
+      if (review) syncScene();
       confirm(
         'Discard layout?',
         'Your last saved layout will be kept.',
@@ -6924,17 +6757,15 @@ body:has(#review.expanded) {
     turn.setAttribute('aria-pressed', turn.getAttribute('aria-pressed') !== 'true');
     reflow();
   });
-  if (fit) {
-    fit.innerHTML = icon('full');
-    fit.addEventListener('click', () => {
-      expanded = !expanded;
-      root.classList.toggle('expanded', expanded);
-      (expanded ? stage : one('.push', bar)).appendChild(fit);
-      fit.setAttribute('aria-label', expanded ? 'Exit full screen' : 'Full screen');
-      fit.innerHTML = icon(expanded ? 'compact' : 'full');
-      reflow();
-    });
-  }
+  fit.innerHTML = icon('full');
+  fit.addEventListener('click', () => {
+    expanded = !expanded;
+    root.classList.toggle('expanded', expanded);
+    (expanded ? stage : one('.push', bar)).appendChild(fit);
+    fit.setAttribute('aria-label', expanded ? 'Exit full screen' : 'Full screen');
+    fit.innerHTML = icon(expanded ? 'compact' : 'full');
+    reflow();
+  });
   let resizing;
   function scheduleSize() {
     cancelAnimationFrame(resizing);

@@ -7,6 +7,7 @@
 #include "gt4r/save/memory_card.h"
 
 #include <ctime>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,7 @@ public:
     // The folder of the game being played (the first one's when none is named or the one named is gone; a folder without a
     // game is where a new one goes).
     std::string current() const;
+    std::string game_file(const std::string& card) const;
     bool set_current(const std::string& card);
     // The folders that hold a game, the newest first.
     std::vector<std::string> cards() const;
@@ -40,6 +42,8 @@ public:
     bool remove(const std::string& card);
     // What the list shows.
     std::vector<SavedGame> games(const Codes& codes) const;
+    // The one being played as the list shows it, without reading the others; none when no folder holds a game.
+    std::optional<SavedGame> current_game(const Codes& codes) const;
     // One of them opened for reading and writing as the program does (load, save: its checks and scrambling). `disc`: the disc's
     // files, for the icons of a new one.
     GameSave open(const std::string& card, Codes codes, GameSave::Reader disc = {}) const { return GameSave(card, std::move(codes), std::move(disc), product_); }
@@ -49,6 +53,7 @@ public:
 private:
     std::string dir_, product_, game_; // the game's folder's name
     std::string marker() const;
+    SavedGame describe(const std::string& card, bool current, const Codes& codes) const;
 };
 
 } // namespace gt4r::save

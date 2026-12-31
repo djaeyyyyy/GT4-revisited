@@ -17,12 +17,6 @@ namespace {
 
 u32 word(ByteSpan b, size_t o) { return u32(b[o]) | u32(b[o + 1]) << 8 | u32(b[o + 2]) << 16 | u32(b[o + 3]) << 24; }
 
-Disc* prologue_disc() {
-    for (const std::unique_ptr<Disc>& d : test::discs())
-        if (d->info().game == Game::Prologue) return d.get();
-    return nullptr;
-}
-
 } // namespace
 
 TEST(save_prologue_payload_written_and_read) {
@@ -50,9 +44,8 @@ TEST(save_prologue_payload_written_and_read) {
 }
 
 TEST(disc_prologue_game_saved_and_loaded) {
-    Disc* disc = prologue_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-test-prologue-save";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);

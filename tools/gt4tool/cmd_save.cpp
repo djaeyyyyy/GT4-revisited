@@ -35,31 +35,19 @@
 
 using namespace gt4r;
 
+namespace gt4r::tool { std::vector<std::string> split(const std::string& s); } // cmd_ai.cpp
+
 namespace gt4tool {
 
 menu::FileReader disc_reader(Disc& disc);   // cmd_menu.cpp
 menu::FolderLister disc_lister(Disc& disc); // cmd_menu.cpp
+using gt4r::tool::split;
 
 namespace {
 
 db::SpecDb open_db(Disc& disc) {
-    auto read = [&disc](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc.volume().find(path);
-        if (!e) return std::nullopt;
-        return disc.volume().read(*e);
-    };
-    auto list = [&disc](const std::string& dir) {
-        std::vector<std::string> out;
-        const std::string folder = !dir.empty() && dir.back() == '/' ? dir : dir + "/";
-        for (const gt3r::Volume::Entry& e : disc.volume().entries()) {
-            if (e.path.compare(0, folder.size(), folder) != 0) continue;
-            const size_t slash = e.path.find('/', folder.size());
-            std::string name = e.path.substr(folder.size(), slash == std::string::npos ? slash : slash + 1 - folder.size());
-            if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(std::move(name));
-        }
-        return out;
-    };
-    return db::SpecDb(read, list, "american");
+    const menu::FolderLister list = disc_lister(disc);
+    return db::SpecDb(disc_reader(disc), [list](const std::string& dir) { return list(!dir.empty() && dir.back() == '/' ? dir : dir + "/"); }, "american");
 }
 
 bool write_file(const std::string& path, ByteSpan b) {
@@ -104,7 +92,7 @@ std::string series_entry(const menu::GameState::Series& series, size_t index, co
     return std::string(raw) + " " + codes.label(e.code) + " paint " + std::to_string(e.paint) + " points " + std::to_string(e.points);
 }
 
-// Two saved games field by field (each difference a line), then the bytes of the two game data payloads no field above names.
+// Two saved games field by field (each difference a line), then the ranges of the two game data payloads' bytes that differ.
 int save_diff(Disc& disc, const std::string& folder_a, const std::string& folder_b) {
     db::SpecDb db = open_db(disc);
     const save::Codes codes = save::database_codes(db);
@@ -252,12 +240,7 @@ int cmd_save(Disc& disc, const std::vector<std::string>& a) {
     }
     if (what == "card" && a.size() >= 2) {
         db::SpecDb db = open_db(disc);
-        auto read = [&disc](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = disc.volume().find(path);
-            if (!e) return std::nullopt;
-            return disc.volume().read(*e);
-        };
-        save::GameSave card(a[1], save::database_codes(db), read, disc.info().product);
+        save::GameSave card(a[1], save::database_codes(db), disc_reader(disc), disc.info().product);
         menu::GameState s;
         s.username = a.size() >= 3 ? a[2] : "Player", s.money = 10000;
         const save::Result r = card.save_new(s, "Game Data");
@@ -281,15 +264,6 @@ int cmd_save(Disc& disc, const std::vector<std::string>& a) {
         // licenses=<category>,.. presents=0|1 bspec=<percent> bspec_courses=<percent>
         // races=<event>:<race from 1>[:<place from 1>],..
         // option.<name>=<text> (a whole number is kept as one).
-        const auto split = [](const std::string& v) {
-            std::vector<std::string> out;
-            for (size_t at = 0; at <= v.size() && !v.empty();) {
-                const size_t comma = std::min(v.find(',', at), v.size());
-                if (comma > at) out.push_back(v.substr(at, comma - at));
-                at = comma + 1;
-            }
-            return out;
-        };
         size_t positional = 0;
         for (size_t i = 2; i < a.size(); ++i) {
             const size_t eq = a[i].find('=');
@@ -316,13 +290,8 @@ int cmd_save(Disc& disc, const std::vector<std::string>& a) {
             else if (key == "bspec_courses") plan.bspec_courses_percent = std::atoi(value.c_str());
             else if (key == "races")
                 for (const std::string& one : split(value)) { // <event>:<race from 1>[:<place from 1>]
-                    std::vector<std::string> f;
-                    for (size_t at = 0;;) {
-                        const size_t colon = one.find(':', at);
-                        f.push_back(one.substr(at, colon == std::string::npos ? std::string::npos : colon - at));
-                        if (colon == std::string::npos) break;
-                        at = colon + 1;
-                    }
+                    const std::vector<std::string_view> fields = gt3r::split(one, ':');
+                    const std::vector<std::string> f(fields.begin(), fields.end());
                     menu::ProgressPlan::RaceRun run;
                     run.event = f[0];
                     run.race = f.size() > 1 ? std::atoi(f[1].c_str()) - 1 : 0;

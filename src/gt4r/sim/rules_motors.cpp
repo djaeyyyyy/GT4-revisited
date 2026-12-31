@@ -36,7 +36,20 @@ F engine_share(const ex::Car& c, const MotorTables& t) {
     return p / (p + t.rear + t.rear);
 }
 
-// A front motor's torque limits by its wheel's speed (356418's loops).
+// The front motors' dead band: d moved `dead` toward zero and halved; false (d not halved) when it is zero or the move
+// crosses zero.
+bool past_dead_band(F& d, F dead) {
+    if (kZero < d) {
+        d = d - dead;
+        if (d < kZero) return false;
+    } else if (d < kZero) {
+        d = d + dead;
+        if (kZero < d) return false;
+    } else return false;
+    d = d * kHalf;
+    return true;
+}
+
 } // namespace
 
 MotorTables motor_tables(const u8* b) {
@@ -71,8 +84,6 @@ MotorTables motor_tables(const Program& program) {
     for (u32 k = 0; k < sizeof b; ++k) b[k] = program.b(kMotorBytes + k);
     return motor_tables(b);
 }
-
-F motor_store(const HybridState& h) { return h.engine_target; }
 
 void motor_start(HybridState& h, const MotorTables& t) {
     h.engine_target = kOne * t.capacity;
@@ -186,25 +197,13 @@ void front_motors(ex::Car& c, DriveExtra& x, const TireExtra& tires, const Wheel
     if (kZero < want) {
         const F cap = t.front_scale * t.front_drive;
         F d = motor_wanted_lateral(c, tires, l) * t.drive_lat - c.a_y * t.drive_accel;
-        if (kZero < d) {
-            d = d - t.drive_dead;
-            if (!(d < kZero)) {
-                d = d * kHalf;
-                share[1] = want * (d + kOne), share[0] = want * (kOne - d);
-                if (kOne < share[1]) share[0] = share[0] - (share[1] - kOne), share[1] = kOne;
-                if (share[0] < kMinusOne) share[0] = kMinusOne;
-            }
-        } else if (d < kZero) {
-            d = d + t.drive_dead;
-            if (!(kZero < d)) {
-                d = d * kHalf;
-                share[0] = want * (kOne - d), share[1] = want * (d + kOne);
-                if (kOne < share[0]) share[1] = share[1] - (share[0] - kOne), share[0] = kOne;
-                if (share[1] < kMinusOne) share[1] = kMinusOne;
-            }
+        const size_t a = kZero < d ? 1 : 0, b = 1 - a; // (the side d favors past 1 spills over to the other)
+        if (past_dead_band(d, t.drive_dead)) {
+            share[1] = want * (d + kOne), share[0] = want * (kOne - d);
+            if (kOne < share[a]) share[b] = share[b] - (share[a] - kOne), share[a] = kOne;
+            if (share[b] < kMinusOne) share[b] = kMinusOne;
         }
         for (int i = 0; i < 2; ++i) {
-            out[size_t(i)] = kZero;
             if (!slow[size_t(i)]) {
                 const F rim = c.w[size_t(i)].rim_speed;
                 F s = share[size_t(i)] * (t.front * torque_k / rim);
@@ -235,22 +234,11 @@ void front_motors(ex::Car& c, DriveExtra& x, const TireExtra& tires, const Wheel
     const F cap = t.front_scale * t.front_regen;
     std::array<F, 2> s{want, want};
     F d = motor_wanted_lateral(c, tires, l) * t.regen_lat - c.a_y * t.regen_accel;
-    if (kZero < d) {
-        d = d - t.regen_dead;
-        if (!(d < kZero)) {
-            d = d * kHalf;
-            s[0] = want * (d + kOne), s[1] = want * (kOne - d);
-            if (s[0] < kMinusOne) s[1] = s[1] - (s[0] + kOne), s[0] = kMinusOne;
-            if (kZero < s[1]) s[1] = kZero;
-        }
-    } else if (d < kZero) {
-        d = d + t.regen_dead;
-        if (!(kZero < d)) {
-            d = d * kHalf;
-            s[1] = want * (kOne - d), s[0] = want * (d + kOne);
-            if (s[1] < kMinusOne) s[0] = s[0] - (s[1] + kOne), s[1] = kMinusOne;
-            if (kZero < s[0]) s[0] = kZero;
-        }
+    const size_t a = kZero < d ? 0 : 1, b = 1 - a; // (the side d favors past -1 spills over to the other)
+    if (past_dead_band(d, t.regen_dead)) {
+        s[0] = want * (d + kOne), s[1] = want * (kOne - d);
+        if (s[a] < kMinusOne) s[b] = s[b] - (s[a] + kOne), s[a] = kMinusOne;
+        if (kZero < s[b]) s[b] = kZero;
     }
     for (int i = 0; i < 2; ++i) {
         F v = s[size_t(i)];
@@ -280,22 +268,17 @@ F rear_motor(ex::Car& c, HybridState& h, const MotorTables& t) {
     if (t.rear_charge_cap < e) e = t.rear_charge_cap;
     motor_charge(h, t, e * dt);
     const F rpm = int_to_f(c.rpm);
-    if (kZero < demand) {
-        F q = t.rear * kRpmKw / rpm;
-        if (t.rear_drive < q) q = t.rear_drive;
-        F p = q * rpm;
-        q = q * demand;
-        p = p / kRpmKw;
-        p = p * demand;
-        p = p * dt;
-        return q * (motor_draw(h, t, p) / p);
-    }
+    const F cap = kZero < demand ? t.rear_drive : t.rear_regen;
     F q = t.rear * kRpmKw / rpm;
-    if (t.rear_regen < q) q = t.rear_regen;
+    if (cap < q) q = cap;
     F p = q * rpm;
     q = q * demand;
     p = p / kRpmKw;
     p = p * demand;
+    if (kZero < demand) {
+        p = p * dt;
+        return q * (motor_draw(h, t, p) / p);
+    }
     p = -p;
     motor_charge(h, t, p * dt);
     return q;

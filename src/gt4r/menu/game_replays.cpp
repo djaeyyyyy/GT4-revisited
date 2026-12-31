@@ -41,13 +41,21 @@ bool is_own_replay(const std::filesystem::path& p, u64 size) {
     return size >= 0x1000 && size < 0x400000 && size % 64 == 0 && save::unscramble(read_file(p), 0, save::FileKind::Replay).has_value();
 }
 
-} // namespace
+// A file where a replay is kept. One of Gran Turismo 4's own is a replay when it reads as one (`own`: is_own_replay asks, which
+// reads and unscrambles it whole); ours is by its name.
+struct FoundReplay {
+    s64 mtime = 0;
+    std::string path;
+    u64 size = 0;
+    bool own = false;
+    bool is_replay() const { return !own || is_own_replay(path, size); }
+};
 
-std::vector<std::string> saved_replays(const std::string& data_dir) {
-    std::vector<std::string> out;
-    if (data_dir.empty()) return out;
+// The files of the data folder that are replays or, by their place, can be Gran Turismo 4's own, the newest first.
+std::vector<FoundReplay> find_replays(const std::string& data_dir) {
     // (Each with its time, read once: the save folder can be a picked folder on Android, each look a question to its provider.)
-    std::vector<std::pair<s64, std::string>> found;
+    std::vector<FoundReplay> found;
+    if (data_dir.empty()) return found;
     const std::filesystem::path dir = std::filesystem::path(data_dir) / "replays";
     // Gran Turismo 4's own: a save's folder holding the data file named like it, its particulars and its icon.
     auto own_folder = [&](const std::filesystem::path& folder) {
@@ -59,19 +67,27 @@ std::vector<std::string> saved_replays(const std::string& data_dir) {
             if (e.name == "thumbnail") thumbnail = true;
             if (e.name == folder.filename().string()) file = e;
         }
-        if (file && thumbnail && is_own_replay(data, file->size)) found.emplace_back(file->mtime, data.string());
+        if (file && thumbnail) found.push_back({file->mtime, data.string(), file->size, true});
     };
     for (const host::HostDirEntry& e : host::entries(dir.string())) {
         const std::filesystem::path p = dir / e.name;
         if (e.dir) own_folder(p);
-        else if (p.extension() == ".gt4rrep" || is_own_replay(p, e.size)) found.emplace_back(e.mtime, p.string());
+        else found.push_back({e.mtime, p.string(), e.size, p.extension() != ".gt4rrep"});
     }
     const std::filesystem::path card = std::filesystem::path(data_dir) / "memorycard";
     for (const host::HostDirEntry& e : host::entries(card.string()))
         if (e.dir) own_folder(card / e.name);
-    // The newest first (the names hold the date and time they were saved).
-    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second > b.second; });
-    for (auto& f : found) out.push_back(std::move(f.second));
+    // (Of one time by their names, which hold the date and time they were saved.)
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.mtime != b.mtime ? a.mtime > b.mtime : a.path > b.path; });
+    return found;
+}
+
+} // namespace
+
+std::vector<std::string> saved_replays(const std::string& data_dir) {
+    std::vector<std::string> out;
+    for (FoundReplay& f : find_replays(data_dir))
+        if (f.is_replay()) out.push_back(std::move(f.path));
     return out;
 }
 
@@ -192,36 +208,33 @@ ReplayRow own_row(GameNatives& n, const std::string& path, const Bytes& bytes) {
     return row;
 }
 
-} // namespace
-
-namespace {
-
-// Whether a replay is one of Prologue's: the data folder's replays are Gran Turismo 4's too, and their races (their event,
-// course and cars) are not on Prologue's disc.
-bool prologue_replay(GameNatives& n, const std::string& path) {
-    const Bytes bytes = read_file(path);
-    if (!race::ReplayFile::is_replay(bytes)) return false;
-    try {
-        const race::ReplayFile f = race::ReplayFile::decode(bytes);
-        if (!f.game.empty() && !f.of_prologue()) return false;
-        Database& d = n.db();
-        // (a race whose course has no file of its label "r_..." is on the one without it)
-        if ((d.row("COURSE", f.course).empty() && d.row("COURSE", "r_" + f.course).empty()) || (!f.race.empty() && d.race_unit(f.race) < 0)) return false;
-        return std::all_of(f.cars.begin(), f.cars.end(), [&](const race::ReplayFile::Car& c) { return d.car(c.label) != nullptr; });
-    } catch (const std::exception&) {
-        return false;
-    }
+// Whether a replay is one of Prologue's, as the running game asks. For Prologue: the data folder's replays are Gran Turismo 4's
+// too, and their races (their event, course and cars) are not on Prologue's disc.
+bool prologue_replay(GameNatives& n, const race::ReplayFile& f) {
+    if (!n.rt.is_prologue()) return f.of_prologue();
+    if (!f.game.empty() && !f.of_prologue()) return false;
+    Database& d = n.db();
+    // (a race whose course has no file of its label "r_..." is on the one without it)
+    if ((d.row("COURSE", f.course).empty() && d.row("COURSE", "r_" + f.course).empty()) || (!f.race.empty() && d.race_unit(f.race) < 0)) return false;
+    return std::all_of(f.cars.begin(), f.cars.end(), [&](const race::ReplayFile::Car& c) { return d.car(c.label) != nullptr; });
 }
 
 // Whether a replay is one of the running game's: Gran Turismo 4's are the card's own and ours not run in Prologue (one that
-// cannot be read is listed as such).
+// cannot be read is listed as such; Prologue does not list it).
 bool this_games_replay(GameNatives& n, const std::string& path) {
-    if (n.rt.is_prologue()) return prologue_replay(n, path);
-    if (std::filesystem::path(path).extension() != ".gt4rrep") return true;
+    const bool prologue = n.rt.is_prologue();
+    if (!prologue && std::filesystem::path(path).extension() != ".gt4rrep") return true;
     try {
-        return !race::ReplayFile::decode(read_file(path)).of_prologue();
+        // One that is not Prologue's gets the same answer as one that cannot be read, so its first bytes are enough. One of
+        // Prologue's is read whole: only then is it known to be readable.
+        const std::unique_ptr<gt3r::File> file = gt3r::File::open(path);
+        if (file) {
+            const Bytes start = file->read_at(0, size_t(std::min<u64>(file->size(), race::ReplayFile::kStartBytes)));
+            if (const std::optional<race::ReplayFile> f = race::ReplayFile::decode_start(start, file->size()); f && !prologue_replay(n, *f)) return !prologue;
+        }
+        return prologue_replay(n, race::ReplayFile::decode(file ? file->read_at(0, size_t(file->size())) : read_file(path))) == prologue;
     } catch (const std::exception&) {
-        return true;
+        return !prologue;
     }
 }
 
@@ -271,11 +284,20 @@ u64 replay_entry(Runtime& rt, const std::string& path) {
     return h & ((u64(1) << 42) - 1);
 }
 
-// The replay of an entry ("": none on the card).
-std::string replay_of(Runtime& rt, u64 entry) {
-    for (const std::string& path : saved_replays(rt.data_dir()))
-        if (replay_entry(rt, path) == entry) return this_games_replay(*natives_of(rt), path) ? path : std::string();
-    return {};
+// The replays of a play list's entries ("": none on the card), the data folder looked through once and only the entries' own
+// files read.
+std::vector<std::string> replays_of(Runtime& rt, const std::vector<u64>& entries) {
+    if (entries.empty()) return {};
+    std::map<u64, std::optional<std::string>> of; // (nullopt: not found so far)
+    for (const u64 e : entries) of[e];
+    for (const FoundReplay& f : find_replays(rt.data_dir())) {
+        const auto at = of.find(replay_entry(rt, f.path));
+        if (at == of.end() || at->second || !f.is_replay()) continue;
+        at->second = this_games_replay(*natives_of(rt), f.path) ? f.path : std::string();
+    }
+    std::vector<std::string> out;
+    for (const u64 e : entries) out.push_back(of[e].value_or(std::string()));
+    return out;
 }
 
 // The online public test's USB flash drive: the data folder's usb/, where its Replay Theater's two USB commands copy a replay to and
@@ -394,8 +416,10 @@ std::shared_ptr<ListedFile> replay_file_object(GameNatives* np, const std::strin
 // The list's entries made files: a replay on the card its row, one not there its entry alone.
 void fill_play_list(GameNatives* np, PlayListObject& list, const std::vector<u64>& entries) {
     list.files.clear();
-    for (const u64 e : entries) {
-        const std::string path = replay_of(np->rt, e);
+    const std::vector<std::string> paths = replays_of(np->rt, entries);
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const u64 e = entries[i];
+        const std::string& path = paths[i];
         std::shared_ptr<ListedFile> f = path.empty() ? std::make_shared<ListedFile>("MMemoryCardFile") : replay_file_object(np, path, nullptr, nullptr);
         f->entry = e, f->missing = path.empty();
         list.files.push_back(std::move(f));
@@ -584,8 +608,7 @@ void install_demo_list(GameNatives& n, Object& manager, bool sub) {
         Database& db = np->db();
         std::string car;
         if (d.run && !d.run->entries.empty()) {
-            const std::string label = db.label(u64(d.run->entries[0].equipment.bytes[0]) | u64(d.run->entries[0].equipment.bytes[1]) << 8 |
-                                               u64(d.run->entries[0].equipment.bytes[2]) << 16 | u64(d.run->entries[0].equipment.bytes[3]) << 24);
+            const std::string label = db.label(rd32(d.run->entries[0].equipment.bytes, 0));
             if (!label.empty()) car = np->rt.vm().attribute(make_car_object(np->rt, label, 0), "short_name").to_string();
         }
         // The course's label: the page's script translates it (CourseNameCaption).
@@ -637,7 +660,7 @@ s32 card_replay_pick(Runtime& rt, std::string& path) {
         for (s32 i = 1; i < count; ++i) std::swap(order[size_t(i)], order[mt.below(u32(i + 1))]);
         at = order[size_t(at)];
     }
-    path = replay_of(rt, entries[size_t(at)]);
+    path = replays_of(rt, {entries[size_t(at)]})[0];
     return count;
 }
 

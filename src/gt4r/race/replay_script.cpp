@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace gt4r::race {
 
@@ -13,11 +12,7 @@ namespace render = gt3r::render;
 using RVec = render::Vec3;
 constexpr float kPi = 3.14159265f;
 
-float f32_at(ByteSpan d, size_t o) {
-    float f;
-    std::memcpy(&f, d.data() + o, 4);
-    return f;
-}
+float f32_at(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 
 // A curve at an offset of the block: u32 n, then n x {f32 t, f32 value}. (0: none.)
 ReplayCurve read_curve(ByteSpan d, u32 at) {
@@ -195,25 +190,35 @@ float least_focus(float degrees) {
     return 0.1f;
 }
 
+namespace {
+// Whether the script distance `d`, brought into the record's stretch by whole laps (`at`), lies in it.
+bool within(const ReplayScript& script, const ReplayRecord& r, float d, float& at) {
+    at = d;
+    if (script.lap_length > 0) {
+        while (at < r.start) at += script.lap_length;
+        while (at >= r.end && at - script.lap_length >= r.start) at -= script.lap_length;
+    }
+    return r.start <= at && at < r.end;
+}
+} // namespace
+
+bool ReplayCamera::near_dissolve(const ReplayScript& script, const CarState& car, float ahead, float back) const {
+    float at = 0;
+    if (!record_ || record_->dissolve <= 0) return false;
+    return !within(script, *record_, script.distance(car.lap + 1, car.course_v), at) || at + ahead >= record_->end || at - back < record_->start;
+}
+
 bool ReplayCamera::pose(const ReplayScript& script, const CarState& car, const render::Mat4& body, ViewPose& out, const std::function<float(const render::Mat4&)>& nearest) {
     cut_dissolve_ = 0, first_ = false;
     if (script.records.empty()) return false;
     // (`lap` is the laps completed, -1 before the line: the crossings less one.)
     float d = script.distance(car.lap + 1, car.course_v);
-    // The shot holds while the car is in its stretch (brought into it by whole laps); then a cut.
-    auto within = [&](const ReplayRecord& r, float& at) {
-        at = d;
-        if (script.lap_length > 0) {
-            while (at < r.start) at += script.lap_length;
-            while (at >= r.end && at - script.lap_length >= r.start) at -= script.lap_length;
-        }
-        return r.start <= at && at < r.end;
-    };
+    // The shot holds while the car is in its stretch; then a cut.
     float at = d;
-    if (!record_ || !within(*record_, at)) {
+    if (!record_ || !within(script, *record_, d, at)) {
         const ReplayRecord* ended = record_;
         record_ = script.choose(d);
-        if (!record_ || !within(*record_, at)) {
+        if (!record_ || !within(script, *record_, d, at)) {
             record_ = nullptr;
             cut_ = true;
             return false;
@@ -327,10 +332,6 @@ bool shot_pose(const ReplayRecord& r, float t, const render::Mat4* car_body, Vie
     out.haze = r.haze, out.depth_of_field = r.depth_of_field, out.f_number = r.aperture, out.focus = std::max(distance, least_focus(fov));
     return true;
 }
-
-} // namespace gt4r::race
-
-namespace gt4r::race {
 
 void ScenicCamera::reset(const ReplayScript* script) {
     script_ = script && !script->records.empty() ? script : nullptr;

@@ -54,7 +54,7 @@ struct ParamsResult {
 };
 ParamsResult run_params(Disc& disc, bool print);
 // The same on cars as a garage can hold them: every `every`th car from `from` on, `builds` made-up sets of parts and settings
-// each, and `sweep` settings on a car.
+// each, and every setting swept on every `sweep`th of those cars.
 ParamsResult run_garage(Disc& disc, bool print, size_t every, size_t builds, size_t sweep, size_t from);
 
 // The race step: the program's own run in the interpreter with ours compared at every call (step.cpp):

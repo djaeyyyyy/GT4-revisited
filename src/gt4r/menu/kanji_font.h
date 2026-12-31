@@ -18,6 +18,12 @@
 namespace gt4r::menu {
 
 struct KanjiFace {
+    struct Fallback {
+        std::shared_ptr<const KanjiFace> face;
+        std::vector<std::array<u32, 16>> palettes;
+        int cell_base = 0;
+    };
+
     std::string name; // "medium", "bold", or the typeface's ("ShinGoM")
     u16 first = 0, last = 0; // the code points covered
     int cell_width = 0, cell_height = 0;
@@ -27,8 +33,10 @@ struct KanjiFace {
     size_t cells = 0;
     std::shared_ptr<const Bytes> data; // the whole file
     u32 cells_offset = 0;
+    std::vector<Fallback> fallbacks;   // per-glyph fallback faces (merged via KanjiFont::merge_fallback)
 
-    // The cell of a code point; -1 when the face has none.
+    size_t total_cells() const;
+    // The cell of a code point; -1 when neither this face nor any fallback has one.
     int cell(u32 code) const;
     // A cell's pixel, 0..15 (0 outside the cell).
     u8 pixel(int cell, int x, int y) const;
@@ -43,6 +51,8 @@ struct KanjiFont {
     static bool is_font(ByteSpan d) { return d.size() >= 0x20 && gt3r::has_magic(d, "KNJI"); }
     // Throws FormatError.
     static KanjiFont parse(ByteSpan file);
+    // Attach `fallback` as a per-glyph fallback for any code point missing from this font's faces.
+    void merge_fallback(const KanjiFont& fallback);
     // The face by name, or the one whose cells are nearest `height`; null for an empty font.
     const KanjiFace* face(std::string_view name) const;
     const KanjiFace* face_for_height(int height) const;

@@ -33,7 +33,7 @@ struct DriverTables {
     std::array<s32, 6> grid_line{};                       // 0x504518: the line a computer's car starts on by its grid place % 6
     std::array<std::array<u8, 0x20>, 3> builtin{};        // 0x5065B0: the driver sets of a course without its own, by its kind
     u8 steer_mode = 0;                                    // 0x5066BA: 0 the yaw gain as it is, 1 by the slip angle's share (2: PD)
-    u8 own_saturation = 0, bonus_angle = 0, bonus_speed = 0; // the static block's +0xDB, +0xDC (degrees), +0xDD (km/h)
+    u8 bonus_angle = 0, bonus_speed = 0;                  // the static block's +0xDC (degrees), +0xDD (km/h)
 };
 DriverTables driver_tables(const Program& program);
 

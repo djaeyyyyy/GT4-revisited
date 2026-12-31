@@ -70,20 +70,8 @@ Result write_best_lap(const std::string& card, const std::string& product, const
     }
     // icon.sys: the disc's, titled "GRAN TURISMO 4" and the second line, its three icons icon0.ico (as the photos').
     if (std::optional<Bytes> sys = disc ? disc("icon/icon.sys") : std::nullopt; sys && sys->size() >= 0x1C4) {
-        Bytes& d = *sys;
-        Bytes text = full_width_title("GRAN TURISMO 4");
-        const Bytes second = full_width_title(title);
-        d[6] = u8(text.size()), d[7] = 0;
-        text.insert(text.end(), second.begin(), second.end());
-        if (text.size() > 0x43) text.resize(0x42);
-        std::fill(d.begin() + 0xC0, d.begin() + 0x104, u8(0));
-        std::copy(text.begin(), text.end(), d.begin() + 0xC0);
-        for (size_t at : {size_t(0x104), size_t(0x144), size_t(0x184)}) {
-            std::fill(d.begin() + std::ptrdiff_t(at), d.begin() + std::ptrdiff_t(at + 0x40), u8(0));
-            std::memcpy(d.data() + at, "icon0.ico", 9);
-        }
-        d.resize(964);
-        if (!write_file(dir / "icon.sys", d)) return failed();
+        title_icon_sys(*sys, title);
+        if (!write_file(dir / "icon.sys", *sys)) return failed();
     }
     if (!over.empty() && !host::remove_all((fs::path(card) / over).string())) return Result::DeviceError;
     if (folder_out) *folder_out = folder;

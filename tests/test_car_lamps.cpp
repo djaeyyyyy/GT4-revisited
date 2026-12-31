@@ -14,12 +14,6 @@ using namespace gt4r;
 
 namespace {
 
-Disc* first_gt4_disc() {
-    for (const auto& disc : test::discs())
-        if (disc->info().game == Game::GT4) return disc.get();
-    return nullptr;
-}
-
 // format_lamps's text read back as a car file's [lamps] section is.
 gt3r::race::ModLamps read_back(const std::string& text) {
     gt3r::race::ModLamps m;
@@ -57,7 +51,7 @@ TEST(mod_car_lamps_section) {
 }
 
 TEST(car_lamps_round_trip_disc) {
-    Disc* disc = first_gt4_disc();
+    Disc* disc = test::gt4_disc();
     if (!disc) SKIP("no Gran Turismo 4 disc");
     gt3r::Volume& vol = disc->volume();
     size_t cars = 0, lamps = 0, flashing = 0, spoiler = 0;
@@ -91,5 +85,5 @@ TEST(car_lamps_round_trip_disc) {
         }
     }
     std::printf("  %zu cars, %zu lamps (%zu flashing, %zu on a spoiler)\n", cars, lamps, flashing, spoiler);
-    CHECK(cars > 500);
+    CHECK(cars > 500 && lamps > 0);
 }

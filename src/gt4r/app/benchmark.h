@@ -28,7 +28,6 @@ public:
     explicit BenchmarkSession(Config c) : config_(std::move(c)) {}
 
     const Config& config() const { return config_; }
-    bool playback_started() const { return started_; }
     bool complete() const { return complete_; }
 
     void note_input_lock(bool subsystems_disabled, bool filter_installed);

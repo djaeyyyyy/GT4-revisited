@@ -1,4 +1,4 @@
-// The double-byte fonts ("KNJI") on a made-up file, then every .kf of the discs of GT4R_DISC.
+// The double-byte fonts ("KNJI") on a made-up file, then every .kf of the US and Prologue discs of GT4R_DISC.
 // With GT4R_TEST_OUT naming a folder, the disc test also writes the picture it draws there.
 
 #include "test_framework.h"
@@ -6,6 +6,7 @@
 #include "base/file.h"
 #include "formats/png_writer.h"
 #include "gt4r/menu/kanji_font.h"
+#include "gt4r/menu/text_layout.h"
 #include "gt4r/menu/text_table.h"
 
 #include <cstdlib>
@@ -23,16 +24,9 @@ void put16(Bytes& b, size_t at, u16 v) {
     if (b.size() < at + 2) b.resize(at + 2);
     std::memcpy(b.data() + at, &v, 2);
 }
-bool throws(const std::function<void()>& f) {
-    try {
-        f();
-    } catch (const FormatError&) {
-        return true;
-    }
-    return false;
-}
+using test::throws;
 
-// One face "medium" of 4 x 2 cells over U+3041..U+3044: U+3042 is cell 1, U+3044 cell 0, the
+// One face "medium" of 4 x 2 cells over U+3041..U+3044: U+3042 is cell 1, U+3044 cell 0 (2 where 0 is none), the
 // others have none. Cell 1 is 1 2 3 4 / 5 6 7 8.
 Bytes make_font(bool blank_is_none) {
     Bytes b(0x100, 0);
@@ -103,6 +97,89 @@ TEST(kanji_font_parses) {
     bad = make_font(false);
     bad[0] = 'X';
     CHECK(throws([&] { menu::KanjiFont::parse(bad); }));
+}
+
+TEST(kanji_font_fallbacks_and_sub300) {
+    // 1. merge_fallback preserves the fallback font's own palette.
+    menu::KanjiFont primary = menu::KanjiFont::parse(make_font(false));
+    Bytes fb_bytes = make_font(false);
+    put16(fb_bytes, 0xB0, 0x02C7);
+    put16(fb_bytes, 0xB0 + 2, 0x02CA);
+    for (u32 i = 0; i < 16; ++i) put32(fb_bytes, 0x20 + i * 4, 0x800000FFu); // opaque red
+    const menu::KanjiFont fb = menu::KanjiFont::parse(fb_bytes);
+    primary.merge_fallback(fb);
+    const int fb_cell = primary.faces[0].cell(0x02C8);
+    CHECK(fb_cell >= int(primary.faces[0].cells));
+    const std::vector<u32> fb_px = menu::cell_rgba(primary, primary.faces[0], fb_cell, 0);
+    CHECK(fb_px.size() == 8 && (fb_px[0] & 0x00FFFFFFu) == 0x000000FFu);
+
+    // 2. layout_menu_text routes <0x300 code points missing from the Latin font to st.kanji.
+    gt3r::text::LatinFont latin;
+    latin.first = 0x20;
+    latin.last = 0x7E;
+    latin.size = 16;
+    latin.line_height = 18;
+    latin.ascent = 14;
+    latin.kanji_width = 16;
+    latin.kanji_height = 16;
+    latin.glyphs.resize(size_t(latin.last - latin.first) + 1);
+    latin.glyphs[' ' - 0x20].advance = 6;
+    menu::TextStyle st;
+    st.font = &latin;
+    st.kanji = &primary.faces[0];
+    st.spacing.wide_advance = 16;
+    // U+02C8 in UTF-8 is 0xCB 0x88 (present in our fallback range 0x02C7..0x02CA).
+    const menu::TextLayout lay = menu::layout_menu_text("\xCB\x88", st, 0, 0);
+    CHECK(lay.glyphs.size() == 1 && lay.glyphs[0].font == nullptr && lay.glyphs[0].code == 0x02C8);
+}
+
+TEST(kanji_fallback_face_palette) {
+    menu::KanjiFont primary = menu::KanjiFont::parse(make_font(false));
+    // The primary's first face matches the second face in the fallback file.
+    menu::KanjiFont other = menu::KanjiFont::parse(make_font(false));
+    other.faces.push_back(other.faces.front());
+    other.faces[0].cell_height = 1;
+    other.faces[1].index[0] = 1; // U+3041, missing in the primary
+    other.palettes.resize(4);
+    other.palettes[2].fill(0xFF00FF00u);
+    other.palettes[3].fill(0x800000FFu);
+    primary.merge_fallback(other);
+
+    const auto& f = primary.faces.front();
+    const int cell = f.cell(0x3041);
+    CHECK(cell >= int(f.cells));
+    CHECK(menu::cell_rgba(primary, f, cell, 0)[0] == 0xFF00FF00u);
+    CHECK(menu::cell_rgba(primary, f, cell, 1)[0] == 0x800000FFu);
+    CHECK(menu::cell_rgba(primary, f, f.cell(0x3042), 0)[0] == 0xFF101010u);
+    const auto pic = menu::draw_text(primary, f, "\xE3\x81\x81", 1, 0xFF000000u);
+    CHECK(pic.rgba[0] == 0xFF000080u);
+}
+
+TEST(kanji_grayscale_and_scaled_fallback) {
+    menu::KanjiFont font = menu::KanjiFont::parse(make_font(false));
+    font.palettes.clear();
+    const auto& f = font.faces.front();
+    const auto gray = menu::draw_text(font, f, "\xE3\x81\x82", 0);
+    CHECK(gray.rgba[0] == 0xFF111111u && gray.rgba[7] == 0xFF888888u);
+
+    // A three-pixel row has one unused high nibble. Scale 3 x 1 into 4 x 2.
+    menu::KanjiFont other = menu::KanjiFont::parse(make_font(false));
+    auto& small = other.faces.front();
+    small.index[0] = 1;
+    small.cell_width = 3, small.cell_height = 1;
+    CHECK(menu::cell_rgba(other, small, 1, 0).back() == 0xFF303030u);
+    font.merge_fallback(other);
+    const int cell = f.cell(0x3041);
+    const auto rgba = menu::cell_rgba(font, f, cell, 0);
+    const auto coverage = menu::letter_coverage(f, 0x3041);
+    CHECK(coverage && coverage->size() == 8);
+    if (!coverage || coverage->size() != 8) return;
+    for (int i = 0; i < 8; ++i) {
+        const int v = 1 + (i % 4) * 3 / 4;
+        CHECK(f.pixel(cell, i % 4, i / 4) == v);
+        CHECK(rgba[i] == other.palettes[0][v]);
+        CHECK((*coverage)[i] == v * 255 / 14);
+    }
 }
 
 TEST(kanji_fonts_on_disc) {

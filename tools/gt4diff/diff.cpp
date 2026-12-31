@@ -34,6 +34,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace gt4r::diff {
@@ -47,7 +48,7 @@ SpecResult run_spec(Disc& disc, bool print) {
     Ee ee;
     boot(ee, disc, sdb);
     const u32 eq_at = ee.alloc(0x200), spec_at = ee.alloc(0x600);
-    size_t shown = 0, cars = 0, eq_same = 0, spec_same = 0, spec_same_given_eq = 0;
+    size_t shown = 0, cars = 0, eq_same = 0, spec_same_given_eq = 0;
     std::map<u32, size_t> eq_bad, spec_bad;
     std::string first_eq, first_spec;
     for (const db::CarEntry& c : sdb.cars()) {
@@ -91,7 +92,6 @@ SpecResult run_spec(Disc& disc, bool print) {
                     if (first_spec.empty()) first_spec = c.label + (kind ? " (loose course)" : "");
                 }
             if (kind == 0) spec_same_given_eq += equal;
-            if (kind == 0 && same) spec_same += equal;
         }
     }
     result.cars = cars, result.equipment_equal = eq_same, result.spec_equal = spec_same_given_eq;
@@ -108,7 +108,6 @@ SpecResult run_spec(Disc& disc, bool print) {
         list("the equipment", eq_bad, first_eq);
         list("the spec", spec_bad, first_spec);
     }
-    (void)spec_same;
     return result;
 }
 
@@ -120,6 +119,22 @@ std::vector<u8> read_params(Ee& ee, u32 at, u32 size, u32 to = 0) {
     std::vector<u8> out(size, 0);
     ee.read_bytes(at, out.data(), size);
     return out;
+}
+
+// The program's parameter block against ours word by word: each differing word counted in `off` (the first at each
+// offset printed with `examples`, as `kind` +offset `what`); whether every word is equal.
+bool same_block(const u8* theirs, const u8* ours, std::map<u32, size_t>& off, bool examples, const char* kind, const std::string& what) {
+    bool same = true;
+    for (u32 o = 0; o < sim::ParamBlock::kSize; o += 4) {
+        if (std::memcmp(&theirs[o], &ours[o], 4) == 0) continue;
+        same = false;
+        if (off[o]++ == 0 && examples) {
+            u32 x, y;
+            std::memcpy(&x, &theirs[o], 4), std::memcpy(&y, &ours[o], 4);
+            std::printf("  %s +0x%04X %s: the program's %08X, ours %08X\n", kind, o, what.c_str(), x, y);
+        }
+    }
+    return same;
 }
 
 // The parameter block: the program's converter on its spec against the engine's on ours translated, field by field.
@@ -181,7 +196,7 @@ ParamsResult run_params(Disc& disc, bool print) {
         }
         // Gran Turismo 4's converter, ours, word by word against the program's block.
         {
-            static const sim::rules::Tables race = sim::rules::tables(program, ex::Statics{});
+            static const sim::rules::Tables race = sim::rules::tables(program);
             sim::ParamBlock ours;
             ours.base = p_at;
             sim::convert(spec, program, race, sim::ConvertIn{}, ours);
@@ -194,21 +209,10 @@ ParamsResult run_params(Disc& disc, bool print) {
                 ee.write_bytes(copy, read_params(ee, p_at, 0x1100, copy));
                 pv = copy;
             }
-            bool same = true;
-            for (u32 o = 0; o < sim::ParamBlock::kSize; o += 4) {
-                if (std::memcmp(&theirs[o], &ours.bytes[o], 4) == 0) continue;
-                same = false;
-                if (result.block_off[o]++ == 0 && print && std::getenv("GT4R_BLOCK_EXAMPLES")) {
-                    u32 x, y;
-                    std::memcpy(&x, &theirs[o], 4), std::memcpy(&y, &ours.bytes[o], 4);
-                    std::printf("  block +0x%04X %s: the program's %08X, ours %08X\n", o, c.label.c_str(), x, y);
-                }
-            }
-            if (same) ++result.block_equal;
+            const bool examples = print && std::getenv("GT4R_BLOCK_EXAMPLES");
+            if (same_block(theirs.data(), ours.bytes.data(), result.block_off, examples, "block", c.label)) ++result.block_equal;
             if (const char* dir = std::getenv("GT4R_DUMP_BLOCKS")) { // the program's block (0x1400 bytes) and ours, per car, to compare layouts
-                std::vector<u8> all(0x1400);
-                ee.read_bytes(p_at, all.data(), 0x1400);
-                if (FILE* f = std::fopen((std::string(dir) + "/" + c.label + ".program").c_str(), "wb")) std::fwrite(all.data(), 1, all.size(), f), std::fclose(f);
+                if (FILE* f = std::fopen((std::string(dir) + "/" + c.label + ".program").c_str(), "wb")) std::fwrite(stock.data(), 1, stock.size(), f), std::fclose(f);
                 if (FILE* f = std::fopen((std::string(dir) + "/" + c.label + ".ours").c_str(), "wb")) std::fwrite(ours.bytes.data(), 1, ours.bytes.size(), f), std::fclose(f);
             }
             // Again with what a race can give besides a car as sold: a computer's car (control source 2) with the rule
@@ -244,17 +248,7 @@ ParamsResult run_params(Disc& disc, bool print) {
                 mine.base = p_at;
                 sim::convert(v, program, race, in, mine);
                 const std::vector<u8> prog = read_params(ee, p_at, sim::ParamBlock::kSize);
-                bool eq2 = true;
-                for (u32 o = 0; o < sim::ParamBlock::kSize; o += 4) {
-                    if (std::memcmp(&prog[o], &mine.bytes[o], 4) == 0) continue;
-                    eq2 = false;
-                    if (result.varied_off[o]++ == 0 && print && std::getenv("GT4R_BLOCK_EXAMPLES")) {
-                        u32 x, y;
-                        std::memcpy(&x, &prog[o], 4), std::memcpy(&y, &mine.bytes[o], 4);
-                        std::printf("  varied +0x%04X %s: the program's %08X, ours %08X\n", o, c.label.c_str(), x, y);
-                    }
-                }
-                if (eq2) ++result.varied_equal;
+                if (same_block(prog.data(), mine.bytes.data(), result.varied_off, examples, "varied", c.label)) ++result.varied_equal;
                 // (the stock block back for the checks below)
                 for (u32 o = 0; o < 0x100; o += 4) ee.w32(rules_at + o, 0), ee.w32(cond_at + o, 0);
                 ee.write_bytes(p_at, stock);
@@ -293,7 +287,7 @@ ParamsResult run_params(Disc& disc, bool print) {
         // The record the session built before (the engine's converter, gt4_params, gt4_extras) against the record from
         // Gran Turismo 4's block (sim::build_record), field by field: what changes for the step.
         if (std::getenv("GT4R_RECORD_CHECK")) {
-            static const sim::rules::Tables race = sim::rules::tables(program, ex::Statics{});
+            static const sim::rules::Tables race = sim::rules::tables(program);
             sim::Record before{car, {}, {}};
             sim::gt4_extras(spec, program, before);
             sim::Record after{};
@@ -331,7 +325,7 @@ ParamsResult run_params(Disc& disc, bool print) {
         // Gran Turismo 4's own part of the record (rules_build.h), bit for bit, every field the parameter block holds.
         {
             // (the record as the session builds it: Gran Turismo 4's converter, build_record)
-            static const sim::rules::Tables race_tables = sim::rules::tables(program, ex::Statics{});
+            static const sim::rules::Tables race_tables = sim::rules::tables(program);
             sim::Record ours{car, {}, {}};
             sim::build_record(spec, program, race_tables, sim::ConvertIn{}, ours);
             sim::rules::step_params(spec, ours); // (the step's own routines' words, rules_step.h)
@@ -629,6 +623,25 @@ void set_value(Eq& eq, const Setting& s, int v) {
     else eq.set_b(s.at, u8(v));
 }
 
+// The parts car `id`'s CARS/ file lists that `keep` takes and that have a row, by table, in the file's order (`no_row`:
+// counts those without one).
+std::map<u32, std::vector<db::PartId>> listed_parts(Disc& disc, db::SpecDb& sdb, u32 id, const std::function<bool(db::PartId)>& keep, size_t* no_row = nullptr) {
+    std::map<u32, std::vector<db::PartId>> fits;
+    char name[40];
+    std::snprintf(name, sizeof name, "CARS/%016llX", static_cast<unsigned long long>(id));
+    if (const gt3r::Volume::Entry* e = disc.volume().find(sdb.folder() + name)) {
+        const Bytes file = disc.volume().read(*e);
+        for (size_t at = 8; at + 16 <= file.size(); at += 16) {
+            db::PartId part;
+            std::memcpy(&part, &file[at], 8);
+            if (!keep(part)) continue;
+            if (!db::part_row(sdb, part).empty()) fits[db::part_table(part)].push_back(part);
+            else if (no_row) ++*no_row;
+        }
+    }
+    return fits;
+}
+
 } // namespace
 
 // A car with a mix of the parts that fit it (its CARS/ file's; `build` picks them, 0 the last of each), at their defaults.
@@ -638,27 +651,17 @@ std::optional<std::array<u8, 0x178>> tuned_equipment(Disc& disc, db::SpecDb& sdb
     if (car == cars.end()) return std::nullopt;
     std::optional<db::CarParts> with = db::car_parts(sdb, label);
     if (!with) return std::nullopt;
-    char name[40];
-    std::snprintf(name, sizeof name, "CARS/%016llX", static_cast<unsigned long long>(car->id));
-    std::map<u32, std::vector<db::PartId>> fits;
-    if (const gt3r::Volume::Entry* e = disc.volume().find(sdb.folder() + name)) {
-        const Bytes file = disc.volume().read(*e);
-        for (size_t at = 8; at + 16 <= file.size(); at += 16) {
-            db::PartId part;
-            std::memcpy(&part, &file[at], 8);
-            const u32 table = db::part_table(part);
-            if (table >= 1 && table <= with->parts.size() && !db::part_row(sdb, part).empty()) fits[table].push_back(part);
-        }
-    }
+    const auto fits = listed_parts(disc, sdb, car->id, [&](db::PartId part) {
+        const u32 table = db::part_table(part);
+        return table >= 1 && table <= with->parts.size();
+    });
     std::mt19937 rng(u32(car->id) * 2654435761u + build);
     for (const auto& [table, list] : fits)
         if (!build || rng() % 4) with->parts[table - 1] = build ? list[rng() % list.size()] : list.back();
     sim::Equipment eq;
     if (!sim::parts_equipment(sdb, *with, eq)) return std::nullopt;
     sim::computed_gears(sdb, program, eq);
-    std::array<u8, 0x178> out{};
-    std::copy(eq.bytes.begin(), eq.bytes.end(), out.begin());
-    return out;
+    return eq.bytes;
 }
 
 // Cars as a garage tunes them: the program's part settings, gears, spec builder, converter and showroom figures against
@@ -683,7 +686,7 @@ ParamsResult run_garage(Disc& disc, bool print, size_t every, size_t builds, siz
         for (u32 o = 0; o < size; o += 4) ee.w32(cond + o, 0);
         ee.call(kStatics, {Arg::ptr(cond)});
     }
-    const sim::rules::Tables race = sim::rules::tables(program, gt3r::sim::exact::Statics{});
+    const sim::rules::Tables race = sim::rules::tables(program);
     const sim::Showroom showroom(sdb, program);
     const u32 eq_at = ee.alloc(0x200), spec_at = ee.alloc(0x600), p_at = ee.alloc(0x1400), rules_at = ee.alloc(0x100), cond_at = ee.alloc(0x20);
     ShowroomCar showroom_car(ee);
@@ -756,17 +759,7 @@ ParamsResult run_garage(Disc& disc, bool print, size_t every, size_t builds, siz
         mine.base = p_at;
         sim::convert(theirs, program, race, in, mine);
         const std::vector<u8> prog = read_params(ee, p_at, sim::ParamBlock::kSize);
-        bool same = true;
-        for (u32 o = 0; o < sim::ParamBlock::kSize; o += 4) {
-            if (std::memcmp(&prog[o], &mine.bytes[o], 4) == 0) continue;
-            same = false;
-            if (result.block_off[o]++ == 0 && examples) {
-                u32 x;
-                std::memcpy(&x, &prog[o], 4);
-                std::printf("  block +0x%04X %s: the program's %08X, ours %08X\n", o, what.c_str(), x, mine.w(o));
-            }
-        }
-        result.block_equal += same;
+        result.block_equal += same_block(prog.data(), mine.bytes.data(), result.block_off, examples, "block", what);
         if (online && print) { // (its own words: those no v1.01 word has a place at)
             static const std::vector<bool> placed = [] {
                 std::vector<bool> v(kOnlineTestBlockSize / 4, false);
@@ -802,27 +795,12 @@ ParamsResult run_garage(Disc& disc, bool print, size_t every, size_t builds, siz
         const std::optional<sim::Charts> ch = showroom.charts(eq, worn);
         Field &fe = field("chart engine"), &fg = field("chart gears");
         ++fe.values, ++fg.values;
-        const auto half = [&](u32 at) { return s16(ee.r16(at)); };
-        const u32 road = chart_at + 0x200;
-        bool engine_same = bool(ch), gears_same = bool(ch);
-        if (ch) {
-            const sim::EngineFigures& e = ch->engine;
-            engine_same = ee.r32(chart_at) == e.ps.bits && ee.r32(chart_at + 4) == e.kgfm.bits && half(chart_at + 8) == e.power_rpm &&
-                          half(chart_at + 0xA) == e.torque_rpm && ee.r16(chart_at + 0xC) == e.rev_limit && size_t(ee.r16(chart_at + 0xE)) == e.rpm.size();
-            for (u32 i = 0; engine_same && i < e.rpm.size(); ++i)
-                engine_same = half(chart_at + 0x10 + 2 * i) == e.rpm[i] && (i >= e.point_ps.size() || (ee.r32(chart_at + 0x40 + 4 * i) == e.point_ps[i].bits &&
-                                                                                                          ee.r32(chart_at + 0xA0 + 4 * i) == e.point_kgfm[i].bits));
-            const sim::GearChart& r = ch->gears;
-            gears_same = s32(ee.r32(road)) == r.gears;
-            for (u32 i = 0; gears_same && s32(i) <= r.gears && i < 10; ++i)
-                gears_same = ee.r16(road + 4 + 2 * i) == r.low_rpm[i] && ee.r16(road + 0x18 + 2 * i) == r.high_rpm[i] &&
-                             ee.r32(road + 0x2C + 4 * i) == r.low_speed[i].bits && ee.r32(road + 0x54 + 4 * i) == r.high_speed[i].bits;
-        }
+        bool engine_same = false, gears_same = false;
+        if (ch) std::tie(engine_same, gears_same) = same_charts(ee, chart_at, chart_at + 0x200, *ch);
         if (!engine_same && ++fe.off && fe.where.empty()) fe.where = what;
         if (!gears_same && ++fg.off && fg.where.empty()) fg.where = what;
     };
 
-    const gt3r::Volume& vol = disc.volume();
     size_t index = 0, tuned = 0, no_row = 0, lacking = 0;
     std::map<u32, size_t> kinds_of_part; // the parts fitted alone, by table
     for (const db::CarEntry& c : sdb.cars()) {
@@ -831,23 +809,9 @@ ParamsResult run_garage(Disc& disc, bool print, size_t every, size_t builds, siz
         sim::Equipment stock;
         if (!sold || !sim::stock_car(sdb, program, c.label, stock)) continue;
         ++tuned;
-        // The parts that fit: its file's, by table (a stage each).
-        std::map<u32, std::vector<db::PartId>> fits;
-        {
-            char name[40];
-            std::snprintf(name, sizeof name, "CARS/%016llX", static_cast<unsigned long long>(c.id));
-            if (const gt3r::Volume::Entry* e = vol.find(sdb.folder() + name)) {
-                const Bytes file = disc.volume().read(*e);
-                for (size_t at = 8; at + 16 <= file.size(); at += 16) {
-                    db::PartId id;
-                    std::memcpy(&id, &file[at], 8);
-                    if (id == db::kNoPart || !slot_of(db::part_table(id))) continue;
-                    // (the online public test's lists name gearboxes its tables lack)
-                    if (db::part_row(sdb, id).empty()) ++no_row;
-                    else fits[db::part_table(id)].push_back(id);
-                }
-            }
-        }
+        // The parts that fit: its file's, by table (a stage each; the online public test's lists name gearboxes its tables
+        // lack).
+        const auto fits = listed_parts(disc, sdb, c.id, [](db::PartId id) { return id != db::kNoPart && slot_of(db::part_table(id)); }, &no_row);
         // A set of parts put on, with their settings' defaults (ours, the program's checked beside).
         auto fitted = [&](const std::vector<db::PartId>& parts, const std::string& what) {
             db::CarParts with = *sold;
@@ -945,10 +909,7 @@ ParamsResult run_garage(Disc& disc, bool print, size_t every, size_t builds, siz
     // The computer's cars: every `every` / 8th opponent of the disc, its equipment by the program and by ours, then its spec and
     // block with a computer's car's inputs and an event's power and weight percentages.
     if (pa_or_0(0x444690) != 0) {
-        const db::RaceEvents events(sdb, [&vol](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = vol.find(path);
-            return e ? std::optional<Bytes>(vol.read(*e)) : std::nullopt;
-        });
+        const db::RaceEvents events(sdb, disc_reader(disc));
         const db::Table *rows = sdb.table("ENEMY_CARS"), *sets = sdb.table("DEFAULT_PARTS");
         const char* each = std::getenv("GT4R_GARAGE_OPPONENTS"); // (every so many of them)
         const size_t step = std::max<size_t>(1, each ? size_t(std::atoi(each)) : every / 8);

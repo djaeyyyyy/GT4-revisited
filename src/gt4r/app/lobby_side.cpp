@@ -2,6 +2,7 @@
 
 #include "gt4r/app/lobby_side.h"
 
+#include "gt4r/app/car_icon.h"
 #include "gt4r/app/mod_car_pictures.h"
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/formats/model/car_model.h"
@@ -40,23 +41,11 @@ void DiscPictures::clear() {
     pictures_.clear();
 }
 
-bool DiscPictures::draw(App& app, const std::string& path, const SDL_FRect& dst, float alpha, float bright, bool cover) {
+bool DiscPictures::draw(App& app, const std::string& path, const SDL_FRect& dst, float alpha, float bright) {
     auto [it, fresh] = pictures_.try_emplace(path);
     Picture& p = it->second;
     if (fresh && app.vfs()) {
-        auto decode = [&app](const std::string& file) -> std::optional<gt3r::Tex1::Image> {
-            try {
-                const std::optional<Bytes> data = app.vfs()->read(file);
-                if (!data || !gt3r::Tex1::is_tex1(*data)) return std::nullopt;
-                const gt3r::Tex1 set = gt3r::Tex1::parse(*data);
-                if (set.textures.empty()) return std::nullopt;
-                gt3r::GsMemory gs;
-                set.upload(*data, gs);
-                return set.decode(gs, 0);
-            } catch (const std::exception&) {
-                return std::nullopt; // (no picture)
-            }
-        };
+        const auto decode = tex1_picture_reader(app);
         std::optional<gt3r::Tex1::Image> img = decode(path);
         if (!img && path.rfind("piece/car_mini/", 0) == 0) img = mod_car_picture(app, path, decode);
         // (a picture with nothing on it is none: the American disc's BMW logo)
@@ -71,13 +60,8 @@ bool DiscPictures::draw(App& app, const std::string& path, const SDL_FRect& dst,
     if (!p.texture || dst.w <= 0 || dst.h <= 0) return false;
     SDL_FRect at = dst, from{0, 0, float(p.texture->w), float(p.texture->h)};
     const float want = dst.w / dst.h;
-    if (cover) {
-        if (want > p.aspect) from.h *= p.aspect / want, from.y = (float(p.texture->h) - from.h) / 2;
-        else from.w *= want / p.aspect, from.x = (float(p.texture->w) - from.w) / 2;
-    } else {
-        if (want > p.aspect) at.w = dst.h * p.aspect, at.x += (dst.w - at.w) / 2;
-        else at.h = dst.w / p.aspect, at.y += (dst.h - at.h) / 2;
-    }
+    if (want > p.aspect) at.w = dst.h * p.aspect, at.x += (dst.w - at.w) / 2;
+    else at.h = dst.w / p.aspect, at.y += (dst.h - at.h) / 2;
     const u8 b = u8(std::clamp(bright, 0.0f, 1.0f) * 255 + 0.5f);
     SDL_SetTextureColorMod(p.texture, b, b, b);
     SDL_SetTextureAlphaModFloat(p.texture, std::clamp(alpha, 0.0f, 1.0f));
@@ -228,14 +212,17 @@ void LobbySide::sound(const char* name) { page_sound(app_, name); }
 std::vector<gt3r::PaintInfo> LobbySide::paints(const gt3r::PickerCar& c) {
     std::vector<gt3r::PaintInfo> out;
     if (cars_)
-        for (const CarCatalog::Paint& p : cars_->paints(c.label)) out.push_back({u32(p.rgb[0]) | u32(p.rgb[1]) << 8 | u32(p.rgb[2]) << 16, p.name});
+        for (const CarCatalog::Paint& p : cars_->paints(c.label)) {
+            if (factory_only && p.custom) break;
+            out.push_back({u32(p.rgb[0]) | u32(p.rgb[1]) << 8 | u32(p.rgb[2]) << 16, p.name});
+        }
     if (out.empty()) out.push_back({0x808080, ""});
     // The catalog numbers unnamed colors. Avoid a second number next to
     // the lobby counter and give the lone finish a useful label.
     for (size_t i = 0; i < out.size(); ++i)
         if (out[i].name == "Color " + std::to_string(i + 1))
             out[i].name = out.size() == 1 ? "Fixed finish" : "";
-    if (c.garage >= 0) return {out[size_t(std::clamp(c.paint, 0, int(out.size()) - 1))]}; // (its own)
+    if (c.garage >= 0) return {out[size_t(std::clamp(cars_ ? cars_->place(c.label, c.paint) : c.paint, 0, int(out.size()) - 1))]}; // (its own)
     return out;
 }
 
@@ -263,7 +250,7 @@ bool LobbySide::maker_logo(const std::string& maker, const SDL_FRect& dst, float
 }
 
 void LobbySide::draw_card(const SDL_FRect& dst, const gt3r::PickerCar& c, int paint) {
-    if (!card_car_.draw(app_, dst, c, c.garage >= 0 ? c.paint : paint)) car_icon(c, dst);
+    if (!card_car_.draw(app_, dst, c, c.garage >= 0 ? c.paint : cars_ ? cars_->pick(c.label, paint) : paint)) car_icon(c, dst);
 }
 
 } // namespace gt4r

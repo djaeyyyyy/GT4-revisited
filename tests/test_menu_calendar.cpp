@@ -12,6 +12,7 @@
 #include "gt4r/menu/game_settings.h"
 #include "gt4r/race/rail_simulation.h"
 #include "gt4r/save/game_data.h"
+#include "gt4r/sim/ai/run.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/session.h"
 
@@ -20,12 +21,6 @@
 using script::Value;
 
 namespace {
-
-Disc* prologue_disc() {
-    for (const std::unique_ptr<Disc>& d : test::discs())
-        if (d->info().game == Game::Prologue) return d.get();
-    return nullptr;
-}
 
 Value call(script::Vm& vm, const Value& self, const char* name, std::vector<Value> args = {}) { return vm.call(vm.attribute(self, name), args); }
 
@@ -86,7 +81,7 @@ TEST(disc_menu_option_copy_and_commit) {
 // Prologue's options (project option2): the Screen pane's slider previews on a copy (applyOption: getOption, the
 // sliders' values, apply), Cancel shows the game's values again; Confirm makes them the game's (setOption).
 TEST(disc_prologue_option_screen_cancel) {
-    Disc* disc = prologue_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to the Prologue disc");
     Flow f(*disc, "JP");
     f.rt->boot();
@@ -199,10 +194,7 @@ TEST(disc_car_gets_dirty) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
     gt3r::Volume* vol = &disc->volume();
-    db::SpecDb sdb([vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    }, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    db::SpecDb sdb = sim::ai::open_specdb(*disc);
     const sim::Program program = sim::Program::load(*disc);
     if (!program.known()) SKIP("the disc's program is not known");
     std::array<u8, 0x20> block{};
@@ -242,7 +234,8 @@ TEST(disc_car_gets_dirty) {
     Flow f(*disc);
     CHECK(f.gt_mode_with_a_car());
     menu::GameState& g = f.rt->game();
-    if (g.riding_car < 0 || !g.garage[size_t(g.riding_car)].record) return;
+    CHECK(g.riding_car >= 0 && size_t(g.riding_car) < g.garage.size() && g.garage[size_t(g.riding_car)].record);
+    if (g.riding_car < 0 || size_t(g.riding_car) >= g.garage.size() || !g.garage[size_t(g.riding_car)].record) return;
     menu::RaceResult r;
     r.kind = menu::RaceResult::Kind::Course, r.course_kind = 1, r.course = "grandcanyon", r.finished = true;
     r.garage_slot = g.riding_car, r.distance_m = 4200, r.condition = block;
@@ -253,6 +246,7 @@ TEST(disc_car_gets_dirty) {
     script::Vm& vm = f.rt->vm();
     const Value garage = vm.attribute(vm.lookup("game"), "garage");
     const Value car = garage.p ? vm.attribute(garage, "riding_car") : Value{};
+    CHECK(car.p);
     if (car.p) {
         std::printf("  the riding car's dirtiness: %g\n", double(vm.attribute(car, "dirtiness").as_float()));
         CHECK(vm.attribute(car, "dirtiness").as_float() == dirt_canyon);

@@ -47,6 +47,8 @@
 #include "gt4r/sim/session.h"
 #include "gt4r/sim/start_grid.h"
 
+#include "base/config.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -87,17 +89,6 @@ std::string filter_of(const Args& a) {
     return "";
 }
 
-std::vector<std::string_view> gt3r_split(std::string_view s) {
-    std::vector<std::string_view> out;
-    while (!s.empty()) {
-        const size_t c = s.find(',');
-        if (c) out.push_back(s.substr(0, c));
-        if (c == std::string_view::npos) break;
-        s = s.substr(c + 1);
-    }
-    return out;
-}
-
 // A course's road (RNW4, or Prologue's GTRW), shared by its sessions.
 std::shared_ptr<const course::Runway> load_road(Disc& disc, const std::string& course) {
     const gt3r::Volume::Entry* file = disc.volume().find("crs/" + course);
@@ -117,7 +108,6 @@ bool finite_state(const race::CarState& s) {
 // What one driven run measured, per car.
 struct Measure {
     double metres = 0, top = 0, to100 = -1, stuck = 0;
-    int laps = 0;
     std::vector<double> lap_times;
     bool nan = false;
     std::vector<int> spin_at; // metres along the course where its spins began (the first few)
@@ -173,12 +163,11 @@ std::vector<Measure> drive(Disc& disc, db::SpecDb& db, const sim::Program& progr
                 lap_start[i] = t;
             }
             last_lap[i] = s.lap;
-            r.laps = int(r.lap_times.size());
             if (const int n = field->incidents(i).spins; n > spins[i]) {
                 spins[i] = n;
                 if (r.spin_at.size() < 8) r.spin_at.push_back(int(s.course_v));
             }
-            if (laps > 0 && r.laps < laps) all = false;
+            if (laps > 0 && int(r.lap_times.size()) < laps) all = false;
         }
         if (all) break;
     }
@@ -245,7 +234,7 @@ int sweep_courses(Disc& disc, const Args& a) {
                 best = 1e9;
                 for (size_t i = 0; i < m.size(); ++i) {
                     if (m[i].nan) flags += "NAN ";
-                    if (m[i].laps >= laps) ++finished;
+                    if (int(m[i].lap_times.size()) >= laps) ++finished;
                     for (double l : m[i].lap_times) best = std::min(best, l), worst = std::max(worst, l), sim_s = std::max(sim_s, l);
                     top = std::max(top, m[i].top);
                     stuck = std::max(stuck, m[i].stuck);
@@ -314,7 +303,7 @@ int sweep_cars(Disc& disc, const Args& a) {
         }
         if (!flags.empty()) flags.pop_back();
         std::printf("%d\t%s\t%s\t%.0f\t%.0f\t%.0f\t%.0f\t%.2f\t%.1f\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", index, c.label.c_str(), c.name.c_str(), build_ms, run_ms,
-                    m.metres, m.top, m.to100, m.stuck, inc.wall_hits, inc.spins, inc.off_road, m.laps, flags.empty() ? "-" : flags.c_str(),
+                    m.metres, m.top, m.to100, m.stuck, inc.wall_hits, inc.spins, inc.off_road, int(m.lap_times.size()), flags.empty() ? "-" : flags.c_str(),
                     spin_places({m}).c_str(), error.empty() ? "-" : error.c_str());
         std::fflush(stdout);
     }
@@ -324,7 +313,8 @@ int sweep_cars(Disc& disc, const Args& a) {
 int sweep_pad(Disc& disc, const Args& a) {
     std::vector<std::string> courses;
     const std::string wanted = filter_of(a);
-    for (std::string_view c : gt3r_split(wanted)) courses.emplace_back(c);
+    for (std::string_view c : gt3r::split(wanted, ','))
+        if (!c.empty()) courses.emplace_back(c);
     if (courses.empty()) courses = {"tsukuba"};
     const std::string car = option_str(a, "car", "nsx_r_02");
     const int ncars = std::clamp(int(option(a, "cars", 4)), 1, 16);
@@ -573,10 +563,9 @@ int sweep_stop(Disc& disc, const Args& a) {
         std::printf("%s\t%.2f\t%d\t%.1f\t%.1f\t%.0f\t%d\n", phase, t, s.gear, double(s.speed) * 3.6, double(s.speed) * 2.23694, double(s.engine_rpm),
                     int(session.record(0).reverse_req));
     };
-    int step = 0;
     const auto go = [&](const char* phase, double seconds, auto input, bool until_stopped) {
         int still = 0;
-        for (int k = 0; k < int(seconds * 60); ++k, ++step) {
+        for (int k = 0; k < int(seconds * 60); ++k) {
             in[0] = input();
             session.step_once(in);
             if (k % 15 == 14) line(phase, double(k + 1) / 60);
@@ -599,7 +588,6 @@ int cmd_sweep(Disc& disc, const std::vector<std::string>& a) {
     if (a[0] == "stop") return sweep_stop(disc, a);
     if (a[0] == "grid") return sweep_grid(disc, a);
     if (a[0] == "wall") return sweep_wall(disc, a);
-    if (a.empty()) return 2;
     if (a[0] == "courses") return sweep_courses(disc, a);
     if (a[0] == "cars") return sweep_cars(disc, a);
     if (a[0] == "pad") return sweep_pad(disc, a);

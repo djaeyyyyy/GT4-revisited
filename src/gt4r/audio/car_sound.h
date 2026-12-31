@@ -13,7 +13,8 @@
 //
 // Every sound's level is its own strength x the view's gain for its kind (race_tables.h) x a
 // microphone's gain for its distance x the race's master level, panned by where it is from
-// the camera; its pitch carries the car's Doppler factor.
+// the camera; its pitch carries the car's Doppler factor, but for the turbo's spool, nitrous and
+// the single notes.
 //
 // Which banks a car plays comes from the car database as the game reads it:
 //   sound/engine/<id>           id: the car's ENGINE row, u16 at +0x18
@@ -25,6 +26,7 @@
 #include "gt4r/audio/layer_player.h"
 #include "gt4r/audio/race_tables.h"
 #include "gt4r/audio/sound_driver.h"
+#include "gt4r/audio/sound_pack.h"
 #include "gt4r/audio/sound_library.h"
 #include "gt4r/race/exhaust_flames.h"
 #include "gt4r/race/simulation.h"
@@ -57,6 +59,8 @@ struct CarSoundFiles {
     std::string exhaust; // "sound/normal0/00123"
     // Where Spec II's program has a car's exhaust, with a turbo or without: "sound/exh0/00123".
     static std::string shared_exhaust(int id, int index);
+    std::string mod_engine, mod_exhaust; // selected host banks. Disc paths above remain the fallbacks.
+    EffectPaths recordings;
     int variant_index() const { return muffler + (turbo ? 4 : 0); }
 };
 CarSoundFiles car_sound_files(db::SpecDb& db, const std::string& car_label); // as sold
@@ -69,6 +73,7 @@ CarSoundFiles car_sound_files(gt3r::Vfs& vfs, const std::string& car_label);
 // An "ENGN" bank. The shared engine's reader, and for the few banks whose layers are not
 // stored in the order of the table, each layer's size from the next sample in the data.
 gt3r::sound::EngineBank parse_engine_bank(ByteSpan file);
+std::shared_ptr<const gt3r::sound::EngineBank> read_mod_bank(const std::string& path);
 
 // A wheel's surface as the sounds tell surfaces apart (the game's surface index): the road's
 // material, or for a wet triangle (flags bit 1) 20 for materials 0 and 7, 21 for 1, 10, 11
@@ -218,7 +223,10 @@ public:
     bool load(int sound_id, int variant);
     bool load(const CarSoundFiles& files);
     // Banks already read, taken from here and added to it (a race's cars').
-    void share_banks(std::shared_ptr<EngineBanks> banks) { banks_ = std::move(banks); }
+    void share_banks(std::shared_ptr<EngineBanks> banks, std::shared_ptr<EffectCache> effects = {}) {
+        banks_ = std::move(banks);
+        effect_cache_ = std::move(effects);
+    }
     bool loaded() const { return engine_.loaded() || exhaust_.loaded(); }
     const CarSoundFiles& files() const { return files_; }
 
@@ -267,7 +275,7 @@ private:
         float held = 0; // the eased level
     };
     Effect effect(const char* name);
-    void resolve();
+    void load_effects();
     void send(Loop& loop, const Effect& e, float level, const Placement& at, float pitch);
     // A level that rises at once and falls by a twentieth a step.
     static float ease(Loop& loop, float level);
@@ -285,7 +293,8 @@ private:
     CarSoundFiles files_;
     LayerPlayer engine_, exhaust_, wind_;
     std::shared_ptr<EngineBanks> banks_;
-    bool wind_tried_ = false, resolved_ = false;
+    std::shared_ptr<EffectCache> effect_cache_;
+    bool wind_tried_ = false;
     int engine_level_ = 0, exhaust_level_ = 0;
     race::ExhaustFlames flames_; // the afterfire's flames: the sound's moment and what the race draws
     u32 random_ = 0x2545F491;

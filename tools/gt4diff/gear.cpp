@@ -43,12 +43,7 @@ int run_gear(Disc& disc, const std::vector<std::string>& paths) {
             std::printf("%s: not a 32 MB main memory\n", path.c_str());
             continue;
         }
-        const auto fresh = [&] {
-            ee.reset();
-            ee.protect_text = false;
-            ee.write_bytes(0, mem);
-            ee.clear_probes();
-        };
+        const auto fresh = [&] { load_memory(ee, mem); };
         fresh();
         // The state's layouts, and drawn ones.
         std::vector<rp::GearLayout> layouts;

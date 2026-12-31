@@ -356,12 +356,13 @@ private:
             if (n == 8) return false;
         return true;
     }
-    // The focus and the f-number of a picture: on the car unless the focus is set; a picture without the car is sharp.
+    // The focus and the f-number of a picture: on the car unless the focus is set; a picture without the car is sharp
+    // (`no_car`: its f-number).
     struct Focus {
         float distance = 10, f_number = 500;
     };
-    Focus focus(const menu::PhotoShoot& s) const {
-        Focus f;
+    Focus focus(const menu::PhotoShoot& s, float no_car = 500) const {
+        Focus f{10, no_car};
         float nearest = 0;
         if (!car_in_view(s, nearest)) return f;
         f.f_number = s.camera.lens.f_number();
@@ -380,11 +381,9 @@ private:
         SDL_RenderFillRect(r, &dst);
         if (s.mode == photo::Mode::Camera && !s.camera.camera_allowed()) return; // (the page's View is insensitive then)
         RaceWorld::Lens lens;
-        const Focus f = focus(s);
-        float nearest = 0;
-        const bool car = car_in_view(s, nearest);
+        const Focus f = focus(s, 200);
         lens.dof.on = true;
-        lens.dof.f_number = car ? f.f_number : 200.0f, lens.dof.focal_mm = 35, lens.dof.focus = car ? f.distance : 10.0f;
+        lens.dof.f_number = f.f_number, lens.dof.focal_mm = 35, lens.dof.focus = f.distance;
         lens.dof.far = world_->course().far_clip();
         lens.photo_lists = false; // (Photo Travel's finder: the race view's lists, mPhotoViewFace::vf71)
         lens.photo_map = false;
@@ -711,7 +710,6 @@ private:
             pages.push_back(a);
         }
         if (!finger_.down && !finger_.up && !pinch_.on) claim_down_ = claim_up_ = {-1e9f, -1e9f};
-        if (!error_.empty()) return;
         // A drag the pages had begun before it was claimed (a pinch's first finger): let go where it last was.
         if (claimed_drag && pointer_drag_.started)
             menu::pointer_drag(rt_, boxes_, pointer_drag_, pointer_drag_.x, pointer_drag_.y, pointer_drag_.x, pointer_drag_.y, true);

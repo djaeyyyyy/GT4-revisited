@@ -5,6 +5,7 @@
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/sim/ground.h"
+#include "gt4r/sim/rules_hybrid.h"
 #include "gt4r/sim/rules_input.h"
 #include "gt4r/sim/rules_steer.h"
 
@@ -25,11 +26,10 @@ using gt3r::s16;
 namespace rules = sim::rules;
 
 constexpr u32 kPhase = 0x349FD0, kPhaseEnd = 0x34A4B8, kPhaseReturn = 0x34DE60, kPhaseFramed = 0x34A0E0; // (the step's instruction after the phase's return)
-constexpr u32 kSteer = 0x348850, kSteerEnd = 0x349418, kControlsEnd = 0x349F44;
+constexpr u32 kSteer = 0x348850, kControlsEnd = 0x349F44; // (the steering, then from 0x349418 the controls)
 constexpr u32 kCourseKind = 0x10000 - 0x3423, kCourseRoad = 0x10000 - 0x3422;
 
 F f(Ee& ee, int r) { return F::raw(ee.fpr[r]); }
-u32 car_a0(Ee& e) { return u32(e.a(0)); }
 u32 car_state(Ee& e) { return u32(e.a(0)) - kF; }
 u32 cond_of(Ee& ee, u32 car) { return ee.r32(car + 4); }
 bool pad_car(Ee& ee, u32 car) { return ee.r8(car + car_off(kF + 0x466)) == 0 && ee.r8(car + car_off(kF + 0x467)) == 0; }
@@ -44,15 +44,12 @@ rules::PadTables pad_tables(Ee& ee) {
 void load_follow_value(TapCall& t) {
     if (running_release() == sim::Release::OnlineTest) t.rec.x.input.follow_value = F::raw(t.ee.r32(u32(t.race.car(t.car_index)) + 0x104 + 0x690));
 }
-rules::SteerTables steer_tables(Ee& ee) {
-    return with_tables(ee, [](auto w, auto b) { return rules::steer_tables(w, b); });
-}
 rules::PadFrame frame_at(Ee& ee, u32 at) {
     u8 b[0x20];
     ee.read_bytes(at, b, 0x20);
     return rules::PadFrame::from_bytes(b);
 }
-// Two places in the program's code nothing of a race runs, for GT4R_INPUT_VARY's race object virtuals that answer 1.
+// A place in the program's code nothing of a race runs, for GT4R_INPUT_VARY's two race object virtuals that answer 1.
 constexpr u32 kStubOne = 0x100008;
 constexpr u32 kRaceGain = 0x290; // the race object's virtuals the prefilter asks (the mean's the online public test's +0x328)
 u32 race_average() { return running_release() == sim::Release::OnlineTest ? 0x328 : 0x318; }
@@ -154,9 +151,9 @@ void check_tables(TapCall& t) {
 
 // The variations (GT4R_INPUT_VARY=<n>): made-up frames and settings written before each phase call (its steps' windows
 // by the step count n of the car's calls), put back after the phase. 1 digital axes (kind 0) with the back and third
-// axes, shifts; 2 a kind 2 stick; 3 the pedal styles 0 .. 6 in turn with the back and third axes analog; 4 a kind 4 wheel
-// with the wheel types -1 .. 5, made-up pedal curves (kinds 1 .. 3) and the slip aid; 5 a kind 6 wheel with P + 0x10D3
-// 0 / 1, the prefilter's orders 1 / 2, a loose course kind; 6 the settings' switches: the analog slew, the lock's
+// axes, shifts; 2 a kind 2 stick; 3 the pedal styles 0 .. 7 in turn with the back and third axes analog; 4 a kind 4 wheel
+// with the wheel types -1 .. 5, made-up pedal curves (kinds 0 .. 4) and the slip aid; 5 a kind 6 wheel with P + 0x10D3
+// 0 / 1, the prefilter's orders 0 .. 2, a loose course kind; 6 the settings' switches: the analog slew, the lock's
 // extensions 1 / 2, the active steering (on 1 / 2, modes 0 .. 2), the surfaces marked loose; 7 the nitrous; 8 the pit
 // answers and B-spec commands; 9 the two-wheeler's row; 10 categories 4 and 6 with the clutch shifting; 11 the gearbox
 // kinds 4, 3 and 1 over the phase; 12 slow driving and reversing (the one-speed creep, the stepless creep); 13 the race
@@ -380,9 +377,8 @@ void phase(TapCall& t) {
 // A routine called by the phase or its own: its car is the caller's (the register the caller keeps it in).
 u32 caller_car(Ee& e) {
     const u32 ra = e.g32(31);
-    if (ra >= kSteer && ra < kSteerEnd) return e.g32(19);       // 0x348850: $s3
-    if (ra >= kSteerEnd && ra < kControlsEnd) return e.g32(19); // 0x349418: $s3
-    if (ra >= kPhase && ra < kPhaseEnd) return e.g32(18);       // 0x349FD0: $s2
+    if (ra >= kSteer && ra < kControlsEnd) return e.g32(19); // 0x348850 and 0x349418: $s3
+    if (ra >= kPhase && ra < kPhaseEnd) return e.g32(18);    // 0x349FD0: $s2
     return 0;
 }
 
@@ -435,21 +431,16 @@ void add_taps_input(Taps& taps) {
     // drivers' check and the "line ground" tap), not compared here.)
     taps.add({kPhaseFramed, "input", pad, phase, {"input.line_point", "input.line_height", "input.line_triangle", "input.driver_", "aids.scale_on"},
               kPhaseReturn, 0x80});
-    taps.add({0x349F48, "input: pad", car_a0, [](TapCall& t) {
-                  load_follow_value(t);
-                  rules::pad_input(t.car, t.rec.x, t.rec.layout, pad_tables(t.ee), steer_tables(t.ee), input_race(t.ee, t.race.car(t.car_index)),
-                                   frame_at(t.ee, u32(t.ee.a(1))));
-              }});
-    taps.add({0x349418, "input: controls", car_a0, [](TapCall& t) {
-                  load_follow_value(t);
-                  rules::pad_controls(t.car, t.rec.x, t.rec.layout, pad_tables(t.ee), steer_tables(t.ee), input_race(t.ee, t.race.car(t.car_index)),
-                                      frame_at(t.ee, u32(t.ee.a(1))));
-              }});
-    taps.add({kSteer, "input: steering", car_a0, [](TapCall& t) {
-                  load_follow_value(t);
-                  rules::steer_command(t.car, t.rec.x, t.rec.layout, pad_tables(t.ee), steer_tables(t.ee), input_race(t.ee, t.race.car(t.car_index)),
-                                       frame_at(t.ee, u32(t.ee.a(1))));
-              }});
+    // The pad's routines on the frame their second argument points at (the followed value loaded first).
+    const auto on_frame = [&taps](u32 at, const char* name, auto rule) {
+        taps.add({at, name, car_a0, [rule](TapCall& t) {
+                      load_follow_value(t);
+                      rule(t.car, t.rec.x, t.rec.layout, pad_tables(t.ee), steer_tables(t.ee), input_race(t.ee, t.race.car(t.car_index)), frame_at(t.ee, u32(t.ee.a(1))));
+                  }});
+    };
+    on_frame(0x349F48, "input: pad", rules::pad_input);
+    on_frame(0x349418, "input: controls", rules::pad_controls);
+    on_frame(kSteer, "input: steering", rules::steer_command);
     taps.add({0x3485D0, "input: follower", car_a0, [](TapCall& t) {
                   // (the online public test's, 0x209718: the followed value's address, then the row and the direction)
                   if (running_release() == sim::Release::OnlineTest) {
@@ -463,7 +454,7 @@ void add_taps_input(Taps& taps) {
     taps.add({0x3484D0, "input: hud", car_state, [](TapCall& t) { rules::pad_hud(t.car, frame_at(t.ee, u32(t.ee.a(1)))); }});
     taps.add({0x3481D8, "input: clutch", car_a0,
               [](TapCall& t) { rules::pad_clutch(t.car, frame_at(t.ee, u32(t.ee.a(1))), u8(t.ee.a(2)), false); }});
-    taps.add({0x348368, "input: one-speed clutch", car_state, [](TapCall& t) { rules::one_speed_clutch(t.car); }});
+    taps.add({0x348368, "input: one-speed clutch", car_state, [](TapCall& t) { rules::hybrid_clutch_request(t.car); }});
     taps.add({0x35BFE8, "input: pit answer", car_a0, [](TapCall& t) {
                   rules::PadFrame fr;
                   t.ee.read_bytes(u32(t.ee.a(1)), fr.buttons.data(), 16);

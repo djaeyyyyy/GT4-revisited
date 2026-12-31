@@ -12,6 +12,7 @@
 //       print the same.
 
 #include "gt4r/disc/disc.h"
+#include "gt4r/menu/project.h"
 #include "gt4r/net/car_choice.h"
 #include "gt4r/race/simulation.h"
 #include "gt4r/sim/ai/run.h"
@@ -25,6 +26,10 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+
+namespace gt4tool {
+gt4r::menu::FileReader disc_reader(gt4r::Disc& disc); // cmd_menu.cpp
+}
 
 namespace gt4r::tool {
 
@@ -57,20 +62,9 @@ u64 state_hash(const race::CarState& c) {
     return h.h;
 }
 
-std::vector<std::string> split(const std::string& s) {
-    std::vector<std::string> out;
-    size_t a = 0;
-    while (a <= s.size()) {
-        const size_t b = s.find(',', a);
-        const std::string part = s.substr(a, b == std::string::npos ? std::string::npos : b - a);
-        if (!part.empty()) out.push_back(part);
-        if (b == std::string::npos) break;
-        a = b + 1;
-    }
-    return out;
-}
-
 } // namespace
+
+std::vector<std::string> split(const std::string& s); // cmd_ai.cpp
 
 int cmd_state_hash(Disc& disc, const std::vector<std::string>& a) {
     std::vector<std::string> cars = {"_1100_standard_type11_49", "z_act_70", "n360_67", "midget2_d_type_98", "s500_63", "ka_01"};
@@ -128,12 +122,7 @@ int cmd_car_digests(Disc& disc, const std::vector<std::string>& a) {
         std::fprintf(stderr, "not a Gran Turismo 4 program this builds cars from\n");
         return 1;
     }
-    gt3r::Volume* vol = &disc.volume();
-    const sim::FileReader read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-    net::CarBuilder builder(sdb, program, read);
+    net::CarBuilder builder(sdb, program, gt4tool::disc_reader(disc));
     Fnv h;
     int cars = 0;
     for (const db::CarEntry& e : sdb.cars()) {

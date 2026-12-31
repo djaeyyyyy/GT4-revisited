@@ -1,5 +1,5 @@
 // Arcade's draw of the opponents on a mod's course (menu::draw_arcade_opponents): the disc's script asks its own list of the
-// courses for the length of one with a rolling start, which a mod's course (Tsukuba's row, "1ff0", without a base) is not in.
+// courses for the length of one with a rolling start, on which a mod's course (Tsukuba's row, "1ff0", without a base) is put.
 
 #include "test_framework.h"
 
@@ -58,14 +58,8 @@ TEST(disc_mod_course_arcade_opponents) {
             const script::Value length = vm.attribute(vm.lookup(std::string("ArcadeProject::CourseData::") + label), "length");
             return std::pair{q.entries, length.as_float()};
         };
-        bool failed = false;
-        try {
-            draw("own_ring", false);
-        } catch (const script::ScriptError&) {
-            failed = true;
-        }
-        CHECK(failed); // (what the script alone does)
         const auto disc_draw = draw("autumn", true), own = draw("own_ring", true);
+        CHECK(draw("own_ring", false).first == own.first); // (the script alone: the course is on its lists, menu/mod_course_lists.cpp)
         CHECK(std::abs(own.second - disc_draw.second) < 0.05f * disc_draw.second); // (the road's length, near the list's: 3036 m, 2950 m)
         CHECK(own.first == disc_draw.first);
         CHECK(draw("autumn_too", true).first == disc_draw.first && draw("r_own_ring", true).first == disc_draw.first);

@@ -103,7 +103,8 @@ public:
     // The streamed index's groups (sound_index.h stream_group_name) and their pieces.
     const sound::MusicIndex& streams();
     // The file of piece `number` of a group ("bgm/us/photo_01.ads"); `intro`: its short
-    // version ("bgm/us/i_photo_01.ads"). Empty when the group has no such piece.
+    // version ("bgm/us/i_photo_01.ads"). The number wraps at the group's count; empty for a missing or
+    // empty group or a negative number.
     std::string stream_file(int group, int number, bool intro = false);
     // A narration's file: the one narration/<region>/narration.inf names for the code (Prologue's "l0p0001":
     // "narration/jp/l0p0001p.ads"), else the code's own ("narration/us/l0p0001e.ads").

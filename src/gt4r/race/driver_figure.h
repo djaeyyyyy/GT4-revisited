@@ -52,7 +52,9 @@ struct DriverPart {
 std::vector<DriverPart> driver_parts(ByteSpan set);
 
 // One figure: the models on the GPU (a set's models once, shared between the figures of a car), a
-// skeleton, and the skinned model's posed geometry.
+// skeleton, and the skinned model's posed geometry. The set's record 0x800001 gives the sizes on screen
+// for a second and third level of detail (0x3B1750); the figure has one level, shown or not by
+// CarVisual::driver_shows.
 class DriverModels {
 public:
     // `keep`: the models are handed to it instead of being sent to the GPU now (a car built away from
@@ -70,13 +72,9 @@ private:
     std::vector<DriverPart> parts_;
     posture::Skeleton skeleton_;
     std::vector<std::unique_ptr<render::GpuModel>> models_; // per part
-    std::vector<gt3r::scene::Model> stored_;                // the skinned parts' stored pose
     mdls::SkinTable skin_;
     std::vector<mdls::BoundSkin> bound_; // per part: the skinned parts' vertices bound to skin_
     std::vector<mdls::Bone> bones_;
-    // 0x3B1750: the parts' size on screen below which the figure takes its second and third level of
-    // detail (extension record 0x800001).
-    float level_size_[2] = {0.5f, 0.25f};
 };
 
 class DriverFigure {

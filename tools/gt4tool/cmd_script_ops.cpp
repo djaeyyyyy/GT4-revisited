@@ -22,11 +22,12 @@
 #include <vector>
 
 namespace gt4tool {
-gt4r::menu::FileReader disc_reader(gt4r::Disc& disc);  // cmd_menu.cpp
-gt4r::menu::FolderLister disc_lister(gt4r::Disc& disc); // cmd_menu.cpp
+gt4r::menu::FileReader disc_reader(gt4r::Disc& disc); // cmd_menu.cpp
 }
 
 namespace gt4r::tool {
+
+menu::RuntimeConfig car_db_config(Disc& disc); // cmd_cardb.cpp
 
 namespace {
 
@@ -43,15 +44,7 @@ bool float_format(const std::string& s) {
 }
 
 int sweep(Disc& disc, size_t max_cars) {
-    menu::RuntimeConfig config;
-    config.list = gt4tool::disc_lister(disc);
-    config.program_image = [&disc] { return disc.program_image(); };
-    config.region = disc.info().region, config.product = disc.info().product;
-    const std::vector<std::string> languages = menu::project_languages(config.list, disc.info().game == Game::Prologue ? "prologue" : "boot");
-    if (!languages.empty()) {
-        config.language = languages[0];
-        if (std::find(languages.begin(), languages.end(), disc.info().language) != languages.end()) config.language = disc.info().language;
-    }
+    const menu::RuntimeConfig config = car_db_config(disc);
     std::map<std::string, size_t> notes;
     script::mixed_notes = &notes;
     menu::CarDatabase cdb(gt4tool::disc_reader(disc), config);
@@ -85,7 +78,7 @@ int sweep(Disc& disc, size_t max_cars) {
     std::sort(by_count.rbegin(), by_count.rend());
     std::printf("%zu places with mixed kinds\n", by_count.size());
     for (const auto& [n, where] : by_count) std::printf("  %8zu  %s\n", n, where.c_str());
-    return errors.empty() ? 0 : 1;
+    return errors.empty() && cdb.error().empty() ? 0 : 1;
 }
 
 } // namespace

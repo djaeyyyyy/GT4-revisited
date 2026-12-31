@@ -25,7 +25,6 @@ Bytes file_bytes(const std::filesystem::path& p) {
 TEST(disc_gt_mode_progress_saved_and_exported) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-menu-test-progress";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
@@ -67,7 +66,7 @@ TEST(disc_gt_mode_progress_saved_and_exported) {
         CHECK(f.clean());
     }
     {
-        // The next start loads it and goes to Gran Turismo mode's map.
+        // The next start loads it and asks for Gran Turismo mode.
         Flow f(*disc, "US", dir.string());
         f.rt->boot();
         f.rt->start_project(f.rt->first_project());
@@ -81,7 +80,7 @@ TEST(disc_gt_mode_progress_saved_and_exported) {
             const Value a[1] = {Value::string(cat)};
             CHECK(vm.call(vm.attribute(record, "isLicensePerfect"), a).i == 1);
         }
-        // Each test's ranking: its run, just inside the gold time (B-1's gold is 0'10.150).
+        // B-1's ranking: its run, just inside the gold time (0'10.150).
         const Value label[1] = {Value::string("l0b0001")};
         const Value unit = vm.call(vm.attribute(vm.attribute(vm.lookup("game"), "license_record"), "getUnit"), label);
         const Value first[1] = {Value::integer(0)};

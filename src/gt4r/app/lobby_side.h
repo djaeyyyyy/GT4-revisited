@@ -27,8 +27,8 @@ public:
     DiscPictures(const DiscPictures&) = delete;
     DiscPictures& operator=(const DiscPictures&) = delete;
     ~DiscPictures();
-    // Fitted into `dst` and centered, or filling it (cropped) with `cover`. False: no such picture.
-    bool draw(App& app, const std::string& path, const SDL_FRect& dst, float alpha = 1, float bright = 1, bool cover = false);
+    // Fitted into `dst` and centered. False: no such picture.
+    bool draw(App& app, const std::string& path, const SDL_FRect& dst, float alpha = 1, float bright = 1);
     void clear(); // (the mods changed)
 
 private:
@@ -56,6 +56,7 @@ class LobbySide : public gt3r::PickerSide {
 public:
     LobbySide(App& app, std::shared_ptr<CarCatalog> cars) : app_(app), cars_(std::move(cars)) {}
     void set_cars(std::shared_ptr<CarCatalog> cars) { cars_ = std::move(cars), pictures_.clear(); }
+    bool factory_only = false;
     // The car page's facts (the lobby's: net::CarBuilder's figures).
     std::function<std::vector<std::pair<std::string, std::string>>(const gt3r::PickerCar&)> facts;
     // The game's favorite cars (its own list, changed in the game's menus): marked on the car page.
@@ -66,8 +67,9 @@ public:
     void sound(const char* name) override;
     std::vector<gt3r::PaintInfo> paints(const gt3r::PickerCar& c) override;
     bool car_icon(const gt3r::PickerCar& c, const SDL_FRect& dst, float alpha = 1, float bright = 1) override;
-    bool draw_car(gt3r::Ui&, const SDL_FRect& dst, const gt3r::PickerCar& c, int paint) override { return page_car_.draw(app_, dst, c, paint); }
+    bool draw_car(gt3r::Ui&, const SDL_FRect& dst, const gt3r::PickerCar& c, int paint) override { return page_car_.draw(app_, dst, c, c.garage >= 0 ? c.paint : cars_ ? cars_->pick(c.label, paint) : paint); }
     std::vector<std::pair<std::string, std::string>> specs(const gt3r::PickerCar& c) override;
+    gt3r::PickerStats stock(const gt3r::PickerCar& c) override { return cars_->stock(c.label); }
     std::string maker_title(const std::string& maker) override { return maker; }
     bool maker_logo(const std::string& maker, const SDL_FRect& dst, float alpha = 1) override;
     std::string garage_of() const override { return "GT Mode"; }

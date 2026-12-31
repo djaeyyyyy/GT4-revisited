@@ -8,6 +8,8 @@
 
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/race/simulation.h"
+#include "gt4r/sim/collide.h"
+#include "overlay/overlay.h"
 
 #include "base/game_random.h"
 #include "race/leaves.h"
@@ -35,6 +37,10 @@ struct RoadPoint {
 };
 std::optional<RoadPoint> road_point(const course::Runway& road, float x, float z, float y_max);
 
+// The step's impacts and the points still sliding along another body or a wall.
+void effect_contacts(std::span<const sim::collide::Body> bodies, std::span<const sim::collide::Hit> hits,
+                     std::vector<gt3r::overlay::Contact>& out);
+
 class RaceParticles {
 public:
     explicit RaceParticles(bool prologue = false);
@@ -46,6 +52,9 @@ public:
     // (its y axis and origin; null: the road's own), then `update` once for all cars.
     void emit_sparks(const CarState& car, const gt3r::render::Mat4& body, std::span<const gt3r::render::Vec3> points,
                      const gt3r::render::Mat4* ground, const course::Runway& road);
+    // A separate instance draws script effects with the same spark picture and its own pool and random sequence.
+    void load_sparks(gt3r::render::GpuContext& ctx, const std::optional<Bytes>& pictures);
+    void emit(const gt3r::overlay::Emission& burst, const course::Runway& road);
     void emit_leaves(const CarState& car, const course::Runway& road);
     void update();
 

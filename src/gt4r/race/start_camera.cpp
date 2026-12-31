@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace gt4r::race {
 
@@ -11,11 +10,7 @@ namespace {
 namespace render = gt3r::render;
 using RVec = render::Vec3;
 
-float f32_at(ByteSpan d, size_t o) {
-    float f;
-    std::memcpy(&f, d.data() + o, 4);
-    return f;
-}
+float f32_at(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 
 void need(ByteSpan d, u64 at, u64 size) {
     if (at + size > d.size()) throw FormatError("Mot1: a table is outside the block");

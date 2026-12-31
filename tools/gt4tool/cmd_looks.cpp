@@ -14,12 +14,11 @@
 namespace gt4r::tool {
 
 int cmd_looks(Disc& disc, const std::vector<std::string>& args) {
-    if (args.empty() || args[0] != "materials") {
+    if (args[0] != "materials") {
         std::fprintf(stderr, "usage: gt4tool looks <disc> materials [prefix]\n");
         return 2;
     }
     const std::string prefix = args.size() > 1 ? args[1] : "";
-    // [kind 1 lit with specular | kind 1 without | kind 4] x [< 6, < 12, else]
     std::map<std::string, std::array<size_t, 3>> counts;
     std::map<std::string, std::string> first;
     size_t sets = 0;

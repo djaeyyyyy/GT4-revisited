@@ -10,7 +10,6 @@
 #include "gt4r/race/replay_script.h"
 #include "gt4r/race/replay_view.h"
 #include "gt4r/sim/step_rate.h"
-#include "race/sun_glare.h"
 #include "test_framework.h"
 
 #include <cmath>
@@ -164,7 +163,7 @@ TEST(camera_near_plane) {
 TEST(replay_effect_settings) {
     gt3r::IniDocument d;
     const race::ReplayEffectSettings s = race::ReplayEffectSettings::load(d);
-    CHECK(!s.haze && s.vignette && s.trail && s.depth_of_field == race::ReplayEffectSettings::DepthOfField::High);
+    CHECK(!s.haze && s.vignette && s.motion_blur == race::ReplayEffectSettings::MotionBlur::Shutter && s.depth_of_field == race::ReplayEffectSettings::DepthOfField::High);
     CHECK_EQ(race::describe(s), std::string("heat_haze off, replay_vignette on, replay_trail on, depth_of_field high"));
     d.set("video", "heat_haze", "on"), d.set("video", "replay_vignette", "off"), d.set("video", "depth_of_field", "standard");
     const race::ReplayEffectSettings t = race::ReplayEffectSettings::load(d);
@@ -200,11 +199,11 @@ TEST(replay_effect_settings) {
 
     d.set("video", "replay_trail", "trail");
     const race::ReplayEffectSettings classic_trail = race::ReplayEffectSettings::load(d);
-    CHECK(classic_trail.trail && classic_trail.use_ps2_trail() && !classic_trail.use_shutter_blur());
+    CHECK(classic_trail.motion_blur == race::ReplayEffectSettings::MotionBlur::Trail && classic_trail.use_ps2_trail() && !classic_trail.use_shutter_blur());
 
     d.set("video", "replay_trail", "off");
     const race::ReplayEffectSettings no_mb = race::ReplayEffectSettings::load(d);
-    CHECK(!no_mb.trail && !no_mb.use_ps2_trail() && !no_mb.use_shutter_blur());
+    CHECK(no_mb.motion_blur == race::ReplayEffectSettings::MotionBlur::Off && !no_mb.use_ps2_trail() && !no_mb.use_shutter_blur());
 }
 
 // A frame's passes: what the camera asks for, in the views the player does not drive in.

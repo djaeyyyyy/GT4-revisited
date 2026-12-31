@@ -19,7 +19,7 @@ namespace gt4r::sim::rules {
 // record at car + 0x14 (layout::kDriver); phase 14 writes these of its fields on every car, a player's too.
 struct NearExtra {
     u8 driver_line = 0;               // car + 0x30 (driver +0x1C): the driver's line; 4 leaves the car out (0x463BA8)
-    F contact;                        // car + 0x58 (driver +0x44): the contact with a car ahead (0x469918): 0 .. 2 (1 when it
+    F contact;                        // car + 0x58 (driver +0x44): the contact with a car ahead (0x469918): 0 .. 1 (1 when it
                                       // takes a car to follow)
     std::array<u8, 8> zone{};         // car + 0x5C .. (driver +0x48 ..): the zone cells (0x4694F8): front, front left, front
                                       // right, left, right, rear left, rear right, rear; 2 a car there, 1 one partly there
@@ -28,8 +28,8 @@ struct NearExtra {
     F gap_left, gap_right;            // car + 0x6C / + 0x70 (driver +0x58 / +0x5C): the least side gaps to a car alongside
     F threat_gap, threat_rate;        // car + 0x74 / + 0x78 (driver +0x60 / +0x64): that car's gap and closing speed
     u8 chain = 0;                     // car + 0x7E (driver +0x6A): the length of the follow chain from this car
-    F course_rate;                    // F + 0x650: the change of the distance along the course a step, x 60 (the race's
-                                      // progress, 0x358608)
+    F course_rate;                    // F + 0x650: the change of the distance along the course a step, x the steps a
+                                      // second (60; 50 at 50 a second; the race's progress, 0x358608)
     // The part that changes with speed (phase 15).
     F speed_lo, speed_hi;             // P + 0x1078 / + 0x107C: the speeds it changes at (m/s)
     F speed_rate;                     // P + 0x1080: how fast its state moves (a second)

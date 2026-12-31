@@ -8,6 +8,9 @@ here.
 
 What Gran Turismo 4 Spec II's program module adds and changes: [formats/spec_ii.md](formats/spec_ii.md).
 
+[GT Mode campaigns](design/campaigns.md) describes the career manifests, event and dealer
+references, unlock conditions, opponent liveries and save companions used by GT4 Revisited.
+
 ## Disc layout ✅ (`src/gt4r/disc/disc.*`)
 
 ISO9660, 2048-byte sectors. The retail disc has two layers, each with its own file system:
@@ -34,7 +37,7 @@ u16 2, u16 2, ...).
   gzip member.
 - **Gran Turismo 4** does not read it: its 2,722 entries are leftovers (the same table is in
   both volumes, and most entries point at unrelated data). The index the game reads starts on
-  a later 0x800-byte page (page 0x2159 of both retail volumes; found by its header):
+  a later 0x800-byte page, the one its program names (below):
 
 ```
 0x00 u32 magic 0xACB990AD, u16 1, u16 3
@@ -72,6 +75,24 @@ its page) x 0x800. Names keep their case (`projects/arcade/US/CarRoot.gpb`).
 
 A disc's fingerprint (`DiscInfo::digest`) is SHA-256 over the packed `CORE.GT4` and each
 volume's index bytes (Prologue: its table of contents).
+
+**The program's page**: each release's program holds a record of itself: the product code
+(`SCUS-97328`) twice, each in 16 bytes, the region string in 4 (`us`), then the u32 page the
+volumes' index starts on, the same for both layers. Prologue's record has 0 there: it reads the
+front table, at the volume's start. The volumes hold no pointer to the index.
+
+| Program | Record's page at | Page |
+|---|---|---|
+| SCUS-97328 v1.01, v2.00; SCES-51719 | 0x68BB24 | 0x2159 |
+| SCPS-17001 | 0x6824A4 | 0x2159 |
+| SCKA-30001 | 0x68BAA4 | 0x2159 |
+| SCUS-97436 | 0x6E0E24 | 0x22B7 |
+| SCPS-15055 (Prologue) | 0x555EAC | 0 |
+
+Opening a disc reads the index on that page when it has an index header. Without the record, or
+with no header there, it searches the volume's first 64 MB for the first page with one. A record
+of 0 skips the search when the front table's packed files are where it says (Gran Turismo 4's
+leftover table has 2 of 743 right).
 
 The US disc has two releases, v1.01 and v2.00 (`SYSTEM.CNF` `VER`). They share the boot
 program, `CORE.GT4` and every file but 9: in `crs/` 20r60r, grandcanyon, hongkong, lasvegas,

@@ -21,12 +21,6 @@ using namespace gt4r;
 
 namespace {
 
-Disc* gt4_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
 // A demonstration's name as the program builds it: the event's label, four digits at the end from 0001 (`jpl0m0000` is
 // of the older layout, as the three-digit names).
 bool four_digits(const std::string& n) {
@@ -39,7 +33,7 @@ bool four_digits(const std::string& n) {
 } // namespace
 
 TEST(ai_demo_files_read) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const sim::Program program = sim::Program::load(*disc);
     size_t files = 0, read = 0;
@@ -75,7 +69,7 @@ TEST(ai_demo_files_read) {
 }
 
 TEST(ai_demo_played_as_the_program) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The program's own race step with the recording.
     const diff::DemoRunResult theirs = diff::run_demo(*disc, false, "usl0b0001");
@@ -166,7 +160,7 @@ TEST(ai_demo_car_not_in_the_database) {
 // not in a file), and the 40 files of the Japanese missions' names are one older recording, not written by this recorder: those are
 // the same frames when written and read again.
 TEST(ai_disc_recordings_written_again) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const sim::Program program = sim::Program::load(*disc);
     size_t files = 0, same = 0, frames = 0, odd = 0;
@@ -208,19 +202,15 @@ TEST(ai_disc_recordings_written_again) {
 // slower than the test's gold (11.800) and silver (13.200): the demonstration misses gold on the disc itself. Played through our
 // session after the start's 8 s hold, the car comes to rest at the recorded time, within a step.
 TEST(ai_demo_coffee_break_on_its_recorded_time) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    if (disc->info().region != "us") SKIP("the US disc's event");
     const sim::Program program = sim::Program::load(*disc);
     const auto run = sim::ai::DemoRun::load(*disc, program, "usl0c0001");
     CHECK(run.has_value());
     if (!run) return;
     db::SpecDb sdb = sim::ai::open_specdb(*disc);
     gt3r::Volume* vol = &disc->volume();
-    const db::RaceEvents events(sdb, [vol](const std::string& p) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* f = vol->find(p);
-        return f ? std::optional<Bytes>(vol->read(*f)) : std::nullopt;
-    });
+    const db::RaceEvents events(sdb, test::reader(*disc));
     const std::optional<db::RaceEvent> event = events.event("usl0c0001");
     CHECK(event.has_value());
     if (!event) return;

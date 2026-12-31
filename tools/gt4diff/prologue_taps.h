@@ -18,6 +18,10 @@
 #include <string>
 #include <vector>
 
+namespace gt4r::sim {
+class Program;
+}
+
 namespace gt4r::diff::prologue {
 
 namespace ex = gt3r::sim::exact;
@@ -96,19 +100,19 @@ private:
 // Each field of the engine's mirror where `a` and `b` differ, counted into `st` (as a tap's call is).
 void compare(const ex::Car& a, const ex::Car& b, PTapStat& st);
 
-// The disc the taps' tables are read from (check sets it).
-void set_disc(Disc& d);
-
 // The engine's routines at their Prologue counterparts (prologue_taps.cpp).
 void add_engine_taps(PTaps& taps);
 // Gran Turismo 4's routines and Prologue's own (rules_prologue.h) at their Prologue counterparts, on the Gran Turismo 4
-// part of the record made from Prologue's (rules_prologue.h's prologue_extra).
+// part of the record made from Prologue's (rules_prologue.h's CarPart, car_part).
 // `course`: the race's course, for the phase-19 tap's ground query (empty: no such tap).
-void add_prologue_taps(PTaps& taps, const Disc& disc, const std::string& course = {});
+void add_prologue_taps(PTaps& taps, const Disc& disc, const sim::Program& program, const std::string& course = {});
+// A pad's frame as the race's pad stub gives the program (its raw frame left out).
+ex::PadFrame pad_frame(const Pad& p);
 // The engine's driver input (the pad's frame of the race's pad 0) and preparation at Prologue's 0x3DEDE0 / 0x3BF608.
 void add_input_taps(PTaps& taps, const Race& race);
 
-// The test drive (prologue_step.cpp's): a standing start at full throttle, a lift, turns each way, the brakes.
+// The pad of the test drive at step i (the taps' and prologue_step.cpp's runs): a standing start at full throttle, a lift,
+// turns each way, the brakes.
 Pad test_drive(int step);
 
 // Prologue's step run `steps` steps of the test drive on a course with a car, with taps: "engine" (the engine's routines

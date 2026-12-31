@@ -28,7 +28,7 @@ struct Gadgets {
     std::vector<Kind> kinds;
     std::vector<Placement> placements;
     size_t section_from = 0; // the first of the race's section's own placements (the road's own come before it)
-    ByteSpan models; // the kinds' model set (MDLS at GDGT +0x400): model 2k the kind's shape, 2k + 1 its shadow 🔎
+    ByteSpan models; // the kinds' model set (MDLS where GDGT's +0x10 says): model 2k the kind's shape, 2k + 1 its shadow 🔎
 
     static bool is_gadgets(ByteSpan d) { return d.size() >= 0x20 && gt3r::has_magic(d, "GDGT"); }
     // `gdgt` slot 47, `road` slot 55 (RNW4) or Prologue's slot 28 (GTRW) (either may be empty); `section` the race's road

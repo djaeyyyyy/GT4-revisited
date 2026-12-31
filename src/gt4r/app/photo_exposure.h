@@ -45,7 +45,6 @@ private:
     u64 version_ = 0;
     std::vector<u8> sum_, dark_; // the average so far; the vignettes' alpha (128 whole), a byte each a pixel and ring
     size_t rings_ = 0;
-    bool corrected_ = false;
     float saturation_ = 1;
     u8 lut_[3][256] = {};
     SDL_Texture* target_ = nullptr;

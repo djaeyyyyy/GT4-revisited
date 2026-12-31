@@ -1,6 +1,6 @@
 // Gran Turismo 4's program tables as values; see program_tables.h. Each table area is a struct with named fields packed back
 // into its bytes in field order (program_tables_values.inc, the field comments give each one's offset, its address in
-// SCUS-97328 v1.01 and what reads it; a field named other_* is one GT4R does not read).
+// SCUS-97328 v1.01 and what reads it; a field named other_* has no name of its own: its comment says whether it is read).
 
 #include "gt4r/sim/program_tables.h"
 
@@ -238,12 +238,7 @@ struct RawRoutine {
     u32 from, to;
     u64 hash;
 };
-constexpr RawRoutine kReference[] = {
-    {0x4413C8, 0x44194C, 0x74b88b8726c105c9ull},
-    {0x3F3B68, 0x3F4078, 0xca526b3daf3e7935ull},
-    {0x361908, 0x362DF8, 0xddee4b2a031785e5ull},
-};
-// The same routines as the other releases have them (their places in each; raw bytes).
+// The routines as each release has them (their places in each; raw bytes), SCUS-97328 v1.01's first.
 struct ReleaseCode {
     Release release;
     const char* name;
@@ -291,13 +286,9 @@ constexpr Sites kSites[] = {
 } // namespace
 
 const char* release_name(Release r) {
-    switch (r) {
-    case Release::Europe: return "SCES-51719 v1.00";
-    case Release::Japan: return "SCPS-17001 v1.05";
-    case Release::SimplifiedChinese: return "SCCS-60002 v1.00";
-    case Release::OnlineTest: return "SCUS-97436 v1.00";
-    default: return "SCUS-97328 v1.01";
-    }
+    for (const ReleaseCode& c : kReleaseCode)
+        if (c.release == r) return c.name;
+    return kReleaseCode[0].name;
 }
 
 static const ReleaseCode* code_of(ByteSpan image, u32 load) {
@@ -321,13 +312,14 @@ bool traditional_chinese_build(ByteSpan image, u32 load) {
 
 std::span<const ProgramTable> gt4_tables(Release r) { return store(r).tables; }
 
-const ProgramTable* gt4_table_at(u32 a, Release r) {
-    const std::vector<ProgramTable>& t = store(r).tables;
+const ProgramTable* table_holding(std::span<const ProgramTable> t, u32 a) {
     auto it = std::upper_bound(t.begin(), t.end(), a, [](u32 x, const ProgramTable& p) { return x < p.address; });
     if (it == t.begin()) return nullptr;
     --it;
     return it->contains(a) ? &*it : nullptr;
 }
+
+const ProgramTable* gt4_table_at(u32 a, Release r) { return table_holding(store(r).tables, a); }
 
 u64 gt4_tables_hash(Release r) {
     u64 h = 1469598103934665603ull;
@@ -347,12 +339,7 @@ size_t gt4_release_bytes(Release r) {
     return n;
 }
 
-const ProgramTable* ReleaseValues::table_at(u32 a) const {
-    auto it = std::upper_bound(tables.begin(), tables.end(), a, [](u32 x, const ProgramTable& p) { return x < p.address; });
-    if (it == tables.begin()) return nullptr;
-    --it;
-    return it->contains(a) ? &*it : nullptr;
-}
+const ProgramTable* ReleaseValues::table_at(u32 a) const { return table_holding(tables, a); }
 
 std::shared_ptr<const ReleaseValues> release_values(Release r, ByteSpan image, u32 load) {
     bool any = false;
@@ -385,7 +372,7 @@ std::shared_ptr<const ReleaseValues> release_values(Release r, ByteSpan image, u
 }
 
 bool reference_build(ByteSpan image, u32 load) {
-    for (const RawRoutine& r : kReference)
+    for (const RawRoutine& r : kReleaseCode[0].routines)
         if (fnv(image, load, r.from, r.to) != r.hash) return false;
     return true;
 }
@@ -432,8 +419,8 @@ std::vector<std::string> TableCheck::lines(bool every) const {
 
 TableCheck check_tables(ByteSpan image, u32 load, bool locate) {
     TableCheck c;
-    c.reference = reference_build(image, load);
     if (const ReleaseCode* r = code_of(image, load)) c.release = r->release, c.name = r->name;
+    c.reference = c.release == Release::Us;
     const Release rel = c.release.value_or(Release::Us);
     std::unique_ptr<ProgramCode> code;
     if (!c.reference || locate) code = std::make_unique<ProgramCode>(image, load);
@@ -478,12 +465,11 @@ TableCheck check_tables(ByteSpan image, u32 load, bool locate) {
                 const u32 skip = gap_before(rel, t.address, u32(t.bytes.size()), t.address + k, &inside);
                 // Where the program has our byte (a part's own place, or the table's in one piece).
                 auto place = [&](u32 ours) { return parts ? part_at(rel, t.address, ours) : r.found + (ours - t.address) - skip; };
-                if (!place(t.address + k)) inside = true;
-                if (inside) {
+                const u32 a = place(t.address + k);
+                if (inside || !a) {
                     ++r.gap;
                     continue;
                 }
-                const u32 a = place(t.address + k);
                 const u8 v = a >= load && a - load < image.size() ? image[a - load] : 0;
                 u8 want = t.bytes[k];
                 if (rated(rel, t.address + k) && want != 0 && want != 255) {

@@ -182,6 +182,30 @@ Bytes read_all(const std::string& path) {
     return Bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
+// The car file in memory: the block before the model's driver's set (0: none).
+u32 find_car_file(Ee& ee, u32 model) {
+    const u32 set = ee.r32(model + kHuman);
+    for (u32 a = set & ~15u; a > 0x100000 && set - a < 0x200000; a -= 16)
+        if (ee.r32(a) == 0x34524143) return a;
+    return 0;
+}
+
+// The posture's cockpit of the car file at `car_file` (read as it is on the disc: its offsets are addresses in memory).
+rp::Cockpit read_cockpit(Ee& ee, u32 car_file, bool second) {
+    Bytes file(ee.r32(car_file + 8));
+    ee.read_bytes(car_file, file.data(), u32(file.size()));
+    const auto rebase = [&](u32 at) {
+        u32 w;
+        std::memcpy(&w, file.data() + at, 4);
+        if (w) w -= car_file;
+        std::memcpy(file.data() + at, &w, 4);
+        return w;
+    };
+    for (u32 at = 0x14; at < 0x38; at += 4) rebase(at);
+    rebase(rebase(0x10) + 0x50);
+    return rp::read_posture_cockpit(ByteSpan(file), second);
+}
+
 } // namespace
 
 // The program's posture (RaceCarModel vf30) of a model on the memory as it is, against ours from the same record: the solver's
@@ -193,16 +217,7 @@ static void check_solve(Ee& ee, u32 model, int recorded, float alpha, int& solve
     ee.w32(human + 0x7C0, 0);
     bool seen = false;
     int inputs_bad = -1;
-    // The car file in memory: the block before the driver's set.
-    u32 car_file = 0;
-    {
-        const u32 set = ee.r32(human);
-        for (u32 a = set & ~15u; a > 0x100000 && set - a < 0x200000; a -= 16)
-            if (ee.r32(a) == 0x34524143) {
-                car_file = a;
-                break;
-            }
-    }
+    const u32 car_file = find_car_file(ee, model);
     u32 at = 0;
     rp::Skeleton s;
     ee.probe(kSolve, [&](Ee& e) {
@@ -226,19 +241,7 @@ static void check_solve(Ee& ee, u32 model, int recorded, float alpha, int& solve
         const bool second = at == model + kSecondHuman + 0x10;
         const u32 human = model + (second ? kSecondHuman : kHuman);
         if (car_file) {
-            // (the file as it is on the disc: its offsets are addresses in memory)
-            Bytes car_bytes(e.r32(car_file + 8));
-            e.read_bytes(car_file, car_bytes.data(), u32(car_bytes.size()));
-            const auto rebase = [&](u32 at) {
-                u32 w;
-                std::memcpy(&w, car_bytes.data() + at, 4);
-                if (w) w -= car_file;
-                std::memcpy(car_bytes.data() + at, &w, 4);
-                return w;
-            };
-            for (u32 at = 0x14; at < 0x38; at += 4) rebase(at);
-            rebase(rebase(0x10) + 0x50);
-            const rp::Cockpit cockpit = rp::read_posture_cockpit(ByteSpan(car_bytes), second);
+            const rp::Cockpit cockpit = read_cockpit(e, car_file, second);
             rp::PostureInput in;
             if (e.r32(human + 0x7B4)) {
                 in = rp::still_posture(cockpit);
@@ -277,33 +280,13 @@ static int stop_solves = 0, stop_equal = 0, stop_inputs = 0, stop_inputs_equal =
 static void compare_steps(Ee& ee, const Bytes& mem, u32 model, int& steps, int& equal, int stop_at = -1) {
     bool gaze_on = true;
     const bool gaze_drive = std::getenv("GT4R_POSTURE_GAZE") != nullptr;
-    ee.reset();
-    ee.protect_text = false;
-    ee.write_bytes(0, mem);
-    ee.clear_probes();
+    load_memory(ee, mem);
     const u32 car = ee.r32(model + 4), block = car + 0x9A0;
     Reader r{ee};
     if (!ee.r32(block + 0x368)) return;
-    u32 car_file = 0;
-    const u32 set = ee.r32(model + kHuman);
-    for (u32 a = set & ~15u; a > 0x100000 && set - a < 0x200000; a -= 16)
-        if (ee.r32(a) == 0x34524143) {
-            car_file = a;
-            break;
-        }
+    const u32 car_file = find_car_file(ee, model);
     if (!car_file) return;
-    Bytes file(ee.r32(car_file + 8));
-    ee.read_bytes(car_file, file.data(), u32(file.size()));
-    const auto rebase = [&](u32 at) {
-        u32 w;
-        std::memcpy(&w, file.data() + at, 4);
-        if (w) w -= car_file;
-        std::memcpy(file.data() + at, &w, 4);
-        return w;
-    };
-    for (u32 at = 0x14; at < 0x38; at += 4) rebase(at);
-    rebase(rebase(0x10) + 0x50);
-    const rp::Cockpit cockpit = rp::read_posture_cockpit(ByteSpan(file), false);
+    const rp::Cockpit cockpit = read_cockpit(ee, car_file, false);
     if (cockpit.style != 0 || rp::figure_class(cockpit.kind) == rp::FigureClass::Board) return;
     rp::HandSpeeds speeds;
     for (u32 k = 0; k < 11; ++k) speeds[k] = r.f(0x622A20 + 4 * k);
@@ -412,17 +395,19 @@ static void compare_steps(Ee& ee, const Bytes& mem, u32 model, int& steps, int& 
         s.step(cockpit, rp::F(follow), r.f(car + 0x54C), speeds, &motion);
         ++steps;
         int bad = 0;
+        // A field of the driver's record (+at) against ours: those that differ printed, the first after a header.
+        const auto field = [&](u32 at, int& count, const char* head) {
+            const rp::F theirs = r.f(block + 0x160 + at);
+            if (s.after.at(at) == theirs) return;
+            if (!count++) std::printf("  model %06X step %d%s:", model, step, head);
+            std::printf(" +%02X ours %.6f program %.6f", at, s.after.at(at).host(), theirs.host());
+        };
         // The gaze while the program's driver keeps its usual way of looking (state 1).
         if (gaze_was == 1 && ee.r32(block + 0x1C) == 1 && gaze_on) {
             ++gaze_steps;
             gaze_aimed += motion.aim ? 1 : 0;
             int gbad = 0;
-            for (u32 at : {0x58u, 0x5Cu, 0x60u}) {
-                const rp::F theirs = r.f(block + 0x160 + at);
-                if (s.after.at(at) == theirs) continue;
-                if (!gbad++) std::printf("  model %06X step %d gaze:", model, step);
-                std::printf(" +%02X ours %.6f program %.6f", at, s.after.at(at).host(), theirs.host());
-            }
+            for (u32 at : {0x58u, 0x5Cu, 0x60u}) field(at, gbad, " gaze");
             const rp::V3 tk = r.v(block + 0x40 + 0x7C);
             if (gbad || !(tk.x == s.gaze.target.x && tk.y == s.gaze.target.y && tk.z == s.gaze.target.z)) {
                 std::printf("%s target ours %.4f %.4f %.4f program %.4f %.4f %.4f (aim %d)\n", gbad ? "" : "  gaze target:", s.gaze.target.x.host(),
@@ -435,19 +420,9 @@ static void compare_steps(Ee& ee, const Bytes& mem, u32 model, int& steps, int& 
             std::printf("  model %06X step %d: the program's driver glances (state %u)\n", model, step, ee.r32(block + 0x1C));
             gaze_on = false;
         }
-        for (u32 at : {0x00u, 0x04u, 0x08u, 0x0Cu, 0x10u, 0x64u, 0x68u, 0x34u, 0x38u, 0x3Cu, 0x40u, 0x44u, 0x48u, 0x4Cu, 0x50u, 0x54u, 0x78u, 0x7Cu, 0x8Cu, 0x90u}) {
-            const rp::F theirs = r.f(block + 0x160 + at);
-            if (s.after.at(at) == theirs) continue;
-            if (!bad++) std::printf("  model %06X step %d:", model, step);
-            std::printf(" +%02X ours %.6f program %.6f", at, s.after.at(at).host(), theirs.host());
-        }
+        for (u32 at : {0x00u, 0x04u, 0x08u, 0x0Cu, 0x10u, 0x64u, 0x68u, 0x34u, 0x38u, 0x3Cu, 0x40u, 0x44u, 0x48u, 0x4Cu, 0x50u, 0x54u, 0x78u, 0x7Cu, 0x8Cu, 0x90u}) field(at, bad, "");
         if (gear_on) { // the gear change
-            for (u32 at : {0x1Cu, 0x20u, 0x24u, 0x28u, 0x2Cu, 0x30u, 0x80u, 0x84u}) {
-                const rp::F theirs = r.f(block + 0x160 + at);
-                if (s.after.at(at) == theirs) continue;
-                if (!bad++) std::printf("  model %06X step %d:", model, step);
-                std::printf(" +%02X ours %.6f program %.6f", at, s.after.at(at).host(), theirs.host());
-            }
+            for (u32 at : {0x1Cu, 0x20u, 0x24u, 0x28u, 0x2Cu, 0x30u, 0x80u, 0x84u}) field(at, bad, "");
             const int ours_i[3] = {s.held_gear, s.seen_gear, s.phase};
             const u32 at_i[3] = {0, 4, 0x18};
             for (int n = 0; n < 3; ++n) {
@@ -517,10 +492,7 @@ int run_posture(Disc& disc, const std::vector<std::string>& paths) {
         for (u32 model : models)
             for (int recorded = 0; recorded < 2; ++recorded)
                 for (float alpha : {0.0f, 0.37f, 1.0f}) {
-                    ee.reset();
-                    ee.protect_text = false;
-                    ee.write_bytes(0, mem);
-                    ee.clear_probes();
+                    load_memory(ee, mem);
                     check_solve(ee, model, recorded, alpha, solves, equal, inputs, inputs_equal);
                 }
     }

@@ -1,6 +1,7 @@
 #include "gt4r/audio/race_tables.h"
 
 #include "disc/core_image.h"
+#include "gt4r/base/find_bytes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,12 +33,9 @@ bool find_gains(ByteSpan d, RaceSoundTables& t, size_t* where, size_t spare) {
     for (size_t i = 0; i < spare; ++i) tail[2 * i] = 100, tail[2 * i + 1] = 0;
     const size_t tail_size = 2 * spare;
     const size_t size = kGainRow * RaceSoundTables::kViews, lead = kGainRow - tail_size;
-    const u8* const begin = d.data();
-    const u8* const end = begin + d.size();
-    for (const u8* p = begin;;) {
-        p = std::search(p, end, tail, tail + tail_size);
-        if (p == end) return false;
-        const size_t at = size_t(p - begin);
+    const std::string_view name(reinterpret_cast<const char*>(tail), tail_size);
+    for (size_t at = find_bytes(d, name); at != std::string_view::npos; at = find_bytes(d, name, at + 1)) {
+        const u8* const p = d.data() + at;
         bool ok = at >= lead && (at - lead) % 2 == 0 && at - lead + size <= d.size();
         for (int v = 1; ok && v < RaceSoundTables::kViews; ++v) ok = std::memcmp(p + kGainRow * size_t(v), tail, tail_size) == 0;
         for (size_t k = 0; ok && k < size; k += 2) ok = s16_at(d, at - lead + k) >= 0;
@@ -52,8 +50,8 @@ bool find_gains(ByteSpan d, RaceSoundTables& t, size_t* where, size_t spare) {
             if (where) *where = at - lead;
             return true;
         }
-        ++p;
     }
+    return false;
 }
 
 // Prologue's views' gains (its 0x3B3978 reads them): five rows of sixteen floats, one per
@@ -79,8 +77,6 @@ bool find_float_gains(ByteSpan d, RaceSoundTables& t) {
     return false;
 }
 
-// The microphones: for each output mode three pairs of floats (slope, reach). The engine's pair
-// is the same in every mode and every reach is the same distance.
 // The afterfire's table: right before the views' gains, eight pairs of powers (x 10 PS), each
 // pair rising.
 bool find_afterfire(ByteSpan d, size_t gains, RaceSoundTables& t) {
@@ -92,6 +88,8 @@ bool find_afterfire(ByteSpan d, size_t gains, RaceSoundTables& t) {
     return true;
 }
 
+// The microphones: for each output mode three pairs of floats (slope, reach). The engine's pair
+// is the same in every mode and every reach is the same distance.
 bool find_mics(ByteSpan d, RaceSoundTables& t) {
     constexpr size_t kPairs = RaceSoundTables::kMics * RaceSoundTables::kModes, kRow = 8 * RaceSoundTables::kMics;
     const auto slope_ok = [](float f) { return f > 0.001f && f <= 4.0f; };
@@ -130,7 +128,7 @@ constexpr ParamsLayout kParamsLayouts[] = {
     {0x08, 0x10, 0x18, 0x30, 0x3E, 7}, // the online public test's (its 0x212698: 1 - share x the slipstream)
 };
 
-bool curve_record(ByteSpan d, size_t at) { return at + kRecord <= d.size() && d[at] <= 1 && d[at + 1] == 4 && d[at + 2] == 4 && d[at + 3] == 4; }
+bool curve_record(ByteSpan d, size_t at) { return at + kRecord <= d.size() && (rd32(d, at) & ~1u) == 0x04040400; }
 
 // Spec II's transmission sound (its module's setTransmissionVolume, 0x68C124 in 1.10): for each level in turn it has its
 // patch routine write an instruction "addiu $a1, $zero, N" into the program's code (at 0x27EAD8), the instruction made as
@@ -145,9 +143,9 @@ bool find_transmission(ByteSpan d, RaceSoundTables& t) {
     std::vector<Write> writes;
     const auto word = [&](size_t o) { return rd32(d, o); };
     for (size_t o = 0; o + 6 * 4 <= d.size(); o += 4) {
-        const u32 lui = word(o), ori = word(o + 4);
+        const u32 lui = word(o);
         if ((lui & 0xFFE0FFFFu) != 0x3C002405u) continue; // lui rX, 0x2405
-        const u32 x = (lui >> 16) & 31;
+        const u32 ori = word(o + 4), x = (lui >> 16) & 31;
         if ((ori >> 26) != 0x0D || ((ori >> 21) & 31) != x || ((ori >> 16) & 31) != 5) continue; // ori $a1, rX, N
         const u32 hi = word(o + 8), lo = word(o + 12), call = word(o + 16);
         const u32 y = (hi >> 16) & 31;

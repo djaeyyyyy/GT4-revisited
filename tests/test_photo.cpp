@@ -15,6 +15,7 @@
 #include "gt4r/save/codec.h"
 #include "gt4r/save/photo_file.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -22,12 +23,6 @@
 using namespace gt4r;
 
 namespace {
-
-Disc* gt4_disc() {
-    for (Disc* disc : test::reference_discs())
-        if (disc->info().game == Game::GT4) return disc;
-    return nullptr;
-}
 
 Bytes noise(size_t n, u32 seed) {
     Bytes b(n);
@@ -79,10 +74,11 @@ TEST(photo_folder_letters) {
     }
     CHECK(!save::folder_id("abc") && !save::folder_id("abc*efg"));
     save::PhotoInfo i;
-    i.car = 0x18F00000004ull, i.course = 0x2200000098ull, i.name = "P0007", i.course_file = "ss_times", i.car_name = "A car", i.portrait = true;
+    i.car = 0x18F00000004ull, i.course = 0x2200000098ull, i.name = "P0007", i.course_file = "ss_times", i.car_name = "A car", i.portrait = true, i.mode = 13;
     const Bytes rec = i.encode();
     const auto back = save::PhotoInfo::decode(rec);
-    CHECK(rec.size() == save::kInfoSize && back && back->car == i.car && back->course == i.course && back->name == i.name && back->portrait);
+    CHECK(rec.size() == save::kInfoSize && back && back->car == i.car && back->course == i.course && back->name == i.name && back->portrait &&
+          back->course_file == i.course_file && back->car_name == i.car_name && back->mode == i.mode);
 }
 
 TEST(photo_jpeg) {
@@ -155,7 +151,6 @@ TEST(photo_filters) {
     const race::PictureSettings::Correction four = race::photo_filter(c, 4);
     CHECK(four.gamma[0] == 1.5f && near(four.gamma[1], 0.95f, 1e-6f) && near(four.gamma[2], 0.6f, 1e-6f) && near(four.saturation, 0.45f, 1e-6f));
     CHECK(race::photo_filter(c, 3).saturation == 1.5f && race::photo_filter(c, 0).saturation == 1.5f);
-    f = {};
     const photo::Vignette v = photo::vignette({});
     CHECK(v.alpha(0, 0) == 0 && v.alpha(0.5f, 0) == 0 && v.alpha(1, 1) > 0.05f && v.alpha(1, 1) < 0.07f);
 }
@@ -197,6 +192,53 @@ TEST(photo_slide_list) {
     std::filesystem::remove_all(dir);
 }
 
+// A new photo's number is the lowest none on the card has, by the folders' names alone: damaged and empty folders count as list()
+// counts them, files and other games' folders do not, and no folder already there is written into.
+TEST(photo_save_number) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "gt4r-photo-test-number";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    save::PhotoCard card(dir.string(), {});
+    const Bytes jpeg = noise(3000, 5);
+    const std::vector<u16> small(64 * 64, 0x1234);
+    auto name = [](int number, char kind, u32 low) { return std::string("BASCUS-97328") + kind + save::folder_letters(u64(number) << 32 | low); };
+    auto put = [](const fs::path& p, const std::string& text) { CHECK(host::write_text(p.string(), text)); };
+    auto numbers = [&](char kind) {
+        std::vector<int> out;
+        for (const save::PhotoEntry& e : card.list(kind)) out.push_back(e.number);
+        return out;
+    };
+    for (int i = 0; i < 3; ++i) CHECK(card.save({}, jpeg, small, "Photo") == save::Result::Ok);
+    CHECK((numbers('P') == std::vector<int>{0, 1, 2}));
+    // 3: an empty folder. 4: a record that does not read. 6 and 6: one number twice.
+    fs::create_directories(dir / name(3, 'P', 2));
+    fs::create_directories(dir / name(4, 'P', 2));
+    put(dir / name(4, 'P', 2) / "thumbnail", "damaged");
+    fs::create_directories(dir / name(6, 'P', 2)), fs::create_directories(dir / name(6, 'P', 4));
+    // None of these has 5: a file named as a photo, a film, another game's photo, a letter no folder has, a name too long, a slide list.
+    put(dir / name(5, 'P', 2), "a file");
+    fs::create_directories(dir / name(5, 'F', 2));
+    fs::create_directories(dir / ("BASCUS-97436P" + save::folder_letters(u64(5) << 32)));
+    fs::create_directories(dir / "BASCUS-97328P-!-!-!-"), fs::create_directories(dir / (name(5, 'P', 2) + "x"));
+    fs::create_directories(dir / "BASCUS-97328LSTSLIDE");
+    CHECK((numbers('P') == std::vector<int>{0, 1, 2, 3, 4, 6, 6}));
+    for (const int want : {5, 7, 8}) {
+        std::vector<std::string> before;
+        for (const save::PhotoEntry& e : card.list('P')) before.push_back(e.folder);
+        CHECK(card.save({}, jpeg, small, "Photo") == save::Result::Ok);
+        std::vector<save::PhotoEntry> now = card.list('P');
+        std::erase_if(now, [&](const save::PhotoEntry& e) { return std::find(before.begin(), before.end(), e.folder) != before.end(); });
+        CHECK(now.size() == 1 && now[0].number == want && now[0].info && card.picture(now[0].folder) == std::nullopt); // (noise is no JPEG)
+    }
+    CHECK(fs::is_empty(dir / name(3, 'P', 2)) && fs::is_empty(dir / name(6, 'P', 2)) && fs::is_empty(dir / name(6, 'P', 4)));
+    // The films' numbers are their own; a number freed is taken again.
+    CHECK(card.save_film({}, jpeg, small, "Film") == save::Result::Ok && (numbers('F') == std::vector<int>{0, 5}));
+    CHECK(card.remove(card.list('P')[1].folder) == save::Result::Ok && card.save({}, jpeg, small, "Photo") == save::Result::Ok);
+    CHECK((numbers('P') == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 6, 7, 8}));
+    fs::remove_all(dir);
+}
+
 TEST(photo_camera_modes) {
     photo::PhotoCamera cam(ground(), [](float, float, float, float& y) { return y = 0, true; });
     cam.set_window(190, 286);
@@ -222,7 +264,7 @@ TEST(photo_camera_modes) {
 }
 
 TEST(disc_photo_locations) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::reference_gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
     int found = 0;
     for (const gt3r::Volume::Entry& e : disc->volume().entries()) {
@@ -234,7 +276,6 @@ TEST(disc_photo_locations) {
         const photo::PhotoCourse c = photo::PhotoCourse::parse(section);
         photo::Vec2 p = c.camera_start;
         const int cell = c.cell_at(p, 0.5f);
-        CHECK(cell >= 0);
         CHECK(cell >= 0 && c.car_shape_at(c.car_start, cell) >= 0);
         CHECK(gt3r::has_magic(section.subspan(c.map_offset), "MDLS"));
         ++found;
@@ -243,7 +284,7 @@ TEST(disc_photo_locations) {
 }
 
 TEST(disc_photo_icon) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::reference_gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
     std::vector<u16> small(size_t(save::kIconPicture) * save::kIconPicture);
     for (size_t i = 0; i < small.size(); ++i) small[i] = u16(i * 7 & 0x7FFF);
@@ -264,7 +305,7 @@ TEST(disc_photo_icon) {
 // The light on a car (race/car_light.h): Times Square's road has no light of its own, the snow's is in full light, Shibuya's and
 // Route 5's name lamps.
 TEST(disc_car_light) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::reference_gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
     for (const auto& [name, lamps, dark] : {std::tuple<const char*, bool, bool>{"ss_times", false, true}, {"ss_snow", false, false}, {"ss_shibuya", true, false}, {"route5", true, false}}) {
         const gt3r::Volume::Entry* e = disc->volume().find(std::string("crs/") + name);
@@ -276,7 +317,7 @@ TEST(disc_car_light) {
         const course::Runway road = course::Runway::parse(section);
         const gt3r::race::SunParams env = gt3r::race::SunParams::from_env0(c.section(file, course::kSlotEnv));
         CHECK(road.lamps.empty() != lamps);
-        // Somewhere on the road: the middle of its first large triangle.
+        // Points on the road: the middles of every 37th triangle, up to 50.
         int seen = 0;
         for (size_t t = 0; t < road.triangles.size() && seen < 50; t += 37) {
             const auto& v = road.triangles[t].v;

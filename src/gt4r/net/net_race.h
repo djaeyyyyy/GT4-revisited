@@ -125,7 +125,7 @@ private:
     sim::Session* sim_ = nullptr;
     std::vector<Standing> standing_;
     Phase phase_ = Phase::Loading;
-    bool loaded_sent_ = false, go_sent_ = false, lost_ = false, finish_sent_ = false, retired_ = false;
+    bool loaded_sent_ = false, go_sent_ = false, lost_ = false, retired_ = false;
     double start_at_ = 0; // our clock (net::Session::now) at the countdown's first step
     long long steps_done_ = 0;
     gt3r::race::FixedStep pace_{60.0};

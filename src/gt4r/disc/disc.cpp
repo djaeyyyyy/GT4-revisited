@@ -13,7 +13,6 @@
 #include "gt4r/disc/release_layout.h"
 
 #include <algorithm>
-#include <set>
 
 namespace gt4r {
 
@@ -153,33 +152,39 @@ std::unique_ptr<Disc> Disc::open_image(const std::string& path, std::string& pro
     // The volumes: every *.VOL in the layers' roots with the volume magic, in layer order.
     const auto core = disc->find_file("CORE.GT4");
     gt3r::Sha256 hash;
-    if (core) hash.update(core->first->read(core->second));
+    if (core) {
+        Bytes b = core->first->read(core->second);
+        // Unpacked on a thread meanwhile: it says where the volumes' index is.
+        disc->unpack_program(b);
+        hash.update(b);
+    }
     // (a disc whose boot program holds the whole game, with no CORE.GT4: that program read in its place)
     bool whole_boot = false;
     if (!core && !info.serial.empty())
         if (const auto boot = disc->find_file(info.serial)) {
             const Bytes b = boot->first->read(boot->second);
-            if (!whole_program_of(b).empty()) {
+            if (Bytes whole = whole_program_of(b); !whole.empty()) {
+                disc->unpack_program(std::move(whole));
                 whole_boot = true, hash.update(b);
                 if (holds_spec_ii(b)) info.mod = DiscMod::SpecII;
             }
         }
+    const std::optional<u32> index_page = disc->index_page();
     std::vector<ImageFile> files;
-    std::set<std::string> seen;
     for (gt3r::Iso9660* fs : disc->file_systems())
         for (const gt3r::Iso9660::Entry& e : fs->list("")) {
             const std::string name = gt3r::to_lower(e.name);
             if (e.is_dir || name.size() < 4 || name.compare(name.size() - 4, 4, ".vol") != 0 || e.size < 0x14) continue;
             const u64 base = fs->offset(e);
-            // A dual-layer disc's volume reaches to the end of its layer whatever size its entry gives.
             const u64 length = std::min<u64>(e.size, image.size() > base ? image.size() - base : 0);
             if (rd32(image.read_at(base, 4), 0) != ArchiveIndex::kMagic) continue;
             VolumeInfo v;
             v.name = e.name, v.offset = base, v.size = length;
             std::vector<ArchiveFile> listed;
-            if (ArchiveIndex::find(image, base, length)) {
-                ArchiveIndex index = ArchiveIndex::read(image, base, length);
-                hash.update(image.read_at(base + index.offset, index.size));
+            // (a program that reads the front table, over a volume that table fits, has no index to search for)
+            const bool front = index_page == 0u && front_table_fits(image, base, length);
+            if (auto index = front ? std::nullopt : ArchiveIndex::read_if_present(image, base, length, index_page.value_or(0))) {
+                hash.update(image.read_at(base + index->offset, index->size));
                 v.paged = true;
                 if (front_table_size(image, base, length)) {
                     try {
@@ -187,13 +192,15 @@ std::unique_ptr<Disc> Disc::open_image(const std::string& path, std::string& pro
                     } catch (const FormatError&) { // a table the game never reads need not be whole
                     }
                 }
-                listed = std::move(index.files);
+                listed = std::move(index->files);
             } else {
                 hash.update(image.read_at(base, front_table_size(image, base, length)));
                 listed = read_front_table(image, base, length);
             }
+            // Build the lookup as we go. The first volume to list a path owns it.
+            disc->by_path_.reserve(files.size() + listed.size());
             for (ArchiveFile& f : listed) {
-                if (!seen.insert(f.path).second) continue; // a path an earlier volume has stays that volume's
+                if (!disc->by_path_.try_emplace(f.path, files.size()).second) continue;
                 files.push_back({std::move(f.path), base + f.offset, f.size, f.stored_size, f.packed, u8(disc->volumes_.size())});
                 ++v.files;
             }
@@ -238,9 +245,12 @@ std::unique_ptr<Disc> Disc::open_image(const std::string& path, std::string& pro
     info.language = europe ? "GB" : traditional_chinese ? "TW" : japan ? "JP" : korea ? "KR" : simplified_chinese ? "CN" : "US";
     info.product = std::string(europe ? "BE" : japan ? "BI" : korea ? "BK" : simplified_chinese ? "BC" : "BA") + (gt3r::short_serial(info.serial).empty() ? "SCUS-97328" : gt3r::short_serial(info.serial));
 
-    if (const size_t moved = present_retail_paths(files)) LOG_INFO("%zu sound files presented at the retail paths", moved);
+    if (const size_t moved = present_retail_paths(files)) {
+        LOG_INFO("%zu sound files presented at the retail paths", moved);
+        disc->by_path_.clear();
+        for (size_t i = 0; i < files.size(); ++i) disc->by_path_.emplace(files[i].path, i);
+    }
     disc->image_ = std::make_unique<ArchiveImage>(image, std::move(files));
-    for (size_t i = 0; i < disc->image_->files().size(); ++i) disc->by_path_[disc->image_->files()[i].path] = i;
     disc->volume_ = std::make_unique<gt3r::Volume>(*disc->image_, 0, disc->image_->size(), "The disc's volumes"); // (its name in the engine's log lines and errors)
     Disc* d = disc.get();
     disc->volume_->set_program_reader([d] { return d->read_program(); });
@@ -264,7 +274,10 @@ Bytes Disc::read_program() {
         }
         throw FormatError("CORE.GT4 missing");
     }
-    Bytes bytes = core->first->read(core->second);
+    return open_program(core->first->read(core->second));
+}
+
+Bytes Disc::open_program(Bytes bytes) {
     if (program_is_plain(bytes)) return bytes;
     // Enciphered (program_cipher.h): the key is a table of the boot program SYSTEM.CNF names, found once.
     std::lock_guard lock(key_mutex_);
@@ -291,6 +304,22 @@ void Disc::prepare_program() {
     } catch (const std::exception&) {
         // (no program, or no thread: program_image() says so, or does it)
     }
+}
+
+void Disc::unpack_program(Bytes core) {
+    std::lock_guard lock(program_mutex_);
+    try {
+        program_ = std::async(std::launch::async, [core = open_program(std::move(core))] { return unpack(core); }).share();
+    } catch (const std::exception&) { // (as in prepare_program)
+    }
+}
+
+std::optional<u32> Disc::index_page() {
+    try {
+        if (program_.valid()) return program_index_page(program_.get()->program, gt3r::short_serial(info_.serial));
+    } catch (const std::exception&) { // a damaged program: the volumes are searched
+    }
+    return std::nullopt;
 }
 
 std::shared_ptr<const gt3r::CoreImage> Disc::program_image() {

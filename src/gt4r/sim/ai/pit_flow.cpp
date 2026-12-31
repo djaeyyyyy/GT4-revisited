@@ -205,7 +205,6 @@ void PitFlow::pass(PitCar& c, const PitInputs& in, const PitLine& line, std::vec
             const F m0 = line.marker(0);
             if (between(dp, m0, d)) {
                 act(PitAction::Enter);
-                if (c.pad_state == 0 && kZero < in.speed) act(PitAction::CountStop);
                 c.service = service();
                 if (c.pad_state != 0) c.pad_state = 2;
                 return;

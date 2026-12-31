@@ -41,3 +41,7 @@ android/local.properties
 
 # Reference PDFs
 *.pdf
+
+# Optional local RetroAchievements session
+retroachievements.login
+retroachievements.login.tmp

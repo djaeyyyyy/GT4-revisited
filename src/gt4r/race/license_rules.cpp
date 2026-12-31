@@ -119,7 +119,7 @@ bool LicenseJudge::resume(const LicenseProgress& progress) {
         (progress.contact_timer && !rules_.lasting_contact))
         return false;
     progress_ = progress;
-    bits_ = 0, off_count_ = 0, fail_ = LicenseFail::None;
+    bits_ = 0, fail_ = LicenseFail::None;
     return true;
 }
 
@@ -145,17 +145,11 @@ LicenseFail LicenseJudge::step(const LicenseStep& s) {
         else if (progress_.cones < rules_.pylons) ++progress_.cones;
     }
     if (hit) bits_ |= 1;
-    // The wheels (vf49 0x35FA98, while no rule bit is set): every wheel on the pit lane (vf46: 1), or on
-    // an off-course material where the course counts it (vf47); the step's count goes up (1) or is
-    // held at -1 (2), and any count sets the bit: 4 for the pit lane, 2 off the course.
+    // The wheels (vf49 0x35FA98, while no rule bit is set): every wheel on the pit lane (vf46), or on an
+    // off-course material where the course counts it (vf47), sets the bit: 4 for the pit lane, 2 off the course.
     if (bits_ == 0) {
         const bool pit = s.wheels > 0 && s.wheels_pit == s.wheels;
-        int v = pit ? 1 : 0;
-        if (s.wheels > 0 && s.wheels_off == s.wheels) v = std::max(v, s.off_counts ? 1 : 0);
-        if (v == 1) ++off_count_;
-        else if (v == 2) off_count_ = -1;
-        else off_count_ = 0;
-        if (off_count_ != 0) bits_ = pit ? 4 : 2;
+        if (pit || (s.wheels > 0 && s.wheels_off == s.wheels && s.off_counts)) bits_ = pit ? 4 : 2;
     }
     // The judge (0x3F8D70): bit 2 fails with kind 3, bit 4 with kind 5, bit 1 with kind 4.
     if (rules_.wrong_way_steps > 0 && progress_.wrong_steps >= rules_.wrong_way_steps) fail_ = LicenseFail::WrongWay;

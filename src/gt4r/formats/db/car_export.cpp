@@ -47,7 +47,8 @@ struct Reader {
     }
 };
 
-// A table's name by the id the rows name it with: the parts 0 .. 33, then the event tables.
+} // namespace
+
 std::string table_name(u32 t) {
     if (const char* n = part_table_name(t)) return n;
     switch (t) {
@@ -58,8 +59,6 @@ std::string table_name(u32 t) {
     default: return {};
     }
 }
-
-} // namespace
 
 Bytes CarRecords::serialize() const {
     Bytes b(kMagic, kMagic + 8);

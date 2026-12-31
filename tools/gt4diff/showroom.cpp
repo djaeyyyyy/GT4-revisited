@@ -257,6 +257,23 @@ PickerResult run_picker(Disc& disc, bool print) {
     return result;
 }
 
+std::pair<bool, bool> same_charts(Ee& ee, u32 out, u32 gears, const sim::Charts& ours) {
+    const sim::EngineFigures& e = ours.engine;
+    bool eok = ee.r32(out) == e.ps.bits && ee.r32(out + 4) == e.kgfm.bits && s16(ee.r16(out + 8)) == e.power_rpm && s16(ee.r16(out + 0xA)) == e.torque_rpm &&
+               ee.r16(out + 0xC) == e.rev_limit && size_t(ee.r16(out + 0xE)) == e.rpm.size();
+    for (size_t i = 0; eok && i < e.rpm.size(); ++i)
+        eok = s16(ee.r16(out + 0x10 + 2 * u32(i))) == e.rpm[i] && (i >= e.point_ps.size() || (ee.r32(out + 0x40 + 4 * u32(i)) == e.point_ps[i].bits &&
+                                                                                                 ee.r32(out + 0xA0 + 4 * u32(i)) == e.point_kgfm[i].bits));
+    const sim::GearChart& g = ours.gears;
+    bool gok = s32(ee.r32(gears)) == g.gears;
+    for (int i = 0; gok && i <= g.gears && i < 10; ++i) {
+        const u32 k = u32(i);
+        gok = ee.r16(gears + 4 + 2 * k) == g.low_rpm[k] && ee.r16(gears + 0x18 + 2 * k) == g.high_rpm[k] && ee.r32(gears + 0x2C + 4 * k) == g.low_speed[k].bits &&
+              ee.r32(gears + 0x54 + 4 * k) == g.high_speed[k].bits;
+    }
+    return {eok, gok};
+}
+
 ChartsResult run_charts(Disc& disc, bool print) {
     ChartsResult result;
     db::SpecDb sdb = open_db(disc);
@@ -291,26 +308,14 @@ ChartsResult run_charts(Disc& disc, bool print) {
         const std::optional<sim::Charts> ch = ours.charts(eq, factor);
         if (!ch) continue;
         const sim::EngineFigures& e = ch->engine;
-        bool eok = ee.r32(out) == e.ps.bits && ee.r32(out + 4) == e.kgfm.bits && s16(ee.r16(out + 8)) == e.power_rpm && s16(ee.r16(out + 0xA)) == e.torque_rpm &&
-                   ee.r16(out + 0xC) == e.rev_limit && size_t(ee.r16(out + 0xE)) == e.rpm.size();
-        for (size_t i = 0; eok && i < e.rpm.size(); ++i)
-            eok = s16(ee.r16(out + 0x10 + 2 * u32(i))) == e.rpm[i] && (i >= e.point_ps.size() || (ee.r32(out + 0x40 + 4 * u32(i)) == e.point_ps[i].bits &&
-                                                                                                     ee.r32(out + 0xA0 + 4 * u32(i)) == e.point_kgfm[i].bits));
         const sim::GearChart& g = ch->gears;
-        bool gok = s32(ee.r32(gears)) == g.gears;
-        for (int i = 0; gok && i <= g.gears && i < 10; ++i) {
-            const u32 k = u32(i);
-            gok = ee.r16(gears + 4 + 2 * k) == g.low_rpm[k] && ee.r16(gears + 0x18 + 2 * k) == g.high_rpm[k] && ee.r32(gears + 0x2C + 4 * k) == g.low_speed[k].bits &&
-                  ee.r32(gears + 0x54 + 4 * k) == g.high_speed[k].bits;
-        }
+        const auto [eok, gok] = same_charts(ee, out, gears, *ch);
         result.engine_equal += eok, result.gears_equal += gok;
         if (!gok && print && std::getenv("GT4R_CHARTS_GEARS") && result.cars - result.gears_equal < 3)
             for (int i = 0; i <= g.gears && i < 10; ++i)
                 std::printf("    gear %d: %u-%u %.7g-%.7g / ours %u-%u %.7g-%.7g\n", i, ee.r16(gears + 4 + 2 * u32(i)), ee.r16(gears + 0x18 + 2 * u32(i)),
                             double(ee.rf(gears + 0x2C + 4 * u32(i))), double(ee.rf(gears + 0x54 + 4 * u32(i))), g.low_rpm[size_t(i)], g.high_rpm[size_t(i)],
                             double(gt3r::ee::to_host(g.low_speed[size_t(i)].bits)), double(gt3r::ee::to_host(g.high_speed[size_t(i)].bits)));
-        if (!eok && result.first_engine.empty()) result.first_engine = c.label;
-        if (!gok && result.first_gears.empty()) result.first_gears = c.label;
         if (print && (!eok || !gok) && shown++ < 10)
             std::printf("  %-26s engine %s (%.6g / %.6g PS, %d pts / %zu), gears %s (%d / %d; top %u / %u rpm %.6g / %.6g)\n", c.label.c_str(), eok ? "ok" : "differs",
                         double(ee.rf(out)), double(gt3r::ee::to_host(e.ps.bits)), int(ee.r16(out + 0xE)), e.rpm.size(), gok ? "ok" : "differ", s32(ee.r32(gears)), g.gears,

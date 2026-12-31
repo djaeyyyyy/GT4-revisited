@@ -75,7 +75,6 @@ void LayerPlayer::layer_levels(const EngineLayer& layer, const EngineLayer* othe
             x = gap ? ((other->lo_rpm - rpm) << 14) / gap : 0x4000;
         }
     }
-    x = std::max(x, 0);
     const int g = (crossfade(x >> 4) * kFull) >> 12;
     const int level = (int(layer.volume) * g) >> 14;
     int l = (int(left) * level) >> 14, r = (int(right) * level) >> 14;
@@ -126,7 +125,6 @@ void LayerPlayer::step(gt3r::VoiceMixer* mixer, bool mono, SoundDriver* driver) 
         const EngineLayer* far = other >= 0 && size_t(other) < layers.size() ? &layers[size_t(other)] : nullptr;
         bool fresh = false;
         if (s.want == s.layer && s.sounding) {
-            if (s.want < 0) continue;
             const EngineLayer& layer = layers[size_t(s.want)];
             s.pitch = layer_pitch(layer, rpm, s.pitch);
             const Slot last = s;

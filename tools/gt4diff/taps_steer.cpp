@@ -17,15 +17,10 @@ namespace rules = sim::rules;
 
 constexpr u32 kPhase = 0x3F7EA8, kPhaseEnd = 0x3F8460;
 
-u32 car_a0(Ee& e) { return u32(e.a(0)); }
 // A routine the phase calls: its car is the phase's ($s4), for the calls from the phase only.
 u32 phase_car(Ee& e) {
     const u32 ra = e.g32(31);
     return ra >= kPhase && ra < kPhaseEnd ? e.g32(20) : 0;
-}
-
-rules::SteerTables steer_tables(Ee& ee) {
-    return with_tables(ee, [](auto w, auto b) { return rules::steer_tables(w, b); });
 }
 
 F f(Ee& ee, int r) { return F::raw(ee.fpr[r]); }
@@ -79,6 +74,10 @@ u32 unvary(Ee& ee) {
 }
 
 } // namespace
+
+sim::rules::SteerTables steer_tables(Ee& ee) {
+    return with_tables(ee, [](auto w, auto b) { return sim::rules::steer_tables(w, b); });
+}
 
 void add_taps_steer(Taps& taps) {
     if (const char* v = std::getenv("GT4R_STEER_VARY")) {

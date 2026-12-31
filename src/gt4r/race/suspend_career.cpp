@@ -1,4 +1,5 @@
 #include "gt4r/race/suspend_career.h"
+#include "gt4r/campaign/library.h"
 
 #include "base/sha256.h"
 #include "sim/exact/suspend_chunks.h"
@@ -52,6 +53,7 @@ enum DeltaTag : u8 {
     kTagLicenseUnits = 10,
     kTagMachineUnits = 11,
     kTagRaceSession = 12,
+    kTagSeriesPaints = 13,
 };
 
 void need(bool ok, const char* msg) {
@@ -126,19 +128,33 @@ bool same_day(const DayEvent& a, const DayEvent& b) {
     return a.type == b.type && a.b1 == b.b1 && a.b2 == b.b2 && a.b3 == b.b3 && a.word == b.word && a.code == b.code;
 }
 
+void write_day(xs::Writer& w, const DayEvent& d) {
+    w.u8v(d.type), w.u8v(d.b1), w.u8v(d.b2), w.u8v(d.b3);
+    w.u32v(d.word);
+    w.u64v(d.code);
+}
+
+DayEvent read_day(xs::Reader& r) {
+    DayEvent d;
+    d.type = r.u8v(), d.b1 = r.u8v(), d.b2 = r.u8v(), d.b3 = r.u8v();
+    d.word = r.u32v();
+    d.code = r.u64v();
+    return d;
+}
+
 bool same_series(const GameState::Series& a, const GameState::Series& b) {
     if (a.label != b.label || a.races_run != b.races_run || a.race_count != b.race_count || a.entrants.size() != b.entrants.size())
         return false;
     for (size_t i = 0; i < a.entrants.size(); ++i) {
         if (a.entrants[i].code != b.entrants[i].code || a.entrants[i].paint != b.entrants[i].paint ||
-            a.entrants[i].points != b.entrants[i].points)
+            a.entrants[i].points != b.entrants[i].points || a.entrants[i].livery != b.entrants[i].livery)
             return false;
     }
     return true;
 }
 
 Bytes build_career_delta(const GameState& base, const GameState& live, ByteSpan live_payload, int garage_slot,
-                         const std::string& mod_race_code) {
+                         const std::string& mod_race_code, bool campaign) {
     const Bytes& base_payload = base.saved_image;
     xs::Writer w;
     w.bytes(kDeltaMagic);
@@ -199,11 +215,7 @@ Bytes build_career_delta(const GameState& base, const GameState& live, ByteSpan 
         w.u8v(kTagCalendar);
         w.u32v(live.today);
         w.u32v(u32(live.diary.size()));
-        for (const DayEvent& d : live.diary) {
-            w.u8v(d.type), w.u8v(d.b1), w.u8v(d.b2), w.u8v(d.b3);
-            w.u32v(d.word);
-            w.u64v(d.code);
-        }
+        for (const DayEvent& d : live.diary) write_day(w, d);
     }
     // 5. Suspended race's garage_slot CarRecord.
     if (garage_slot >= 0) {
@@ -226,16 +238,21 @@ Bytes build_career_delta(const GameState& base, const GameState& live, ByteSpan 
             for (const auto& [idx, val] : diffs) w.u16v(idx), w.u32v(val);
         }
     }
-    // 7. mod_race_units entry for this race.
-    if (!mod_race_code.empty()) {
-        const std::optional<u32> live_mod = find_mod_unit(live, mod_race_code);
-        if (live_mod != find_mod_unit(base, mod_race_code)) {
-            w.u8v(kTagModRaceUnit);
-            w.str32(mod_race_code);
-            w.u8v(live_mod ? 1 : 0);
-            if (live_mod) w.u32v(*live_mod);
-        }
-    }
+    // All campaign rounds and claims share this companion. An ordinary
+    // add-on race owns just the one record.
+    const auto record = [&](const std::string& code) {
+        const auto value = find_mod_unit(live, code);
+        if (value == find_mod_unit(base, code)) return;
+        w.u8v(kTagModRaceUnit);
+        w.str32(code);
+        w.u8v(value ? 1 : 0);
+        if (value) w.u32v(*value);
+    };
+    if (campaign) {
+        for (const auto& [key, value] : live.mod_race_units) record(key);
+        for (const auto& [key, value] : base.mod_race_units)
+            if (!live.mod_race_units.count(key)) record(key);
+    } else if (!mod_race_code.empty()) record(mod_race_code);
     // 8. Championship block + live Series state.
     if (std::memcmp(live_payload.data() + kChampionship, base_payload.data() + kChampionship, kChampionshipBytes) != 0 ||
         !same_series(live.series, base.series) || live.suspended_racecode != base.suspended_racecode ||
@@ -254,6 +271,10 @@ Bytes build_career_delta(const GameState& base, const GameState& live, ByteSpan 
             w.u64v(e.code);
             w.s32v(e.paint);
             w.s32v(e.points);
+        }
+        if (std::any_of(live.series.entrants.begin(), live.series.entrants.end(), [](const auto& e) { return !e.livery.empty(); })) {
+            w.u8v(kTagSeriesPaints);
+            for (const auto& e : live.series.entrants) w.str32(e.livery);
         }
     }
     // 9. riding_car index.
@@ -304,9 +325,7 @@ Bytes build_career_delta(const GameState& base, const GameState& live, ByteSpan 
         w.s32v(rs.best_place);
         w.str32(rs.sequence);
         w.u8v(rs.license_open ? 1 : 0);
-        w.u8v(rs.license_day.type), w.u8v(rs.license_day.b1), w.u8v(rs.license_day.b2), w.u8v(rs.license_day.b3);
-        w.u32v(rs.license_day.word);
-        w.u64v(rs.license_day.code);
+        write_day(w, rs.license_day);
         w.u32v(rs.license_best);
         w.u8v(rs.course_kind);
         w.u64v(rs.course_code);
@@ -327,9 +346,24 @@ bool load_base_state(save::GameSave& save, GameState& base, std::string* error) 
     return true;
 }
 
+std::array<u8, 32> state_hash(const GameState& s, ByteSpan payload, const sim::suspend::LaunchShell& launch) {
+    const auto digest = career_sha256(payload, s.money, launch.garage_slot, record_for_slot(s, launch.garage_slot),
+                                      launch.race, find_mod_unit(s, launch.race));
+    if (!launch.save_card_id.starts_with("campaign/")) return digest;
+    gt3r::Sha256 h;
+    h.update(digest);
+    hash_str(h, launch.save_card_id);
+    for (const auto& [key, value] : s.mod_race_units) {
+        if (value == 0xFFF0u) continue;
+        hash_str(h, key);
+        hash_u32(h, value);
+    }
+    for (const auto& entrant : s.series.entrants) hash_str(h, entrant.livery);
+    return h.finish();
+}
+
 std::array<u8, 32> base_hash(const GameState& base, const sim::suspend::LaunchShell& launch) {
-    return career_sha256(base.saved_image, base.money, launch.garage_slot, record_for_slot(base, launch.garage_slot),
-                         launch.race, find_mod_unit(base, launch.race));
+    return state_hash(base, base.saved_image, launch);
 }
 
 bool checked_base(const sim::suspend::LaunchShell& launch, save::GameSave& save, GameState& base, std::string* error) {
@@ -484,19 +518,19 @@ bool fill_career_capture(sim::suspend::LaunchShell& launch, const menu::RaceRequ
         return false;
     }
     const Bytes live_payload = save::write_game(live, codes);
-    const std::optional<CarRecord> live_rec = record_for_slot(live, request.garage_slot);
-    const std::optional<u32> live_mod_unit = find_mod_unit(live, request.race);
-    const std::array<u8, 32> live_hash = career_sha256(live_payload, live.money, request.garage_slot, live_rec, request.race, live_mod_unit);
+    if (codes.campaign && !launch.save_card_id.starts_with(campaign::card_prefix(*codes.campaign))) {
+        set_err(error, "campaign and save slot do not match");
+        return false;
+    }
+    const auto live_hash = state_hash(live, live_payload, launch);
     Bytes delta;
     try {
-        delta = build_career_delta(base_state, live, live_payload, request.garage_slot, request.race);
+        delta = build_career_delta(base_state, live, live_payload, request.garage_slot, request.race, bool(codes.campaign));
         // Self-proof: reconstructing from base + delta must reproduce capture_live_career_sha256 exactly.
         GameState check = base_state;
         apply_career_delta(check, delta);
         const Bytes check_payload = save::write_game(check, codes);
-        const std::array<u8, 32> check_hash = career_sha256(check_payload, check.money, request.garage_slot,
-                                                            record_for_slot(check, request.garage_slot), request.race,
-                                                            find_mod_unit(check, request.race));
+        const auto check_hash = state_hash(check, check_payload, launch);
         if (check_hash != live_hash) {
             set_err(error, "live career state has unsaved changes outside the scoped checkpoint delta");
             return false;
@@ -525,15 +559,17 @@ bool career_unchanged(const sim::suspend::LaunchShell& launch, const save::GameS
 bool restore_career(const sim::suspend::LaunchShell& launch, save::GameSave& save, const save::Codes& codes, GameState& live,
                     std::string* error) {
     if (!launch.career_linked) return true;
+    if (codes.campaign ? !launch.save_card_id.starts_with(campaign::card_prefix(*codes.campaign)) : launch.save_card_id.starts_with("campaign/")) {
+        set_err(error, "campaign changed since this race was suspended");
+        return false;
+    }
     GameState temp;
     auto reader = save;
     if (!checked_base(launch, reader, temp, error)) return false;
     try {
         apply_career_delta(temp, launch.career_delta);
         const Bytes recon_payload = save::write_game(temp, codes);
-        const std::array<u8, 32> recon_hash = career_sha256(recon_payload, temp.money, launch.garage_slot,
-                                                            record_for_slot(temp, launch.garage_slot), launch.race,
-                                                            find_mod_unit(temp, launch.race));
+        const auto recon_hash = state_hash(temp, recon_payload, launch);
         if (recon_hash != launch.capture_live_career_sha256) {
             set_err(error, "reconstructed career hash does not match the checkpoint");
             return false;
@@ -595,13 +631,7 @@ void apply_career_delta(GameState& s, ByteSpan delta) {
             const u32 n = r.u32v();
             need(n <= GameState::kDiaryDays, "diary count out of range");
             s.diary.clear();
-            for (u32 i = 0; i < n; ++i) {
-                DayEvent d;
-                d.type = r.u8v(), d.b1 = r.u8v(), d.b2 = r.u8v(), d.b3 = r.u8v();
-                d.word = r.u32v();
-                d.code = r.u64v();
-                s.diary.push_back(d);
-            }
+            for (u32 i = 0; i < n; ++i) s.diary.push_back(read_day(r));
             break;
         }
         case kTagGarageRecord: {
@@ -652,9 +682,13 @@ void apply_career_delta(GameState& s, ByteSpan delta) {
                 e.code = r.u64v();
                 e.paint = r.s32v();
                 e.points = r.s32v();
+                e.livery.clear();
             }
             break;
         }
+        case kTagSeriesPaints:
+            for (auto& e : s.series.entrants) e.livery = r.str32();
+            break;
         case kTagRidingCar: {
             const s32 riding = r.s32v();
             need(riding >= -1 && (riding < 0 || size_t(riding) < GameState::kGarageSize), "riding car out of range");
@@ -692,9 +726,7 @@ void apply_career_delta(GameState& s, ByteSpan delta) {
             const u8 open = r.u8v();
             need(open <= 1, "license_open out of range");
             rs.license_open = open != 0;
-            rs.license_day.type = r.u8v(), rs.license_day.b1 = r.u8v(), rs.license_day.b2 = r.u8v(), rs.license_day.b3 = r.u8v();
-            rs.license_day.word = r.u32v();
-            rs.license_day.code = r.u64v();
+            rs.license_day = read_day(r);
             rs.license_best = r.u32v();
             rs.course_kind = r.u8v();
             rs.course_code = r.u64v();

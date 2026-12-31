@@ -25,13 +25,11 @@ namespace gt4r::race {
 
 struct RecordedRace::Parts {
     std::shared_ptr<const sim::Program> program;
-    std::unique_ptr<StartCourse> starts;
     std::unique_ptr<sim::Session> session;
     std::unique_ptr<sim::ai::Field> field;
     std::unique_ptr<sim::ai::PitStops> pits;
     std::vector<CarInput> inputs;
     bool bspec = false;
-    int pace = 3;
 };
 
 s64 resumed_base_ms(const replay::RecorderState& st, sim::StepRate rate) {
@@ -81,10 +79,10 @@ RecordedRace::RecordedRace(Disc& disc, db::SpecDb& sdb, sim::ai::DemoRun run) : 
         start = cs.free_speed_kmh > 0 ? StartType::Rolling : StartType::Ten;
         speed = cs.free_speed_kmh / 3.6f, back = cs.free_distance_m, start_kind = 3;
     }
-    p.starts = std::make_unique<StartCourse>(*road, file.section(*data, course::kSlotRunway), cs.way);
-    const StartRace& race = p.starts->set_race(Conductor::Other, ev->bytes, -1);
+    StartCourse starts(*road, file.section(*data, course::kSlotRunway), cs.way);
+    const StartRace& race = starts.set_race(Conductor::Other, ev->bytes, -1);
     const std::optional<course::AiData> ad = sim::ai::Field::read(disc, course_);
-    if (ad && (start == StartType::Rolling || p.starts->may_need_lines(d.entries.size()))) p.starts->add_lines(*ad, sim::ai::Tables::load(program));
+    if (ad && (start == StartType::Rolling || starts.may_need_lines(d.entries.size()))) starts.add_lines(*ad, sim::ai::Tables::load(program));
 
     std::vector<sim::Entry> entries = run_.entries();
     std::vector<PlannedStart> planned;
@@ -195,7 +193,7 @@ void RecordedRace::step() {
     for (CarInput& c : p.inputs) c = {};
     if (p.bspec) {
         const std::array<u8, 6> m = run_.mail(at_);
-        if (p.field && m[4] == 4) p.pace = std::clamp(int(m[5]), 0, 4), p.field->command(0, {p.pace, -1});
+        if (p.field && m[4] == 4) p.field->command(0, {std::min(int(m[5]), 4), -1});
         else if (p.field && m[4] == 5) p.field->command(0, {-1, m[5] ? 1 : 0});
         else if (p.pits && m[4] == 6) p.pits->command(0, m[5] != 0);
     } else p.inputs[0] = run_.input(at_);
@@ -236,8 +234,6 @@ void GhostLap::step(sim::Session& car, sim::ai::Field* planner, size_t k) const 
 std::unique_ptr<sim::Session> recorded_lap_car(Disc& disc, db::SpecDb& db, const replay::Demonstration& lap) {
     sim::ai::DemoRun run;
     run.demo = lap;
-    if (!lap.streams.empty())
-        for (const replay::PadRecord& f : lap.streams[0].frames) run.pads.push_back({f.bytes});
     RecordedRace race(disc, db, std::move(run));
     return race.session().solo(0);
 }

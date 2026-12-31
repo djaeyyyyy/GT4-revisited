@@ -6,7 +6,8 @@
 //   Original, between projects: black in over 1 s; the picture and tachometer in over the next 1 s; the next project starts once
 //   the black is whole; the page holds until max(t, 2) + 0.5 s; out in 0.25 s. Before a race: the last page held, the tachometer
 //   fading in from 0.2 s, the race read once 1.2 s are shown.
-//   Quick, between projects: black in over 0.25 s, no picture, the next project starts at once, out in 0.25 s (no hold).
+//   Quick, between projects: black in over 0.25 s, no picture, the next project starts once the black is whole, out in 0.25 s
+//   (no hold).
 //   Quick, before a race: the held page shows for one frame, then the race reads; the tachometer fades in (from 0.25 s, over
 //   0.25 s) only if the reading takes that long.
 

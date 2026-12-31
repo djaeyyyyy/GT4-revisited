@@ -6,6 +6,7 @@
 #include "diff.h"
 #include "gt4r/sim/ai/pit_stops.h"
 #include "gt4r/sim/ai/run.h"
+#include "gt4r/sim/ground.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/session.h"
 
@@ -14,16 +15,6 @@
 #include <cstdlib>
 
 using namespace gt4r;
-
-namespace {
-
-Disc* gt4_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
-} // namespace
 
 TEST(ai_pits_pure) {
     // The service of a computer's car: tires (and fuel when counted); a stop's last steps.
@@ -84,7 +75,7 @@ TEST(ai_pits_pure) {
 
 // The race display gets v1.01's message codes on every disc, whatever the disc's program stores.
 TEST(ai_disc_pit_messages_for_the_display) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const sim::ai::PitFlow flow(sim::Program::load(*disc));
     for (int code = 0; code <= 12; ++code) {
@@ -97,7 +88,7 @@ TEST(ai_disc_pit_messages_for_the_display) {
 }
 
 TEST(ai_pits_equal_to_the_program) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // Car 0 asks for the pits at 20 s (as B-spec's command does): the program's whole stop and ours, call by call.
     setenv("GT4R_AI_PITCHECK", "1", 1);
@@ -115,7 +106,7 @@ TEST(ai_pits_equal_to_the_program) {
 }
 
 TEST(ai_pits_asked_by_the_wear) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The race's tire wear on with a limit above a new tire's tread: the wear phase asks the cars in, call by call as ours.
     setenv("GT4R_AI_PITCHECK", "1", 1);
@@ -133,7 +124,7 @@ TEST(ai_pits_asked_by_the_wear) {
 }
 
 TEST(ai_pits_on_our_session) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // Two cars at Tsukuba, car 0 sent in at 20 s: down the pit lane, the stop line, 12 s standing, back to racing.
     const std::vector<std::string> labels{"s500_63", "ka_01"};
@@ -166,7 +157,7 @@ TEST(ai_pits_on_our_session) {
 }
 
 TEST(ai_pits_bspec_stop_as_the_reference) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The reference's Family Car Cup stop (26-endurance, fc_pitwindow): the B-spec car asked in, the pit menu's choice waited
     // for 300 steps at the hold's 721, then made for it (both tires, fuel), 721 steps more; out on the pit lane.
@@ -206,7 +197,7 @@ TEST(ai_pits_bspec_stop_as_the_reference) {
 // The pit notice (event 1) is for every car. START (event 6) follows the driver leaving the pits, including
 // a switch from B-spec to A-spec in the pit menu.
 TEST(ai_pits_exit_start) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const sim::Program program = sim::Program::load(*disc);
     const std::vector<std::string> labels{"ka_01"};
@@ -241,7 +232,7 @@ TEST(ai_pits_exit_start) {
 }
 
 TEST(ai_pits_online_boxes) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // Two machines of an online race at Tsukuba: each its own car 0, the other car 1. By their number both own cars would
     // take one box; by their places on the race's grid each machine gives each car the same box, and the two differ.
@@ -259,4 +250,196 @@ TEST(ai_pits_online_boxes) {
     CHECK(by_number.car(0).box == 8 && by_number.car(1).box == 7);
     CHECK(pole.car(0).box == behind.car(1).box && pole.car(1).box == behind.car(0).box);
     CHECK(pole.car(0).box != behind.car(0).box);
+}
+
+// Every car of a field of 32 has one of the line's six boxes; the program's six cars keep theirs.
+TEST(ai_pits_big_field_boxes) {
+    Disc* disc = test::known_gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    const std::vector<std::string> labels{"s500_63", "ka_01"};
+    auto session = sim::Session::open(*disc, "tsukuba", labels);
+    std::vector<size_t> computer{0, 1};
+    auto field = sim::ai::Field::open(*disc, "tsukuba", *session, computer);
+    const sim::Program program = sim::Program::load(*disc);
+    sim::ai::PitStops pits(*field, program, 32);
+    std::vector<int> used(9, 0);
+    for (int i = 0; i < 32; ++i) {
+        const int box = pits.car(size_t(i)).box;
+        CHECK(box >= 3 && box <= 8);
+        if (i < 6) CHECK(box == 8 - i);
+        else CHECK(box != 8); // (the player's own)
+        if (box >= 3 && box <= 8) ++used[size_t(box)];
+    }
+    for (int box = 3; box < 8; ++box) CHECK(used[size_t(box)] == 6 || used[size_t(box)] == 7);
+}
+
+TEST(ai_pits_extended_grid) {
+    Disc* disc = test::known_gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    // At Tsukuba the back rows start around the bend beside pit entry.
+    // Let the rear rows clear the pit entry before asking all cars for service together.
+    constexpr size_t count = 32;
+    static constexpr int opponent_boxes[] = {7, 6, 5, 4, 3};
+    const std::vector<std::string> labels(count, "ka_01");
+    auto session = sim::Session::open(*disc, "tsukuba", labels);
+    std::vector<size_t> computer;
+    for (size_t i = 0; i < count; ++i) computer.push_back(i);
+    auto field = sim::ai::Field::open(*disc, "tsukuba", *session, computer);
+    auto hooks = sim::ai::session_pit_hooks(*session);
+    std::array<int, count> tires{}, held{};
+    hooks.new_tire = [&, fit = hooks.new_tire](size_t i, int wheel) {
+        tires[i] |= 1 << wheel;
+        fit(i, wheel);
+    };
+    sim::ai::PitStops pits(*field, sim::Program::load(*disc), count, hooks);
+    const auto expected_box = [](size_t i) { return i == 0 ? 8 : opponent_boxes[(i - 1) % 5]; };
+    for (size_t i : computer) CHECK(pits.car(i).box == expected_box(i));
+    std::vector<race::CarInput> inputs(count);
+    for (int left = sim::Session::kHoldSteps; left > 0; --left) field->step(*session, inputs, -1, u32(left));
+    int contacts = 0, done_at = 0;
+    bool shared = false;
+    for (int step = 0; step < 60 * 240; ++step) {
+        if (step == 40 * 60)
+            for (size_t i : computer) {
+                CHECK(field->kind(i) == 0);
+                pits.request(i);
+            }
+        pits.before(*field, inputs);
+        field->step(*session, inputs);
+        for (const auto& hit : session->car_contacts())
+            if ((session->record(size_t(hit.struck)).x535 & 0x10) || (session->record(size_t(hit.striker)).x535 & 0x10) ||
+                field->kind(size_t(hit.struck)) == 3 || field->kind(size_t(hit.striker)) == 3) ++contacts;
+        pits.after(*session, *field);
+        bool done = true;
+        unsigned occupied = 0;
+        for (size_t i : computer) {
+            if (pits.car(i).hold) {
+                ++held[i];
+                const unsigned box = 1u << expected_box(i);
+                if (occupied & box) shared = true;
+                occupied |= box;
+            }
+            if (!held[i] || field->kind(i) != 0) done = false;
+        }
+        if (done) {
+            done_at = step + 1;
+            break;
+        }
+    }
+    std::printf("  32 cars at Tsukuba: %d contacts, all left at %d steps, shared %d\n", contacts, done_at, int(shared));
+    CHECK(shared && contacts == 0 && done_at > 0);
+    for (size_t i : computer) {
+        CHECK(pits.car(i).box == expected_box(i));
+        CHECK(pits.stops(i) == 1 && held[i] == 721);
+        CHECK(tires[i] == 15 && field->kind(i) == 0);
+    }
+}
+
+TEST(pit_collision_release) {
+    using namespace sim::collide;
+    course::Runway road;
+    sim::RoadGround ground(road);
+    Walls walls(road, ground);
+    std::vector<Body> bodies(2);
+    std::vector<CarIn> inputs(2);
+    for (size_t i = 0; i < 2; ++i) {
+        build(bodies[i], int(i), F(2.f), F(2.f), F(2.f), F(1200.f), F(1600.f));
+        inputs[i].dt = F(1.f / 60);
+    }
+    pair_tables(bodies);
+    // Car 0 has a point held against car 1 as car 1 enters the lane.
+    auto& point = bodies[0].p[0];
+    point.flags = 2, point.other = 1;
+    inputs[1].pit_lane = true;
+    step_all(bodies, inputs, walls);
+    CHECK(!(point.flags & 2));
+    CHECK(bodies[0].enabled && !bodies[1].enabled);
+    // Still inside the other car at exit. A crossing at right angles also overlaps.
+    inputs[1].pit_lane = false;
+    step_all(bodies, inputs, walls);
+    CHECK(!bodies[1].enabled && bodies[1].pit_ghost);
+    bodies[1].have_points = 0, bodies[1].heading = F(1.5707963f), bodies[1].cx = F(2.5f);
+    step_all(bodies, inputs, walls);
+    CHECK(!bodies[1].enabled);
+    // Just clear of the other car, even though the bounding circles still overlap.
+    bodies[1].have_points = 0, bodies[1].cx = F(3.1f);
+    step_all(bodies, inputs, walls);
+    CHECK(bodies[1].enabled && !bodies[1].pit_ghost);
+    inputs[1].ghost = true;
+    step_all(bodies, inputs, walls);
+    CHECK(!bodies[1].enabled && !bodies[1].pit_ghost);
+}
+
+TEST(pit_collision_keeps_walls) {
+    using namespace sim::collide;
+    course::Runway road;
+    road.wall_vertices = {{{1.1f, 2, 10}, 2}, {{1.1f, 2, -10}, 0xffff}};
+    road.wall_indices = {0};
+    road.triangles.resize(1);
+    road.triangles[0].flags = 1u << 24;
+    sim::RoadGround ground(road);
+    Walls walls(road, ground);
+    std::vector<Body> bodies(1);
+    Body& b = bodies[0];
+    build(b, 0, F(2.f), F(2.f), F(2.f), F(1200.f), F(1600.f));
+    b.hint = 0, b.cz = F(2.5f), b.cvx = F(10.f), b.cvy = F(30.f);
+    std::vector<CarIn> inputs(1);
+    inputs[0].dt = F(1.f / 60), inputs[0].pit_lane = true;
+    std::vector<Hit> hits;
+    step_all(bodies, inputs, walls, &hits);
+    CHECK(!b.enabled && !hits.empty() && hits.front().kind == 0);
+}
+
+// The pit mark is on the car, including a remote pose. A request or the AI's approach alone is still solid.
+TEST(ai_pits_contact_scope) {
+    Disc* disc = test::known_gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    for (size_t count : {6u, 7u}) {
+        const std::vector<std::string> labels(count, "ka_01");
+        for (bool current : {false, true}) {
+            sim::Session::Options options;
+            options.pit_ghosting = current;
+            auto session = sim::Session::open(*disc, "tsukuba", labels, &options);
+            const bool ghost = current && count > 6;
+            auto remote = session->solo(1);
+            session->set_posed(1, true);
+            const auto mark = [](sim::Session& s, size_t i, size_t wheels, u8 kind) {
+                auto c = s.record(i);
+                c.x535 = u8((wheels ? 0x10 : 0) | (kind == 2 ? 8 : 0)), c.driver_kind = kind;
+                for (size_t w = 0; w < c.g.size(); ++w) {
+                    c.g[w].flags = w < wheels ? 3 : 0; // wet pit pavement
+                    c.g[w].miss = 0;
+                }
+                s.load_state(i, c, s.gt4_record(i));
+            };
+            for (size_t wheels = 0; wheels < 4; ++wheels) {
+                mark(*session, 0, wheels, 0);
+                CHECK(!session->in_ghost_zone(0));
+            }
+            mark(*session, 0, 4, 0); // the player on the pit surface
+            mark(*remote, 0, 4, 4); // a remote car leaving
+            mark(*session, 2, 2, 2); // requested and straddling the edge, still solid
+            mark(*session, 3, 0, 3); // lifted off the surface for service
+            mark(*session, 4, 4, 0);
+            auto missed = session->record(4);
+            missed.g[2].miss = 1; // a missed query can retain the previous flags
+            session->load_state(4, missed, session->gt4_record(4));
+            session->pose(1, *remote);
+            session->step_once({});
+            for (size_t i : {0u, 1u, 3u}) {
+                CHECK(session->body(i).pit_ghost == ghost);
+                CHECK(bool(session->body(i).enabled) != ghost);
+                CHECK(!session->record(i).ghost);
+            }
+            CHECK(session->body(2).enabled && session->body(4).enabled);
+            mark(*remote, 0, 1, 4);
+            session->pose(1, *remote);
+            session->step_once({});
+            CHECK(session->body(1).pit_ghost == ghost); // keep the last wheel on exit
+            mark(*remote, 0, 0, 0);
+            session->pose(1, *remote);
+            session->step_once({});
+            CHECK(!session->body(1).pit_ghost && session->body(1).enabled);
+        }
+    }
 }

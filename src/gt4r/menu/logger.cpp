@@ -49,10 +49,7 @@ float area(float a, float b, float va, float vb, float lo, float hi) {
 
 std::string logger_time_text(s64 ms) {
     if (ms < 0 || ms >= 359999999) return "\x7F'\x7F\x7F.\x7F\x7F\x7F";
-    char b[40];
-    if (ms >= 3600000) std::snprintf(b, sizeof b, "%d:%02d'%02d.%03d", int(ms / 3600000), int(ms / 60000 % 60), int(ms / 1000 % 60), int(ms % 1000));
-    else std::snprintf(b, sizeof b, "%d'%02d.%03d", int(ms / 60000), int(ms / 1000 % 60), int(ms % 1000));
-    return b;
+    return time_text(u32(ms));
 }
 
 std::string logger_tenths(int v) {
@@ -247,8 +244,6 @@ struct LoggerControl : Object {
     LoggerControl() : Object("MLoggerControl") {}
 };
 
-std::shared_ptr<LiveWidget> widget_in(const Value& v) { return v.p ? std::dynamic_pointer_cast<LiveWidget>(v.p) : nullptr; }
-
 } // namespace
 
 // A value the face keeps (its control, progress, grab: widget_class_member).
@@ -326,11 +321,10 @@ void install_logger_natives(Runtime& rt, script::Module& menu) {
             return text(std::to_string(whole(ps * u.factor + 0.5f)) + u.name); // ("%d%s", 0x4729A0, 0x4726B8)
         });
         // The faces it writes each picture (+0x8C, +0x94, +0x9C).
-        auto faces = [L](std::shared_ptr<LiveWidget>* slot) {
-            return [L, slot](Vm&, const Value&, Args a) {
+        auto faces = [](std::shared_ptr<LiveWidget>* slot) {
+            return [slot](Vm&, const Value&, Args a) {
                 const s32 t = arg_int(a, 0, -1);
-                if (t >= 0 && t < 2 && a.size() > 1) slot[t] = widget_in(a[1]);
-                (void)L;
+                if (t >= 0 && t < 2 && a.size() > 1) slot[t] = a[1].as<LiveWidget>();
                 return Value{};
             };
         };
@@ -338,7 +332,7 @@ void install_logger_natives(Runtime& rt, script::Module& menu) {
         o->method("setSpeedCurrent", faces(L->speed_face));
         o->method("setSpeedAverage", [](Vm&, const Value&, Args) { return Value{}; }); // (no page gives it a face)
         o->method("setCourseMap", [L](Vm&, const Value&, Args a) {
-            if (!a.empty()) L->map_face = widget_in(a[0]);
+            if (!a.empty()) L->map_face = a[0].as<LiveWidget>();
             return Value{};
         });
         o->set("mode", Value::integer(1)); // (0x618718: 1 from the sequence)
@@ -370,9 +364,7 @@ void step_logger_face(Runtime& rt, LiveWidget& face) {
             if (auto* o = dynamic_cast<Object*>(p.p.get())) o->set("value", Value::number(L->progress_of ? float(L->progress_at) / float(L->progress_of) : 0.0f));
         }
     } else if (face_value(face, "grab").truthy() && rt.current_page() == face.page()) {
-        float sticks[4];
-        for (int i = 0; i < 4; ++i) sticks[i] = rt.pad().sticks[i];
-        L->input(sticks);
+        L->input(rt.pad().sticks);
     }
     // The tracks' times and speeds at the middle.
     for (int t = 0; t < 2; ++t) {

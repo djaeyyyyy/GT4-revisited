@@ -23,9 +23,17 @@ struct WorldRecord {
     u32 steps = 0;
     std::vector<race::Vec3> end; // each car's place after the log's last step
 
-    // The layout's version: a record of another is refused (its race would not run the same).
+    // The layout's version: a record of another is refused (its race would not run the same). kVersionTireWear appends
+    // the tire wear setting after the setup's fields; kVersionFuelUsage appends the fuel usage setting after it.
+    // kVersion records have Default tire wear and fuel usage; kVersionTireWear records have Default fuel usage.
     static constexpr u32 kVersion = 1;
+    static constexpr u32 kVersionTireWear = 2;
+    static constexpr u32 kVersionFuelUsage = 3;
+    static constexpr u32 kEventVersion = 4; // wear, fuel and offline event rules
+    static constexpr u32 kPitGhosting = 0x100; // new collision rule, independent of the record layout
     Bytes encode() const;
+    // The same format with the log supplied by the live writer. Only borrowed for this call.
+    Bytes encode_with_log(ByteSpan bytes) const;
     // Throws FormatError.
     static WorldRecord decode(ByteSpan b);
 };

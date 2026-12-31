@@ -105,7 +105,6 @@ private:
                      "choose the file",
                          [this, ap] { go_ = [this, ap] { window_.open_file(*ap, kFiles, SDL_arraysize(kFiles)); }; });
         rows_.action("Back to the game", "nothing transferred", "back", [this] { go_ = [this] { give({}); }; });
-        if (rows_.selected < 0) rows_.selected = 0;
     }
 
     void take_file(App&, const std::string& path) {

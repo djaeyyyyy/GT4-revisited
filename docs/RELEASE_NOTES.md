@@ -1,3 +1,73 @@
+# GT4 Revisited 0.5.0
+
+The built-in [GameBanana](https://gamebanana.com/games/26837) browser lets you find, install and update mods right in GT4. Earn RetroAchievements in Casual Mode and track your progress as you play. Online hosts can now set the starting grid for each race.
+
+**Before updating**, finish suspended races in the build that saved them. Your career saves carry over. Everyone in an online lobby needs 0.5.
+
+## Built-in GameBanana mod browser
+
+- In [Settings → Mods → Browse Mods](PLAYING.md#gamebanana-mods), filter the GT4 catalog by category, search by title or author, and preview screenshots and files. **Download & review** shows the destination before installation. **Check for updates** finds newer files. Compatible single-mod updates keep your priority, preferences and settings (#947).
+- Open [Mod settings](PLAYING.md#installed-mod-settings) for local, GameBanana and RecompLauncher installs. Adjust options and shader parameters, reset one value or all defaults, then save or discard the changes. Script permissions stay separate from the pack's on/off switch.
+
+## RetroAchievements in Casual Mode
+
+- Open [RetroAchievements](PLAYING.md#retroachievements) on the home menu or go to **Settings → Disc & saves → RetroAchievements → Casual Mode**. Sign in and wait for your unlocked count before starting a challenge. Return to the same page to check progress or filter by **All**, **Locked** or **Unlocked** (#948).
+- US and European GT4 discs share a set. Spec II 1.10 has its own. Prologue and the unmodified Online Public Test are unsupported. Hardcore and leaderboard submissions are disabled.
+- Live play counts. Loading a save cannot award past wins. Replays, demonstrations and mod races earn no race achievements. **Custom campaigns turn achievements off for the entire session**, including test runs.
+
+## Host-selected starting grids
+
+Open [Online battle](PLAYING.md#racing-others-online-battle) and select **Starting grid** above the driver list. The lobby now shows everyone in starting order beside the course and car previews. Your position is gold. Select a driver to see their car and connection details. Only the host can change the grid, with up to six places shared by players and CPU cars. Thanks to @STLcomet322 (#814).
+
+- **Join order** is the default. Players start in the order they joined. The starting place on the **CPU cars** page sets how many computer drivers go ahead of them.
+- **Manual** starts with the order on screen. Move any driver to any position. New arrivals go to the back.
+- **Random** draws a new grid for each race and redraws if the lineup changes. Previewing the grid or pressing **Ready** keeps the same draw.
+- **Results** puts the last race's winner on pole. **Reverse** puts the last finisher on pole. Both use join order for the first race. Drivers without a finish line up behind the finishers in either mode.
+
+In **Manual**, press Down to reach the drivers. Confirm a driver, move with Up or Down and confirm the destination. Back cancels the move. For a one-place change, press Left or Right on a driver. With a mouse or touchscreen, select a driver and a destination, or drag a row and release it on the highlighted position. Release outside the list to cancel.
+
+The game remembers the host's choice of mode. Each new room starts with fresh positions and results. Join by code with other 0.5.x players. For LAN or direct joins, use the same full version.
+
+## GT Mode campaigns
+
+- Open [Campaign creator](PLAYING.md#gt-mode-campaigns) to start with the disc's events, a blank career or another installed campaign. Arrange halls, set entry rules and prizes, change dealer stock and weekly used lots, and decide how licenses, missions, milestones and the ending unlock (#887).
+- Under **Events → All races**, choose 1–31 opponents, your starting place, lap multipliers from 2x to 8x, tire wear and fuel use. Individual race settings take precedence. Timed and Endurance events keep their length. Later championship rounds still line up by standings (#923, #943).
+- **Check campaign** finds broken references and unlocks. **Test campaign** opens a temporary career. **Export ZIP** packages it for other players. Installed campaigns have their own saves. Choose **Original GT Mode** to return to your regular career. See [Making a campaign](design/campaigns.md).
+
+## Racing and championships
+
+- Mod championships can now have up to 32 cars. In **Event creator → Prizes → Points system**, choose **Original**, **Top 10** or **Custom**. Set points through 32nd place, keep the same table across rounds and change the grid size without losing your scoring rules. Thanks to @19WAS85 (#931).
+- Large grids and results show six cars per page. Drivers beyond sixth now have their own pit boxes. Thanks to @Alejandro-Suarez-Rincon and @Alexun78 (#848, #892).
+- Quick Tune-up shows changes on your actual starting row. Championships now draw opponents from the correct race (#934, #884).
+- Set **Tire wear** and **Fuel usage** independently in Quick race and Event creator. Choose **Default**, **1x**, **2x** or **4x**. Dirt, snow and courses without pits keep both off. Thanks to @19WAS85 (#830).
+- Offline event authors can require service stops, change drivers at a stop, set refueling rates, add time penalties and adjust how computer drivers approach individual corners. Penalties affect the standings while recorded lap times stay as driven (#897).
+- Installed courses appear alongside the disc's courses in Arcade and GT Mode. Best laps and B-Spec marks for mod courses stay beside the save. Dealers, opponents and prize cars can use installed liveries. Garage cars keep their designs when you install more. Thanks to @MrGarapablo (#852, #826).
+- Guests can now download mod courses that use custom menu details in **Online battle**. The download keeps the host's course category, short name, translated descriptions, photos, thumbnails, map and logo. Older builds could refuse these courses (#950).
+
+## Race displays, cameras and effects
+
+- Approved Lua mods can add a shift gauge, lap delta, radar and timing tower, or label the peaks on an Engine Curve graph. Offline, they can direct B-Spec and replay cameras, adjust the field of view, save race results or add collision sparks when bodywork hits or scrapes a wall or car (#897, #924, #925).
+- In **Online battle → Race rules**, the host sets **Race display mods** before guests ready up. **Off** is the default. **Player only** allows personal instruments and timing. **Full** adds opponent data for radar and standings. Each driver still installs and approves their own scripts.
+
+## Mod cars, tuning and sound
+
+- Open **Settings → Mods → Car sound editor** to import recordings by RPM, adjust volume and loops, sweep through the layers and export engine or exhaust banks. Cars can have different exhaust sounds by muffler and their own turbo, blow-off, gearbox and backfire sounds (#936).
+- Mod authors can define factory equipment, available upgrades, prices, turbo or supercharger setup, eligible tuning shops and multicolor paint chips (#936, #941, #942).
+- Fixed gearboxes keep their ratios locked. Adjustable gearboxes use the mod's own ratios for automatic setup. Only racing gearboxes allow final drive adjustments (#939, #940).
+- Set camera positions for driving and replays, choose how yaw inertia is calculated and put a driver in an open body. Existing cars keep their previous inertia unless the author opts in. Chase cameras keep their distance, shadows fit the model and the last paint is available for sale. Thanks to @MrGarapablo (#869, #928, #929, #930, #942).
+- Lobby downloads can include the new sounds. Version 0.4 rejects those files and can calculate different handling for the same mod car. This is why 0.4 and 0.5 race separately even though both use protocol 8.
+
+## Controls, graphics and performance
+
+- **Pedal minimum** sets the lowest throttle or brake input when using touch position or pressure. Thanks to @impzr (#944).
+- Fixed dark patches on the Toyota Sera's windshield. On Vulkan and Metal, **Building shaders** prepares more car effects and enabled ray tracing before you drive (#945, #938).
+- CHD images open faster. The home screen skips loading the contents of every save, the garage prepares just the cars on the page, and Replay Theater builds a playlist in one pass. Large mod collections cause fewer pauses when opening car pages.
+- Restarting the same race reuses course and car models and large-grid positions. The game checks fewer road surfaces when placing cars and correcting driving lines. Pit crews and license staff also use less CPU time.
+- B-Spec skips rendering the covered race while the Race Monitor fills the screen. Minimized races draw at ten frames per second. The game now builds on 32-bit ARM again. Thanks to @fsanches (#847).
+- Online transfers adapt to the connection. Steady connections can start the countdown sooner, and joining by code can recover from a missed relay announcement.
+
+[All changes since 0.4.1](https://github.com/matt-pulsipher/GT4-revisited/compare/v0.4.1...v0.5.0)
+
 # GT4 Revisited 0.4.1
 
 This patch fixes an Android issue that could hold the game at 30 fps with a higher target selected. You can now choose **90 fps** or **120 fps** in **Settings → Display → Frame rate target** when your display offers the matching refresh rate at its current resolution.
@@ -50,7 +120,6 @@ Please report issues with this adaptation to [GT4 Revisited](https://github.com/
 - Suspend a single-player GT4 race and resume it later in the same build. Your career save carries over separately. Thanks to @aozerbe (#739).
 - On a touchscreen, tap **Resume** or **Delete** on the suspended race screen (#749).
 - Quick races and custom events can run without opponents (#729).
-- Mod single races and Quick Race custom races can field up to 31 opponents (32 cars). Championships, online races and the disc's own events stay at six.
 - The disc screen identifies more regional releases and flags untested images. See the [tested discs](https://github.com/matt-pulsipher/GT4-revisited#discs) and [player guide](PLAYING.md).
 - The game can read more original replays and best laps from PS2 saves.
 

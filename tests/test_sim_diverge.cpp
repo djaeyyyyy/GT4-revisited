@@ -6,7 +6,6 @@
 
 #include "diff.h"
 #include "gt4r/sim/ai/run.h"
-#include "gt4r/sim/program.h"
 
 #include <cmath>
 #include <cstdio>
@@ -14,12 +13,6 @@
 using namespace gt4r;
 
 namespace {
-
-Disc* gt4_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
 
 // The best lap of a run (0: none).
 double best(const std::vector<double>& laps) {
@@ -32,7 +25,7 @@ double best(const std::vector<double>& laps) {
 } // namespace
 
 TEST(ai_program_race_car_lap) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The Mazda 787B's driver: its downforce term (0x4673D8: the lift coefficients over the weight) and every decision
     // equal to the program's drivers' in the program's race.
@@ -62,7 +55,7 @@ TEST(ai_program_race_car_lap) {
 }
 
 TEST(ai_disc_seoul_lone_car_clean) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The NSX alone at Seoul Central: no spin (the drivers read the program's course distance), a lap near the program's.
     const diff::AiRunResult theirs = diff::run_ai(*disc, false, "seoul", {"nsx_r_02"}, 2);

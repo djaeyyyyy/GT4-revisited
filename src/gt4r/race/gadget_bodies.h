@@ -49,9 +49,9 @@ public:
         float front = 2.1f, rear = 2.1f, half_width = 0.85f;
     };
 
-    // Every body set at its place (0x3E2710): turned to the road's slope, a hull point on the road,
-    // resting.
+    // Every body set at its place (0x3E2710), resting.
     void reset(const Gadgets& g);
+    // The same, turned to the road's slope with a hull point on it (but kinds with flags & 2, or where no plane is found).
     void reset(const Gadgets& g, const course::Runway& road);
     // One step of `dt` seconds. Returns a mask of the cars (the first 32) that touched a body.
     unsigned step(const Gadgets& g, const course::Runway& road, std::span<const Car> cars, float dt);
@@ -64,6 +64,7 @@ public:
     // impulses are the step's own).
     void set_bodies(std::vector<Body> bodies) {
         bodies_ = std::move(bodies);
+        hull_cache_.assign(bodies_.size(), {});
         moved_ = false;
         for (const Body& b : bodies_) {
             if (b.pos.x != b.home.x || b.pos.z != b.home.z || b.awake || b.removed || b.spent != 0 || b.vel.x != 0 || b.vel.y != 0 ||
@@ -78,9 +79,15 @@ public:
     bool moved() const { return moved_; }
 
 private:
+    struct CachedHull {
+        std::array<course::Vec3, 8> pts{};
+        bool valid = false;
+    };
     bool ground_plane(Body& b, const course::Runway& road) const;
     void place(Body& b, const Gadgets::Kind& k, const course::Runway* road) const;
     std::vector<Body> bodies_;
+    std::vector<CachedHull> hull_cache_;
+    std::vector<u32> wall_cand_;
     std::vector<int> contacts_;
     std::vector<float> impulses_;
     bool moved_ = false;

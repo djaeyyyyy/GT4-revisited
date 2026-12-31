@@ -101,10 +101,10 @@ void FloatCensus::attach(Ee& ee) {
         for (const auto& [a, k] : kind_at) {
             const u32 op = ee.r32(a);
             if ((op >> 26) != 0x11) continue;
-            const u32 fs = (op >> 11) & 31, ft = (op >> 16) & 31, funct = op & 63;
+            const u32 fs = (op >> 11) & 31, ft = (op >> 16) & 31;
             auto* out = &special;
             const std::string kind = k;
-            ee.add_probe(a, [out, a, fs, ft, funct, kind](Ee& e) {
+            ee.add_probe(a, [out, a, fs, ft, kind](Ee& e) {
                 const u32 x = e.fpr[fs], y = e.fpr[ft];
                 const u32 ex = (x >> 23) & 255, ey = (y >> 23) & 255;
                 auto note = [&](const char* what) { ++(*out)[kind + " " + what][a]; };
@@ -125,7 +125,6 @@ void FloatCensus::attach(Ee& ee) {
                         if (sum <= 0) note("underflow product");
                     }
                 }
-                (void)funct;
             });
         }
     }

@@ -18,8 +18,10 @@
 
 #include "base/config.h"
 #include "base/file.h"
+#include "formats/png_writer.h"
 #include "vfs/vfs.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -45,14 +47,7 @@ std::string section_text(const Bytes& file, int slot) {
     return std::string(b.begin(), b.end());
 }
 
-bool throws(const std::function<void()>& f) {
-    try {
-        f();
-    } catch (const FormatError&) {
-        return true;
-    }
-    return false;
-}
+using test::throws;
 
 std::optional<Bytes> read_of(Disc& disc, const std::string& path) {
     const gt3r::Volume::Entry* e = disc.volume().find(path);
@@ -248,6 +243,70 @@ TEST(disc_course_recipe_parts_and_wet) {
     if (!checked) SKIP("needs a Gran Turismo 4 disc");
 }
 
+// Both the menu overrides and the original fallback fields survive a download.
+TEST(course_package_menu_metadata) {
+    const auto root = test::fresh("gt4r_course_package_metadata");
+    const auto mod = root / "host/mine", mods = root / "guest";
+    std::filesystem::create_directories(mod / "courses");
+    CHECK(gt3r::write_host_file((mod / "ring.crs").generic_string(), small_course("Ring", {})));
+    const std::vector<u32> photo_pixels(4, 0xff336699u), other_pixels(4, 0xffbb7711u);
+    const auto photo = gt3r::encode_course_png(2, 2, photo_pixels);
+    const auto other = gt3r::encode_course_png(2, 2, other_pixels);
+    CHECK(gt3r::write_host_file((mod / "photo.png").generic_string(), gt3r::encode_png_rgb(2, 2, photo_pixels)));
+    CHECK(gt3r::write_host_file((mod / "other.png").generic_string(), gt3r::encode_png(2, 2, other_pixels)));
+    gt3r::Vfs host(nullptr), guest(nullptr);
+    for (auto* vfs : {&host, &guest}) vfs->set_course_recipes(course::mod_course_recipes(nullptr));
+    auto format = net::gt4_course_format();
+    // The small file exercises native packaging. The disc test below checks a real road.
+    format.check = [](const gt3r::Vfs&, const std::string&, const gt3r::IniDocument&, const gt3r::game::CourseFileReader&) {
+        return std::string("road");
+    };
+    const std::string recipe = "[course]\nname = Ring\nbase = ring.crs\ncars = 4\n";
+    auto package = [&](const std::string& extra) {
+        CHECK(gt3r::write_host_file((mod / "courses/ring.ini").generic_string(), bytes_of(recipe + extra)));
+        host.scan_mods((root / "host").generic_string(), nullptr);
+        return gt3r::game::build_course_package(host, format, "ring");
+    };
+    const std::string description(300, 'a');
+    const auto pkg = package("category = circuit\nshort_name = R\nheight = 24\ndescription = " + description +
+                             "\n[pictures]\nphoto = photo.png\nlogo = photo.png\nthumb = other.png\nmap = other.png\n"
+                             "[menu]\nphoto = other.png\ndescription.ES = Un anillo.\nlength = 4100\nweek = 12\n");
+    const auto unpacked = gt3r::game::read_course_package(pkg.blob, guest, format, "ring", "Ring");
+    const auto dir = gt3r::game::install_mod_package(unpacked, pkg.offer.hash, mods.generic_string(), "Ring", "Host");
+    CHECK(dir);
+    if (!dir) return;
+    const std::string path = *dir + "/courses/ring.ini";
+    const auto ini = gt3r::IniDocument::load(path);
+    CHECK(ini);
+    if (!ini) return;
+    const auto menu = db::read_mod_course_menu(*ini, path);
+    CHECK(menu.category == db::ModCourseMenu::Category::World && menu.short_name == "R" && menu.height == 24);
+    CHECK(menu.description == description && menu.descriptions.at("ES") == "Un anillo.");
+    CHECK(menu.length == 4100 && menu.week == 12);
+    CHECK(gt3r::read_host_file(menu.photo) == other && gt3r::read_host_file(menu.logo) == photo);
+    CHECK(gt3r::read_host_file(menu.thumb) == other && gt3r::read_host_file(menu.map) == other);
+    CHECK(gt3r::read_host_file(*dir + "/" + ini->get("pictures", "photo").value()) == photo);
+    guest.scan_mods(mods.generic_string(), nullptr);
+    CHECK(gt3r::game::build_course_package(guest, format, "ring").blob == pkg.blob);
+
+    // A sender cannot choose a different installation path, even for another valid picture.
+    auto bad = pkg.blob;
+    const std::string ref = "inputs/menu_photo.png";
+    auto pos = std::search(bad.begin(), bad.end(), ref.begin(), ref.end());
+    CHECK(pos != bad.end());
+    if (pos != bad.end()) *pos = 'x';
+    CHECK(throws([&] { gt3r::game::read_course_package(bad, guest, format, "ring"); }));
+    CHECK(throws([&] { package("cars = 5\n"); }));
+    CHECK(throws([&] { package("unrecognized = value\n"); }));
+    CHECK(throws([&] { package("[mod]\npriority = 5\n"); }));
+    CHECK(throws([&] { package("[weather]\nrain = buckets\n"); }));
+    CHECK(throws([&] { package("[pictures]\nphoto = ../other.png\n"); }));
+    CHECK(throws([&] { package("[pictures]\nlogo = ring.crs\n"); }));
+    CHECK(throws([&] { package("[menu]\nextra = photo.png\n"); }));
+    CHECK(throws([&] { package("[menu]\nphoto = photo.png\nphoto = other.png\n"); }));
+    std::filesystem::remove_all(root);
+}
+
 // A recipe of disc labels includes none of their bytes. A separate road contribution
 // includes its drivers, and a stand-alone course gets portable paths in the download.
 TEST(disc_course_package) {
@@ -262,7 +321,8 @@ TEST(disc_course_package) {
     std::filesystem::create_directories(mod / "files/crs");
     auto write = [&](const char* name, const Bytes& bytes) { CHECK(gt3r::write_host_file((mod / name).generic_string(), bytes)); };
     write("courses/rain_cup.ini", bytes_of("[course]\nname = Rain Cup\nbase = tsukuba\ncars = 4\n[conditions]\nroad = wet\n[weather]\nrain = heavy\n"));
-    write("courses/new_ring.ini", bytes_of("[course]\nname = Ring\n"));
+    write("courses/new_ring.ini", bytes_of("[course]\nname = Ring\nshort_name = R\ncategory = circuit\ndescription = A ring.\n"
+                                          "height = 24\n"));
     write("courses/parts.ini", bytes_of("[course]\nbase = autumn\n[parts]\nroad = files/crs/new_ring\n"));
     write("courses/no_drivers.ini", bytes_of("[course]\nbase = own.crs\n"));
     const auto course = read_of(*disc, "crs/tsukuba"), drivers = read_of(*disc, "crs/tsukuba.ad");
@@ -295,7 +355,10 @@ TEST(disc_course_package) {
     }
     db::SpecDb db([&](const std::string& p) { return guest.read(p); }, [&](const std::string& dir) { return guest.list_dir(dir); }, "american");
     CHECK(db.mod_courses().size() == 5);
-    for (const auto& c : db.mod_courses()) CHECK(c.id && c.error.empty());
+    for (const auto& c : db.mod_courses()) {
+        CHECK(c.id && c.error.empty());
+        if (c.label == "new_ring") CHECK(c.menu.short_name == "R" && c.menu.description == "A ring." && c.menu.height == 24);
+    }
     std::filesystem::remove_all(root);
 }
 

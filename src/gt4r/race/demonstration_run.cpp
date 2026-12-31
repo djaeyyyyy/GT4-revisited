@@ -131,10 +131,7 @@ static DemonstrationRun run_test(Disc& disc, db::SpecDb& sdb, const std::string&
         LicenseRoad judge_road;
         if (program.release() == sim::Release::OnlineTest) {
             judge_road.lap = road->length, judge_road.has_distance = cs.way != 2, judge_road.has_pits = cs.pits;
-            if (judge_road.has_distance && judge_road.has_pits && ad) {
-                if (field) judge_road.set_pit_zone(field->lines());
-                else judge_road.set_pit_zone(sim::ai::CourseLines(*ad, session.ground(), sim::ai::Tables::load(program)));
-            }
+            if (judge_road.has_distance && judge_road.has_pits && ad) judge_road.set_pit_zone(field->lines());
         }
         Gadgets gadgets;
         GadgetBodies bodies;

@@ -7,6 +7,7 @@
 #include "gt4r/race/rim_texture_transfer.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace gt4r;
@@ -159,6 +160,23 @@ TEST(rim_texture_transfer_lines_the_wheels_up) {
     // A texel inside the showroom wedge (30 degrees, half way out): the race blue.
     const u32 x = u32((0.6f * std::cos(0.5236f) + 1) * 32), y = u32((0.6f * std::sin(0.5236f) + 1) * 32);
     CHECK((showroom.textures[0].rgba[y * 64 + x] & 0x00FFFFFFu) == 0x002020C0u);
+}
+
+TEST(rim_texture_transfer_sums_every_turn) {
+    // Two rings of multiples of 1/4096, whose products and sums a double holds exactly: each turn's sum against the plain one.
+    std::array<float, race::kTurnSteps> a, b;
+    u32 seed = 1;
+    const auto next = [&] { return float(int((seed = seed * 1664525u + 1013904223u) >> 19) - 4096) / 4096; };
+    for (float& v : a) v = next();
+    for (float& v : b) v = next();
+    const std::array<double, race::kTurnSteps> sums = race::turn_sums(a.data(), b.data());
+    int same = 0;
+    for (size_t turn = 0; turn < sums.size(); ++turn) {
+        double sum = 0;
+        for (size_t k = 0; k < a.size(); ++k) sum += double(a[k]) * double(b[(k + turn) % b.size()]);
+        same += sums[turn] == sum;
+    }
+    CHECK(same == race::kTurnSteps);
 }
 
 TEST(rim_texture_transfer_reaches_only_so_far) {

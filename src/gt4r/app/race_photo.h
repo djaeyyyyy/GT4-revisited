@@ -63,10 +63,6 @@ public:
     // The photo just taken as a film's settings and cameras (0x334FC8: FILM, and a PCAM a frame: the step shown's, the next's);
     // the race adds its cars.
     photo::film::Film film() const;
-    const race::photo::ShotCamera& camera() const { return camera_; }
-    size_t shot_count() const { return shots_.size(); }
-    size_t shot_index() const { return index_; }
-    int filter() const { return filter_; }
 
 private:
     enum class State { Finder, Exposing, Saved, Closed };

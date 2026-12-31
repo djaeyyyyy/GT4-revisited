@@ -2,6 +2,7 @@
 // parts, the row and the recorded pad frames from the disc, beside our run of it (race/demonstration_run_prologue.h): the first
 // step whose record differs, and the two runs' positions at intervals.
 
+#include "orig.h"
 #include "prologue_taps.h"
 
 #include "gt4r/formats/db/race_events.h"
@@ -18,9 +19,6 @@
 
 namespace gt4r::diff::prologue {
 
-namespace {
-
-// Row `id` of the plain table `name` (docs/formats/prologue.md "The car database").
 std::vector<u8> table_row(Disc& disc, const std::string& name, u32 id) {
     const gt3r::Volume::Entry* e = disc.volume().find("specdb/GT4_PROLOGUE1000/" + name + ".dbt");
     if (!e) return {};
@@ -35,17 +33,11 @@ std::vector<u8> table_row(Disc& disc, const std::string& name, u32 id) {
     return {};
 }
 
-} // namespace
-
 int run_demo(Disc& disc, const std::string& label, int limit) {
     namespace ex = gt3r::sim::exact;
     const sim::Program program = sim::Program::load(disc);
-    gt3r::Volume* vol = &disc.volume();
-    const auto read = [vol](const std::string& p) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* f = vol->find(p);
-        return f ? std::optional<Bytes>(vol->read(*f)) : std::nullopt;
-    };
-    db::SpecDb sdb(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const auto read = disc_reader(disc);
+    db::SpecDb sdb = open_db(disc);
     const std::optional<Bytes> file = read(replay::prologue::run_path(label));
     std::string err;
     const auto run = file ? replay::prologue::Run::parse(*file, replay::prologue::delta_bases(program), &err) : std::nullopt;

@@ -1,10 +1,13 @@
 #include "gt4r/menu/prize_roulette.h"
 
 #include "base/game_random.h"
+#include "base/log.h"
 #include "gt4r/formats/db/mod_events.h"
 #include "gt4r/menu/game_internal.h"
+#include "gt4r/menu/logger.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/runtime_internal.h"
+#include "gt4r/race/car_liveries.h"
 #include "gt4r/race/car_spec.h"
 
 #include <algorithm>
@@ -12,7 +15,6 @@
 
 namespace gt4r::menu {
 
-using script::Kind;
 using script::Value;
 using gt3r::game::CarGetRoulette;
 
@@ -36,11 +38,8 @@ bool cars_randomized(script::Vm& vm) {
     return !flag.is_nil() && (vm.integer(flag) & 1) != 0;
 }
 
-// getColorNum: the paints, less the last when the car's row hides it.
-int paint_count(GameNatives& n, const std::string& car) {
-    const ByteSpan row = n.db().car_row(car);
-    return std::max(int(n.db().spec(car).paints.size()) - (row.size() > 0x12 && (row[0x12] & 2) ? 1 : 0), 1);
-}
+// getColorNum's count of a car's paints (Database::paint_count), at least one.
+int paint_count(GameNatives& n, const std::string& car) { return std::max(n.db().paint_count(car), 1); }
 
 std::shared_ptr<PrizeRoulette> draw(GameNatives& n, Runtime& rt, const db::ModEventSeries& s) {
     ProgramRandom& random = n.random;
@@ -49,8 +48,9 @@ std::shared_ptr<PrizeRoulette> draw(GameNatives& n, Runtime& rt, const db::ModEv
     for (u64 k = rt.frame() % 13 + 1; k > 0; --k) random.step();
     auto r = std::make_shared<PrizeRoulette>();
     std::array<CarGetRoulette::Size, CarGetRoulette::kMaxCars> sizes{};
-    for (const auto& [car, paint] : s.prize_cars) {
-        if (r->cars.size() >= sizes.size()) break;
+    for (size_t i = 0; i < std::min(s.prize_cars.size(), sizes.size()); ++i) {
+        const std::string& car = s.prize_cars[i].first;
+        const int paint = prize_paint(n, s, i);
         const int paints = paint_count(n, car);
         CarGetRoulette::Size& z = sizes[r->cars.size()];
         z = {4500, 1400};
@@ -59,7 +59,14 @@ std::shared_ptr<PrizeRoulette> draw(GameNatives& n, Runtime& rt, const db::ModEv
             if (length > 1 && length < 12) z.length_mm = int(length * 1000);
             if (height > 0.5f && height < 4) z.height_mm = int(height * 1000);
         }
-        r->cars.push_back({car, paint < 0 ? std::min(int(random.next01() * float(paints)), paints - 1) : std::min(paint, paints - 1)});
+        // (without a paint, any of those shown or of the car's installed liveries, whose choices follow every paint of its own)
+        const int own = std::max(int(n.db().spec(car).paints.size()), 1);
+        // Count only choices that fit in the signed paint byte. Clamping the draw
+        // instead would give the last paint a ticket for every extra livery.
+        const int choices = paints + std::min(int(race::listed_liveries(*n.db().db, car).size()), std::max(0, 128 - own));
+        int drawn = paint < 0 ? std::min(int(random.next01() * float(choices)), choices - 1) : paint;
+        if (paint < 0 && drawn >= paints) drawn += own - paints;
+        r->cars.push_back({car, race::livery_of_pick(*n.db().db, car, drawn) ? drawn : std::min(drawn, paints - 1)});
     }
     const int count = int(r->cars.size());
     r->won = std::min(int(random.next01() * float(count)), count - 1);
@@ -109,12 +116,21 @@ float PrizeRoulette::blend() const {
 
 float PrizeRoulette::shade() const { return std::clamp(float(revealed_) / kLightPictures, 0.0f, 1.0f); }
 
-std::shared_ptr<PrizeRoulette> prize_roulette_of(const LiveWidget& face) {
-    const auto it = face.extras.find(kExtra);
-    if (it == face.extras.end()) return nullptr;
-    const auto cell = std::dynamic_pointer_cast<script::Variable>(it->second);
-    return cell ? cell->value.as<PrizeRoulette>() : nullptr;
+int prize_paint(GameNatives& n, const db::ModEventSeries& s, size_t i) {
+    const auto& [car, paint] = s.prize_cars[i];
+    int pick = paint;
+    if (i < s.prize_paints.size() && !s.prize_paints[i].empty()) {
+        std::vector<std::string> own;
+        for (const Database::Paint& p : n.db().spec(car).paints) own.push_back(p.name);
+        pick = race::pick_named(car, own, s.prize_paints[i]);
+        if (pick < 0) LOG_WARN("Mod event %s: its prize car %s has no paint or livery \"%s\": a random one", s.series.c_str(), car.c_str(), s.prize_paints[i].c_str());
+    }
+    if (pick > 127)
+        if (const auto* livery = race::livery_of_pick(*n.db().db, car, pick)) return livery->finish;
+    return pick;
 }
+
+std::shared_ptr<PrizeRoulette> prize_roulette_of(const LiveWidget& face) { return face_value(face, kExtra).as<PrizeRoulette>(); }
 
 void end_prize_roulette(LiveWidget& face) { face.extras.erase(kExtra); }
 

@@ -109,6 +109,8 @@ and Prologue's games stand beside each other by their products). Gran Turismo 4 
 its saved games, replays, photos and options are in a folder of their own, `spec-ii/` (`own_games_folder`, `App::games_dir`). Each stays in the game's own format, so any of them goes onto a
 card (`export_card`) and a card's comes in (`import_card`) as before; the saved games' page (`app/screen_saves.*`: the home screen,
 the title's Save Game, Prologue's save and load items) lists them, loads, starts a new one, exports, imports and deletes.
+A list needs a game's name, credits, day and number of cars: `GameSave::load_summary` makes the checks a load makes and leaves the
+garage file's car slots coded (a slot that does not decode never refuses a game). The home page reads only the game being played.
 `SaveLibrary::change_mark` tells a part that another one wrote a game.
 
 ## Without a card
@@ -425,8 +427,8 @@ shuffled by MT seeded with the generator's second draw. Back (0x1CB9B8) in the o
 1))` with `u` the draw's top 24 significant bits over 2^32 (single precision, toward zero: 0x579548),
 the product the EE's `mul.s` (u first; its multiplier gives the chopped product or, now and then, one
 below it, so a product just above a whole number can give one less: about one garage slot in 200
-has such a draw), and bits `i` and `j` swap (bit k is byte k / 8, mask `1 << (k % 8)`). Back: the same `j` list,
-swapped from `i = 1` up.
+has such a draw; a draw of 0 gives 0 on either multiplier), and bits `i` and `j` swap (bit k is byte
+k / 8, mask `1 << (k % 8)`). Back: the same `j` list, swapped from `i = 1` up.
 
 **A slot** (0x1CEAA8, read 0x1CEEC0): slot i at `0x40 + i x 0x500`: u32 T (a clock word), u32
 CRC-32 of the record's 0x4C0 bytes (0x4B8 and 8 zeros), then the record; the 0x4F8 bytes from
@@ -476,7 +478,7 @@ three match (0x43AA68); there is no version: another size is another program.
 | 0x361C0 | 0x2404 | Arcade's unlocked cars (u64 codes [1024], ascending, -1 after), courses ([128]), "all" (u32) | `available_*`, `all_available` |
 | 0x385D0, 0x386E0 | 0x108 each | favorite cars, courses: u32 limit (30), u32 count, u64 codes [32] | `favorite_*` |
 | 0x387F0 | 0x74 | presents given: a bit a race (0 .. 867), then a bit a time present | `presents` |
-| 0x38870 | 0x88 | the championship left (0x119BD8): its label char[0x20], u8 kept (1: left in the middle), u8 races run, u8 the last race's number from 0 (the race count - 1: 0x3EF0E8 makes it from the label's third and fourth digits from the end, 0x3EF330 ends the series when the races run reach it; ours reads the count from the label, so a byte holding the count instead reads the same), 5 bytes, then six entrants {u64 a code, s32 paint, s32 points}: the player first, by the car's code; an opponent by its ENEMY_CARS row's code (table 0x26, the row it was drawn as; ✔ a Grand Tour left after its first race on Spec II); ours reads a car's code there too | `suspended_*`, `series`, `championship_rest` |
+| 0x38870 | 0x88 | the championship left (0x119BD8): its label char[0x20], u8 kept (1: left in the middle), u8 races run, u8 the last race's number from 0 (the race count - 1: 0x3EF0E8 makes it from the label's third and fourth digits from the end, 0x3EF330 ends the series when the races run reach it; ours reads the count from the label, so a byte holding the count instead reads the same), 5 bytes, then six entrants {u64 a code, s32 paint, s32 points}: the player first, by the car's code; an opponent by its ENEMY_CARS row's code (table 0x26, the row it was drawn as; ✔ a Grand Tour left after its first race on Spec II); ours reads a car's code there too. The stock block still holds six entrants; a mod championship with more keeps entrants 6..N in the `.modevents` or campaign companion `@entrants`/`@entrant` lines (ours) | `suspended_*`, `series`, `championship_rest` |
 | 0x38900 | 0x24 | used cars sold: 256 bits, the week they belong to | `used_sold`, `used_week` |
 | 0x38930 | 0x11C0 | the options (Option +8: its size 0x11C0, then the fields; the play lists and the fields below) | `options`, `bgm_playlist`, `slide_playlist`, `monitor_params` |
 | 0x39AF0 | 4 | the zone (0 UNDEF, 1 JP, 2 US, 3 UK, 4 EU, 5 KR) | `options["game_zone"]` |
@@ -591,6 +593,12 @@ Skill (0x4680D8) 0 .. 10000, weighed by the program's 0x623E40 (8 .. 15). ✔ Eq
 
 A free place: FF x 8, 0, 0, 0, 0x3FF. A car sold keeps its place (bit 0 cleared); the list is
 never packed. A car never driven is the car as sold in its paint, with its odometer.
+
+Revisited writes the factory paint in the garage list, all three settings sheets and the purchase or sale
+diary entry. The `.modevents` file next to the card folder, or the campaign companion, holds
+`@garage_livery <slot> <serial> <car code> <day> <paint> "<mod/folder>"`. The serial is the one in the
+game data. The loader checks the garage key, serial and slot details before looking up the ID in the current
+paint list. An unavailable ID survives a save so the car can wear the livery again.
 
 ### The car record (0x4B8; CarGarage 0x43DC20)
 

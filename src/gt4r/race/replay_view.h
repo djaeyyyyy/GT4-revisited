@@ -34,10 +34,10 @@ public:
     Events step(const ReplayPad& pad);
 
     ReplayStyle style() const { return style_; }
-    // The car's own cameras (the manager's mode 2); else the course's (mode 1), or Dive's.
     // The race's display shown, and (Prologue's) the pedals' monitor in it.
     bool display() const { return style_ == ReplayStyle::Display || style_ == ReplayStyle::Pedals; }
     bool pedals() const { return style_ == ReplayStyle::Pedals; }
+    // The car's own cameras (the manager's mode 2); else the course's (mode 1), or Dive's.
     bool ride_on() const { return ride_on_ && style_ != ReplayStyle::Dive; }
     int mount() const;
     bool look_back() const;

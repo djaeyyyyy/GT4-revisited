@@ -502,11 +502,10 @@ const MenuCars::ModelSet* MenuCars::model_set(menu::Project* project, const std:
                     ModelSet& set = *it->second;
                     set.bones = mdls::read_bones(*f);
                     set.symbols = mdls::read_symbols(*f);
-                    if (!set.bones.empty()) {
-                        set.skin = mdls::SkinTable::of(*f);
+                    const mdls::SkinTable skin = set.bones.empty() ? mdls::SkinTable{} : mdls::SkinTable::of(*f);
+                    if (!skin.empty())
                         for (const mdls::Symbol& sym : set.symbols)
                             if (sym.name == "SKINNING") set.skinned_model = int(sym.value);
-                    }
                     const u32 count = rd16(*f, 0x16);
                     for (u32 i = 0; i < count && i < 16; ++i) {
                         gt3r::gtm1::Options mo;
@@ -529,7 +528,7 @@ const MenuCars::ModelSet* MenuCars::model_set(menu::Project* project, const std:
                                     for (u32& c : m.textures[t].rgba) c |= 0xFF000000u;
                         }
                         set.models.push_back(std::make_unique<render::GpuModel>(*app_.gpu(), m));
-                        set.stored.push_back(set.bones.empty() ? gt3r::scene::Model{} : std::move(m));
+                        if (int(i) == set.skinned_model) set.skin = race::FigureSkin(m.meshes, skin);
                     }
                 }
             } catch (const std::exception& e) {
@@ -652,18 +651,12 @@ void MenuCars::add_model_motions(Face& f, const menu::CarFaceSettings& s, const 
             out.push_back(it);
         }
         // The skinned model moved by the bones.
-        if (set->skinned_model >= 0 && size_t(set->skinned_model) < set->stored.size() && !set->skin.empty()) {
-            const mdls::Palette pal = menu::palette(set->bones, nodes);
-            std::vector<gt3r::scene::Mesh> meshes;
-            mdls::pose(set->stored[size_t(set->skinned_model)].meshes, set->skin, pal, meshes);
-            std::unique_ptr<render::GpuModel>& g = f.posed[e];
-            if (!g) g = std::make_unique<render::GpuModel>(*app_.gpu(), *set->models[size_t(set->skinned_model)]);
-            if (g->update_geometry(meshes)) {
-                render::DrawItem it{g.get(), Mat4::identity(), 0};
-                it.sphere_map = true;
-                it.alpha = fade;
-                out.push_back(it);
-            }
+        if (set->skinned_model < 0 || size_t(set->skinned_model) >= set->models.size()) continue;
+        if (const render::GpuModel* g = f.posed[e].pose(*app_.gpu(), *set->models[size_t(set->skinned_model)], set->skin, menu::palette(set->bones, nodes))) {
+            render::DrawItem it{g, Mat4::identity(), 0};
+            it.sphere_map = true;
+            it.alpha = fade;
+            out.push_back(it);
         }
     }
 }
@@ -1054,7 +1047,6 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
     for (float& k : o.clear) k = 0;
     o.composite_alpha = std::clamp(m.cur_alpha * opacity, 0.0f, 1.0f);
     o.sort_blended = true;
-    o.gt3_lighting = true;
     if (app_.db() && !app_.db()->prologue()) race::use_gt4_light_model(o); // (the cars' glints seen from the camera)
     // The stage's lights from light.mot at its time (CustumLightPosition 0x1D6C98): each one's place
     // as the direction toward it, in the world, with its ambient, diffuse and specular; the global
@@ -1103,7 +1095,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
     if (stage_lights) sh = stage_shadow;
     // (set_shadow makes the shadows' models anew: only when the look changes; the light's
     // direction is set apart, every picture.)
-    if (std::memcmp(&sh, &c->shadow, sizeof sh) != 0 || !c->shadow_set) c->visual->set_shadow(sh), c->shadow = sh, c->shadow_set = true;
+    if (!c->shadow_set || sh != c->shadow) c->visual->set_shadow(sh), c->shadow = sh, c->shadow_set = true;
     c->visual->set_shadow_shear(shear);
     items_.clear();
     // The backdrops' picture stands under the car's, whose own alpha fades only the car and its shadow (0x1D6378).
@@ -1205,7 +1197,6 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         // only from the top surface over each point. The layers go into shadow_items_.
         shadow_items_.clear();
         std::vector<render::DrawItem> thrown;
-        c->visual->set_shadow_shear(shear);
         c->visual->add_shadow_items(thrown, state);
         if (thrown.size() < 2) {
             shadow_items_.insert(shadow_items_.end(), thrown.begin(), thrown.end());
@@ -1329,8 +1320,6 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         } else {
             items_.insert(items_.end(), shadow_items_.begin(), shadow_items_.end());
         }
-        if (stage_cmd) SDL_SubmitGPUCommandBuffer(stage_cmd), stage_cmd = nullptr;
-        if (backdrop_pending) composite_backdrops(page_rect, opacity);
     }
     if (stage_cmd) {
         SDL_SubmitGPUCommandBuffer(stage_cmd);

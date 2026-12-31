@@ -61,7 +61,6 @@ void LicenseScene::build_set(ByteSpan set, Set& out, const char* name) {
     if (!mdls::is_mdls(set)) throw FormatError("license scene file without its men");
     out.bones = mdls::read_bones(set);
     out.symbols = mdls::read_symbols(set);
-    out.skin = mdls::SkinTable::of(set);
     for (const mdls::Symbol& s : out.symbols)
         if (s.name == "SKINNING") out.skinned = int(s.value);
     const u32 count = mdls::read_header(set).models;
@@ -75,7 +74,7 @@ void LicenseScene::build_set(ByteSpan set, Set& out, const char* name) {
         bool any = false;
         for (const scene::Mesh& mesh : m.meshes) any |= !mesh.indices.empty();
         if (!any) continue;
-        if (int(i) == out.skinned) out.stored = m;
+        if (int(i) == out.skinned) out.skin = FigureSkin(m.meshes, mdls::SkinTable::of(set));
         out.models[i] = std::make_unique<render::GpuModel>(*ctx_, m);
     }
 }
@@ -118,7 +117,7 @@ void LicenseScene::place_men(int index) {
 void LicenseScene::start(const std::vector<course::Runway::Place>& places, const CarSizes& car, Height height) {
     places_ = places, car_ = car, height_ = std::move(height);
     on_ = !places_.empty();
-    result_ = 0, state_ = was_ = 0, clock_ = 0;
+    result_ = 0, state_ = 0, clock_ = 0;
     brightness_ = 1, fade_rate_ = 0;
     camera_sequence_ = -1, camera_time_ = 0;
     shot_on_ = shot_before_on_ = false;
@@ -158,7 +157,7 @@ bool LicenseScene::step(float dt) {
         if (size_t(m.sequence) < seqs.size()) m.time = advance(seqs[size_t(m.sequence)], m.time, dt);
     }
     bool arrived = false;
-    was_ = state_;
+    const int was = state_;
     if (result_ != 0) {
         if (state_ == 0) {
             clock_ += dt;
@@ -182,8 +181,8 @@ bool LicenseScene::step(float dt) {
             if (kFadeIn <= clock_) state_ = 3, clock_ = 0;
         }
         // The race's picture (0x3BC6E0): fading out over 2 s as state 1 begins, in over 1 s as state 2 begins.
-        if (state_ == 1 && was_ != 1) fade_rate_ = -1 / kFadeOut;
-        if (state_ == 2 && was_ != 2) fade_rate_ = 1 / kFadeIn;
+        if (state_ == 1 && was != 1) fade_rate_ = -1 / kFadeOut;
+        if (state_ == 2 && was != 2) fade_rate_ = 1 / kFadeIn;
     }
     brightness_ = std::clamp(brightness_ + fade_rate_ * dt, 0.0f, 1.0f);
     step_camera(dt);
@@ -215,7 +214,6 @@ bool LicenseScene::camera(CameraShot& out, bool before) const {
 
 void LicenseScene::add_items(std::vector<render::DrawItem>& items) {
     if (!on_ || !drawn_ || !ctx_) return;
-    std::vector<scene::Mesh> meshes;
     for (int k = 0; k < kMen; ++k) {
         const Man& man = men_[size_t(k)];
         if (man.sequence < 0 || size_t(man.object) >= motions_.size()) continue;
@@ -231,10 +229,8 @@ void LicenseScene::add_items(std::vector<render::DrawItem>& items) {
                 items.push_back({set.models[s.value].get(), to * it->second, 0});
             }
             if (set.skinned < 0 || size_t(set.skinned) >= set.models.size() || !set.models[size_t(set.skinned)]) return;
-            mdls::pose(set.stored.meshes, set.skin, menu::palette(set.bones, nodes), meshes);
-            std::unique_ptr<render::GpuModel>& g = set.posed[size_t(k)];
-            if (!g) g = std::make_unique<render::GpuModel>(*ctx_, *set.models[size_t(set.skinned)]);
-            if (g->update_geometry(meshes)) items.push_back({g.get(), to, 0});
+            const render::GpuModel* g = set.posed[size_t(k)].pose(*ctx_, *set.models[size_t(set.skinned)], set.skin, menu::palette(set.bones, nodes));
+            if (g) items.push_back({g, to, 0});
         };
         if (shadows_ && shadow_.skinned >= 0) {
             // The shadow's figure thrown along the light, at most 1.5 m a metre, onto the road's plane under the man (0x408490,

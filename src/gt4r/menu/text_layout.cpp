@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace gt4r::menu {
 
@@ -23,12 +24,12 @@ std::map<std::string, FontSpacing> read_font_spacing(ByteSpan d) {
 }
 
 std::optional<std::array<TextColor, 4>> find_button_colors(ByteSpan d) {
-    static const u8 name[] = {'G', 'a', 'i', 'j', 'i', 0};
-    for (size_t at = 16; at + sizeof name <= d.size(); ++at) {
-        if (!std::equal(name, name + sizeof name, d.begin() + std::ptrdiff_t(at))) continue;
+    static constexpr char name[] = "Gaiji"; // (with its ending zero)
+    for (size_t at = 16; at + sizeof name <= d.size(); at += 8) { // (the program's names start on multiples of 8)
+        if (std::memcmp(d.data() + at, name, sizeof name) != 0) continue;
         // Four words 0x00BBGGRR, the colour's bytes in memory order red, green, blue.
         std::array<TextColor, 4> out{};
-        bool ok = (at % 8) == 0;
+        bool ok = true;
         for (size_t k = 0; k < 4 && ok; ++k) {
             const size_t w = at - 16 + k * 4;
             ok = d[w + 3] == 0 && (d[w] | d[w + 1] | d[w + 2]) != 0;
@@ -123,6 +124,18 @@ TextLayout lay_out(std::string_view s, const TextStyle& st, float x, float y, st
         prev = nullptr;
     };
 
+    auto kanji = [&](u32 code) {
+        Line& line = lines.back();
+        PlacedGlyph p;
+        p.font = nullptr, p.code = code, p.color = color;
+        p.x = line.pen + float(font.kanji_dx + (prev && !st.spacing.gt3 ? 1 : 0)) * sx, p.y = float(font.kanji_dy) * sy;
+        p.w = float(font.kanji_width) * sx, p.h = float(font.kanji_height) * sy;
+        p.sw = u16(st.kanji->cell_width), p.sh = u16(st.kanji->cell_height);
+        line.glyphs.push_back(p), line.spaces.push_back(line.space_count);
+        line.pen += float(st.spacing.wide_advance) * sx;
+        prev = nullptr;
+    };
+
     size_t i = 0;
     // By words (`justify_width`) each word's last letter steps the pen by its own width (0x245C90 draws them one by one).
     const bool words = st.justify_width > 0 && st.last_by_width;
@@ -190,15 +203,7 @@ TextLayout lay_out(std::string_view s, const TextStyle& st, float x, float y, st
             // after a glyph), then the font's wide step.
             const FontGlyph* fallback = nullptr;
             if (st.kanji && st.kanji->cell(c) >= 0) {
-                Line& line = lines.back();
-                PlacedGlyph p;
-                p.font = nullptr, p.code = c, p.color = color;
-                p.x = line.pen + float(font.kanji_dx + (prev && !st.spacing.gt3 ? 1 : 0)) * sx, p.y = float(font.kanji_dy) * sy;
-                p.w = float(font.kanji_width) * sx, p.h = float(font.kanji_height) * sy;
-                p.sw = u16(st.kanji->cell_width), p.sh = u16(st.kanji->cell_height);
-                line.glyphs.push_back(p), line.spaces.push_back(line.space_count);
-                line.pen += float(st.spacing.wide_advance) * sx;
-                prev = nullptr;
+                kanji(c);
                 continue;
             }
             // ❓ A full-width form no face has is drawn as its Latin letter (the US diary's
@@ -210,6 +215,11 @@ TextLayout lay_out(std::string_view s, const TextStyle& st, float x, float y, st
         }
         const FontGlyph* g = font.glyph(c);
         if (!g || !g->defined()) {
+            // Some CJK .kf faces store modifier symbols below U+0300 (e.g. U+02C7 in tw_menu.kf/cn_menu.kf).
+            if (st.kanji && st.kanji->cell(c) >= 0) {
+                kanji(c);
+                continue;
+            }
             space();
             continue;
         }

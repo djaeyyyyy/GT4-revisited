@@ -4,8 +4,8 @@
 #include "sim/program.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
-#include <cstring>
 
 namespace gt4r::photo::film {
 
@@ -24,11 +24,7 @@ u32 tag_of(const char tag[5]) { return u32(u8(tag[0])) | u32(u8(tag[1])) << 8 | 
 
 // ---------------------------------------------------------------------------------------------- the stream
 
-void Writer::f32_(float v) {
-    u32 b;
-    std::memcpy(&b, &v, 4);
-    u32_(b);
-}
+void Writer::f32_(float v) { u32_(std::bit_cast<u32>(v)); }
 
 void Writer::text(const std::string& s) {
     for (char c : s)
@@ -62,12 +58,7 @@ u32 Reader::u32_() {
     const u32 lo = u16_();
     return lo | u32(u16_()) << 16;
 }
-float Reader::f32_() {
-    const u32 b = u32_();
-    float v;
-    std::memcpy(&v, &b, 4);
-    return v;
-}
+float Reader::f32_() { return std::bit_cast<float>(u32_()); }
 Vec3 Reader::vec() {
     Vec3 v;
     v.x = f32_(), v.y = f32_(), v.z = f32_();
@@ -327,7 +318,6 @@ std::optional<rp::Skeleton> figure_of(ByteSpan payload, const Vec3& at, const Ve
         b.vec = ee(r.vec());
         if (plate(n)) b.left = ee(r.vec()), b.right = ee(r.vec());
     }
-    if (!r.ok()) return std::nullopt;
     return s;
 }
 

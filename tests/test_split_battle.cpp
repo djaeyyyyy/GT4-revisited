@@ -23,16 +23,6 @@
 
 using namespace gt4r;
 
-namespace {
-
-Disc* split_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
-} // namespace
-
 TEST(split_rules_from_options) {
     std::map<std::string, std::variant<s32, float, std::string>> options;
     race::SplitRules r = race::SplitRules::from_options(options);
@@ -107,7 +97,7 @@ TEST(split_gaps) {
 }
 
 TEST(disc_split_rules_bytes) {
-    Disc* disc = split_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const sim::Program program = sim::Program::load(*disc);
     db::SpecDb sdb = sim::ai::open_specdb(*disc);
@@ -153,7 +143,7 @@ TEST(disc_split_rules_bytes) {
 }
 
 TEST(disc_start_types) {
-    Disc* disc = split_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb sdb = sim::ai::open_specdb(*disc);
     gt3r::Volume* vol = &disc->volume();
@@ -204,7 +194,7 @@ TEST(disc_split_layouts) {
 // player's it is, and nothing with the boost off; a car past its finish goes to its driver (mode 3) and the other stays its
 // player's.
 TEST(disc_split_two_pads) {
-    Disc* disc = split_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     for (const int boost : {0, 2})
         for (const size_t leader : {size_t(0), size_t(1)}) {

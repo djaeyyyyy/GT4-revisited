@@ -1,6 +1,8 @@
 #include "gt4r/sim/ai/entrant.h"
+#include "gt4r/formats/db/event_paints.h"
 
 #include "base/ee_float.h"
+#include "gt4r/race/car_liveries.h"
 
 #include <algorithm>
 
@@ -72,6 +74,14 @@ int choice_count(db::SpecDb& db, const Equipment& eq) {
     return n;
 }
 
+// Equipment has only one byte for a factory finish. The full appearance
+// travels with the grid entry into preview, race, replay and series setup.
+static int factory_finish(const std::string& car, int paint, int count) {
+    if (paint >= count)
+        if (const auto p = db::installed_event_paint(car, paint)) return p->finish;
+    return paint;
+}
+
 bool opponent_equipment(db::SpecDb& db, const Program& program, const db::Opponent& o, Equipment& out) {
     const db::Table* cars = db.table("GENERIC_CAR");
     const db::Table* sets = db.table("DEFAULT_PARTS");
@@ -96,7 +106,8 @@ bool opponent_equipment(db::SpecDb& db, const Program& program, const db::Oppone
         if (const std::optional<EntrySettings> s = EntrySettings::read(params->row(o.param_id))) s->apply(out, true);
     computed_gears(db, program, out);
     // 0x445880: a paint the car has (-1 as well: 0xFF, the race's choice).
-    if (o.paint < paint_count(db, out)) out.set_b(0x18, u8(o.paint));
+    const int n = paint_count(db, out), finish = factory_finish(o.car, o.paint, n);
+    if (finish < n) out.set_b(0x18, u8(finish));
     return true;
 }
 
@@ -108,7 +119,8 @@ bool entry_equipment(db::SpecDb& db, const Program& program, const db::RaceEvent
                 return opponent_equipment(db, program, *o, out);
             }
     if (!stock_car(db, program, g.car, out)) return false;
-    if (g.paint >= 0 && g.paint < paint_count(db, out)) out.set_b(0x18, u8(g.paint));
+    const int n = paint_count(db, out), finish = factory_finish(g.car, g.paint, n);
+    if (finish >= 0 && finish < n) out.set_b(0x18, u8(finish));
     return true;
 }
 
@@ -155,6 +167,25 @@ F likeness(const PaintColour& a, const PaintColour& b) {
     return one < l ? one : l;
 }
 
+// Ours: a car with installed liveries (race/car_liveries.h) draws evenly among the paints it shows and them, those its
+// likes already wear in the grid left out while there are others; -1 for a car without any, whose paint the game's own way
+// chooses.
+int livery_draw(db::SpecDb& db, const std::vector<Equipment>& grid, size_t e, const std::function<float()>& random) {
+    const db::Labels* labels = db.labels("GENERIC_CAR");
+    const db::PartId car = grid[e].part(Equipment::Car);
+    const std::string* label = labels && car != db::kNoPart ? labels->label(db::part_row_id(car)) : nullptr;
+    const int liveries = label ? int(race::listed_liveries(db, *label).size()) : 0;
+    if (liveries <= 0) return -1;
+    std::vector<int> all, unworn;
+    for (int i = 0; i < choice_count(db, grid[e]); ++i) all.push_back(i);
+    const int own = paint_count(db, grid[e]);
+    for (int i = own; i < own + liveries && i <= 0x7F; ++i) all.push_back(i); // (the byte is read signed)
+    for (int i : all)
+        if (std::none_of(grid.begin(), grid.end(), [&](const Equipment& g) { return g.part(Equipment::Car) == car && g.b(0x18) == i; })) unworn.push_back(i);
+    const std::vector<int>& from = unworn.empty() ? all : unworn;
+    return from.empty() ? -1 : from[std::min(size_t(random() * float(from.size())), from.size() - 1)];
+}
+
 struct Candidate {
     int paint = 0;
     PaintColour colour;
@@ -167,6 +198,10 @@ void choose_paints(db::SpecDb& db, std::vector<Equipment>& grid, const std::func
     const F one = F::raw(0x3F800000);
     for (size_t e = 0; e < grid.size(); ++e) {
         if (grid[e].b(0x18) != 0xFF) continue;
+        if (const int pick = livery_draw(db, grid, e, random); pick >= 0) {
+            grid[e].set_b(0x18, u8(pick));
+            continue;
+        }
         // 0x40A6F0: every car's candidates: its paint when fixed, else each of its paints weighed down by 0.984375 a step.
         std::vector<std::vector<Candidate>> cands(grid.size());
         for (size_t j = 0; j < grid.size(); ++j) {
@@ -202,7 +237,7 @@ void choose_paints(db::SpecDb& db, std::vector<Equipment>& grid, const std::func
             mine[k].weight = mine[k].weight * (one / against);
             total = total + mine[k].weight;
         }
-        // 0x40A5A0: in rising weight (the equal kept in order), then each its share.
+        // 0x40A5A0: in rising weight (by swaps, which do not always keep equal weights in order), then each its share.
         for (size_t i = 1; i < mine.size(); ++i) {
             Candidate x = mine[i];
             for (size_t j = 0; j < i; ++j)

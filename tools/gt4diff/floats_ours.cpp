@@ -35,20 +35,6 @@ constexpr Co kCfg{0xF818};                // the conductor's configuration (CFG)
 constexpr Pa kRandom{0x874D50};          // the program's shared random stream
 constexpr Pa kAfterLineHeading{0x3491AC}; // 0x4649F0's return into the steering 0x348850 ($s1 = F, f0 the heading)
 
-// (as states.cpp reads them)
-ex::Aids read_aids(Ee& ee, u32 at) {
-    ex::Aids a;
-    auto f = [&](u32 o) { return F::raw(ee.r32(at + o)); };
-    a.a_gain = f(0x00), a.a_thr = f(0x04), a.d_gain = f(0x08), a.c_gain = f(0x10), a.c_thr = f(0x14), a.e_gain = f(0x18);
-    a.tcs_gain = f(0x20), a.tcs_lat_a = f(0x24), a.tcs_lat_b = f(0x28), a.tcs_scale = f(0x2C);
-    for (u32 k = 0; k < 2; ++k) {
-        a.a_wheels[k] = ee.r8(at + 0x0C + k), a.d_wheels[k] = ee.r8(at + 0x0E + k);
-        a.c_wheels[k] = ee.r8(at + 0x1C + k), a.e_wheels[k] = ee.r8(at + 0x1E + k);
-    }
-    for (u32 k = 0; k < 4; ++k) a.on[k] = ee.r8(at + 0x30 + k);
-    return a;
-}
-
 } // namespace
 
 struct OursBeside::Impl {
@@ -147,11 +133,7 @@ bool OursBeside::begin(Ee& ee, OrigRace& o, db::SpecDb& sdb, const std::string& 
                 std::vector<size_t> cars(size_t(o.cars));
                 for (size_t i = 0; i < cars.size(); ++i) cars[i] = i;
                 sim::ai::Pace pace;
-                gt3r::Volume* vol = &m.disc.volume();
-                const db::RaceEvents events(sdb, [vol](const std::string& p) -> std::optional<Bytes> {
-                    const gt3r::Volume::Entry* f = vol->find(p);
-                    return f ? std::optional<Bytes>(vol->read(*f)) : std::nullopt;
-                });
+                const db::RaceEvents events(sdb, disc_reader(m.disc));
                 for (const std::string& l : events.labels())
                     if (const auto ev = events.event(l); ev && ev->bytes == row) {
                         pace = sim::ai::pace_for(*ev);
@@ -228,8 +210,8 @@ bool OursBeside::begin(Ee& ee, OrigRace& o, db::SpecDb& sdb, const std::string& 
     return true;
 }
 
-// Every placed field of every car that differs.
-int OursBeside::compare(Ee& ee, const char* what) {
+// Every placed field of every car that differs (with `floats`, each word as a float too).
+int OursBeside::compare(Ee& ee, const char* what, bool floats) {
     Impl& m = *impl_;
     int n = 0;
     for (int i = 0; i < m.o->cars; ++i) {
@@ -244,7 +226,8 @@ int OursBeside::compare(Ee& ee, const char* what) {
             if (std::memcmp(a, b, sl.size) == 0) continue;
             u32 x = 0, y = 0;
             std::memcpy(&x, a, std::min<u32>(sl.size, 4)), std::memcpy(&y, b, std::min<u32>(sl.size, 4));
-            std::printf("  ours %s car %d: %s program %08X ours %08X (%g %g)\n", what, i, sl.name.c_str(), x, y, double(F::raw(x).host()), double(F::raw(y).host()));
+            if (floats) std::printf("  ours %s car %d: %s program %08X ours %08X (%g %g)\n", what, i, sl.name.c_str(), x, y, double(F::raw(x).host()), double(F::raw(y).host()));
+            else std::printf("  ours %s car %d: %s program %08X ours %08X\n", what, i, sl.name.c_str(), x, y);
             ++n;
         }
     }
@@ -280,17 +263,7 @@ void OursBeside::step(Ee& ee, const u8* record) {
         c.steer_angle = F::raw(ee.r32(D + car_off(sim::layout::kDriver + 0x30))).host();
         F thr = F::raw(ee.r32(D + car_off(sim::layout::kDriver + 0x34)));
         const u8 mode = ee.r8(D + car_off(sim::layout::kDriver + 0x1E));
-        if (ee.r8(da(0x623E50)) == 0 && (mode == 1 || mode == 2)) {
-            const ex::Car& car = m.session->record(size_t(i));
-            const F cur = car.throttle_pedal;
-            if (cur < thr) {
-                const F n = cur + car.dt;
-                thr = thr < n ? thr : n;
-            } else {
-                const F n = cur - car.dt;
-                thr = n < thr ? thr : n;
-            }
-        }
+        if (ee.r8(da(0x623E50)) == 0 && (mode == 1 || mode == 2)) slew_pedal(m.session->record(size_t(i)), thr);
         c.throttle = thr.host();
         c.brake = F::raw(ee.r32(D + car_off(sim::layout::kDriver + 0x38))).host();
         c.reverse = ee.r8(D + car_off(sim::layout::kDriver + 0x3E)) != 0;
@@ -352,7 +325,7 @@ void OursBeside::step(Ee& ee, const u8* record) {
         if (m.field) m.field->release_rolling(0);
         m.session->release_start(0), m.released = false;
     }
-    // Car 0 against the program's: its place (F +0 .. +8) and velocity.
+    // Car 0 against the program's: its place (F +0 .. +8).
     const ex::Car& c = m.session->record(0);
     const u32 F0 = o.car(0) + car_off(kF); // (x, y, z: v1.01's and every release's three words in a row)
     const double dx = double(c.pos.x.host()) - ee.rf(F0), dy = double(c.pos.y.host()) - ee.rf(F0 + 4), dz = double(c.pos.z.host()) - ee.rf(F0 + 8);
@@ -361,22 +334,9 @@ void OursBeside::step(Ee& ee, const u8* record) {
     // The placed fields of every car that differ (from the first step any does, for `list_steps` steps).
     const char* list_from = std::getenv("GT4R_FLOATS_LIST_FROM");
     if (list_steps > 0 && (!list_from || steps >= std::atoi(list_from)) && (first_fields_step >= 0 ? steps < first_fields_step + list_steps : true)) {
-        for (int i = 0; i < o.cars; ++i) {
-            sim::Record theirs, mine;
-            theirs.car = mine.car = m.session->record(size_t(i));
-            theirs.x = mine.x = m.session->gt4_record(size_t(i));
-            theirs.layout = mine.layout = m.session->wheel_layout(size_t(i));
-            load(theirs, read_image(ee, o.car(i)));
-            for (const Slot& sl : slots()) {
-                const u8* a = reinterpret_cast<const u8*>(&theirs) + sl.member;
-                const u8* b = reinterpret_cast<const u8*>(&mine) + sl.member;
-                if (std::memcmp(a, b, sl.size) == 0) continue;
-                if (first_fields_step < 0) first_fields_step = steps;
-                u32 x = 0, y = 0;
-                std::memcpy(&x, a, std::min<u32>(sl.size, 4)), std::memcpy(&y, b, std::min<u32>(sl.size, 4));
-                std::printf("  ours step %d car %d: %s program %08X ours %08X\n", steps, i, sl.name.c_str(), x, y);
-            }
-        }
+        char what[24];
+        std::snprintf(what, sizeof what, "step %d", steps);
+        if (compare(ee, what, false) && first_fields_step < 0) first_fields_step = steps;
     }
     if (!same && first_bits < 0) first_bits = steps;
     last_distance = d;

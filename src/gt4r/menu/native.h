@@ -24,6 +24,12 @@ struct Accessor : script::Reference {
     }
     void clear() override { read = nullptr, write = nullptr; }
 };
+// An attribute behind functions, as a member's reference.
+inline std::shared_ptr<Accessor> accessor(std::function<script::Value()> read, std::function<void(const script::Value&)> write = {}) {
+    auto a = std::make_shared<Accessor>();
+    a->read = std::move(read), a->write = std::move(write);
+    return a;
+}
 
 struct Object : script::Heap {
     std::string label; // its class: "MFadeActor"
@@ -60,9 +66,7 @@ struct Object : script::Heap {
     void method(const std::string& name, script::NativeFunction fn) { set(name, script::Vm::native(label + "." + name, std::move(fn))); }
     // An attribute behind functions.
     void property(const std::string& name, std::function<script::Value()> read, std::function<void(const script::Value&)> write = {}) {
-        auto a = std::make_shared<Accessor>();
-        a->read = std::move(read), a->write = std::move(write);
-        fields[name] = std::move(a);
+        fields[name] = accessor(std::move(read), std::move(write));
     }
 };
 

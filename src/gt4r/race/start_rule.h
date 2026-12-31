@@ -118,6 +118,11 @@ void arcade_rules(std::vector<u8>& row, int penalty, int tire_damage);
 // The tread wear's curve by a tire damage option (virtual 11, 0x354F30: none but 1 and 2; rule block +0x2C .. +0x34, here the
 // row's +0x6B .. +0x73 they come from).
 void put_tire_damage(std::vector<u8>& row, int level);
+// Whether a RACE row carries a curve wear_rules_block accepts after event_wear_bytes maps it (the row's +0x6B .. +0x73,
+// with the 4 fallback for +0x72 when +0x6B is not 0).
+bool has_wear_curve(ByteSpan row);
+// Installs the standard Arcade curve (put_tire_damage(row, 1)) when the row has no valid curve.
+void force_wear_curve(std::vector<u8>& row);
 
 // ---- a championship's races ----------------------------------------------------------------------------------------------
 

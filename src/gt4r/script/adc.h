@@ -33,8 +33,8 @@ struct Instruction {
     Op op = Op::Nop;
     u32 value = 0;                    // a count, an index, a jump target (an instruction's number), SetState's byte
     float number = 0;                 // FloatConst
-    std::vector<std::string> symbols; // names: a path ("menu", "MManager", "menu::MManager"), an operator ("+")
-    std::string text;                 // a single name (an attribute's, also of version 7's path) or StringConst's string
+    std::vector<std::string> symbols; // names: a path ("menu", "MManager", "menu::MManager")
+    std::string text;                 // a single name (an attribute's, also of version 7's path), an operator ("+") or StringConst's string
     std::shared_ptr<const Code> body; // FunctionDefine, MethodDefine
 };
 

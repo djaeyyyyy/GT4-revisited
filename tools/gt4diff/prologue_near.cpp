@@ -36,7 +36,7 @@ NearStats near_check(Disc& disc, const std::string& course, const std::string& c
     if (!setup_race(ee, disc, sdb, course, labels, 1, r, err, true)) {
         return out.err = err, out;
     }
-    std::vector<ex::Car> before(size_t(r.cars)), mine(size_t(r.cars));
+    std::vector<ex::Car> mine(size_t(r.cars));
     ex::Proximity k{};
     PTapStat st, st_rest;
     u64 nonzero = 0;
@@ -45,11 +45,10 @@ NearStats near_check(Disc& disc, const std::string& course, const std::string& c
     ee.probe(0x3DC1C8, [&](Ee& e) {
         for (int i = 0; i < r.cars; ++i) {
             const std::vector<u8> im = gt3_image(e, r.car(i));
-            before[size_t(i)] = {};
-            before[size_t(i)].behaviour = sim::rules::behaviour();
-            ex::load_image(before[size_t(i)], im.data());
+            mine[size_t(i)] = {};
+            mine[size_t(i)].behaviour = sim::rules::behaviour();
+            ex::load_image(mine[size_t(i)], im.data());
         }
-        mine = before;
         sim::prologue::proximity(mine, k);
         pending = true;
         const u32 ra = e.g32(31);

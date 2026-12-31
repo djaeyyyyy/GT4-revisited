@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <map>
+#include <utility>
 
 namespace gt4r {
 
@@ -28,12 +29,15 @@ struct Folder {
 
 } // namespace
 
-std::optional<u64> ArchiveIndex::find(gt3r::Reader& file, u64 base, u64 length) {
+std::optional<u64> ArchiveIndex::find(gt3r::Reader& file, u64 base, u64 length, u32 page) {
     const u64 end = std::min(length, kSearchBytes);
+    if (end < kPage + 8) return std::nullopt;
+    if (const u64 at = u64(page) * kPage; page && at + 8 <= end && index_header(file.read_at(base + at, 8))) return at;
     const size_t block = 1 << 20;
+    Bytes buf(size_t(std::min<u64>(block, end - kPage)));
     for (u64 at = kPage; at + 8 <= end; at += block) {
         const size_t n = size_t(std::min<u64>(block, end - at));
-        const Bytes buf = file.read_at(base + at, n);
+        file.read_at(base + at, buf.data(), n);
         for (size_t o = 0; o + 8 <= n; o += kPage)
             if (index_header(ByteSpan(buf).subspan(o, 8))) return at + o;
     }
@@ -41,8 +45,14 @@ std::optional<u64> ArchiveIndex::find(gt3r::Reader& file, u64 base, u64 length) 
 }
 
 ArchiveIndex ArchiveIndex::read(gt3r::Reader& file, u64 base, u64 length) {
-    const std::optional<u64> at = find(file, base, length);
-    if (!at) throw FormatError("GT4 volume: no file index");
+    auto index = read_if_present(file, base, length);
+    if (!index) throw FormatError("GT4 volume: no file index");
+    return std::move(*index);
+}
+
+std::optional<ArchiveIndex> ArchiveIndex::read_if_present(gt3r::Reader& file, u64 base, u64 length, u32 page) {
+    const std::optional<u64> at = find(file, base, length, page);
+    if (!at) return std::nullopt;
     ArchiveIndex out;
     out.offset = *at;
     const Bytes hdr = file.read_at(base + *at, 0x40);
@@ -124,6 +134,23 @@ ArchiveIndex ArchiveIndex::read(gt3r::Reader& file, u64 base, u64 length) {
     return out;
 }
 
+std::optional<u32> program_index_page(ByteSpan program, std::string_view product) {
+    // The record: the product code twice, each in 16 bytes, the region ("us") in 4, then the page. Only its second product
+    // code is followed by a region.
+    constexpr size_t kCode = 16;
+    if (product.empty() || product.size() >= kCode) return std::nullopt;
+    const std::string_view text(reinterpret_cast<const char*>(program.data()), program.size());
+    std::string code(product);
+    code.resize(kCode, '\0');
+    const auto letter = [](char c) { return c >= 'a' && c <= 'z'; };
+    for (size_t at = 0; (at = text.find(code, at)) != std::string_view::npos; ++at) {
+        const size_t region = at + kCode;
+        if (region + 8 > text.size()) break;
+        if (at % 4 == 0 && letter(text[region]) && letter(text[region + 1]) && rd16(program, region + 2) == 0) return rd32(program, region + 4);
+    }
+    return std::nullopt;
+}
+
 u32 front_table_size(gt3r::Reader& file, u64 base, u64 length) {
     if (length < 0x14) return 0;
     const Bytes hdr = file.read_at(base, 0x14);
@@ -167,6 +194,24 @@ std::vector<ArchiveFile> read_front_table(gt3r::Reader& file, u64 base, u64 leng
     };
     walk(walk, 0x14, "", 0);
     return out;
+}
+
+bool front_table_fits(gt3r::Reader& file, u64 base, u64 length) {
+    constexpr size_t kSamples = 16;
+    if (!front_table_size(file, base, length)) return false;
+    try {
+        std::vector<ArchiveFile> packed = read_front_table(file, base, length);
+        std::erase_if(packed, [](const ArchiveFile& f) { return !f.packed; });
+        for (size_t i = 0; i < kSamples && !packed.empty(); ++i) {
+            const ArchiveFile& f = packed[i * packed.size() / kSamples];
+            if (f.stored_size < 8) return false;
+            const Bytes head = file.read_at(base + f.offset, 8);
+            if (rd32(head, 0) != ArchiveIndex::kPackedMagic || u32(0) - rd32(head, 4) != f.size) return false;
+        }
+        return !packed.empty();
+    } catch (const FormatError&) {
+        return false;
+    }
 }
 
 Bytes unpack_file(ByteSpan stored, size_t size) {

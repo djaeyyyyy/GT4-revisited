@@ -12,10 +12,6 @@ using gt3r::ee::F;
 using gt3r::s16;
 using gt3r::s8;
 
-namespace {
-
-} // namespace
-
 CarMotion car_motion(const sim::Session& s, size_t car) {
     const ex::Car& c = s.record(car);
     CarMotion m;

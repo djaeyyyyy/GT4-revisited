@@ -404,6 +404,14 @@ step x the header's 12 frames a second, a movie frame each time it reaches 1), n
 slide and fade in about 60 pictures a second instead of 12. The frames, their scripts and their
 timing stay the program's.
 
+A race of more than six cars (ours) shows its places six at a time in turn: the movie goes back to frame 1, its rows asked for
+the next six, and the places past the sixth are written as numbers over `RANK`, whose pictures are 1 to 6 (`MovieNumber`). The
+first turn stays 5.6 s from the rows' coming in, the others 3.5 s (5.5 s with two turns); left and right turn at once, and the
+button leaves as before (the page does not go on by itself, as the movie does some 10 s after its rows). A championship's times and its
+Point Ranking turn the same way (`race::kResultPages`): the race's rows come in from frame 1 and stop at frame 20, a championship's
+times from frame 32 to 51 and its Point Ranking from frame 112 to 131 (✔ the US and Japanese discs); Drivers Point keeps the six
+places the times were left on.
+
 
 ## The license test's results (`menu/<language>/result_license.strb`)
 

@@ -5,6 +5,7 @@
 #include "gt4r/sim/ai/drivers_prologue.h"
 #include "gt4r/sim/ai/ee_math.h"
 #include "sim/exact/build_math.h"
+#include "sim/exact/tick.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,93 +19,9 @@ namespace {
 constexpr float kPi = std::numbers::pi_v<float>;
 constexpr float kTwoPi = 2 * kPi;
 
-Vec3 course_point(float x, float y, float h) { return {x, h, -y}; }
-
 using gt3r::ee::F;
 
-// 0x3E6610: point p in the quad a (the gate's start, left), b (the next gate's, left), c (the gate's start, right), d (the
-// next gate's, right), across the ground (x, z): its place u from a to b and v from a to c (inverting the quad's
-// bilinear map), and p's height above the quad's at (u, v). False outside the quad (or a quad of no extent).
-bool quad_place(const Vec3& pp, const Vec3& aa, const Vec3& bb, const Vec3& cc, const Vec3& dd, F& u, F& v, F& above) {
-    const F px(pp.x), pz(pp.z), ax(aa.x), az(aa.z), bx(bb.x), bz(bb.z), cx(cc.x), cz(cc.z), dx(dd.x), dz(dd.z);
-    const F zero;
-    const F acx = cx - ax, acz = cz - az, dbx = bx - dx, dbz = bz - dz;
-    if (acx == zero && acz == zero && dbx == zero && dbz == zero) return false;
-    const F apx = px - ax, apz = pz - az;
-    const F s1 = apz * acx - apx * acz;
-    if (zero < s1) return false;
-    const F abx = bx - ax, abz = bz - az;
-    const F s2 = apz * abx - apx * abz;
-    if (s2 < zero) return false;
-    const F dpx = px - dx, dpz = pz - dz;
-    if (zero < dpz * dbx - dpx * dbz) return false;
-    const F dcx = cx - dx, dcz = cz - dz;
-    if (dpz * dcx - dpx * dcz < zero) return false;
-    const F ex = (-dcx) - abx, ez = (-dcz) - abz;
-    const F k = apz * ex - apx * ez;
-    if (acx == zero && acz == zero) {
-        u = (-s2) / k;
-        v = k / (abz * ex - abx * ez);
-    } else {
-        const F q = abz * acx - abx * acz;
-        const F r = acz * ex - acx * ez;
-        const F b0 = k + q, b1 = q - k;
-        const F disc = gt3r::ee::sqrt(b0 * b0 + (s2 * F::raw(0x40800000)) * r);
-        v = (s2 * F::raw(0xC0000000)) / (b0 - disc);
-        u = (s1 + s1) / (b1 - disc);
-    }
-    const F one = F::raw(0x3F800000);
-    const F ay(aa.y), by(bb.y), cy(cc.y), dy(dd.y);
-    const F h = (one - u) * (one - v) * ay + u * (one - v) * by + (one - u) * v * cy + u * v * dy;
-    above = F(pp.y) - h;
-    return true;
-}
-
-// 0x36CB90: an angle into [-pi, pi) (beyond three half turns by whole turns, 0x36CB20).
-F angle_in_turn(F x) {
-    const F pi = F::raw(0x40490FDA), two_pi = F::raw(0x40C90FDA), three_pi = F::raw(0x4116CBE3);
-    auto turns = [&] { return gt3r::ee::int_to_f(gt3r::ee::to_int(((gt3r::ee::abs(x) + pi) / two_pi).bits)); };
-    if (x < -pi) return x < -three_pi ? x + turns() * two_pi : x + two_pi;
-    if (pi <= x) return three_pi < x ? x + turns() * (-two_pi) : x - two_pi;
-    return x;
-}
-
 } // namespace
-
-bool CourseLines::course_distance(const Vec3& p, int cluster, float& out) const {
-    if (!ground_) return false;
-    const course::Runway& r = ground_->road();
-    if (cluster < 0) {
-        GroundHit hit;
-        if (!ground_->cast_down(p, hit)) return false;
-        cluster = hit.cluster;
-    }
-    if (cluster < 0 || size_t(cluster) >= r.clusters.size()) return false;
-    const course::Runway::Cluster& c = r.clusters[size_t(cluster)];
-    const size_t n = r.checkpoints.size();
-    F best = F::raw(0x7FFFFFFF), dist;
-    bool found = false;
-    for (u32 k = c.checkpoint_first; k < u32(c.checkpoint_first) + c.checkpoint_count && k < r.checkpoint_lookup.size(); ++k) {
-        const size_t i = r.checkpoint_lookup[k];
-        if (i >= n) continue;
-        const size_t j = i + 1 == n ? 0 : i + 1;
-        const course::Runway::Checkpoint &a = r.checkpoints[i], &b = r.checkpoints[j];
-        F u, v, above;
-        bool in = quad_place(p, a.left, b.left, a.middle, b.middle, u, v, above);
-        if (!in) in = quad_place(p, a.middle, b.middle, a.right, b.right, u, v, above);
-        if (!in) continue;
-        const F h = gt3r::ee::abs(above);
-        if (!(h < best)) continue;
-        best = h, found = true;
-        const F lap(r.length), from(a.v);
-        F to(b.v);
-        if (to < from) to = to + lap;
-        dist = from + (to - from) * u;
-        if (lap < dist) dist = dist - lap;
-    }
-    if (found) out = dist.host();
-    return found;
-}
 
 CourseLines::CourseLines(const course::AiData& data, const RoadGround& ground, const Tables& tables) : ground_(&ground), fallback_(tables.fallback), japan_(tables.japan), online_test_(tables.online_test) {
     lap_ = ground.road().length;
@@ -193,19 +110,17 @@ void CourseLines::prepare(int k) {
             if (best >= 0) {
                 const auto& st = stops[size_t(best)];
                 p.x = st.pos.x, p.y = (-F(st.pos.z)).host();
-                // A half turn added, then into [-pi, pi) (0x36CB90).
+                // A half turn added, then into [-pi, pi) (0x36CB90, with the 2002 Tokyo-Geneva turn constants).
                 u32 bits;
                 std::memcpy(&bits, &st.heading, 4);
-                p.heading = angle_in_turn(F::raw(bits) + F::raw(0x40490FDA)).host();
+                p.heading = gt3r::sim::exact::angle_wrap(F::raw(bits) + F::raw(0x40490FDA), gt3r::sim::Program::ConceptGenevaAsia).host();
             }
         }
         const F x(p.x), y(p.y);
         // The distance along the course at the query's height (0x3955E8: the road cluster under it from 1,000 m above).
         {
             const F at[3] = {x, query, -y};
-            bool found = false;
-            F s = ground_->course_distance(at, -1, &found);
-            p.dist = s.host();
+            p.dist = ground_->course_distance(at, -1).host();
         }
         p.height = 0, p.slope = 0, p.bank = 0, p.surface = 0, p.pit = false;
         // 0x46A140 (not on line 5): the road under the point from the query's height, and its slope and bank from the
@@ -275,12 +190,6 @@ void CourseLines::prepare(int k) {
     if (unordered && (k == 1 || k == 2 || k == 7)) pts.clear();
 }
 
-bool CourseLines::distance(float x, float y, float h, float& s, int* hint) const {
-    if (!ground_ || !ground_->distance_along(course_point(x, y, h), s, hint)) return false;
-    s = wrap_lap(s);
-    return true;
-}
-
 float CourseLines::wrap_lap(float s) const {
     if (lap_ <= 0) return s;
     if (s >= lap_) s -= lap_;
@@ -335,14 +244,26 @@ int CourseLines::span(int k, int hint, float s, int& from, int& to) const {
     return 0;
 }
 
-bool CourseLines::place(int line, int hint, F s, F& x, F& y, F& h) const { return place_at(line, hint, s, nullptr, x, y, h); }
-
-bool CourseLines::place_along(int line, int hint, F s, F along, F& x, F& y, F& h) const {
-    if (line == kPitStop) return place_at(line, hint, s + along, nullptr, x, y, h);
-    return place_at(line, hint, s, &along, x, y, h);
+F CourseLines::DistanceSample::distance(const RoadGround& road, F x, F y, F h) {
+    if (road_ != &road || x_.bits != x.bits || y_.bits != y.bits || h_.bits != h.bits) {
+        const F where[3] = {x, h, -y};
+        distance_ = road.course_distance(where, -1);
+        road_ = &road;
+        x_ = x, y_ = y, h_ = h;
+    }
+    return distance_;
 }
 
-bool CourseLines::place_at(int line, int hint, F s, const F* along, F& x, F& y, F& h) const {
+bool CourseLines::place(int line, int hint, F s, F& x, F& y, F& h, DistanceSample* sample) const {
+    return place_at(line, hint, s, nullptr, x, y, h, sample);
+}
+
+bool CourseLines::place_along(int line, int hint, F s, F along, F& x, F& y, F& h, DistanceSample* sample) const {
+    if (line == kPitStop) return place(line, hint, s + along, x, y, h, sample);
+    return place_at(line, hint, s, &along, x, y, h, sample);
+}
+
+bool CourseLines::place_at(int line, int hint, F s, const F* along, F& x, F& y, F& h, DistanceSample* sample) const {
     if (line < 0 || line > 7) return false;
     const std::vector<LinePoint>& p = lines_[size_t(line)];
     if (p.empty()) return false;
@@ -431,8 +352,8 @@ bool CourseLines::place_at(int line, int hint, F s, const F* along, F& x, F& y, 
     // (x, height, -y), the road under it): the wanted distance less it, within half a lap, over the span, clamped to [0, 1].
     if (online_test_ && ground_) {
         at(t);
-        const F where[3] = {x, h, -y};
-        F e = s - ground_->course_distance(where, -1);
+        DistanceSample local;
+        F e = s - (sample ? *sample : local).distance(*ground_, x, y, h);
         if (lap * half < e) e = e - lap;
         else if (e < -lap * half) e = e + lap;
         t = t + e / den;

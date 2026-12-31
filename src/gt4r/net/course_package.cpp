@@ -1,6 +1,7 @@
 #include "gt4r/net/course_package.h"
 
 #include "base/sha256.h"
+#include "game/data/mod_events.h"
 #include "gt4r/formats/course/ai_line.h"
 #include "gt4r/formats/course/course_glb.h"
 #include "gt4r/formats/course/course_recipe.h"
@@ -13,6 +14,25 @@
 
 namespace gt4r::net {
 namespace {
+
+// Mirror read_mod_course_menu, including its older [course] and [pictures] fallbacks.
+gt3r::game::CourseMenuField menu_field(std::string_view section, std::string_view key) {
+    using Field = gt3r::game::CourseMenuField;
+    if (section == "course" || section == "menu") {
+        if (key == "category" || key == "short_name" || key == "height") return Field::Text;
+        if (key == "description") return Field::Description;
+    }
+    if (section == "menu") {
+        if (key == "length" || key == "week") return Field::Text;
+        constexpr std::string_view prefix = "description.";
+        if (key.size() == prefix.size() + 2 && gt3r::to_lower(key.substr(0, prefix.size())) == prefix &&
+            !gt3r::data::mod_event_language(key.substr(prefix.size())).empty())
+            return Field::Description;
+    }
+    if ((section == "menu" || section == "pictures") &&
+        (key == "photo" || key == "thumb" || key == "map" || key == "logo")) return Field::Picture;
+    return Field::Unknown;
+}
 
 // Convert the mod's source here. A file contributing a single part needs only those
 // slots and the container's identifying MDLS tag. The drivers follow the road.
@@ -83,7 +103,7 @@ std::string check(const gt3r::Vfs& vfs, const std::string& label, const gt3r::In
 } // namespace
 
 const gt3r::game::CourseFormat& gt4_course_format() {
-    static const gt3r::game::CourseFormat format{"crs/", true, prepare, check};
+    static const gt3r::game::CourseFormat format{"crs/", true, prepare, check, menu_field};
     return format;
 }
 

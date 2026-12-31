@@ -38,6 +38,7 @@ TEST(license_section_gadgets_disc) {
         CHECK(b3.placements[3].kind == 3 && b3.placements[4].kind == 3);
         // Tsukuba's road keeps its own 18 and adds a section's after them.
         const gt3r::Volume::Entry* t = disc->volume().find("crs/tsukuba");
+        CHECK(t != nullptr);
         if (!t) continue;
         const Bytes td = disc->volume().read(*t);
         const course::CourseFile tf = course::CourseFile::parse(td);
@@ -91,7 +92,8 @@ TEST(license_scene_b1_pass_disc) {
         const Bytes course = vol.read(*cf);
         const course::CourseFile f = course::CourseFile::parse(course);
         const std::vector<race::RoadSection> sections = race::road_sections(f.section(course, course::kSlotRunway));
-        if (sections.empty()) continue;
+        CHECK(!sections.empty() && sections[0].staff.size() == 2);
+        if (sections.empty() || sections[0].staff.size() < 2) continue;
         scene.start(sections[0].staff, sizes, [](float, float, float& y, gt3r::render::Vec3*) { return y = 0, true; });
         CHECK(scene.on());
         // (the men wait at the second place through the run)
@@ -151,6 +153,7 @@ TEST(license_trophy_palettes_disc) {
                 for (int k = 0; k < 3; ++k) mean[paint][k] += w * double((c >> (8 * k)) & 0xFF);
                 n += w;
             }
+            CHECK(n > 0); // (a picture with something drawn)
             for (double& v : mean[paint]) v /= std::max(n, 1e-9);
             std::printf("  paint %d: mean %.0f %.0f %.0f\n", o.paint, mean[paint][0], mean[paint][1], mean[paint][2]);
         }
@@ -158,6 +161,7 @@ TEST(license_trophy_palettes_disc) {
         CHECK(mean[0][0] > mean[0][2] * 1.5 && mean[0][1] > mean[0][2] * 1.2);
         CHECK(std::fabs(mean[1][0] - mean[1][2]) < 25 && std::fabs(mean[1][1] - mean[1][2]) < 25);
         CHECK(mean[2][0] > mean[2][1] && mean[2][1] > mean[2][2] && mean[2][0] > mean[2][2] * 1.2);
+        CHECK(mean[2][0] + mean[2][1] + mean[2][2] < mean[0][0] + mean[0][1] + mean[0][2]);
     }
 }
 

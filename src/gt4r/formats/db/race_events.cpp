@@ -1,23 +1,12 @@
 #include "gt4r/formats/db/race_events.h"
 
 #include "gt4r/formats/db/race_labels.h"
+#include "gt4r/formats/db/mod_events.h"
 #include "gt4r/formats/db/specdb_prologue.h"
 
 #include <cstdio>
 
 namespace gt4r::db {
-
-namespace {
-
-
-
-std::string label_of(SpecDb& db, const char* table, u32 id) {
-    const Labels* l = db.labels(table);
-    const std::string* s = l ? l->label(id) : nullptr;
-    return s ? *s : std::string();
-}
-
-} // namespace
 
 RaceEvents::RaceEvents(SpecDb& db, SpecDb::Reader read) : db_(&db), read_(std::move(read)) {}
 
@@ -50,10 +39,10 @@ std::optional<RaceEvent> RaceEvents::event(u32 id) const {
     if (r.size() < 0x97) return std::nullopt;
     RaceEvent e;
     e.id = id;
-    e.label = label_of(*db_, "RACE", id);
+    e.label = db_->label_of("RACE", id);
     e.bytes.assign(r.begin(), r.end());
     e.course_id = rd32(r, 0x00);
-    e.course = label_of(*db_, "COURSE", e.course_id);
+    e.course = db_->label_of("COURSE", e.course_id);
     e.laps = r[0x43], e.grid = r[0x3E], e.x44 = r[0x44];
     e.time_limit = rd16(r, 0x18);
     for (size_t k = 0; k < 3; ++k) {
@@ -80,14 +69,14 @@ std::optional<Opponent> RaceEvents::opponent(u32 enemy_id) const {
     if (r.size() < 0x18) return std::nullopt;
     Opponent o;
     o.enemy_id = enemy_id;
-    o.enemy = label_of(*db_, "ENEMY_CARS", enemy_id);
+    o.enemy = db_->label_of("ENEMY_CARS", enemy_id);
     o.car_id = rd32(r, 0x00);
-    o.car = label_of(*db_, "GENERIC_CAR", o.car_id);
+    o.car = db_->label_of("GENERIC_CAR", o.car_id);
     o.parts_id = rd32(r, 0x08);
-    o.parts = label_of(*db_, "DEFAULT_PARTS", o.parts_id);
+    o.parts = db_->label_of("DEFAULT_PARTS", o.parts_id);
     // (a part without a table is none, whatever row it names: the car keeps its parts' own settings)
     o.param_id = rd32(r, 0x14) == 0xFFFFFFFFu ? 0xFFFFFFFFu : rd32(r, 0x10);
-    o.param = label_of(*db_, "DEFAULT_PARAM", o.param_id);
+    o.param = db_->label_of("DEFAULT_PARAM", o.param_id);
     return o;
 }
 
@@ -107,9 +96,16 @@ std::vector<Opponent> RaceEvents::pool(const RaceEvent& e) const {
         std::optional<Opponent> o = opponent(row);
         if (!o) continue;
         o->paint = second == 0xFFFFFFFFu ? -1 : int(second) - 1;
+        if (e.id & 0x40000000u) o->paint = db_->mod_events().opponent_paint(e.id, i, o->car, o->paint);
         out.push_back(*o);
     }
     return out;
+}
+
+bool RaceEvents::listed_grid(const RaceEvent& e) const {
+    if (!(e.id & 0x40000000u)) return false;
+    const auto* rules = db_->mod_events().rules(e.label);
+    return rules && rules->grid;
 }
 
 int RaceEvents::course_cars(const std::string& course) const {

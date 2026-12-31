@@ -15,16 +15,6 @@ using gt3r::trim;
 
 namespace {
 
-// A value without a trailing " ; comment" / " # comment".
-std::string value_text(std::string_view v) {
-    for (size_t i = 1; i < v.size(); ++i)
-        if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) {
-            v = v.substr(0, i);
-            break;
-        }
-    return std::string(trim(v));
-}
-
 bool valid_key(const std::string& k) {
     if (k.empty() || k.size() > 30) return false;
     for (char c : k)

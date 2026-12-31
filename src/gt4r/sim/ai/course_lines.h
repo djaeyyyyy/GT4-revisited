@@ -60,12 +60,23 @@ public:
     // Line k's place at distance s along the course (wrapped into the lap), searching from point `hint`:
     // straights interpolate, arcs turn about their center. False when the line has no span there.
     bool evaluate(int k, int hint, float s, float& x, float& y, float& h) const;
+    // A driver's aim, offset and heading can ask for the same distance correction.
+    // Keep the previous road query with the caller so the course stays read-only.
+    class DistanceSample {
+    public:
+        gt3r::ee::F distance(const RoadGround& road, gt3r::ee::F x, gt3r::ee::F y, gt3r::ee::F h);
+
+    private:
+        const RoadGround* road_ = nullptr;
+        gt3r::ee::F x_, y_, h_, distance_;
+    };
+
     // 0x46B480 in the program's arithmetic: line k's place at course distance s (any lap), from the span around point `hint`;
     // false (the outputs kept) where the line has none.
-    bool place(int line, int hint, gt3r::ee::F s, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h) const;
+    bool place(int line, int hint, gt3r::ee::F s, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h, DistanceSample* sample = nullptr) const;
     // The online public test's 0x2DE920: the place `along` meters on along the line from its place at course distance s (the
     // stop line: at course distance s + along).
-    bool place_along(int line, int hint, gt3r::ee::F s, gt3r::ee::F along, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h) const;
+    bool place_along(int line, int hint, gt3r::ee::F s, gt3r::ee::F along, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h, DistanceSample* sample = nullptr) const;
     // 0x46ADE8: where a car that starts on a driving line stands: the line (its fallback) at course distance s, the road
     // under it there (its triangle the car's hint), facing the line's place 10 m on. `one_way`: a course without a lap (the
     // distance no less than the line's last point's less a lap). False without the line.
@@ -82,19 +93,12 @@ public:
     int mode_at(int line, gt3r::ee::F s) const;
     // The line's heading at distance s: towards the first place at least 0.2 m on, in 0.5 m steps.
     float heading_at(int k, int hint, float s) const;
-    // The course distance of a simulation-frame point (the road's checkpoints), false off the course.
-    bool distance(float x, float y, float h, float& s, int* hint = nullptr) const;
-
-    // 0x3E6858: the course distance of a point of the course's frame from the checkpoint gates of road cluster `cluster`
-    // (-1: the cluster under the point): the gate pair whose quad holds the point nearest its height, the distance
-    // interpolated across it. False when no gate pair holds it.
-    bool course_distance(const Vec3& p, int cluster, float& out) const;
     // A course distance wrapped once into the lap (the road's checkpoints run a little past it around the line).
     float wrap_lap(float s) const;
     const RoadGround* ground() const { return ground_; }
 
 private:
-    bool place_at(int line, int hint, gt3r::ee::F s, const gt3r::ee::F* along, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h) const;
+    bool place_at(int line, int hint, gt3r::ee::F s, const gt3r::ee::F* along, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h, DistanceSample* sample) const;
     void prepare(int k);
     int span(int k, int hint, float s, int& from, int& to) const;
 

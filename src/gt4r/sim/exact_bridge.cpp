@@ -47,7 +47,7 @@ ex::ProgramData core_program(const Program& program) {
         d.poke(T::Static, 0x5C + row, program.b(g + 0x7C + s));         // bump scaled by speed
         d.poke(T::Static, 0x6C + row, program.b(g + 0x94 + s));         // bump mode
     }
-    // The slip ratio's bytes (+0x84 .. +0x8B) stay the core's: they belong to its slip ratio rule, and
+    // The slip ratio's bytes (+0x84 .. +0x8B) stay 0: they belong to the core's slip ratio rule, and
     // Gran Turismo 4's bytes there to its own (0x3513F8).
     for (u32 i = 0x7C; i < ex::ProgramData::size(T::Static); ++i)
         if (i < 0x84 || i > 0x8B) d.poke(T::Static, i, program.b(g + 0x30 + i));
@@ -125,7 +125,7 @@ void core_spec(const Spec& s, ex::Spec& to) {
     h(0x2A, u32(weight + s.b(0x05)));
     b(0x2C, s.b(0x22)), b(0x2D, s.b(0x23));
     // The inertia bytes: the yaw's; the pitch's and roll's times 2 pi, which the core's converter
-    // has in its levers and Gran Turismo 4's has not (gt4_levers puts the exact values in afterwards).
+    // has in its levers and Gran Turismo 4's has not (gt4_params puts the exact values in afterwards).
     b(0x2E, s.b(0x24)), b(0x31, s.b(0x27));
     b(0x2F, cap(u32(std::lround(double(s.b(0x25)) * 6.283185307))));
     b(0x30, cap(u32(std::lround(double(s.b(0x26)) * 6.283185307))));
@@ -191,7 +191,6 @@ void gt4_params(const Spec& s, const Program& program, ex::Params& p) {
     using gt3r::ee::F;
     using gt3r::ee::int_to_f;
     const F k100 = F::raw(0x42C80000), k001 = F::raw(0x3C23D70A), kMilli = F::raw(0x3A83126E), kHalf = F::raw(0x3F000000);
-    const F kTenth = F::raw(0x3DCCCCCD);
     // The pitch and roll levers and the pitch's tire term (0x362904 .. 0x362D1C).
     if (s.b(0x25) != 0) {
         const F inertia = int_to_f(s.b(0x25)) * k100;
@@ -211,12 +210,11 @@ void gt4_params(const Spec& s, const Program& program, ex::Params& p) {
     // drag then with the downforces' share, the static block's byte +0x0A per mille.
     if (program.known()) {
         const F rho = int_to_f(program.b(Program::kStatic)) * F::raw(0x3DCCCCCC); // (0x3F2F78 sets 0x622308 so)
-        const F half = F::raw(0x3F000000), hundredth = F::raw(0x3C23D70A);
         const s16 area = s.sh(0x40);
-        const F q = area != 0 ? (int_to_f(area) / F::raw(0x461C4000)) * (rho * half) : ((p.body_width * p.body_height) * rho) * half;
-        p.drag_coef = q * (int_to_f(s.b(0x42)) * hundredth);
-        p.downforce_coef[0] = q * (int_to_f(s.b(0x43)) * hundredth);
-        p.downforce_coef[1] = q * (int_to_f(s.b(0x44)) * hundredth);
+        const F q = area != 0 ? (int_to_f(area) / F::raw(0x461C4000)) * (rho * kHalf) : ((p.body_width * p.body_height) * rho) * kHalf;
+        p.drag_coef = q * (int_to_f(s.b(0x42)) * k001);
+        p.downforce_coef[0] = q * (int_to_f(s.b(0x43)) * k001);
+        p.downforce_coef[1] = q * (int_to_f(s.b(0x44)) * k001);
         p.drag_coef = p.drag_coef + ((p.downforce_coef[0] + p.downforce_coef[1]) * (int_to_f(program.b(Program::kStatic + 0x0A)) * kMilli));
     }
     // The ride heights, each axle's own (0x3629D0), the center of gravity's height and the load transfers (0x362AF4).

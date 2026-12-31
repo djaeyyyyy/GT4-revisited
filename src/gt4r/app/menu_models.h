@@ -26,7 +26,6 @@ public:
     void begin_frame();
     void end_frame();
     void draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity);
-    size_t shown() const { return faces_.size(); }
     // Every face's picture and view, and the pictures' views, let go (another screen covers the menus, so end_frame
     // does not run); the models stay loaded, and a face drawn again makes its picture afresh.
     void release_pictures();

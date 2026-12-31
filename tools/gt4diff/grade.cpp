@@ -1,6 +1,7 @@
 // gt4r_diff: the race picture's correction (docs/formats/strobe.md "The pause as the program drives it"): the program's
 // record-to-correction routine (0x3EFDF0 -> 0x3EFC10) and its table of levels (0x4A8CB8) in the interpreter, against
-// ours (race/picture_settings.h) for every screen setting. Routines are named by address; nothing of the program is kept.
+// ours (race/picture_settings.h) for every brightness, contrast and balance setting at saturation -5, 0 and +5. Routines are
+// named by address; nothing of the program is kept.
 
 #include "orig.h"
 
@@ -66,6 +67,16 @@ bool run_grade(Disc& disc) {
     Ee ee;
     boot(ee, disc, sdb);
     int records = 0, records_equal = 0, tables = 0, tables_equal = 0, levels_off = 0;
+    // The program's levels against ours: how many of the 768 values differ (counted into the totals).
+    auto levels_differ = [&](const auto& pl, const auto& ol) {
+        ++tables;
+        int off = 0;
+        for (size_t i = 0; i < 256; ++i)
+            for (size_t ch = 0; ch < 3; ++ch) off += pl[i][ch] != ol[i][ch];
+        levels_off += off;
+        tables_equal += off == 0;
+        return off;
+    };
     for (int b = -5; b <= 5; ++b)
         for (int k = -5; k <= 5; ++k)
             for (int s = -5; s <= 5; s += 5)
@@ -89,12 +100,7 @@ bool run_grade(Disc& disc) {
                         const auto pl = program_levels(ee, pc, most);
                         const float g[3] = {oc.gamma[0], oc.gamma[1], oc.gamma[2]};
                         const auto ol = race::correction_levels(g, 0, oc.contrast, most);
-                        ++tables;
-                        int off = 0;
-                        for (size_t i = 0; i < 256; ++i)
-                            for (size_t ch = 0; ch < 3; ++ch) off += pl[i][ch] != ol[i][ch];
-                        levels_off += off;
-                        tables_equal += off == 0;
+                        const int off = levels_differ(pl, ol);
                         if (off || (b == 3 && k == 0 && t == 0 && most == 255.0f && s == 0)) {
                             std::printf("  levels %+d %+d %+d %+d most %.0f: %d of 768 differ;", b, k, s, t, most, off);
                             int shown = 0;
@@ -117,12 +123,7 @@ bool run_grade(Disc& disc) {
         const std::array<u32, 6> c = {bits_of(g[0]), bits_of(g[1]), bits_of(g[2]), bits_of(black), bits_of(white), bits_of(1.0f)};
         const auto pl = program_levels(ee, c, most);
         const auto ol = race::correction_levels(g, black, white, most);
-        ++tables;
-        int off = 0;
-        for (size_t i = 0; i < 256; ++i)
-            for (size_t ch = 0; ch < 3; ++ch) off += pl[i][ch] != ol[i][ch];
-        levels_off += off;
-        tables_equal += off == 0;
+        const int off = levels_differ(pl, ol);
         if (off) std::printf("  made-up %d (%.4f %.4f %.4f, %.4f .. %.4f, most %.0f): %d of 768 differ\n", n, g[0], g[1], g[2], black, white, most, off);
     }
     // What a table costs here (a new one each time: the Dive camera's colors move every frame).

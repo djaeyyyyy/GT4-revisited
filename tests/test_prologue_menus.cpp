@@ -20,12 +20,6 @@
 
 namespace {
 
-Disc* prologue_menu_disc() {
-    for (const std::unique_ptr<Disc>& d : test::discs())
-        if (d->info().game == Game::Prologue) return d.get();
-    return nullptr;
-}
-
 std::optional<Bytes> disc_file(Disc& d, const char* path) {
     const gt3r::Volume::Entry* e = d.volume().find(path);
     if (!e) return std::nullopt;
@@ -83,7 +77,7 @@ TEST(prologue_layout_conditions) {
 // Power on to the title's ring, School Mode's board, a license test asked for; the arcade's pages
 // into its race (the event's grid and laps).
 TEST(disc_prologue_menu_flow) {
-    Disc* disc = prologue_menu_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     {
         Flow f(*disc, disc->info().language);
@@ -167,7 +161,7 @@ TEST(disc_prologue_menu_flow) {
 // The arcade's car page: the keys pass over the cars that are locked or not for the course (makeDisableList), and on Grand
 // Canyon the race has the chosen car as its dirt version (the ENEMY_CARS row "gt4p_md_" + the car).
 TEST(disc_prologue_arcade_car_page) {
-    Disc* disc = prologue_menu_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     std::string first;
     for (int moves : {0, 1, 2}) {
@@ -230,7 +224,7 @@ TEST(disc_prologue_arcade_car_page) {
 // The switch buttons' colours read from the program's startup: the active base orange, the idle
 // grey, and so on (the values the original's memory holds on its pre-race page).
 TEST(disc_prologue_switch_colors) {
-    Disc* disc = prologue_menu_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     menu::RuntimeConfig config;
     config.console_card = true;
@@ -261,7 +255,7 @@ TEST(disc_prologue_switch_colors) {
 // The race display's rows: database/racemode_e3.db and racedetail_e3.db read, the race mode with
 // the place, the lap count, the map and three time lines; the pictures under race/JP/display/.
 TEST(disc_prologue_race_display) {
-    Disc* disc = prologue_menu_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     namespace hr = gt3r::race;
     const std::optional<Bytes> modes = disc_file(*disc, "database/racemode_e3.db"), rows = disc_file(*disc, "database/racedetail_e3.db");
@@ -309,7 +303,7 @@ TEST(prologue_license_points) {
 // into the ranking at its place with its name, points and date; isPassed is a medal; the units' bytes for the saved game
 // read back as they were.
 TEST(disc_prologue_license_record) {
-    Disc* disc = prologue_menu_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     Flow f(*disc, disc->info().language);
     f.rt->game().card.connected = false;
@@ -364,7 +358,7 @@ TEST(disc_prologue_license_record) {
 // The license results movie (menu/result_license.strb) of a passing run: its mask track (a clip depth) is not drawn but
 // the texts above it are clipped by its box, the time shows, and the bright bar never covers the page.
 TEST(disc_prologue_license_movie_mask) {
-    Disc* disc = prologue_menu_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     const std::optional<Bytes> file = disc_file(*disc, "menu/result_license.strb");
     CHECK(file.has_value() && gt4r::race::StrobeMovie::is_movie(*file));
@@ -411,13 +405,10 @@ TEST(disc_prologue_license_movie_mask) {
 #include "gt4r/menu/game.h"
 
 #include <map>
-#include <set>
 
-// School Mode from a fresh game through its 46 lessons: each chosen on its board, entered, its race asked for (the event's course
-// and the pool's car), passed, its present shown, and the board again with the next ones open; the record kept through a save.
 // The streams the new-car pages show their cars by: 14 s of cameras, the first one looking at the car.
 TEST(disc_prologue_model_streams) {
-    Disc* disc = prologue_menu_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     for (const char* course : {"assisi", "fisco", "grandcanyon", "newyork", "paris", "tsukuba"}) {
         const std::string name = std::string("prize_") + course;
@@ -439,8 +430,10 @@ TEST(disc_prologue_model_streams) {
     }
 }
 
+// School Mode from a fresh game through its 46 lessons: each chosen on its board, entered, its race asked for (the event's course
+// and the pool's car), passed, its present shown, and the board again with the next ones open; the record kept through a save.
 TEST(disc_prologue_school_lessons) {
-    Disc* disc = prologue_menu_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     Flow f(*disc, disc->info().language);
     f.rt->game().card.connected = false;
@@ -586,7 +579,7 @@ TEST(disc_prologue_school_lessons) {
 // own list, the disc's recordings and its opening movie by turns, five a time-out (setNextDemo, 0x3FDD18: four tries), a key
 // ending it, then the project the title is in (not Gran Turismo 4's arcade, which this disc has not).
 TEST(disc_prologue_title_timeout) {
-    Disc* disc = prologue_menu_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     Flow f(*disc, disc->info().language);
     f.rt->game().card.connected = false;
@@ -624,6 +617,6 @@ TEST(disc_prologue_title_timeout) {
         CHECK(seen[2] == "replay/JP/demo_gt40_as/demo_gt40_as" && seen[3] == "prologue_opening" && seen[4] == "replay/JP/demo_ny_gtr/demo_ny_gtr");
     }
     timeout(true); // the list goes on where it was; a key ends the time-out
-    CHECK(seen.size() == 1 && !seen.empty() && seen[0] == "prologue_opening");
+    CHECK(seen.size() == 1 && seen[0] == "prologue_opening");
     CHECK(f.clean());
 }

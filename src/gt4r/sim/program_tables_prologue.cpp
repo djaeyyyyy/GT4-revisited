@@ -79,13 +79,7 @@ const Store& store() {
 
 std::span<const ProgramTable> prologue_tables() { return store().tables; }
 
-const ProgramTable* prologue_table_at(u32 a) {
-    const auto& t = store().tables;
-    auto it = std::upper_bound(t.begin(), t.end(), a, [](u32 x, const ProgramTable& p) { return x < p.address; });
-    if (it == t.begin()) return nullptr;
-    --it;
-    return it->contains(a) ? &*it : nullptr;
-}
+const ProgramTable* prologue_table_at(u32 a) { return table_holding(store().tables, a); }
 
 u64 prologue_tables_hash() {
     u64 h = 0xcbf29ce484222325ull;

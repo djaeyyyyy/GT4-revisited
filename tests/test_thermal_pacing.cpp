@@ -3,7 +3,13 @@
 #include "test_framework.h"
 
 #include "gt4r/app/thermal_pacing.h"
+#include "gt4r/app/unseen_window.h"
 #include "app/frame_rate_choices.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <string_view>
 
 using gt3r::render::FrameRateTarget;
 using gt3r::render::frame_rates;
@@ -156,5 +162,62 @@ TEST(high_frame_rate_targets_handle_delayed_refresh_and_heat) {
         g.thermal(22, 0.4f, 0);
         g.thermal(42, 0.4f, 0);
         CHECK(g.step() == 0 && thermal_pacing(g, fps, fps, false).limit == fps);
+    }
+}
+
+// A minimized or hidden window's race is left out of its picture, but never in a run whose pictures count.
+TEST(unseen_window_runs) {
+    using gt4r::UnseenRun;
+    const auto with = [](bool UnseenRun::*field, bool value = true) {
+        UnseenRun r;
+        r.minimized = true, r.shown_again = false;
+        r.*field = value;
+        return gt4r::unseen(r);
+    };
+    CHECK(with(&UnseenRun::minimized));
+    CHECK(!with(&UnseenRun::minimized, false)); // on the screen, or only covered
+    UnseenRun hidden;
+    hidden.hidden = true, hidden.shown_again = false;
+    CHECK(gt4r::unseen(hidden));
+    CHECK(!gt4r::unseen({}));
+    for (bool UnseenRun::*field : {&UnseenRun::shown_again, &UnseenRun::focused, &UnseenRun::mobile, &UnseenRun::windowless, &UnseenRun::driven,
+                                   &UnseenRun::recording, &UnseenRun::unpaced, &UnseenRun::device_test, &UnseenRun::headset, &UnseenRun::loading})
+        CHECK(!with(field));
+    // Scripts and measurements, with a window too.
+    const auto none = [](const char*) -> const char* { return nullptr; };
+    for (const char* arg : {"--shot", "--sweep", "--record", "--keys", "--stats", "--benchmark", "--browse"})
+        CHECK(RunMode::of({"--visible", arg, "x"}, none).driven);
+    CHECK(RunMode::of({}, [](const char* n) -> const char* { return std::string_view(n) == "GT4R_RACE" ? "cars=6" : nullptr; }).driven);
+    CHECK(!RunMode::of({}, none).driven);
+    CHECK(!RunMode::of({"disc", "--screen", "race"}, none).driven);
+}
+
+// Ten pictures a second keep the race, evenly, whatever the rate; every one does from the first the window is back.
+TEST(unseen_window_pictures) {
+    for (const int hz : {8, 30, 60, 120, 144}) {
+        gt4r::UnseenPictures p;
+        int drawn = 0, run = 0, longest = 0;
+        std::uint64_t now = 5'000'000'000;
+        const auto step = [&] { return now += std::uint64_t(1'000'000'000 / hz); };
+        for (int i = 0; i < 5; ++i) CHECK(!p.left_out(false, step()));
+        for (int i = 0; i < 20 * hz; ++i) {
+            const bool out = p.left_out(true, step());
+            drawn += !out, run = out ? run + 1 : 0, longest = std::max(longest, run);
+        }
+        const int want = 20 * std::min(hz, 10);
+        CHECK(std::abs(drawn - want) <= 2 && longest <= hz / 10 + 1);
+        for (int i = 0; i < 3; ++i) CHECK(!p.left_out(false, step()));
+        CHECK(!p.left_out(true, step())); // (put away again: whole once more first)
+    }
+}
+
+TEST(unseen_window_rates) {
+    for (const double hz : {0., 59.94, 60., 120., 144.}) {
+        const auto free = gt4r::unseen_rates(frame_rates(FrameRateTarget::Unlimited, hz, 0, false), hz);
+        CHECK(free.update == (hz > 0 ? hz : 60) && free.draw == free.update); // as the display held them
+        for (const FrameRateTarget t : {FrameRateTarget::Fps30, FrameRateTarget::Fps60, FrameRateTarget::Fps90, FrameRateTarget::Fps120}) {
+            const auto seen = frame_rates(t, hz, 0, false);
+            CHECK(gt4r::unseen_rates(seen, hz) == seen);
+        }
     }
 }

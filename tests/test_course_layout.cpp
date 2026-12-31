@@ -384,7 +384,7 @@ TEST(disc_course_layout_edits) {
             }
             std::printf("  %s: a checkpoint taken away: lap %.2f m (was %.2f), the distance along the course within the metres lost + 1 at %zu/%zu points\n",
                         disc->info().key.c_str(), double(b.length), double(orig.length), near, probes);
-            CHECK(near * 100 >= probes * 99);
+            CHECK(probes > 0 && near * 100 >= probes * 99);
         }
     }
 }
@@ -418,7 +418,7 @@ std::vector<gt3r::GlbPlainLayer> ring_layers(const Ring& g, ByteSpan rnw4, ByteS
     }
     for (u32 i = 0; i < u32(g.n); ++i) {
         const u32 a = 2 * i, b = 2 * i + 1, c = 2 * ((i + 1) % u32(g.n)), d = c + 1;
-        // (wound so (b - a) x (c - a) points up)
+        // (wound so (c - a) x (b - a) points up)
         p.indices.insert(p.indices.end(), {a, c, b, b, c, d});
     }
     m.primitives.push_back(std::move(p));

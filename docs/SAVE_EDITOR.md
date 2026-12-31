@@ -8,6 +8,10 @@ save <folder or card image>` (`tools/gt4diff/save_check.*`). The saved game's la
 
 ## Using it
 
+The editor works with original GT4 and Prologue saves. Open a
+[campaign save](design/campaigns.md#updating-a-career) through **Saved games**.
+Keep its progress file, game and garage together when copying the slot.
+
 The first page lists the saved games of the save folder (`save/save_library.h`: each with its player, credits, cars and date)
 and *Another save*: a PlayStation 2 memory card image (`.ps2`, `.mcd`) the game data file of a save, or its folder; a
 card image or game data file dropped on the window is opened too. Open a save, choose a section on

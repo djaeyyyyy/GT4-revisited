@@ -36,13 +36,7 @@ using save::Result;
 
 namespace {
 
-std::string fresh_dir(const char* name) {
-    const fs::path dir = fs::temp_directory_path() / name;
-    std::error_code ec;
-    fs::remove_all(dir, ec);
-    fs::create_directories(dir, ec);
-    return dir.string();
-}
+using test::fresh_dir;
 
 Codes test_codes() {
     static const std::map<std::pair<u32, std::string>, u64> kToCode = {
@@ -167,7 +161,7 @@ TEST(suspend_career_release_roundtrip) {
     base_jp.options["language_for_unit"] = std::string("JP");
     CHECK(save_jp.save_new(base_jp, "JPProfile") == Result::Ok);
 
-    // Same career content normalized from US (0x3A080) and Japan (0x3A0A0) yields the exact same SHA-256.
+    // The US normalized payload keeps its career SHA-256 through the Japan layout (0x3A0A0) and back.
     const auto norm_us = save_us.read_normalized_game();
     const auto norm_jp = save_jp.read_normalized_game();
     CHECK(norm_us.has_value() && norm_us->size() == save::kPayloadSize);

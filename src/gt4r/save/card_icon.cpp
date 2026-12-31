@@ -18,10 +18,6 @@ struct Reader {
         at += n;
         return v;
     }
-    void skip(size_t n) {
-        if (at > data.size() || data.size() - at < n) good = false;
-        at += n;
-    }
 };
 
 u32 rgba(u32 c) {
@@ -31,18 +27,31 @@ u32 rgba(u32 c) {
 
 } // namespace
 
-std::optional<std::vector<u32>> icon_picture(ByteSpan icon) {
-    Reader r{icon};
-    const u32 magic = r.get(4), shapes = r.get(4), texture = r.get(4);
-    r.skip(4);
-    const u32 vertices = r.get(4);
-    if (!r.good || magic != 0x10000 || shapes == 0 || shapes > 64 || vertices > 0x10000) return std::nullopt;
-    r.skip(size_t(vertices) * (8 * shapes + 16)); // each shape's place, the normal, the texture's place, the color
-    r.skip(16);                                   // the animation's head: tag, length, speed, offset
-    for (u32 n = r.get(4); n && r.good; --n) {
-        r.skip(4);
-        r.skip(8 * size_t(r.get(4)));
+size_t texture_at(ByteSpan d) {
+    size_t at = 0;
+    auto need = [&](size_t n) { return at <= d.size() && d.size() - at >= n; };
+    if (!need(20) || rd32(d, 0) != 0x10000) return 0;
+    const u32 shapes = rd32(d, 4), vertices = rd32(d, 16);
+    if (!shapes || shapes > 64 || vertices > 0x10000) return 0;
+    // Each vertex's place in each shape, the normal, the texture's place, the color; the animation's head (tag, length, speed,
+    // offset).
+    at = 20 + size_t(vertices) * (8 * shapes + 16) + 16;
+    if (!need(4)) return 0;
+    const u32 frames = rd32(d, at);
+    at += 4;
+    for (u32 i = 0; i < frames; ++i) {
+        if (!need(8)) return 0;
+        const u32 keys = rd32(d, at + 4);
+        at += 8 + size_t(keys) * 8;
     }
+    return need(4) ? at : 0;
+}
+
+std::optional<std::vector<u32>> icon_picture(ByteSpan icon) {
+    const size_t at = texture_at(icon);
+    if (!at) return std::nullopt;
+    const u32 texture = rd32(icon, 8);
+    Reader r{icon, at};
     std::vector<u16> pixels;
     pixels.reserve(kSide * kSide);
     if (texture & 8) { // packed: a count and one pixel repeated, or (negative) minus that count of pixels as they are

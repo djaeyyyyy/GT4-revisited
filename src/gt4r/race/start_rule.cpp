@@ -111,6 +111,19 @@ void put_tire_damage(std::vector<u8>& r, int damage) {
     std::copy(std::begin(k), std::end(k), r.begin() + 0x6B);
 }
 
+bool has_wear_curve(ByteSpan row) {
+    if (row.size() < 0x74 || row[0x6B] == 0) return false;
+    const int k0 = row[0x6B], k1 = row[0x6C], k2 = row[0x6D];
+    const int a0 = row[0x72] ? row[0x72] : 4, a1 = row[0x73];
+    const int m0 = row[0x70], m1 = row[0x71];
+    return m0 < k0 && m1 < k1 && a0 < m0 && a1 < m1 && k2 < k1;
+}
+
+void force_wear_curve(std::vector<u8>& row) {
+    if (row.size() < 0x74 || has_wear_curve(row)) return;
+    put_tire_damage(row, 1);
+}
+
 Conductor conductor_for(const std::string& sequence, const std::string& event) {
     if (sequence == "mission") return Conductor::Mission;
     if (sequence != "license" && sequence != "license_race") return Conductor::Other;

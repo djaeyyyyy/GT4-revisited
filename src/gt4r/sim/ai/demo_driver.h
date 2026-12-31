@@ -33,8 +33,7 @@ class Disc;
 namespace gt4r::sim::ai {
 
 // A recorded pad record as the seam's input: the steering (the record's + left, the seam's + right), throttle and
-// brake over 4096, the shift's request held for the step it is in the record. `raw` (the record) rides along for an
-// input phase that reads the record itself.
+// brake over 4096, the shift's request held for the step it is in the record.
 race::CarInput pad_input(const replay::PadRecord& r);
 
 struct DemoRun {

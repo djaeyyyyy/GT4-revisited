@@ -5,13 +5,8 @@
 
 #include "gt4r/sim/rules.h"
 
-namespace gt4r::sim {
-class Program;
-}
-
 namespace gt4r::sim::rules {
 
-struct WheelLayout;
 struct DriveExtra;
 struct TireExtra;
 struct HybridState;
@@ -32,21 +27,20 @@ struct MotorTables {
     F idle_power;              // +0xD: and at most this power (kW)
     F low, high;               // +0xE / +0xF x (2 front + rear) x +7 / 100: the store's marks its share fades between
     F reserve;                 // +0x10 / front: the front motors' share with the store at the low mark
-    s8 gear_lo = 0, gear_hi = 0; // +0x11 / +0x12 the gears outside which the rear motor's demand is held at 1
+    s8 gear_lo = 0, gear_hi = 0; // +0x11 / +0x12 the gears outside which the rear motor's demand is at most 1
     s8 gear_min = 0;           // +0x13 the rear motor drives only above this gear
     F front_share;             // +0x14 / 100: the front motors' share of the engine's power
     F drive_accel, drive_lat;  // +0x15 / +0x16 / 980: driving, the split's gains on the lateral acceleration and the wanted one
     F drive_dead;              // +0x17 / 100: and its dead band
     F regen_accel, regen_lat;  // +0x18 / +0x19 / 980: the same regenerating
     F regen_dead;              // +0x1A / 100
-    F flow_scale;              // 6,000 / (2 front + rear): the flow counter's scale
+    F flow_scale;              // 6,000 (5,000 at 50 a second) / (2 front + rear): the flow counter's scale
 };
 constexpr u32 kMotorBytes = 0x62045A, kMotorTables = 0x8438C0;
 MotorTables motor_tables(const u8* bytes); // the 0x1B bytes from kMotorBytes
 MotorTables motor_tables(const Program& program);
 
 // The store (car + 0x788, in the hybrid's state's first word) and the flow counter (the signed byte car + 0x78D).
-F motor_store(const HybridState& h);
 // 0x355DC8 (the car's set-up): the store full, the flow counter and the byte before it 0.
 void motor_start(HybridState& h, const MotorTables& t);
 // 0x355E88: charge the store by x (at most to its capacity); returns what went in. 0x355F08: draw x (at most what it holds);
@@ -56,7 +50,7 @@ F motor_draw(HybridState& h, const MotorTables& t, F x);
 // 0x356168: the store's share between its marks (0 .. 1).
 F motor_level(const HybridState& h, const MotorTables& t);
 // 0x3561D0: the motors' demand: -1 with the throttle (the pedal while shifting) at or below the engine's own share of the
-// power; above it twice the rest over the rest of the range x the store's share, held at 1 outside the gears gear_lo ..
+// power; above it twice the rest over the rest of the range x the store's share, at most 1 outside the gears gear_lo ..
 // gear_hi, 0 up to gear_min; less 1.
 F motor_demand(const ex::Car& c, const HybridState& h, const MotorTables& t);
 // 0x3560F0: the engine's throttle with the rear motor beside it: the throttle over the engine's share of the power, at most 1.

@@ -9,6 +9,6 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       libasound2-dev libpulse-dev libpipewire-0.3-dev \
       libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
       libwayland-dev libdecor-0-dev libxkbcommon-dev libegl1-mesa-dev libdrm-dev libgbm-dev \
-      libudev-dev libdbus-1-dev zlib1g-dev \
+      libudev-dev libdbus-1-dev zlib1g-dev libcurl4-openssl-dev \
       mesa-vulkan-drivers \
     && rm -rf /var/lib/apt/lists/*

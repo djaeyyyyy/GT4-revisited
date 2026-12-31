@@ -4,12 +4,15 @@
 #include "gt4r/formats/model/mdls.h"
 #include "render/deferred_uploads.h"
 
+#include <SDL3/SDL_cpuinfo.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <future>
 #include <map>
 #include <set>
+#include <system_error>
 #include <thread>
 
 namespace gt4r::race {
@@ -18,8 +21,8 @@ namespace {
 
 namespace scene = gt3r::scene;
 
-// What a model's draw program reads of the registers: the first key-shape switch and morph weight;
-// `other`: it also moves, turns or colors by registers (not handled here).
+// What a model's draw program reads of the registers: its key-shape switches and morph weights, and the moves of the
+// whole model before its shapes; `other`: it reads them in any other way (not handled here).
 struct ProgramUse {
     int switch_cell = -1, weight_cell = -1, cases = 0;
     int switch2_cell = -1, cases2 = 0; // a second switch on another register (Ice Arena's people)
@@ -73,26 +76,6 @@ ProgramUse scan_program(ByteSpan b, size_t start) {
     bool several = false, third = false;
     std::vector<Mat> stack{kId}; // the literal matrix commands' stack, on the first path walked
     auto s16_at = [&](size_t o) { return s32(s16(rd16(b, o))); };
-    static const auto size = [](u8 op) -> int {
-        switch (op) {
-        case 0x01: case 0x0B: case 0x0C: case 0x0D: case 0x17: case 0x18: case 0x1A: case 0x1B: case 0x1D: case 0x1E: case 0x22: case 0x23: case 0x25: case 0x26:
-        case 0x2D: case 0x2E: case 0x30: case 0x38: case 0x39: case 0x3A: case 0x3B: case 0x3C: case 0x3D: case 0x3E: case 0x3F: case 0x40: case 0x43: case 0x47:
-        case 0x4E: case 0x4F: case 0x56: case 0x57: case 0x58:
-            return 0;
-        case 0x02: case 0x04: case 0x0E: case 0x19: case 0x1F: case 0x29: case 0x2A: case 0x2B: case 0x2F: case 0x50: case 0x59:
-            return 1;
-        case 0x03: case 0x05: case 0x1C: case 0x20: case 0x2C: case 0x44: case 0x45: case 0x46: case 0x48: case 0x49: case 0x4A: case 0x4B: case 0x4C: case 0x51:
-        case 0x5A:
-            return 2;
-        case 0x41: case 0x42: return 3;
-        case 0x14: case 0x15: case 0x16: case 0x21: case 0x24: case 0x27: case 0x32: case 0x34: case 0x35: case 0x36: return 4;
-        case 0x54: case 0x55: return 8;
-        case 0x11: case 0x12: case 0x31: return 12;
-        case 0x13: case 0x28: case 0x33: case 0x37: case 0x52: case 0x53: return 16;
-        case 0x0F: case 0x10: return 64;
-        default: return -1;
-        }
-    };
     while (!work.empty()) {
         size_t pc = work.back();
         work.pop_back();
@@ -147,7 +130,7 @@ ProgramUse scan_program(ByteSpan b, size_t start) {
                 pc = skip + 2;
                 continue;
             }
-            const int n = size(op);
+            const int n = mdls::command_operand_bytes(op);
             if (n < 0 || a + size_t(n) > b.size()) {
                 use.other = true;
                 return use;
@@ -216,7 +199,7 @@ float as_f(u32 v) {
 
 } // namespace
 
-AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1::Options& decode) {
+AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1::Options& decode, const std::atomic<bool>* beside) {
     if (!mdls::is_mdls(set)) return;
     const mdls::Header h = mdls::read_header(set);
     script_ = mdls::Script::parse(set);
@@ -224,8 +207,6 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
     state_ = mdls::ScriptState(script_);
     time_cell_ = script_.host_cell("time"), step_cell_ = script_.host_cell("deltaT");
 
-    // The models to animate: a draw script, and a program that reads a key shape or a weight
-    // from the registers and nothing else of them.
     std::set<u32> used_sets, calling;
     int most_cases = 1;
     bool any_weight = false;
@@ -399,10 +380,9 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
         const size_t ahead = std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 1, 3);
         std::vector<std::future<Built>> made(batches.size());
         for (size_t i = 0; i < batches.size(); ++i) {
-            for (size_t k = i; k < batches.size() && k <= i + ahead; ++k)
+            for (size_t k = i; k < batches.size() && k <= i + ahead - (beside && *beside ? 1 : 0); ++k)
                 if (!made[k].valid()) made[k] = std::async([&build, &b = batches[k]] { return build(b); });
             store(batches[i], made[i].get());
-            made[i] = {};
         }
         for (Animated& a : models_) {
             if (a.layers.empty()) {
@@ -427,14 +407,11 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
     // and any layers), and conservative minimum vertex alphas once at load time.
     const size_t tex_count = textures_.textures.size();
     for (Animated& a : models_) {
-        a.key_pad.assign(a.keys.size(), 0.0f);
         float layer_pad = 0.0f;
         for (const Layer& l : a.layers) {
             for (const Key& lk : l.keys) {
-                if (a.keys.empty() || lk.first.vertices.size() != a.keys[0].first.vertices.size()) continue;
                 const auto& base = a.keys[0].first.vertices;
                 for (const scene::Mesh* m : {&lk.first, &lk.second}) {
-                    if (m->vertices.size() != base.size()) continue;
                     float md2 = 0.0f;
                     for (size_t v = 0; v < base.size(); ++v) {
                         const float dx = m->vertices[v].pos[0] - base[v].pos[0];
@@ -460,7 +437,6 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
                 if (((f.color ^ t.color) & 0xFF000000u) != 0) a.alpha_anim = true;
             }
             const float pad = (max_d2 > 0.0f ? std::sqrt(max_d2) : 0.0f) + layer_pad;
-            a.key_pad[ki] = pad;
             const scene::Mesh& m = key.first;
             const u32 nv = u32(m.vertices.size());
             if (nv > 0) {
@@ -476,10 +452,6 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
                 }
                 key.radius = std::sqrt(r2) + pad;
             }
-            key.clean_indices.clear();
-            key.clean_primitives.clear();
-            key.primitive_spheres.clear();
-            key.primitive_min_alpha.clear();
             for (const scene::Primitive& p : m.primitives) {
                 scene::Primitive q = p;
                 q.first_index = u32(key.clean_indices.size());
@@ -519,6 +491,23 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
     // (Every script draws from one generator of random numbers, the main thread's.)
     if (!gt3r::render::DeferredUploads::current()) restart();
     LOG_INFO("Animated models: %zu of the set's, %d key shapes at most, %zu poses decoded", models_.size(), most_cases, meshes);
+}
+
+AnimatedModels::Making AnimatedModels::begin(ByteSpan set, float color_scale, const gt3r::gtm1::Options& decode) {
+    Making m;
+    const auto make = [set, color_scale, decode, beside = m.beside_] {
+        gt3r::render::DeferredUploads none;
+        const gt3r::render::DeferredUploads::Scope scope(none); // (the scripts are left to the caller)
+        return AnimatedModels(set, color_scale, decode, beside.get());
+    };
+    // (beside the scenery, the allocator holds 40 to 150 MB more on Grand Canyon: not under 8 GB, which a device reports as a little less)
+    if (std::thread::hardware_concurrency() >= 4 && SDL_GetSystemRAM() >= 7 * 1024) try {
+            m.made_ = std::async(std::launch::async, make);
+            return m;
+        } catch (const std::system_error&) {
+        }
+    m.made_ = std::async(std::launch::deferred, make);
+    return m;
 }
 
 std::vector<u32> AnimatedModels::models() const {
@@ -692,7 +681,6 @@ void AnimatedModels::build_gpu_fast(std::span<const u8> wanted, std::vector<scen
                                     gt3r::render::GpuModel* gpu, FastCache& cache, bool& unchanged, bool& verts_only) const {
     unchanged = false;
     verts_only = false;
-    size_t idx = 0;
     bool same_topo = cache.valid;
     bool all_same = cache.valid;
     size_t total_verts = 0, total_indices = 0, mesh_count = 0;
@@ -703,20 +691,19 @@ void AnimatedModels::build_gpu_fast(std::span<const u8> wanted, std::vector<scen
         const Key& key = a.keys[size_t(p.key)];
         total_verts += key.first.vertices.size();
         total_indices += key.clean_indices.size();
-        ++mesh_count;
         if (same_topo) {
-            if (idx >= cache.keys.size() || cache.keys[idx].first != u32(i) || cache.keys[idx].second != p.key) {
+            const size_t m = mesh_count;
+            if (m >= cache.keys.size() || cache.keys[m].first != u32(i) || cache.keys[m].second != p.key) {
                 same_topo = false;
                 all_same = false;
             } else if (all_same) {
-                if (cache.weights[idx] != p.weight || cache.layers[idx] != p.layers ||
-                    (!a.moves.empty() && cache.moves[idx] != p.move))
+                if (cache.weights[m] != p.weight || cache.layers[m] != p.layers || (!a.moves.empty() && cache.moves[m] != p.move))
                     all_same = false;
             }
         }
-        ++idx;
+        ++mesh_count;
     }
-    if (same_topo && idx != cache.keys.size()) same_topo = all_same = false;
+    if (same_topo && mesh_count != cache.keys.size()) same_topo = all_same = false;
     if (same_topo && all_same) {
         unchanged = true;
         verts_only = true;

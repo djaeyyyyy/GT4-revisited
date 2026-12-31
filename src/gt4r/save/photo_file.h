@@ -5,6 +5,7 @@
 // shows (`thumbnail`), icon.sys and icon0.ico with the photo's own small picture.
 // docs/formats/photo.md "On the card".
 
+#include "gt4r/save/host_files.h"
 #include "gt4r/save/memory_card.h"
 
 #include <array>
@@ -86,6 +87,8 @@ public:
     Result write_info(const std::string& folder, const PhotoInfo& info);
 
 private:
+    // The number a photo's (film's) folder name stands for; nullopt for anything else on the card.
+    std::optional<u64> id_in(const host::HostDirEntry& e, char kind) const;
     void write_icon_sys(const std::string& dir, const std::string& title) const;
     std::string card_, product_;
     Reader disc_;
@@ -93,7 +96,11 @@ private:
     Result save_kind(char kind, const PhotoInfo& info, ByteSpan data, const std::vector<u16>& small, const std::string& title);
 };
 
-// ASCII as the full-width Shift-JIS letters of a save's title; [ ] and digits too (0x1CBD18).
-Bytes full_width_title(const std::string& s);
+// ASCII as the full-width Shift-JIS letters of a save's title; [ ] and digits too (0x1CBD18). Without `brackets`, [ ] are
+// spaces, as in the game data's title (0x1D0438).
+Bytes full_width_title(const std::string& s, bool brackets = true);
+// A save's icon.sys (the disc's icon/icon.sys, at least 0x1C4 bytes): titled "GRAN TURISMO 4" and `title` as the second line,
+// its three icons icon0.ico, 964 bytes long.
+void title_icon_sys(Bytes& d, const std::string& title);
 
 } // namespace gt4r::save

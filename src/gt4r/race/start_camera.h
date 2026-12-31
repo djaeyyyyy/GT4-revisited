@@ -78,7 +78,6 @@ public:
     float dissolve() const { return prologue_.dissolve() > 0 ? prologue_.dissolve() : dissolve_; }
     // Which clip plays (-1 none).
     int clip() const { return clip_; }
-    float clip_time() const { return t_; }
 
 private:
     int choose(float seconds_left) const;

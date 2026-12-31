@@ -1,20 +1,11 @@
 #include "gt4r/net/presence_text.h"
 
 #include "net/rendezvous.h"
+#include "race/hud.h"
 
 #include <algorithm>
 
 namespace gt4r::net {
-
-namespace {
-
-std::string ordinal(int n) {
-    const int t = n % 100;
-    const char* suffix = (t >= 11 && t <= 13) ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
-    return std::to_string(n) + suffix;
-}
-
-} // namespace
 
 std::string race_kind(const RacePresence& r, bool* watching_out) {
     const std::string& q = r.sequence;
@@ -52,10 +43,10 @@ PresenceText race_presence(const RacePresence& r) {
     std::string state = shown(r.car);
     const auto add = [&state](const std::string& s) { state += (state.empty() ? "" : " · ") + s; };
     if (!watching) {
-        if (r.finished) add(r.cars > 1 && r.place > 0 ? "Finished " + ordinal(r.place) : "Finished");
+        if (r.finished) add(r.cars > 1 && r.place > 0 ? "Finished " + gt3r::race::rank_ordinal(r.place) : "Finished");
         else if (r.lap > 0) {
             add(r.laps > 0 ? "Lap " + std::to_string(std::min(r.lap, r.laps)) + "/" + std::to_string(r.laps) : "Lap " + std::to_string(r.lap));
-            if (r.cars > 1 && r.place > 0) add(ordinal(r.place) + " of " + std::to_string(r.cars));
+            if (r.cars > 1 && r.place > 0) add(gt3r::race::rank_ordinal(r.place) + " of " + std::to_string(r.cars));
         }
     }
     t.state = state;

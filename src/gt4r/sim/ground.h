@@ -6,6 +6,7 @@
 
 #include "base/ee_float.h"
 #include "gt4r/formats/course/runway.h"
+#include "gt4r/sim/road_sift.h"
 
 #include <array>
 
@@ -31,7 +32,6 @@ struct GroundHit {
 // A wheel's surface index from the road's answer (0x3F4E40): the material, or with flags bit 1 the
 // material's wet variant (0 and 7: 20; 1, 10, 11 and 12: 21; 9: 22).
 int surface_index(u8 material, u8 flags);
-constexpr int kSurfaces = 24;
 
 class RoadGround {
 public:
@@ -53,7 +53,7 @@ public:
 
     // The distance along the course (Runway::Checkpoint::v) of a point: between the two checkpoint
     // lines it lies between, by its place along the line through their middles. `hint`: the
-    // checkpoint found last time (-1: none); the search starts around it. False off the course.
+    // checkpoint found last time (-1: none); the search starts around it. False when no two lines lie around it.
     bool distance_along(const Vec3& p, float& v, int* hint = nullptr) const;
     // The program's distance along the course (0x3955E8 with 0x3E6858; the conductor's virtual +0x108, F +0x4A4 at each
     // step's end) of a point of the course's frame (x, height, z): the checkpoint gates of the road cluster `hint` names
@@ -89,11 +89,15 @@ public:
 private:
     bool middle_run(float v, int road, const Vec3& near, Vec3& middle, float* width, bool avoid_pit, int density,
                     Vec3* run_left = nullptr, Vec3* run_right = nullptr) const;
-    bool walk(u32 node, int depth, u32 leaf, const gt3r::ee::F box[6], const gt3r::ee::F a[3], const gt3r::ee::F b[3], GroundHit& out) const;
-    bool test_cluster(int leaf, const gt3r::ee::F a[3], const gt3r::ee::F b[3], GroundHit& out) const;
+    // A distance query needs only the first cluster hit. Only a full query fills a contact.
+    int find_cluster(const gt3r::ee::F p[3], GroundHit* hit) const;
+    int walk(u32 node, int depth, u32 leaf, const gt3r::ee::F a[3], const gt3r::ee::F b[3], GroundHit* hit) const;
+    int test_cluster(int leaf, const gt3r::ee::F a[3], const gt3r::ee::F b[3], GroundHit* hit) const;
 
     const course::Runway* road_;
     std::vector<std::array<gt3r::ee::F, 3>> vf_; // the vertices as the program reads them
+    RoadSift sift_;
+    std::vector<gt3r::ee::F> splits_; // tree split coordinates in the program's arithmetic
     size_t first_ = 0; // the checkpoint with the least distance
     // The walls on a grid of cells for the wall search.
     struct WallSeg {

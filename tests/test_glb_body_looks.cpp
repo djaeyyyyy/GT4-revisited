@@ -1,7 +1,7 @@
 // A mod car body made in a 3D program (a plain glTF: no "gt3r" draw state, materials known by their names) is lit and
 // reflects like Gran Turismo 4's own cars: own_body's looks (race::own_body_looks) are the states the disc's race bodies
-// most often have for each kind of surface, measured here over every car file and each of its paints, as the engine's
-// test of the same name measures Gran Turismo 3's.
+// most often have for each kind of surface, measured here over every car file and each of its first 12 paints that
+// builds, as the engine's test of the same name measures Gran Turismo 3's.
 
 #include "test_framework.h"
 
@@ -32,6 +32,10 @@ TEST(glb_speed_parts) {
     for (auto& v : mesh.vertices) v.normal[2] = 1;
     mesh.indices = {0, 1, 2};
     mesh.primitives.emplace_back().index_count = 3;
+    mesh.primitives[0].texture = 0; // (a picture, for the image rewrite below)
+    gt3r::scene::Texture& picture = body.textures.emplace_back();
+    picture.width = picture.height = 2;
+    picture.rgba = std::vector<u32>{0xFF0000FFu, 0xFF00FF00u, 0xFFFF0000u, 0xFFFFFFFFu};
     auto left = body, right = body;
     left.meshes[0].vertices[0].pos[1] = 0.125f;
     right.meshes[0].vertices[1].pos[1] = 0.25f;
@@ -73,7 +77,17 @@ TEST(glb_speed_parts) {
     CHECK(poses[1].model.meshes[0].vertices[1].pos[1] == 0.25f);
     // A mod package's image rewrite must keep the layer roots and their geometry.
     const auto rewritten = gt3r::reencode_glb_images(glb, 2048);
-    CHECK(race::speed_poses(rewritten, opt, gt3r::load_glb(rewritten, opt)).size() == 2);
+    const auto rewritten_rest = gt3r::load_glb(rewritten, opt);
+    CHECK(rest.textures.size() > 1 && rewritten_rest.textures.size() == rest.textures.size()); // (the plain white, then the pictures)
+    for (size_t i = 0; i < rest.textures.size() && i < rewritten_rest.textures.size(); ++i) {
+        const gt3r::scene::Texture &a = rest.textures[i], &b = rewritten_rest.textures[i];
+        CHECK(a.width == b.width && a.height == b.height && a.rgba == b.rgba);
+    }
+    const auto kept = race::speed_poses(rewritten, opt, rewritten_rest);
+    CHECK(kept.size() == 2);
+    if (kept.size() == 2)
+        CHECK(kept[0].slot == 1 && kept[1].slot == 3 && kept[0].model.meshes[0].vertices[0].pos[1] == 0.125f &&
+              kept[1].model.meshes[0].vertices[1].pos[1] == 0.25f);
     right.meshes[0].indices = {0, 2, 1};
     bool rejected = false;
     try {

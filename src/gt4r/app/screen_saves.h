@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gt4r/app/app.h"
+#include "gt4r/app/campaign_session.h"
 #include "gt4r/menu/earlier_saves.h"
 
 #include <functional>
@@ -10,12 +10,12 @@
 
 namespace gt4r {
 
-// What the saved games' page does to the game that runs under it (none: the home screen's, which only chooses the game Play
-// goes on with).
+// What the saved games' page does to the game that runs under it (none: the home screen's, whose Load and New game start one).
 struct SavesHooks {
     std::function<std::string()> save_now;                  // "" saved, else why not
-    std::function<void(const std::string& card)> load;      // the game started again with this one
-    std::function<void(const std::string& card)> new_game;  // started again with a new one, to be made in this folder
+    std::function<std::string(campaign::Launch)> start; // replace the running game on success
+    std::string active_card;
+    std::string message;
 };
 std::unique_ptr<Screen> make_saves_screen(App& app, SavesHooks hooks = {});
 

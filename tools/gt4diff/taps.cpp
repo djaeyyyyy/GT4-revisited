@@ -97,13 +97,7 @@ void Taps::enter(size_t tap) {
         if (race_.car(i) == car) index = i;
     if (index < 0) return;
     Pending p{tap, ee_.g32(29) + t.leave_sp, car, index, read_image(ee_, car), sim::Record{}, {}};
-    p.mine.car.behaviour = sim::rules::behaviour();
-    load(p.mine, p.before);
-    {
-        u8 row[sim::rules::kWheelLayoutSize];
-        ee_.read_bytes(da(sim::rules::kWheelLayouts) + sim::rules::kWheelLayoutSize * p.before.params[0x30], row, sizeof row);
-        p.mine.layout = sim::rules::wheel_layout(row);
-    }
+    seed_record(ee_, p.before, p.mine);
     TapCall call{ee_, race_, index, p.mine, p.mine.car, inputs_, {}};
     // (ours could not read what it needs from this program, a release whose places it does not know: the call is counted
     // and left out)
@@ -123,6 +117,14 @@ void Taps::enter(size_t tap) {
     const bool fresh = pending_.find(ra) == pending_.end();
     pending_[ra].push_back(std::move(p));
     if (fresh) ee_.add_probe(ra, [this, ra](Ee&) { leave(ra); });
+}
+
+void seed_record(Ee& ee, const Image& image, sim::Record& r) {
+    r.car.behaviour = sim::rules::behaviour();
+    load(r, image);
+    u8 row[sim::rules::kWheelLayoutSize];
+    ee.read_bytes(da(sim::rules::kWheelLayouts) + sim::rules::kWheelLayoutSize * image.params[0x30], row, sizeof row);
+    r.layout = sim::rules::wheel_layout(row);
 }
 
 void Taps::after(u32 address, std::function<void(Ee&)> fn) {
@@ -184,7 +186,6 @@ void Taps::leave(u32 ra) {
         if (o.where == Out::F0) theirs = ee_.fpr[0];
         else if (o.where == Out::V0) theirs = ee_.g32(2);
         else ee_.read_bytes(o.address, reinterpret_cast<u8*>(&theirs), o.size);
-        if (o.size < 4 && o.where != Out::Mem) theirs &= (1u << (8 * o.size)) - 1;
         if (theirs == o.bits) continue;
         gt3r::ee::F x, y;
         x.bits = theirs, y.bits = o.bits;
@@ -202,11 +203,9 @@ void Taps::leave(u32 ra) {
         for (const std::string& k : skip) skipped = skipped || s.name.compare(0, k.size(), k) == 0;
         // (car +0x788 .. +0x78F is a category 1 car's mood state, phases.special: other cars keep their own state there, the
         // hybrid's and layout 7's motors', placed under their own names)
-        if (p.before.params.size() > 0x32) {
-            const bool moods = p.before.params[0x32] == 1;
-            if (s.name.rfind("phases.special", 0) == 0 && !moods) skipped = true;
-            if ((s.name.rfind("hybrid.", 0) == 0 || s.name.rfind("motors.", 0) == 0) && moods) skipped = true;
-        }
+        const bool moods = p.before.params[0x32] == 1;
+        if (s.name.rfind("phases.special", 0) == 0 && !moods) skipped = true;
+        if ((s.name.rfind("hybrid.", 0) == 0 || s.name.rfind("motors.", 0) == 0) && moods) skipped = true;
         if (skipped) continue;
         double a = 0, b = 0;
         if (s.real) {

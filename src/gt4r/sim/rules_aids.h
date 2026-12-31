@@ -33,7 +33,7 @@ struct AidExtra {
     F tcs_throttle, tcs_throttle_v;  // F + 0x644 / + 0x648 the TCS's throttle follower above 100 km/h and its rate
     u16 start_count = 0;             // F + 0x60E steps of the start's speed cap left (0x35FC48: 60 x seconds)
     s8 pit_limit = 0;                // F + 0x5C3 not 0: the 10 km/h cap (set by 0x35B060)
-    u8 assist = 0;                   // F + 0x4E5 bit 1: the cornering throttle hold ❓ who sets it
+    u8 assist = 0;                   // F + 0x4E5 bit 1: the cornering throttle hold (the entry's aid switches; a computer's car 0)
     u8 ascc_status = 0;              // F + 0x5F8 0 off, 1 on, 2 acting
     u8 tcs_status = 0;               // F + 0x5F9 0 off, 1 on, 2 limiting
     s8 scale_on = 0;                 // car + 0x55 not 0: the indicators' scales (0x6202A4 / A8) may apply ❓

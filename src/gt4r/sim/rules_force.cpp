@@ -27,22 +27,11 @@ const F kSpring = F::raw(0x473F67FF), kSpringRef = F::raw(0x483F67FF); // 49,000
 const F kSlowMax = F::raw(0x3DB2B8C1), kSlowGain = F::raw(0x40B758B5); // 5 degrees, 1 / 10 degrees
 const F kThirtieth = F::raw(0x3D088888), k127 = F::raw(0x42FE0000);
 
-F f_of(s32 v) { return int_to_f(v); }
-
 // 0x359568 on the mode's three-point table (fewer than four points: a scan; an x at or past an end gives that end's y).
 F rate_factor(const ForceMode& k, F v) {
     const s32 n = k.rate_n < 3 ? k.rate_n : 3;
     if (n < 1) return k0;
-    const u32 last = u32(n - 1);
-    if (v <= k.rate_x[0]) return k.rate_y[0];
-    if (k.rate_x[last] <= v) return k.rate_y[last];
-    u32 i = 0;
-    if (i < last && !(v < k.rate_x[i])) {
-        ++i;
-        while (i < last && !(v < k.rate_x[i])) ++i;
-    }
-    const F x0 = k.rate_x[i - 1], x1 = k.rate_x[i], y0 = k.rate_y[i - 1], y1 = k.rate_y[i];
-    return y0 + ((y1 - y0) * (v - x0)) / (x1 - x0);
+    return ex::lookup_bisect(s16(n), k.rate_x.data(), k.rate_y.data(), v);
 }
 
 // 0x3F7C90: the word 0x845BF8 + 4 i (the offset's limits, and past them the settings' springs and dampings).
@@ -63,37 +52,37 @@ void clamp1(F& v) {
 ForceMode force_mode(const u8* K, F r61, F r62, int m) {
     const u8* S = K + 0x7C + kForceRowSize * u32(m);
     ForceMode k;
-    k.gain[0] = f_of(S[0]) * kFiftieth;
-    k.align_gain = f_of(S[3]) * kTenth;
-    k.gain[1] = f_of(S[0x14]) * kFiftieth;
+    k.gain[0] = int_to_f(S[0]) * kFiftieth;
+    k.align_gain = int_to_f(S[3]) * kTenth;
+    k.gain[1] = int_to_f(S[0x14]) * kFiftieth;
     k.curve[0] = pedal_curve_of(S[1], S[2]);
     k.curve[1] = pedal_curve_of(S[0x15], S[0x16]);
-    k.turn_gain = f_of(S[5]) * kHundredth * kStick;
-    k.steer_max = f_of(S[7]) * kTenthDeg;
-    k.steer_gain = S[6] == 0 ? k0 : (f_of(S[6]) * kHundredth) / k.steer_max;
-    k.offset_gain = f_of(S[0x10]) * kHundredth;
-    k.offset_damp = (f_of(s8(S[0x11])) * kHundredth) / kDeg;
+    k.turn_gain = int_to_f(S[5]) * kHundredth * kStick;
+    k.steer_max = int_to_f(S[7]) * kTenthDeg;
+    k.steer_gain = S[6] == 0 ? k0 : (int_to_f(S[6]) * kHundredth) / k.steer_max;
+    k.offset_gain = int_to_f(S[0x10]) * kHundredth;
+    k.offset_damp = (int_to_f(s8(S[0x11])) * kHundredth) / kDeg;
     k.offset_curve = pedal_curve_of(S[0x12], S[0x13]);
     if (u32(S[0xA]) + S[0xB] != 0 && S[0xC] != 0) {
-        const F a = f_of(S[0xA]), b = f_of(S[0xB]), sum = a + b;
-        const F c = f_of(S[0xC]) * kDeg;
-        k.drive_share = f_of(S[0xD]) / sum;
+        const F a = int_to_f(S[0xA]), b = int_to_f(S[0xB]), sum = a + b;
+        const F c = int_to_f(S[0xC]) * kDeg;
+        k.drive_share = int_to_f(S[0xD]) / sum;
         k.slip_base = a / sum, k.slip_share = b / sum;
         k.slip_inv = kOne / c;
         k.slip_on = 1;
     }
-    k.x64 = f_of(K[0x74]) / kHundred;
+    k.x64 = int_to_f(K[0x74]) / kHundred;
     k.x6c = kEight / r62, k.x68 = kEight / r61;
     if (K[0x7A] == 0) k.x70 = k0, k.x78 = K[0x75];
-    else k.x78 = 0, k.x70 = f_of(K[0x75]) * k255th;
-    k.x74 = f_of(K[0x76]) * k255th;
+    else k.x78 = 0, k.x70 = int_to_f(K[0x75]) * k255th;
+    k.x74 = int_to_f(K[0x76]) * k255th;
     k.wheel = {K[0x77], K[0x78], K[0x79]};
     k.limit_kind = S[0x17];
-    for (u32 j = 0; j < 3; ++j) k.strength[j] = f_of(S[0x18 + j]) * kHundredth;
+    for (u32 j = 0; j < 3; ++j) k.strength[j] = int_to_f(S[0x18 + j]) * kHundredth;
     const F turn = (m != 0 ? kTurn6 : kTurn0) * StepRate::current().a_second();
-    const F x1 = f_of(s32(S[0x1D]) * 10) * kUnits, x2 = f_of(s32(S[0x1E]) * 10) * kUnits;
+    const F x1 = int_to_f(s32(S[0x1D]) * 10) * kUnits, x2 = int_to_f(s32(S[0x1E]) * 10) * kUnits;
     k.rate_n = 3;
-    k.rate_y = {kOne, f_of(S[0x1B]) * kHundredth, f_of(S[0x1C]) * kHundredth};
+    k.rate_y = {kOne, int_to_f(S[0x1B]) * kHundredth, int_to_f(S[0x1C]) * kHundredth};
     k.rate_x = {k0, x1 / turn, x2 / turn};
     return k;
 }
@@ -216,7 +205,7 @@ void steer_force(ex::Car& c, sim::Extra& x, const WheelLayout& l, const ForceTab
         clamp1(f);
     }
     // The frame's steering change and the steering command.
-    f = f + f_of((s32(x.input.steer_in) - s32(x.input.steer_in_last)) * StepRate::current().hz) * k.turn_gain;
+    f = f + int_to_f((s32(x.input.steer_in) - s32(x.input.steer_in_last)) * StepRate::current().hz) * k.turn_gain;
     F st = c.steer_cmd;
     if (k.steer_max < st) st = k.steer_max;
     else if (st < -k.steer_max) st = -k.steer_max;
@@ -253,7 +242,7 @@ void steer_force(ex::Car& c, sim::Extra& x, const WheelLayout& l, const ForceTab
             const s32 sum = s32(x.input.steer_in) + s32(x.input.steer_seen_last);
             d = s32(x.input.steer_in) - ((sum + s32(u32(sum) >> 31)) >> 1);
         }
-        F v = f_of(d);
+        F v = int_to_f(d);
         if (v < k0) v = -v;
         const F factor = rate_factor(k, v);
         if (d > 0) {
@@ -266,7 +255,7 @@ void steer_force(ex::Car& c, sim::Extra& x, const WheelLayout& l, const ForceTab
     const u8 left = x.start.release_count;
     if (left != 0) {
         x.start.release_count = u8(left - 1);
-        f = f * (f_of(30 - s32(left)) * kThirtieth);
+        f = f * (int_to_f(30 - s32(left)) * kThirtieth);
     }
     o.scaled = f * k127;
     o.out = u8(-0x80 - gt3r::ee::to_int(o.scaled));

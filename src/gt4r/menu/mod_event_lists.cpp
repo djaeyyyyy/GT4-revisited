@@ -9,6 +9,7 @@
 
 #include "gt4r/formats/db/mod_events.h"
 #include "gt4r/menu/game_internal.h"
+#include "gt4r/menu/campaign_menus.h"
 #include "gt4r/menu/prize_roulette.h"
 #include "gt4r/menu/runtime_internal.h"
 
@@ -106,7 +107,8 @@ void add_prize_cars(GameNatives& n, Runtime& rt) {
     n.disc_presents = condition->size(), n.mod_presents.clear();
     for (const db::ModEventSeries& s : n.db().db->mod_events().series()) {
         if (s.prize_cars.empty()) continue;
-        const auto& [car, paint] = s.prize_cars.front();
+        const std::string& car = s.prize_cars.front().first;
+        const int paint = prize_paint(n, s, 0);
         const std::string key = "present:" + s.item;
         condition->push_back(Value::string("win")), detail->push_back(Value::string(s.item)), type->push_back(Value::string("car"));
         content->push_back(Value::string(car)), content2->push_back(Value::string(paint < 0 ? "-" : std::to_string(paint + 1)));
@@ -121,6 +123,7 @@ void add_prize_cars(GameNatives& n, Runtime& rt) {
 void add_mod_events_to_lists(GameNatives& n, const std::shared_ptr<Module>&) {
     Database& d = n.db();
     if (!d.db || d.db->prologue() || !d.rt) return;
+    if (n.config.campaign) return campaign_lists(n);
     Runtime& rt = *d.rt;
     std::map<std::string, std::string> base_titles;
     std::map<std::string, std::map<std::string, std::string>> base_localized;

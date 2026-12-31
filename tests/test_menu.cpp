@@ -39,14 +39,7 @@ void put_text(Bytes& b, size_t at, const std::string& s) {
     std::memcpy(b.data() + at, s.data(), s.size());
 }
 
-bool throws(const std::function<void()>& f) {
-    try {
-        f();
-    } catch (const FormatError&) {
-        return true;
-    }
-    return false;
-}
+using test::throws;
 
 } // namespace
 
@@ -117,7 +110,7 @@ TEST(layout_parses) {
 }
 
 TEST(text_table_reads) {
-    // Two pages: "Demo::Top" with two pairs, "Empty" with none.
+    // Two pages: "Demo::Top" with two pairs, "Em" with none.
     Bytes f = {'R', 'T', '0', '3'};
     put32(f, 0xC, 2);
     put32(f, 0x10, 0x40), put32(f, 0x14, 2), put32(f, 0x18, 0x50), put32(f, 0x1C, 0x5E5E5E5E);
@@ -174,21 +167,8 @@ TEST(image_pack_reads) {
 TEST(disc_menus_read) {
     if (test::reference_discs().empty()) SKIP("set GT4R_DISC");
     for (const auto& disc : test::reference_discs()) {
-        const menu::FileReader read = [&](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = disc->volume().find(path);
-            if (!e) return std::nullopt;
-            return disc->volume().read(*e);
-        };
-        const menu::FolderLister list = [&](const std::string& folder) {
-            std::vector<std::string> out;
-            for (const gt3r::Volume::Entry& e : disc->volume().entries()) {
-                if (e.path.compare(0, folder.size(), folder) != 0) continue;
-                const size_t slash = e.path.find('/', folder.size());
-                std::string name = e.path.substr(folder.size(), slash == std::string::npos ? slash : slash + 1 - folder.size());
-                if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(std::move(name));
-            }
-            return out;
-        };
+        const menu::FileReader read = test::reader(*disc);
+        const menu::FolderLister list = test::lister(*disc);
         size_t projects = 0, pages = 0, widgets = 0, pictures = 0, missing = 0, keys = 0, no_text = 0;
         for (const std::string& name : menu::list_projects(list)) {
             const std::vector<std::string> languages = menu::project_languages(list, name);

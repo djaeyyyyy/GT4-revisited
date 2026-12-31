@@ -36,7 +36,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(gate.check_jobs("repo", jobs + [dict(name="ios", conclusion=None)]), "mac-capacity")
         jobs[-1]["conclusion"] = "success"
         self.assertEqual(gate.check_jobs("repo", jobs), "passed")
-        jobs[0] = unassigned("android")
+        jobs = [unassigned("android") if j["name"] == "android" else j for j in jobs]
         self.assertEqual(gate.check_jobs("repo", jobs), "blocked")
 
     @patch.object(gate, "api")
@@ -94,26 +94,33 @@ class GateTests(unittest.TestCase):
         self.assertTrue(gate.package_jobs("repo", jobs))
 
 
+# The release's packages as docs/BUILDING.md lists them.
+MAC = "gt4r-macos-arm64.zip"
+OTHERS = {"gt4r-windows-x64.zip", "gt4r-windows-x64-vr.zip", "gt4r-linux-x86_64.tar.gz",
+          "gt4r-linux-x86_64.AppImage", "gt4r-linux-arm64-vr.AppImage", "gt4r-android.apk",
+          "gt4r-quest.apk"}
+
+
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
-        self.assets = [{"name": n, "digest": "sha256:" + "a"*64} for n in release.OTHERS]
-        self.manifest = "".join("a"*64 + f"  {n}\n" for n in sorted(release.OTHERS))
+        self.assets = [{"name": n, "digest": "sha256:" + "a"*64} for n in OTHERS]
+        self.manifest = "".join("a"*64 + f"  {n}\n" for n in sorted(OTHERS))
 
     def test_expected_files(self):
-        release.validate(release.OTHERS | {release.MAC}, True)
-        release.validate(release.OTHERS, False)
-        for missing in release.OTHERS:
+        release.validate(OTHERS | {MAC}, True)
+        release.validate(OTHERS, False)
+        for missing in OTHERS:
             with self.assertRaises(SystemExit):
-                release.validate(release.OTHERS - {missing}, False)
+                release.validate(OTHERS - {missing}, False)
         with self.assertRaises(SystemExit):
-            release.validate(release.OTHERS, True)
+            release.validate(OTHERS, True)
 
     def test_published_asset_checks(self):
         release.check_published(self.assets, self.manifest)
         with self.assertRaises(SystemExit):
             release.check_published(self.assets, self.manifest.replace("a"*64, "b"*64))
         with self.assertRaises(SystemExit):
-            release.check_published(self.assets + [{"name": release.MAC, "digest": "old"}], self.manifest)
+            release.check_published(self.assets + [{"name": MAC, "digest": "old"}], self.manifest)
 
     @patch.dict(os.environ, GITHUB_SHA="abc", GITHUB_REF="refs/tags/v1",
                 GITHUB_EVENT_NAME="push", GITHUB_RUN_ATTEMPT="2")

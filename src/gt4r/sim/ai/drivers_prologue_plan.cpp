@@ -56,10 +56,8 @@ int span(const ex::AiCourse& k, int line, int hint, F s, int& to, int& from) {
             if (!(j < n)) j -= n;
         } else
             j += n;
-        if (j == 0) continue;
-        int i = j - 1;
-        if (i < 0) i += n;
-        if (j < 0 || j >= n || i < 0 || i >= n) continue; // (a point past the line, which the program reads from what follows it)
+        if (j <= 0 || j >= n) continue; // (point 0, or a point past the line, which the program reads from what follows it)
+        const int i = j - 1;
         if (p[size_t(i)].dist <= s && s < p[size_t(j)].dist) return from = i, to = j, 3;
     }
     return 0;

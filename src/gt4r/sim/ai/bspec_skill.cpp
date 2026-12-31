@@ -60,9 +60,8 @@ std::optional<BSpecSkill> bspec_skill(const BSpecTables& t, const BSpecRecord& r
     const int half = k / 2;
     u32 hd = 0xFF, he = 0xFF;
     if (course_flag) hd = r.d[size_t(half)] >> 8, he = r.e[size_t(half)] >> 8;
-    auto cap = [](u32 v, u32 m) { return v > m ? m : v; };
-    const u32 x_a = cap(wa ? sa * 700 / wa : 0, 700), x_d = cap(hd * 300 / 255, 300), x_e = cap(he * 300 / 255, 300);
-    const u32 x_b = cap(wb ? sb * 700 / wb : 0, 700) + x_d, x_c = cap(wc ? sc * 700 / wc : 0, 700) + x_e;
+    const u32 x_a = wa ? sa * 700 / wa : 0, x_d = hd * 300 / 255, x_e = he * 300 / 255; // (at most 700, 300, 300)
+    const u32 x_b = (wb ? sb * 700 / wb : 0) + x_d, x_c = (wc ? sc * 700 / wc : 0) + x_e;
     BSpecSkill s;
     s.corner = blend(u8(t.base[0]), t.base[1], x_a + x_d);
     s.brake = blend(u8(t.base[2]), t.base[3], x_b);

@@ -32,7 +32,6 @@ menu::RaceResult bspec_result(const menu::RaceRequest& q, int place, u16 delta, 
 TEST(disc_gt_mode_bspec_book_after_a_race) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
     Flow f(*disc);
     CHECK(f.gt_mode_with_a_car());
     menu::GameState& g = f.rt->game();

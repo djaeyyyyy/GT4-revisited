@@ -94,12 +94,9 @@ u32 da_find(u32 us) {
     const auto it = std::lower_bound(std::begin(kOnlineTestData), std::end(kOnlineTestData), us, [](const Pair& p, u32 a) { return p.us < a; });
     if (g_release == sim::Release::OnlineTest && it != std::end(kOnlineTestData) && it->us == us) return it->jp;
     if (const u32 a = sim::release_place(g_release, us)) return a;
-    if (g_release == sim::Release::OnlineTest) {
-        if (it != std::begin(kOnlineTestData) && it != std::end(kOnlineTestData)) {
-            const Pair& lo = *(it - 1);
-            if (lo.jp - lo.us == it->jp - it->us) return us + (lo.jp - lo.us);
-        }
-        if (const u32 a = pa_or_0(us)) return a;
+    if (g_release == sim::Release::OnlineTest && it != std::begin(kOnlineTestData) && it != std::end(kOnlineTestData)) {
+        const Pair& lo = *(it - 1);
+        if (lo.jp - lo.us == it->jp - it->us) return us + (lo.jp - lo.us);
     }
     return pa(us);
 }

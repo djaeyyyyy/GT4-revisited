@@ -795,7 +795,8 @@ over it are the program's, with their addresses in save.md and here:
   the slider and final drive give (0x354FF8), each gear's ends a third of the way to its
   neighbours' ratios, the first gear's top 9/8 of its ratio, the last's bottom 7/8, the reverse
   gear 7/8 and 9/8 (0x355278; thousandths, truncated); in the array [7 + 2g] the lower end of gear
-  g and [8 + 2g] the upper. The charts (`sim::Showroom::charts`): `buildEngineCurveData([own = 1, [PS
+  g and [8 + 2g] the upper. A gearbox that cannot be set has a slider of 0, whose gears are all -1: no range, and the page's
+  `initSlider` (closed when min >= max) leaves only `--`; ours gives the ratio as both ends. The charts (`sim::Showroom::charts`): `buildEngineCurveData([own = 1, [PS
   = 1000, [kgf m = 200]]])` (0x148B60: the sheet in use's spec 0x4413C8, then 0x34B960: the engine and
   driveline blocks, the engine's figures 0x34F3F8 with the car's condition, the driveline's extra on the
   peak) answers [power points, torque points, peak PS, peak kgf m, the first point's rpm, the rev limit],
@@ -837,7 +838,9 @@ test's or a mission's car, the first of the race's pool.
 **After a race** (`Runtime::race_finished(RaceResult)`, `game_race.cpp`): what the program's
 result routines write. The race's menus' work (MQuickWork) gets `prize`, the rows in finishing
 order with their times (0x114390; an event's race the player left has "-" in every car's place, no paint and no times,
-0x110898, and `playerGridNumber` stays the player's place on the grid) and `playerGridNumber`, the player's place. A race
+0x110898, and `playerGridNumber` stays the player's place on the grid) and `playerGridNumber`, the player's place. The pages'
+layouts have six grid rows; for more cars (ours) the others are added before the script runs and shown six at a time in turn
+(`grid_rows.cpp`), and the scripts read no more entries than their page has rows. A race
 sequence starts when the scripts that asked for it finish (a new work object, 0x127E60).
 
 - **An event** (0x114498): not finished, a race counted as such and no prize; finished in
@@ -852,11 +855,15 @@ sequence starts when the scripts that asked for it finish (a new work object, 0x
   player did not finish, none for the player and the others move up, 0x3EF1E8); the race's
   prize, record and score as an event's (0x119CB8: the score only for a driven run, race information +0xCC8 0 or 2; the
   record for a B-spec run too). On the last race the
-  championship is won when no other of the first six entrants has as many points as the player
-  (0x3EF298): its own record unit gets "1" and `GrandPrize` the row's +0x2C x 100;
+  championship is won when no other entrant has as many points as the player (the game's six
+  slots at least; see the port note below) (0x3EF298): its own record unit gets "1" and `GrandPrize` the row's +0x2C x 100;
   `SeriesRank` is the number of the others with at least the player's points (0x3EF2D8); the
   diary's note is 0 for a won championship; the day's time is the best lap, as an event's (0x119E50, 0x11A080). The race's menus' rows (0x11A168), in finishing order, carry the place's points (the work's +0x37C + 4 i, read by `getWeight`: Session Results' Pts) and the entrant's points so far (+0x364 + 4 i, `getPower`: Total; the pre-race page's Pts column reads it too, 0 before the first race; when the player did not finish, 0x11A2D8: the others moved up, the player in the last row with no points); the work's race label is the session's race (the series' label with the race's number), whose last two digits the prize page writes as "Race n". A championship left in the middle is kept
   (`GameState::suspend_series`, 0x119BD8) in the save and offered again on the map.
+  A mod championship uses the game's 10, 6, 4, 3, 2, 1 on any grid unless the event supplies `points`.
+  The Top 10 preset writes an ordinary points list (25, 18, 15, 12, 10, 8, 6, 4, 2, 1). Places beyond the list score zero.
+  The win check and `SeriesRank` count every stored entrant, with the game's six-slot minimum
+  always present (missing slots are 0-point rivals).
 - **A mission** (its sequence 0x11BB60): a run that ended other than by Retry (end code 4) counts only when the
   player's car finished (its +0x5B6): then 0x11C328, the place's prize whatever the place, the record ("mission",
   the place) and its score, the diary's mission day (place, note 15, the best lap, 0x11C3C8), `IsSessionFinished` 1 and the page's
@@ -1453,9 +1460,8 @@ transformed) makes the sides black, as beside the menus' own pages: the quick pr
 {1 -1}` puts y up), `type` "line" (a strip) or "break_line" (pairs, the default), `line_width`
 (2) across each segment after the transforms (0x218430), `color`'s first. The settings pages'
 curves come from `MCarData.buildEngineCurveData()` (0x148B60): [power points, torque points,
-peak PS, peak kgf·m, lowest rpm, highest rpm]; here from the spec's engine points (speeds
-+0xC0, torques +0xD8 with the output factors), x the speed from the first point's to the
-last's, y over the curve's own peak. ❓ The program's highest rpm and which points it keeps
+peak PS, peak kgf·m, lowest rpm, highest rpm]; here from `sim::Showroom::charts` (the
+settings pages' charts above). ❓ The program's highest rpm and which points it keeps
 past the rev limit; `buildGearRatioData` is not written.
 
 #### Flash (`FlashFace`; `menu/faces_flash.*`)

@@ -47,6 +47,13 @@ TEST(menu_skin_blend_identity) {
     mdls::blend(v, pal, p, n);
     CHECK(std::fabs(p[0] - 0.1f) < 1e-5f && std::fabs(p[1] + 0.2f) < 1e-5f && std::fabs(p[2] - 0.3f) < 1e-5f);
     CHECK(std::fabs(n[1] - 1.0f) < 1e-6f && n[0] == 0.0f && n[2] == 0.0f);
+    // Weights summing to 126/127: the position shrinks with them, the normal stays unit.
+    mdls::SkinVertex less = v;
+    less.iweight[1] = 26;
+    mdls::blend(less, pal, p, n);
+    const float k = 126.0f / 127.0f;
+    CHECK(std::fabs(p[0] - 0.1f * k) < 1e-5f && std::fabs(p[1] + 0.2f * k) < 1e-5f && std::fabs(p[2] - 0.3f * k) < 1e-5f);
+    CHECK(std::fabs(n[1] - 1.0f) < 1e-6f);
 }
 
 // Two bones: one moved 1 m up, weighted 27/127: the vertex moves 27/127 m; the normal unchanged.
@@ -107,11 +114,5 @@ TEST(disc_menu_slide_photos) {
         CHECK(!p.focus || (std::fabs(p.focus->x) <= 1 && std::fabs(p.focus->y) <= 1));
     }
     const Bytes none(64, u8(0));
-    bool refused = false;
-    try {
-        menu::decode_jpeg(none);
-    } catch (const FormatError&) {
-        refused = true;
-    }
-    CHECK(refused);
+    CHECK(test::throws([&] { menu::decode_jpeg(none); }));
 }

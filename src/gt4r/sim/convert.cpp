@@ -7,6 +7,7 @@
 
 #include "gt4r/sim/car_layout.h"
 #include "gt4r/sim/exact_bridge.h"
+#include "gt4r/sim/rules_drive.h"
 #include "base/ee_math.h"
 #include "sim/exact/build_math.h"
 #include "sim/exact/car_fields.h"
@@ -86,24 +87,8 @@ u32 special_row(u8 i) { return kSpecial + 0x78 * (i < 3 ? i : 0); }
 
 // 0x34EB00: a turbo stage's boost at rpm.
 F stage_boost(const ParamBlock& p, s32 rpm, u32 st) {
-    const s32 knee = p.sh(kE + 0xD4 + 2 * st);
-    const F peak = p.f(kE + 0xE4 + 4 * st), coef = p.f(kE + 0xF4 + 4 * st);
-    if (rpm < knee) {
-        switch (p.b(kE + 0xD8 + st)) {
-        case 0: {
-            const F d = int_to_f(rpm - knee);
-            return peak - (coef * d) * d;
-        }
-        case 1: return (coef * int_to_f(rpm)) * int_to_f(rpm);
-        case 2: return (peak * int_to_f(rpm)) / int_to_f(knee);
-        default: return kZero;
-        }
-    }
-    if (rpm < knee * 2 + knee) {
-        const F d = int_to_f(rpm - knee);
-        return peak - ((coef * d) * d) * kQuarter;
-    }
-    return kZero;
+    return rules::turbo_curve(rpm, p.sh(kE + 0xD4 + 2 * st), p.b(kE + 0xD8 + st), p.f(kE + 0xE4 + 4 * st),
+                              p.f(kE + 0xF4 + 4 * st));
 }
 // 0x34EC30: 1 + both stages' boost.
 F boost_raw(const ParamBlock& p, s32 rpm) {
@@ -112,9 +97,8 @@ F boost_raw(const ParamBlock& p, s32 rpm) {
         if (!(p.f(kE + 0xE4 + 4 * st) == kZero)) sum = sum + stage_boost(p, rpm, st);
     return sum + kOne;
 }
-// 0x34ECF0: the same, capped at 1 + the boost cap.
-F boost_capped(const ParamBlock& p, s32 rpm) {
-    F b = boost_raw(p, rpm);
+// 0x34ECF0: the same (b), capped at 1 + the boost cap.
+F boost_capped(const ParamBlock& p, F b) {
     const F cap = p.f(kE + 0xFC) + kOne;
     if (cap < b) b = cap;
     return b;
@@ -196,8 +180,8 @@ void engine(Spec& s, const Program& program, ParamBlock& p, s32 power_rule) {
     const s32 points = p.sh(kE);
     for (s32 i = 0; i < points; ++i) {
         const s32 rpm = s16(u16(u32(s.b(0xC0 + u32(i))) * 100));
-        const F capped = boost_capped(p, rpm);
         const F raw = boost_raw(p, rpm);
+        const F capped = boost_capped(p, raw);
         const u32 at = kE + 0x6C + 4 * u32(i);
         p.set_f(at, p.f(at) * (capped / raw));
     }
@@ -240,7 +224,6 @@ void drive(const Spec& s, const Program& program, ParamBlock& p, ConvertGlobals*
     case 3: {
         p.set_b(kD, 5);
         F k = p.f(kD + 4) * F::raw(0x3EB851ED);
-        p.set_f(kD + 4, k);
         const F cap = int_to_f(s32(program.b(kAwdBytes + 1)) * 10) * kG;
         k = k * (int_to_f(program.b(kAwdBytes)) / kHundred);
         p.set_f(kD + 4, k);
@@ -378,20 +361,18 @@ void driveline(Spec& s, const Program& program, ParamBlock& p, ConvertGlobals* g
     // a gear before it) x the final drive (x 0.001; 4.0 below 500), reverse negative.
     const s16 fw = s.sh(0x150);
     const F fin = int_to_f(fw < 500 ? 4000 : fw) * kMilli;
-    if (!(s8(p.b(kD + 2)) < 0)) {
-        for (u32 gi = 0;;) {
-            s32 w = s.sh(0x138 + 2 * gi);
-            if (w < 100) {
-                if (gi >= 2) {
-                    p.set_b(kD + 2, gi - 1);
-                    break;
-                }
-                w = gi == 1 ? 4000 : 3500;
+    for (u32 gi = 0;;) {
+        s32 w = s.sh(0x138 + 2 * gi);
+        if (w < 100) {
+            if (gi >= 2) {
+                p.set_b(kD + 2, gi - 1);
+                break;
             }
-            p.set_f(kD + 0x40 + 4 * gi, (int_to_f(w) * kMilli) * fin);
-            ++gi;
-            if (s32(p.b(kD + 2)) < s32(gi)) break;
+            w = gi == 1 ? 4000 : 3500;
         }
+        p.set_f(kD + 0x40 + 4 * gi, (int_to_f(w) * kMilli) * fin);
+        ++gi;
+        if (s32(p.b(kD + 2)) < s32(gi)) break;
     }
     p.set_f(kD + 0x40, -p.f(kD + 0x40));
     // The second reduction by its kind (+0x154): 1 every gear times it, 2 reverse and the gears from the fifth on times it
@@ -634,16 +615,6 @@ void curves_ab(Spec& s, ParamBlock& p, u32 R, u32 blk) {
     table(p, R + 0xBC, nb, R + 0xC8, R + 0xE0);
 }
 
-// 0x352218: an angle folded into 0 .. pi / 2, and the sign the curve's value takes there.
-F fold(F a, F& sign) {
-    sign = kOne;
-    if (a < F::raw(0xBFC90FDA)) return a + F::raw(0x40490FDA);
-    if (a < kZero) return sign = F::raw(0xBF800000), -a;
-    if (a < F::raw(0x3FC90FDA)) return a;
-    sign = F::raw(0xBF800000);
-    return F::raw(0x40490FDA) - a;
-}
-
 // 0x353800: the slip angle of curve A's peak: a tire read at its sideways speed, the axis point of the greatest value;
 // otherwise the whole degree 0 .. 45 where curve A at the folded angle (x its sign) is greatest (90 when none is above 0).
 F peak_slip(const ParamBlock& p, u32 R) {
@@ -660,9 +631,8 @@ F peak_slip(const ParamBlock& p, u32 R) {
     F best = kZero;
     s32 deg = 90;
     for (s32 d = 0; d < 0x2E; ++d) {
-        F sign;
-        const F v = fold(int_to_f(d) * kDegree - kZero, sign);
-        const F y = lookup_scan(p, A, v) * sign;
+        // (0x352218's fold into 0 .. pi / 2 keeps these angles, 0 .. pi / 4, as they are and gives them the sign 1)
+        const F y = lookup_scan(p, A, int_to_f(d) * kDegree - kZero) * kOne;
         if (best < y) best = y, deg = d;
     }
     return int_to_f(deg) * kDegree;
@@ -745,24 +715,7 @@ F condition_factor(const ConditionTable& L, const u8* cond) {
     if (cond == nullptr || cond[0x14] != 0) return kOne;
     F w4, w8;
     std::memcpy(&w4.bits, cond + 4, 4), std::memcpy(&w8.bits, cond + 8, 4);
-    F a = kOne;
-    F x = w4;
-    if (x < L.l[0]) a = a - L.l[1];
-    else if (x < kZero) a = a - ((x * L.l[1]) / L.l[0]);
-    else if (!(x <= L.l[2])) {
-        if (!(x < L.l[3])) a = a - L.l[4];
-        else a = a - (((x - L.l[2]) * L.l[4]) / (L.l[3] - L.l[2]));
-    }
-    x = w8;
-    F b = kOne;
-    if (x < L.l[5]) b = L.l[6] + b;
-    else if (x < kZero) b = ((x * L.l[6]) / L.l[5]) + b;
-    else if (!L.japan && L.l[8] < x) {
-        F t = (x - L.l[8]) / (L.l[7] - L.l[8]);
-        if (b < t) t = b;
-        b = b - L.l[6] * t;
-    }
-    return a * b;
+    return rules::condition_factor(w4, w8, L.l, L.japan);
 }
 
 // 0x34E9A0: the engine's full-throttle torque at omega (its curve, 0x359568) x its condition's factor.
@@ -771,16 +724,7 @@ F full_torque(const ParamBlock& p, F omega, F factor) { return lookup_bisect(p, 
 // 0x34EA68: a torque under the power cap at omega.
 F power_capped(const ParamBlock& p, F torque, F omega) {
     if (p.b(kE + 0xDB) == 0) return torque;
-    const F soft = p.f(kE + 0xE0), cap = p.f(kE + 0xDC);
-    const F power = torque * omega;
-    if (power <= cap * (kOne - soft)) return torque;
-    F limit = cap * (kOne - soft * kHalf);
-    if (!(cap <= power)) {
-        const F d = cap - power;
-        limit = limit - (d * d) / ((soft + soft) * cap);
-    }
-    const F t = limit / omega;
-    return t < torque ? t : torque;
+    return rules::power_capped(torque, omega, p.f(kE + 0xDC), p.f(kE + 0xE0));
 }
 
 struct EnginePeak {
@@ -788,32 +732,23 @@ struct EnginePeak {
     s32 power_rpm = 0, torque_rpm = 0;
 };
 // 0x34F3F8: the engine's peak power (PS) and torque (kgf m) every 100 rpm from the curve's first point (rounded) to the
-// higher of the rev limit and its last point, counting the speeds up to the rev limit.
+// higher of the rev limit and its last point, counting the speeds up to the rev limit (the speeds past it change nothing).
 EnginePeak engine_peak(const ParamBlock& p, F factor) {
     EnginePeak e;
-    std::vector<s32> rpms;
-    const s32 n = p.sh(kE);
-    for (s32 i = 0; i < n; ++i) {
-        const F w = (p.f(kE + 0x0C + 4 * u32(i)) * kSixty) / kTwoPi;
-        const s32 r = ((to_int(w) + 50) / 100) * 100;
-        if (rpms.empty() || rpms.back() < r) rpms.push_back(r);
+    s32 rpm = 0; // (no point: the program reads a half word it did not write, 0 in a fresh frame)
+    if (p.sh(kE) > 0) {
+        const F w = (p.f(kE + 0x0C) * kSixty) / kTwoPi;
+        rpm = ((to_int(w) + 50) / 100) * 100;
     }
     const s32 limit = p.h(kE + 0xCC);
-    s32 top = limit;
-    const s32 last = rpms.empty() ? 0 : rpms.back();
-    if (top < last) top = last;
-    s32 rpm = rpms.empty() ? 0 : rpms.front();
-    if (rpms.empty()) rpm = 0; // (the program reads a half word it did not write: 0 in a fresh frame)
     F best_t = kZero, best_p = kZero;
-    for (; !(top < rpm); rpm += 100) {
+    for (; !(limit < rpm); rpm += 100) {
         const F r = int_to_f(rpm);
         const F omega = r * kRpm;
         const F t = power_capped(p, full_torque(p, omega, factor), omega) / kG;
         const F ps = (t * r) / F::raw(0x44330CCC);
-        if (!(limit < rpm)) {
-            if (best_t < t) best_t = t, e.torque_rpm = rpm;
-            if (best_p < ps) best_p = ps, e.power_rpm = rpm;
-        }
+        if (best_t < t) best_t = t, e.torque_rpm = rpm;
+        if (best_p < ps) best_p = ps, e.power_rpm = rpm;
     }
     e.ps = best_p, e.kgfm = best_t;
     return e;
@@ -835,8 +770,7 @@ bool stepless_hold(const ParamBlock& p, F& omega, F& share) {
 
 // 0x360520: the top speed: from rest in steps of the first estimate / 500 km/h, the highest speed where the engine's
 // torque in the gear it would be in beats the rolling resistance, the downforces' share of it and the drag.
-void top_speed(const ParamBlock& pc, ParamBlock& p, const rules::Tables& race, F factor) {
-    (void)pc;
+void top_speed(ParamBlock& p, const rules::Tables& race, F factor) {
     if (p.b(kD + 0x12) == 3) return p.set_f(0xFD8, F::raw(0x4247FFFF));
     const s32 top = to_int(p.f(0xFD8) * F::raw(0x40666666));
     const s32 step = top / 500 + 1;
@@ -866,8 +800,7 @@ void top_speed(const ParamBlock& pc, ParamBlock& p, const rules::Tables& race, F
 // 0x3F3278: P +0x10DC from the program's table 0x622320 by the spec's kind +0x120 (0 .. 3) and whether the engine has a
 // turbo: 0 below the row's first power (x 10 PS), 0.75 from its second, between them 0.25 .. 0.75.
 void kind_factor(const Program& program, ParamBlock& p, s32 kind, F ps) {
-    if (kind < 0) kind = 0;
-    else if (!(kind < 4)) kind = 3;
+    if (!(kind < 4)) kind = 3;
     const u32 turbo = kZero < p.f(0x230) ? 1 : 0;
     const u32 at = kKindTable + 2 * (2 * u32(kind) + turbo);
     const F lo = int_to_f(s32(program.b(at)) * 10), hi = int_to_f(s32(program.b(at + 1)) * 10);
@@ -885,7 +818,7 @@ F motor_power(const Program& program, const ParamBlock& p) {
     return p.b(kD + 0x13) == 4 ? F::raw(0x41598A02) : kZero;
 }
 
-// 0x3F86E8: P +0xFE0, a figure of the car's power, grip and aerodynamics (0.01 .. 1).
+// 0x3F86E8: P +0xFE0, a figure of the car's power, grip and aerodynamics (at most 1; a negative one 0.01).
 F pace_figure(const Program& program, const ParamBlock& p, const EnginePeak& e) {
     const F power = e.ps + motor_power(program, p);
     F down = p.f(0x106C) + p.f(0x1070);
@@ -911,7 +844,6 @@ F pace_figure(const Program& program, const ParamBlock& p, const EnginePeak& e) 
     x = gt3r::ee::sqrt(x);
     F r = x / F::raw(0x40200000);
     if (kOne < r) r = kOne;
-    if (r < kZero) r = kCenti;
     return r;
 }
 
@@ -936,7 +868,7 @@ void top_and_hold(const Spec& s, const Program& program, ParamBlock& p, const ru
         const s32 at_power = u16(e.power_rpm);
         p.set_h(kD + 0x30, u32(hold < at_power ? hold : at_power));
     }
-    top_speed(p, p, race, factor);
+    top_speed(p, race, factor);
     kind_factor(program, p, s.b(0x120), e.ps);
     p.set_f(0xFE0, pace_figure(program, p, e));
 }
@@ -1204,7 +1136,7 @@ void convert(Spec s, const Program& program, const rules::Tables& race, const Co
     }
     suspension(s, program, p, 0x308, 0x58, s.b(0x8C));
     suspension(s, program, p, 0x360, 0x70, s.b(0x8D));
-    // The ride heights, each axle's own (u16 mm, or the byte), the speed-switched part of kind 7 dropped when they differ by
+    // The ride heights, each axle's own (s16 mm, or the byte where it is 0), the speed-switched part of kind 7 dropped when they differ by
     // more than 3 cm; the center of gravity's height, the weight, the roll center and the load transfers.
     for (u32 a = 0; a < 2; ++a) {
         const s16 mm = s.sh(0x9A + 2 * a);

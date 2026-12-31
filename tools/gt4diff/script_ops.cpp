@@ -115,7 +115,7 @@ bool run_script_ops(Disc& disc) {
     script::Vm vm;
     vm.hex_texts = release == sim::Release::OnlineTest;
     int runs = 0, equal = 0, shown = 0, unrun = 0;
-    // The integer and the float of every value (vtable slots 11 and 12).
+    // The integer and the float of every value (the release's two conversion slots).
     for (const Value& v : all) {
         const u32 o = make(ee, v), vt = ee.r32(o + 4);
         const s32 pi = ee.call(slot_fn(ee, vt, classes.integer), {Arg::ptr(o)}).v0_s32();
@@ -125,54 +125,53 @@ bool run_script_ops(Disc& disc) {
         if (!ok && shown++ < 4000)
             std::printf("  of %s: program %d / %08X, ours %d / %08X\n", show(v).c_str(), pi, pf, vm.integer(v), std::bit_cast<u32>(script::value_float(v)));
     }
-    // Each operator of an int's and a float's on every value.
-    for (const std::vector<Value>* lefts : {&ints, &floats, &texts})
-        for (const Value& a : *lefts)
-            for (const Value& b : all)
-                for (const OpSlot& op : classes.ops) {
-                    const u32 vt = a.kind == Kind::Int ? kIntVt : a.kind == Kind::Float ? kFloatVt : kStringVt;
-                    const u32 fn = slot_fn(ee, vt, op.slot);
-                    const std::string o = op.op;
-                    const bool bits = o == "&" || o == "|" || o == "^" || o == "<<" || o == ">>";
-                    if (a.kind == Kind::Float && bits) continue; // a float has none of its own: none here either
-                    if (a.kind == Kind::String && (bits || o == "*" || o == "/" || o == "%")) continue; // nor a text
-                    if (a.kind == Kind::String && b.kind == Kind::Float) continue; // a float as text: the float texts below
-                    const bool divide = o == "/" || o == "%";
-                    Value ours;
-                    bool ours_threw = false;
-                    try {
-                        ours = vm.binary(op.op, a, b);
-                    } catch (const script::ScriptError&) {
-                        ours_threw = true;
-                    }
-                    const u32 left = make(ee, a), right = make(ee, b), lh = ee.alloc(16), rh = ee.alloc(16), out = ee.alloc(16);
-                    ee.w32(lh, left), ee.w32(rh, right), ee.w32(out, 0);
-                    bool trapped = false;
-                    try {
-                        ee.call(fn, {Arg::ptr(left), Arg::ptr(out), Arg::ptr(lh), Arg::integer(1), Arg::ptr(rh)});
-                    } catch (const gt3r::diff::EeTrap& t) {
-                        trapped = t.kind == gt3r::diff::TrapKind::Break;
-                        if (!trapped) {
-                            if (unrun++ < 10) std::printf("  %s %s %s: not run here (%s)\n", show(a).c_str(), op.op, show(b).c_str(), t.what());
-                            continue;
-                        }
-                    }
-                    Value program;
-                    if (!trapped) {
-                        const u32 r = ee.r32(out), rvt = r ? ee.r32(r + 4) : 0;
-                        if (rvt == kIntVt) program = Value::integer(s32(ee.r32(r + 0x10)));
-                        else if (rvt == kFloatVt) program = Value::number(std::bit_cast<float>(ee.r32(r + 0x10)));
-                        else if (rvt == kStringVt) {
-                            const u32 chars = ee.r32(r + 0x10), n = ee.r32(chars - 0x10);
-                            program = Value::string(n ? std::string(reinterpret_cast<const char*>(ee.host_ptr(chars, n)), n) : std::string());
-                        }
-                    }
-                    const bool ok = trapped ? ours_threw && divide : !ours_threw && same(program, ours);
-                    ++runs, equal += ok;
-                    if (!ok && shown++ < 4000)
-                        std::printf("  %s %s %s: program %s, ours %s\n", show(a).c_str(), op.op, show(b).c_str(), trapped ? "traps" : show(program).c_str(),
-                                    ours_threw ? "stops" : show(ours).c_str());
+    // Each operator of an int's, a float's and a text's on every value.
+    for (const Value& a : all)
+        for (const Value& b : all)
+            for (const OpSlot& op : classes.ops) {
+                const u32 vt = a.kind == Kind::Int ? kIntVt : a.kind == Kind::Float ? kFloatVt : kStringVt;
+                const u32 fn = slot_fn(ee, vt, op.slot);
+                const std::string o = op.op;
+                const bool bits = o == "&" || o == "|" || o == "^" || o == "<<" || o == ">>";
+                if (a.kind == Kind::Float && bits) continue; // a float has none of its own: none here either
+                if (a.kind == Kind::String && (bits || o == "*" || o == "/" || o == "%")) continue; // nor a text
+                if (a.kind == Kind::String && b.kind == Kind::Float) continue; // a float as text: the float texts below
+                const bool divide = o == "/" || o == "%";
+                Value ours;
+                bool ours_threw = false;
+                try {
+                    ours = vm.binary(op.op, a, b);
+                } catch (const script::ScriptError&) {
+                    ours_threw = true;
                 }
+                const u32 left = make(ee, a), right = make(ee, b), lh = ee.alloc(16), rh = ee.alloc(16), out = ee.alloc(16);
+                ee.w32(lh, left), ee.w32(rh, right), ee.w32(out, 0);
+                bool trapped = false;
+                try {
+                    ee.call(fn, {Arg::ptr(left), Arg::ptr(out), Arg::ptr(lh), Arg::integer(1), Arg::ptr(rh)});
+                } catch (const gt3r::diff::EeTrap& t) {
+                    trapped = t.kind == gt3r::diff::TrapKind::Break;
+                    if (!trapped) {
+                        if (unrun++ < 10) std::printf("  %s %s %s: not run here (%s)\n", show(a).c_str(), op.op, show(b).c_str(), t.what());
+                        continue;
+                    }
+                }
+                Value program;
+                if (!trapped) {
+                    const u32 r = ee.r32(out), rvt = r ? ee.r32(r + 4) : 0;
+                    if (rvt == kIntVt) program = Value::integer(s32(ee.r32(r + 0x10)));
+                    else if (rvt == kFloatVt) program = Value::number(std::bit_cast<float>(ee.r32(r + 0x10)));
+                    else if (rvt == kStringVt) {
+                        const u32 chars = ee.r32(r + 0x10), n = ee.r32(chars - 0x10);
+                        program = Value::string(n ? std::string(reinterpret_cast<const char*>(ee.host_ptr(chars, n)), n) : std::string());
+                    }
+                }
+                const bool ok = trapped ? ours_threw && divide : !ours_threw && same(program, ours);
+                ++runs, equal += ok;
+                if (!ok && shown++ < 4000)
+                    std::printf("  %s %s %s: program %s, ours %s\n", show(a).c_str(), op.op, show(b).c_str(), trapped ? "traps" : show(program).c_str(),
+                                ours_threw ? "stops" : show(ours).c_str());
+            }
     std::printf("script operators: %d of %d equal (%d the interpreter could not run)\n", equal, runs, unrun);
     // The program's sprintf (0x57DA20) of a float made a double (0x57FB50), as hFloat's toString and the scripts' formats
     // print it, against ours (script::print_double); and the program's powers of ten (0x6CCBD8) against ours.
@@ -189,7 +188,7 @@ bool run_script_ops(Disc& disc) {
     std::vector<u32> float_bits;
     for (float x : {0.5f, 1.0f, 0.75f, 1.25f, 0.1f, 0.95f, 1.05f, 2.9f, -0.5f, 100.0f, 0.005f, 1234.5678f, 1.0e-7f, 1.4f, 3.2f, 22.0f, 2.8f, 5.6f,
                     0.3f, 0.7f, 0.35f, 0.25f, 0.125f, 1.5f, 2.5f, 0.0f, -0.0f, 9.5f, 99.99f, 999999.9f, 123456789.0f, 1.0e10f, 3.0e38f,
-                    1.0e-30f, 1.2e-38f, 0.0001f, 0.00001f, -3.75f, 7.0f, 65536.0f, 0.999999f, 1.0e-5f, 12.5f, 1.0e15f})
+                    1.0e-30f, 1.2e-38f, 0.0001f, 0.00001f, -3.75f, 7.0f, 65536.0f, 0.999999f, std::bit_cast<float>(0x3727C5ADu), 12.5f, 1.0e15f})
         float_bits.push_back(std::bit_cast<u32>(x));
     for (u32 b : {0x7F800000u, 0x7FFFFFFFu, 0xFF7FFFFFu, 0x00000001u, 0x00800000u}) float_bits.push_back(b); // exponent 255, the smallest
     u32 seed = 12345;

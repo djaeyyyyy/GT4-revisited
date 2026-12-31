@@ -23,15 +23,9 @@ constexpr std::array kKnown{
 
 } // namespace
 
-std::span<const KnownStandIn> known_stand_ins() { return {kKnown.data(), kKnown.size()}; }
-
 const KnownStandIn* known_stand_in(const std::string& what) {
     for (const KnownStandIn& k : kKnown) {
         const std::string name = k.name;
-        if (name.back() == '*') {
-            if (what.compare(0, name.size() - 1, name, 0, name.size() - 1) == 0) return &k;
-            continue;
-        }
         // The stand-in itself, a member of it or a call of it.
         if (what == name || (what.size() > name.size() && what.compare(0, name.size(), name) == 0 &&
                              (what[name.size()] == '.' || what[name.size()] == '(')))

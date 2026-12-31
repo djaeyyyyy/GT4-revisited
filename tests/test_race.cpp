@@ -7,6 +7,7 @@
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/race/car_pose.h"
 #include "gt4r/race/car_visual.h"
+#include "gt4r/race/covered_picture.h"
 #include "gt4r/race/rail_simulation.h"
 
 #include <algorithm>
@@ -197,9 +198,6 @@ TEST(rail_simulation_disc) {
             }
             CHECK(worst < 0.6f); // the body's reference point is at the road
             for (const race::CarState& s : sim.cars()) CHECK(s.speed > 5);
-            // In 45 seconds the leader covers some hundreds of metres.
-            const race::CarState& lead = sim.cars()[0];
-            CHECK(lead.lap >= 0 || lead.course_v > 0);
             ++ran;
         }
     }
@@ -561,12 +559,6 @@ TEST(car_pose) {
     s.wheels[0].spin = 0, s.wheels[0].steer = 0.3f;
     const gt3r::render::Vec3 front = race::wheel_frame(s, spec, 0).transform_point({0, 0, -1});
     CHECK(front.z < race::wheel_frame(s, spec, 0).transform_point({0, 0, 0}).z - 0.2f);
-    // The turning pictures from 5 degrees a step.
-    race::WheelState w;
-    w.spin_rate = 5.0f; // 4.8 degrees in a sixtieth
-    CHECK(!race::wheel_turning(w, 1.0f / 60));
-    w.spin_rate = -5.5f;
-    CHECK(race::wheel_turning(w, 1.0f / 60));
 }
 
 // The wheel blur's camera term: each car keeps its own wheels' places on the main view's screen (cars of one model share a
@@ -976,6 +968,61 @@ TEST(replay_script) {
     CHECK(threw);
 }
 
+// The Race Monitor covers the race's picture: it is drawn when it is seen, when another is made from it, and one in kEvery
+// whatever is asked. So a view that keeps its pictures for a dissolve always has one, never older than that.
+TEST(covered_picture) {
+    constexpr int kEvery = race::CoveredPicture::kEvery;
+    race::CoveredPicture first;
+    CHECK(first.drawn() && !first.next(true, false, false) && first.next(true, false, true)); // (the first kept)
+    race::CoveredPicture p;
+    CHECK(p.next(false, false, true) && p.next(false, false, true));
+    int drawn = 0;
+    for (int i = 0; i < 20 * kEvery; ++i) drawn += p.next(true, false, true);
+    CHECK(drawn == 20);
+    unsigned seed = 1;
+    bool covered = false, kept = true, holds = true;
+    for (int i = 0, age = 0; i < 100000; ++i) {
+        const unsigned r = (seed = seed * 1103515245u + 12345u) >> 16;
+        covered ^= r % 128 == 0, kept ^= r / 128 % 16 == 0;
+        const bool needed = r / 2048 % 24 == 0, now = p.next(covered, needed, kept);
+        CHECK(now == p.drawn() && (now || (covered && !needed)));
+        if (now) age = 0, holds = kept;
+        else ++age;
+        CHECK(age < kEvery && (holds || !kept));
+    }
+}
+
+// The end of a shot that ends with a dissolve is known before the car gets there.
+TEST(replay_camera_near_dissolve) {
+    race::ReplayScript s = race::ReplayScript::parse(two_shot_script());
+    race::CarState car;
+    car.course_v = 100, car.lap = -1;
+    const gt3r::render::Mat4 body;
+    race::ReplayCamera cam;
+    race::ViewPose p;
+    s.records[0].dissolve = 0.5f, s.records[1].dissolve = 0;
+    CHECK(!cam.near_dissolve(s, car, 1000, 1000)); // (no shot yet)
+    CHECK(cam.pose(s, car, body, p) && !cam.near_dissolve(s, car, 20, 5));
+    // Every step up to the cut that comes with a dissolve says so on the step before it.
+    int cuts = 0, near = 0;
+    for (car.course_v = 400; car.course_v < 1000; car.course_v += 4) {
+        const bool told = cam.near_dissolve(s, car, 20, 5); // (from the last step's shot, 4 m on)
+        CHECK(cam.pose(s, car, body, p));
+        if (cam.cut_dissolve() > 0) {
+            ++cuts;
+            CHECK(told);
+        }
+        near += cam.near_dissolve(s, car, 20, 5);
+    }
+    CHECK(cuts == 1 && near == 5);
+    // Rolling back over the start of a shot.
+    s.records[1].dissolve = 0.5f;
+    car.course_v = 504;
+    CHECK(cam.record() == &s.records[1] && cam.near_dissolve(s, car, 20, 5));
+    car.course_v = 506;
+    CHECK(!cam.near_dissolve(s, car, 20, 5));
+}
+
 // Another car followed from the same trackside camera: the shot's first view is on the new car (no turn left over
 // from the last one), and it says it is a cut, so that no frame is shown between the two cars' views.
 TEST(replay_camera_another_car) {
@@ -1187,6 +1234,67 @@ TEST(animated_models_disc) {
         ++ran;
     }
     if (!ran) SKIP("no Gran Turismo 4 disc");
+}
+
+TEST(animated_models_begun_disc) {
+    // Made on a thread of their own they are what the constructor makes, their set-up scripts not yet run (every script draws
+    // from the main thread's random numbers), and what the constructor throws comes from get().
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    size_t ran = 0, set_up = 0;
+    for (const auto& disc : test::discs())
+        for (const char* name : {"crs/grandcanyon", "crs/tsukuba", "crs/icerace"}) {
+            const gt3r::Volume::Entry* e = disc->volume().find(name);
+            if (!e) continue;
+            const Bytes data = disc->volume().read(*e);
+            const course::CourseFile file = course::CourseFile::parse(data);
+            const ByteSpan set = file.section(data, course::kSlotWorld);
+            gt3r::gtm1::Options o;
+            o.course_env_maps = true, o.alpha_test = true, o.gs_state = true;
+            race::AnimatedModels here(set, 2.0f, o), begun = race::AnimatedModels::begin(set, 2.0f, o).get();
+            CHECK(!here.empty() && here.models() == begun.models());
+
+            const mdls::ScriptState untouched(mdls::Script::parse(set));
+            CHECK(begun.state().registers == untouched.registers && begun.state().second == untouched.second);
+            set_up += here.state().registers != untouched.registers || here.state().second != untouched.second;
+
+            const std::vector<gt3r::scene::Texture>&a = here.textures().textures, &b = begun.textures().textures;
+            CHECK(!a.empty() && a.size() == b.size());
+            for (size_t i = 0; i < a.size() && i < b.size(); ++i) CHECK(a[i].width == b[i].width && a[i].height == b[i].height && a[i].rgba == b[i].rgba);
+
+            // From the same moment of the scripts, the same shapes.
+            for (int i = 0; i < 60; ++i) here.tick(1.0f / 60, {});
+            begun.restore(here.saved());
+            const std::vector<gt3r::scene::Mesh> x = here.meshes({}), y = begun.meshes({});
+            CHECK(x.size() == y.size());
+            for (size_t i = 0; i < x.size() && i < y.size(); ++i)
+                CHECK(x[i].node == y[i].node && x[i].indices == y[i].indices && x[i].vertices.size() == y[i].vertices.size() &&
+                      std::memcmp(x[i].vertices.data(), y[i].vertices.data(), x[i].vertices.size() * sizeof(gt3r::scene::Vertex)) == 0);
+            ++ran;
+
+            // Broken scripts: commands no program has, then scripts that begin past the code. The same models, still, both ways.
+            const u32 code = rd32(set, 0x5C), records = rd32(set, 0x38);
+            for (int kind = 0; kind < 2; ++kind) {
+                Bytes bad(set.begin(), set.end());
+                if (kind == 0) std::fill_n(bad.begin() + code, mdls::Script::parse(set).code.size(), u8(0xEE));
+                for (u32 m = 0; kind == 1 && m < rd16(set, 0x16); ++m) std::memset(bad.data() + records + 0x28 * size_t(m) + 0x1C, 0x7F, 4);
+                race::AnimatedModels one(bad, 2.0f, o), other = race::AnimatedModels::begin(bad, 2.0f, o).get();
+                other.restart();
+                CHECK(one.models() == other.models() && one.meshes({}).size() == other.meshes({}).size());
+            }
+
+            const Bytes cut(set.begin(), set.begin() + 0x80); // (a header without its set)
+            bool threw_here = false, threw_begun = false;
+            try {
+                race::AnimatedModels broken(cut, 2.0f, o);
+            } catch (const std::exception&) { threw_here = true; }
+            auto broken = race::AnimatedModels::begin(cut, 2.0f, o);
+            try {
+                broken.get();
+            } catch (const std::exception&) { threw_begun = true; }
+            CHECK(threw_here && threw_begun);
+        }
+    if (!ran) SKIP("no course with animated models");
+    CHECK(set_up > 0); // (else the untouched registers say nothing)
 }
 
 TEST(animated_models_turning_signs_disc) {

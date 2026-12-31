@@ -42,7 +42,6 @@ struct SuspendPrompt {
     bool released = false;
 
     void open(const race::suspend::SuspendedRun& run);
-    void close() { active = false; }
     Choice update(App& app, const MenuInput& m);
     void render(App& app, Ui& ui) const;
 };

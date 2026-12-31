@@ -3,6 +3,7 @@
 // pages, from the boot project on. How the properties are drawn is in docs/formats/menu.md.
 
 #include "gt4r/app/app.h"
+#include "gt4r/race/gt4_achievements.h"
 #include "gt4r/app/game_options.h"
 #include "gt4r/app/page.h"
 #include "gt4r/app/sixtieths.h"
@@ -13,6 +14,7 @@
 #include "gt4r/app/menu_models.h"
 #include "gt4r/app/menu_movies.h"
 #include "gt4r/app/screen_saves.h"
+#include "gt4r/save/host_files.h"
 #include "gt4r/app/suspend_resume.h"
 #include "gt4r/race/suspend_career.h"
 #include "gt4r/race/suspend_checkpoint.h"
@@ -110,14 +112,13 @@ public:
     bool autodemo_ = false; // the title's time-out is playing its demonstrations (menu::autodemo_step)
     bool attract_replay_ = false; // the race asked for is one of them (RaceStart::attract)
 
-    explicit MenuViewer(App& app, bool player = false, std::string new_card = {}, bool online = false,
+    explicit MenuViewer(App& app, bool player = false, campaign::Launch launch = {}, bool online = false,
                         std::optional<race::suspend::Checkpoint> resume = std::nullopt)
-        : new_card_(std::move(new_card)), player_(player), pending_resume_(std::move(resume)) {
+        : launch_(std::move(launch)), previous_(app.playing_campaign()), player_(player), pending_resume_(std::move(resume)) {
+        if (player_ && !online) app.achievements.reset_progress();
+        if (launch_.fresh) new_card_ = launch_.card;
         start_boot_ = player;
         online_start_ = online;
-        // The copyright notice and "Presents" before the menus are not shown: the game starts at the Polyphony Digital logo
-        // (GT4R_MENU advertise=1 shows them).
-        advertise_on_ = false;
         const auto list = [&app](const std::string& folder) { return app.vfs()->list_dir(folder); };
         for (const std::string& name : menu::list_projects(list)) {
             const std::vector<std::string> languages = menu::project_languages(list, name);
@@ -369,13 +370,30 @@ private:
             Disc* disc = app.disc();
             if (disc) config.program_image = [disc] { return disc->program_image(); };
             if (disc) config.region = disc->info().region, config.product = disc->info().product; // (Prologue: "jp", its units, PS and kgfm)
-            config.data_dir = app.games_dir();
+            config.data_dir = launch_.dir.empty() ? app.games_dir() : launch_.dir;
+            if (player_) {
+                app_ = &app;
+                app.play_campaign(launch_.campaign);
+                config.campaign = launch_.campaign;
+                config.campaign_test = launch_.test;
+                mods_seen_ = app.mods_generation();
+                if (!launch_.test && !online_start_ && !launch_.dir.empty())
+                    config.remember_career = [libs = app.campaigns().libraries(), id = launch_.id()] { return libs.remember(id); };
+                if (config.campaign) app.db(); // install liveries before the menus build the race database
+            }
             config.console_card = !card_.empty(); // (GT4R_MENU card=: the original's card pages)
-            config.new_card = new_card_;
+            // A suspended championship can belong to a different slot than
+            // the library's current one. Open the exact slot we validated.
+            config.new_card = launch_.card;
             config.gt3r_dir = gt3r_data_dir(), config.choose_earlier_save = true; // (the Status page's transfer: screen_earlier_saves.cpp)
+            if (config.campaign && config.campaign->rules.transfer) config.earlier_save_dir = app.games_dir();
             while (!config.data_dir.empty() && (config.data_dir.back() == '/' || config.data_dir.back() == '\\')) config.data_dir.pop_back();
             if (!projects_.empty()) config.language = projects_[size_t(std::clamp(project_sel_, 0, int(projects_.size()) - 1))].language;
-            runtime_ = std::make_unique<menu::Runtime>([vfs](const std::string& path) { return vfs->read(path); }, config);
+            achievement_files_ = {};
+            runtime_ = std::make_unique<menu::Runtime>([vfs, this](const std::string& path) {
+                achievement_files_.read(path);
+                return vfs->read(path);
+            }, config);
             car_zoom_ = MenuCarZoom::for_disc(disc);
             if (card_ == "none") runtime_->game().card.connected = false;
             else if (card_ == "saved") runtime_->game().card.has_game_data = true, runtime_->game().username = "Player"; // a stand-in for a saved game
@@ -431,6 +449,10 @@ private:
                 runtime->push_event(menu::object_value(e));
             };
             MenuMovies* movies = movies_.get();
+            movies_->other_still = [&app](const std::string& name) -> const gt3r::Tex1::Image* {
+                const size_t slash = name.find_last_of('/');
+                return app.db() ? app.db()->mod_course_screen(slash == std::string::npos ? name : name.substr(slash + 1)) : nullptr;
+            };
             movies_->expand_alpha = [runtime] { return runtime->movie_expand_alpha; };
             cars_ = std::make_unique<MenuCars>(app);
             cars_->movies = movies_.get(), cars_->on_event = movies_->on_event;
@@ -467,11 +489,6 @@ private:
                 }
                 runtime_->finish();
                 std::unique_ptr<Screen> race = make_suspended_race_screen(app, std::move(cp), runtime_.get());
-                if (!race) {
-                    stop();
-                    error_ = race::suspend::failure_message(race::suspend::FailureKind::RestoreFailed);
-                    return;
-                }
                 resume_launched_ = true;
                 cover(app, std::move(race));
                 return;
@@ -497,16 +514,22 @@ private:
         }
     }
     // The game from its start again with another game (`load`: its folder) or a new one (`new_card`), the one played saved before.
-    void restart(const std::string& load, const std::string& new_card) {
-        if (!runtime_ || !app_) return;
+    std::string restart(campaign::Launch next) {
+        if (!runtime_ || !app_) return "The game is no longer running.";
         App& app = *app_;
-        menu::autosave(*runtime_);
-        if (!load.empty())
-            if (const auto n = menu::natives_of(*runtime_)) n->library().set_current(load);
+        if (const auto n = menu::natives_of(*runtime_); n && runtime_->game().valid_game_data && !n->unreadable &&
+                n->saved_print && n->saved_print != menu::game_print(*n)) {
+            const auto why = menu::save_game_now(*runtime_);
+            if (!why.empty()) return why;
+        } else menu::autosave(*runtime_);
+        if (!next.fresh && !app.campaigns().libraries().select(next.id(), next.card)) return "Could not select this saved game.";
         stop();
-        new_card_ = new_card;
+        app.achievements.reset_progress();
+        launch_ = std::move(next);
+        new_card_ = launch_.fresh ? launch_.card : std::string();
         advertise_on_ = false, skip_opening_ = true;
         run(app, true);
+        return {};
     }
     // The transitions' pictures (the screen can go without stop(): another disc chosen; the app ends with the screens
     // before the renderer).
@@ -514,6 +537,8 @@ public:
     ~MenuViewer() override {
         if (runtime_ && player_) menu::autosave(*runtime_); // (the app ends with the game being played: saved as when it is left)
         release_pictures();
+        if (app_ && player_) app_->play_campaign(previous_);
+        if (launch_.test) host::remove_all(launch_.dir);
     }
 
 private:
@@ -574,18 +599,14 @@ private:
                                         pending_start_.reset();
                                         if (!runtime_->finished()) runtime_->finish();
                                         if (audio::AppSound* sound = app.sound()) sound->menu().stop_music(), sound->menu().stop_stream();
-                                        if (std::unique_ptr<Screen> race = make_suspended_race_screen(app, std::move(cp), runtime_.get())) {
-                                            cover(app, std::move(race));
-                                            return;
-                                        }
+                                        cover(app, make_suspended_race_screen(app, std::move(cp), runtime_.get()));
+                                        return;
                                     }
                                 } else {
                                     pending_start_.reset();
                                     if (audio::AppSound* sound = app.sound()) sound->menu().stop_music(), sound->menu().stop_stream();
-                                    if (std::unique_ptr<Screen> race = make_suspended_race_screen(app, std::move(cp))) {
-                                        cover(app, std::move(race));
-                                        return;
-                                    }
+                                    cover(app, make_suspended_race_screen(app, std::move(cp)));
+                                    return;
                                 }
                             }
                             if (!err.empty()) error_ = err;
@@ -624,9 +645,18 @@ private:
         // Mods installed or switched since: their new cars into the menus' database and makers' lists (an online download).
         if (app.mods_generation() != mods_seen_) {
             mods_seen_ = app.mods_generation();
-            if (runtime_)
-                if (const std::vector<std::string> added = menu::refresh_mod_cars(*runtime_); !added.empty())
-                    LOG_INFO("Menus: %zu mod cars added (%s ...)", added.size(), added[0].c_str());
+            if (launch_.campaign) {
+                std::string why;
+                const auto checked = app.campaigns().find(launch_.id(), why);
+                if (!checked || checked->fingerprint != launch_.campaign->fingerprint) {
+                    menu::autosave(*runtime_);
+                    stop();
+                    error_ = why.empty() ? "Campaign changed. Reopen the save to use the new version." : why;
+                    return;
+                }
+            }
+            if (const std::vector<std::string> added = menu::refresh_mod_cars(*runtime_); !added.empty())
+                LOG_INFO("Menus: %zu mod cars added (%s ...)", added.size(), added[0].c_str());
         }
         // The developer's viewer: Select and Start together stop the running menus.
         if (!player_ && m.held(PadButton::Select) && m.pressed(PadButton::Start)) return stop();
@@ -688,6 +718,15 @@ private:
             const menu::Runtime::Pad pad = menu_runtime_pad(app.menu_pad());
             for (int i = 0; i < steps; ++i) {
                 runtime_->set_pad(car_zoom_ ? car_zoom_->pad(*runtime_, pad) : pad), runtime_->update();
+                if (player_ && app.achievements.active()) {
+                    const auto& pages = runtime_->open_pages();
+                    const auto page = pages.empty() ? "" : pages.back()->data.name();
+                    const auto parent = pages.size() < 2 ? "" : pages[pages.size() - 2]->data.name();
+                    const bool r1 = (runtime_->pad().buttons & menu::Runtime::Pad::kR1) != 0;
+                    race::gt4_menu(*app.achievements.memory(), runtime_->game(), runtime_->project_name(), page,
+                                   r1, achievement_files_.update(page, parent));
+                    app.achievements.frame();
+                }
                 // A cross transition covering the page and waiting covered: the pointer stays where it was, and goes to the
                 // next page's focus once that page comes in (a recording of the original's GT mode pages; ❓ the program's
                 // mechanism is not read).
@@ -709,8 +748,12 @@ private:
             if (runtime_->take_saves_asked()) {
                 SavesHooks hooks;
                 hooks.save_now = [this]() { return menu::save_game_now(*runtime_); };
-                hooks.load = [this](const std::string& card) { restart(card, {}); };
-                hooks.new_game = [this](const std::string& card) { restart({}, card); };
+                if (launch_.test) {
+                    menu::save_game_now(*runtime_);
+                    return;
+                }
+                if (const auto n = menu::natives_of(*runtime_)) hooks.active_card = n->card().card();
+                hooks.start = [this](campaign::Launch next) { return restart(std::move(next)); };
                 cover(app, make_saves_screen(app, hooks));
                 return;
             }
@@ -768,8 +811,7 @@ private:
                     if (const auto step = menu::autodemo_step(*runtime_, false)) run_demo(*step);
                     else autodemo_ = false, key ? runtime_->note_input() : void();
                 }
-                if (!race_ && !runtime_->finished()) {
-                } else if (!race_) {
+                if (!race_ && runtime_->finished()) {
                     // Between two projects, the loading page: the next project starts once its
                     // black covers the last page, and the page fades out over it.
                     if (loading_ && !loading_->active()) loading_->set_quick(app.video().quick_loading), loading_->begin(unsigned(runtime_->frame() / 7));
@@ -802,7 +844,6 @@ private:
                     start.menus = runtime_.get();
                     start.sequence = race_->sequence;
                     start.attract = std::exchange(attract_replay_, false);
-                    const menu::RaceRequest req_copy = *race_;
                     if (player_ && !start.attract && start.sequence != "replay" && start.sequence != "race_view" &&
                         start.sequence != "photo_develop" && !suspend_runs_.empty() && app.disc() &&
                         app.disc()->info().game != Game::Prologue) {
@@ -813,7 +854,7 @@ private:
                                 const auto rec = saves.store(sr.kind).read(&io_err);
                                 if (!rec) continue;
                                 const auto launch = race::suspend::read_launch_shell(rec->bytes);
-                                if (!launch || !race::suspend::moves_career_on(*launch, req_copy)) continue;
+                                if (!launch || !race::suspend::moves_career_on(*launch, *race_)) continue;
                                 if (!launch->save_card_id.empty() && launch->save_card_id != handle->card_id) continue;
                                 if (race::suspend::career_unchanged(*launch, *handle->save)) {
                                     pending_start_ = std::move(start);
@@ -859,95 +900,91 @@ private:
         if (player_) options_tiles_.tidy(*runtime_);
         const Uint64 t0 = SDL_GetTicksNS();
         if (advertise_ && advertise_->active()) return advertise_->draw(x, scale);
-        if (live_drawer_) {
-            if (movies_) movies_->begin_frame();
-            if (cars_) cars_->begin_frame(runtime_->frame(), runtime_->motion_frame());
-            if (models_) models_->begin_frame();
-            if (slides_) {
-                auto option = [this](const char* name, int otherwise) {
-                    const auto& o = runtime_->game().options;
-                    const auto it = o.find(name);
-                    return it != o.end() && std::holds_alternative<s32>(it->second) ? int(std::get<s32>(it->second)) : otherwise;
-                };
-                slides_->set_options(option("album_slide_play_time", 8), option("album_slide_transition_time", 4), option("album_slide_effect", 1) != 0);
-                slides_->begin_frame(runtime_->frame());
-            }
-            const menu::TransitionPicture tp = menu::transition_picture(runtime_->vm().attribute(runtime_->context(), "transition"));
-            if (cars_) cars_->set_still(tp.trail), cars_->set_page_scale(tp.page_scale); // (a cross transition running: the cars fade in once their page is in)
-            if (models_) models_->set_page_scale(tp.page_scale);
-            // A cross transition coming in: the pages grown about the screen's middle.
-            Affine grown;
-            grown.a = grown.d = tp.page_scale, grown.e = 320 * (1 - tp.page_scale), grown.f = 240 * (1 - tp.page_scale);
-            live_drawer_->menu_frame = runtime_->frame();
-            live_drawer_->tip_hold = (runtime_->pad().buttons & menu::Runtime::Pad::kL3) != 0;
-            // A transition that shows an earlier picture (blocks, a trail), the capture loading page and a car fading in (its
-            // face reads what is behind it: MenuCars::draw) need the pages as a picture: then they are drawn into one of their
-            // own, in the screen's pixels.
-            const bool hold = loading_ && !loading_->active() && runtime_->game().loading_mode == "capture" && !runtime_->finished();
-            SDL_Renderer* r = app_->renderer();
-            SDL_FRect shown{};
-            const float pixels = SDL_GetRenderLogicalPresentationRect(r, &shown) && shown.w > 0 ? shown.w / ui.width() : 1.0f;
-            const int tw = std::max(1, int(640 * scale * pixels + 0.5f)), th = std::max(1, int(480 * scale * pixels + 0.5f));
-            const bool own = (hold || tp.trail || tp.blocks || (cars_ && cars_->fading())) && page_target(page_picture_, tw, th);
-            SDL_Texture* before = SDL_GetRenderTarget(r);
-            const float ox = own ? 0 : x, ps = own ? float(tw) / 640 : scale;
-            if (own) {
-                SDL_SetRenderTarget(r, page_picture_);
-                SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
-                SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
-                SDL_RenderClear(r);
-            }
-            // Going out and waiting (a cross transition's frozen phase) the pages are not drawn: the last picture trails
-            // alone (draw_trail). The first picture of it is the pages as they stand.
-            const bool frozen = own && tp.frozen && trail_;
-            build_next_page(tw, th, grown, own && tp.frozen, tp.trail && !tp.frozen && tp.page_opacity == 0);
-            boxes_.clear(), live_drawer_->boxes = &boxes_, page_x_ = x, page_scale_ = scale; // (what the pointer is over)
-            if (!frozen)
-                for (const auto& page : runtime_->open_pages())
-                    if (menu::Project* project = runtime_->project_of(*page)) live_drawer_->draw(*project, *page, ox, 0, ps, 0, grown, tp.page_opacity);
-            live_drawer_->boxes = nullptr;
-            if (movies_) movies_->end_frame();
-            if (cars_) cars_->end_frame();
-            if (models_) models_->end_frame();
-            if (slides_) slides_->end_frame();
-            // A cross transition's trail reads back the whole last picture, the pointer in it: the pointer is drawn into the
-            // pages' picture, so it trails with them (a recording of the original's GT mode pages).
-            const bool cursor = !(player_ && table_hidden()); // (the game's arrow points at the hidden table)
-            const bool cursor_trails = cursor && own && tp.trail;
-            if (own) {
-                draw_trail(tp, ps, frozen);
-                if (cursor_trails) draw_cursor(0, ps);
-                SDL_SetRenderTarget(r, before);
-                const SDL_FRect dst{x, 0, 640 * scale, 480 * scale};
-                SDL_SetTextureBlendMode(page_picture_, SDL_BLENDMODE_NONE);
-                SDL_SetTextureAlphaMod(page_picture_, 255);
-                SDL_RenderTexture(r, page_picture_, nullptr, &dst);
-                if (hold) loading_->keep(page_picture_);
-            }
-            if (cursor && !cursor_trails) draw_cursor(x, scale);
-            draw_blocks(tp, x, scale);
-            if (tp.trail && own) std::swap(page_picture_, trail_);
-            else if (trail_) SDL_DestroyTexture(trail_), trail_ = nullptr;
-            if (!own && page_picture_ && !(cars_ && cars_->has_faces())) SDL_DestroyTexture(page_picture_), page_picture_ = nullptr; // (kept for the next car's fade: MenuCars::has_faces)
-            // The transition's colour over the pages.
-            if (timing_) {
-                // The pages' drawing (movies and 3D included) and the whole frame, in ms.
-                const Uint64 t1 = SDL_GetTicksNS();
-                draw_ms_ += double(t1 - t0) / 1e6;
-                if (last_frame_) frame_ms_ += double(t1 - last_frame_) / 1e6, frame_max_ = std::max(frame_max_, double(t1 - last_frame_) / 1e6);
-                if (last_frame_ && double(t1 - last_frame_) / 1e6 > 33.4)
-                    LOG_INFO("Menu timing: a frame of %.1f ms on %s (pages drawn in %.1f ms)", double(t1 - last_frame_) / 1e6,
-                             runtime_->current_page() ? runtime_->current_page()->name.c_str() : "-", double(t1 - t0) / 1e6);
-                last_frame_ = t1;
-                if (++timed_ == 300) {
-                    LOG_INFO("Menu timing on %s: frame %.2f ms (max %.2f), pages drawn in %.2f ms, %d frames not one step", runtime_->current_page() ? runtime_->current_page()->name.c_str() : "-",
-                             frame_ms_ / 299, frame_max_, draw_ms_ / 300, uneven_);
-                    timed_ = 0, draw_ms_ = frame_ms_ = frame_max_ = 0, last_frame_ = 0, uneven_ = 0;
-                }
-            }
-            if (const float cover = runtime_->fade_cover(); cover > 0) ui.fill(x, 0, 640 * scale, 480 * scale, Color{0, 0, 0, u8(std::clamp(cover, 0.0f, 1.0f) * 255.0f)});
-            if (loading_) loading_->draw(x, scale);
+        movies_->begin_frame();
+        cars_->begin_frame(runtime_->frame(), runtime_->motion_frame());
+        models_->begin_frame();
+        auto option = [this](const char* name, int otherwise) {
+            const auto& o = runtime_->game().options;
+            const auto it = o.find(name);
+            return it != o.end() && std::holds_alternative<s32>(it->second) ? int(std::get<s32>(it->second)) : otherwise;
+        };
+        slides_->set_options(option("album_slide_play_time", 8), option("album_slide_transition_time", 4), option("album_slide_effect", 1) != 0);
+        slides_->begin_frame(runtime_->frame());
+        const menu::TransitionPicture tp = menu::transition_picture(runtime_->vm().attribute(runtime_->context(), "transition"));
+        cars_->set_still(tp.trail), cars_->set_page_scale(tp.page_scale); // (a cross transition running: the cars fade in once their page is in)
+        models_->set_page_scale(tp.page_scale);
+        // A cross transition coming in: the pages grown about the screen's middle.
+        Affine grown;
+        grown.a = grown.d = tp.page_scale, grown.e = 320 * (1 - tp.page_scale), grown.f = 240 * (1 - tp.page_scale);
+        live_drawer_->menu_frame = runtime_->frame();
+        live_drawer_->tip_hold = (runtime_->pad().buttons & menu::Runtime::Pad::kL3) != 0;
+        // A transition that shows an earlier picture (blocks, a trail), the capture loading page and a car fading in (its
+        // face reads what is behind it: MenuCars::draw) need the pages as a picture: then they are drawn into one of their
+        // own, in the screen's pixels.
+        const bool hold = loading_ && !loading_->active() && runtime_->game().loading_mode == "capture" && !runtime_->finished();
+        SDL_Renderer* r = app_->renderer();
+        SDL_FRect shown{};
+        const float pixels = SDL_GetRenderLogicalPresentationRect(r, &shown) && shown.w > 0 ? shown.w / ui.width() : 1.0f;
+        const int tw = std::max(1, int(640 * scale * pixels + 0.5f)), th = std::max(1, int(480 * scale * pixels + 0.5f));
+        const bool own = (hold || tp.trail || tp.blocks || cars_->fading()) && page_target(page_picture_, tw, th);
+        SDL_Texture* before = SDL_GetRenderTarget(r);
+        const float ox = own ? 0 : x, ps = own ? float(tw) / 640 : scale;
+        if (own) {
+            SDL_SetRenderTarget(r, page_picture_);
+            SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+            SDL_RenderClear(r);
         }
+        // Going out and waiting (a cross transition's frozen phase) the pages are not drawn: the last picture trails
+        // alone (draw_trail). The first picture of it is the pages as they stand.
+        const bool frozen = own && tp.frozen && trail_;
+        build_next_page(tw, th, grown, own && tp.frozen, tp.trail && !tp.frozen && tp.page_opacity == 0);
+        boxes_.clear(), live_drawer_->boxes = &boxes_, page_x_ = x, page_scale_ = scale; // (what the pointer is over)
+        if (!frozen)
+            for (const auto& page : runtime_->open_pages())
+                if (menu::Project* project = runtime_->project_of(*page)) live_drawer_->draw(*project, *page, ox, 0, ps, 0, grown, tp.page_opacity);
+        live_drawer_->boxes = nullptr;
+        movies_->end_frame();
+        cars_->end_frame();
+        models_->end_frame();
+        slides_->end_frame();
+        // A cross transition's trail reads back the whole last picture, the pointer in it: the pointer is drawn into the
+        // pages' picture, so it trails with them (a recording of the original's GT mode pages).
+        const bool cursor = !(player_ && table_hidden()); // (the game's arrow points at the hidden table)
+        const bool cursor_trails = cursor && own && tp.trail;
+        if (own) {
+            draw_trail(tp, ps, frozen);
+            if (cursor_trails) draw_cursor(0, ps);
+            SDL_SetRenderTarget(r, before);
+            const SDL_FRect dst{x, 0, 640 * scale, 480 * scale};
+            SDL_SetTextureBlendMode(page_picture_, SDL_BLENDMODE_NONE);
+            SDL_SetTextureAlphaMod(page_picture_, 255);
+            SDL_RenderTexture(r, page_picture_, nullptr, &dst);
+            if (hold) loading_->keep(page_picture_);
+        }
+        if (cursor && !cursor_trails) draw_cursor(x, scale);
+        draw_blocks(tp, x, scale);
+        if (tp.trail && own) std::swap(page_picture_, trail_);
+        else if (trail_) SDL_DestroyTexture(trail_), trail_ = nullptr;
+        if (!own && page_picture_ && !cars_->has_faces()) SDL_DestroyTexture(page_picture_), page_picture_ = nullptr; // (kept for the next car's fade: MenuCars::has_faces)
+        // The transition's colour over the pages.
+        if (timing_) {
+            // The pages' drawing (movies and 3D included) and the whole frame, in ms.
+            const Uint64 t1 = SDL_GetTicksNS();
+            draw_ms_ += double(t1 - t0) / 1e6;
+            if (last_frame_) frame_ms_ += double(t1 - last_frame_) / 1e6, frame_max_ = std::max(frame_max_, double(t1 - last_frame_) / 1e6);
+            if (last_frame_ && double(t1 - last_frame_) / 1e6 > 33.4)
+                LOG_INFO("Menu timing: a frame of %.1f ms on %s (pages drawn in %.1f ms)", double(t1 - last_frame_) / 1e6,
+                         runtime_->current_page() ? runtime_->current_page()->name.c_str() : "-", double(t1 - t0) / 1e6);
+            last_frame_ = t1;
+            if (++timed_ == 300) {
+                LOG_INFO("Menu timing on %s: frame %.2f ms (max %.2f), pages drawn in %.2f ms, %d frames not one step", runtime_->current_page() ? runtime_->current_page()->name.c_str() : "-",
+                         frame_ms_ / 299, frame_max_, draw_ms_ / 300, uneven_);
+                timed_ = 0, draw_ms_ = frame_ms_ = frame_max_ = 0, last_frame_ = 0, uneven_ = 0;
+            }
+        }
+        if (const float cover = runtime_->fade_cover(); cover > 0) ui.fill(x, 0, 640 * scale, 480 * scale, Color{0, 0, 0, u8(std::clamp(cover, 0.0f, 1.0f) * 255.0f)});
+        if (loading_) loading_->draw(x, scale);
         // What the scripts did, beside the page (the game itself: only what stopped them).
         const std::deque<std::string>& log = runtime_->log();
         if (player_) {
@@ -1005,27 +1042,22 @@ private:
     // Display Settings: the app makes the picture, so its shape and size are Settings > Display's (the scripts read the game's
     // `wide_mode` as 4:3 in GameNatives::build_option). The online public test's Network page (NetRoot, the console's
     // connection, proxy and ports) has Online Battle, the same lobby reached from the title.
-    enum class Way { None, Menu, Keys, Display, Online };
+    using Way = menu::AppButton;
     Way way() const {
         const auto [project, page] = page_id();
-        switch (menu::app_button(project, page)) {
-        case menu::AppButton::Menu: return Way::Menu;
-        case menu::AppButton::Keys: return Way::Keys;
-        case menu::AppButton::Display: return Way::Display;
-        case menu::AppButton::Online: return online_ && online_->available() ? Way::Online : Way::None;
-        default: return Way::None;
-        }
+        const Way w = menu::app_button(project, page);
+        return w == Way::Online && !(online_ && online_->available()) ? Way::None : w;
     }
     // A page whose table the button stands in place of.
     bool table_hidden() const {
         const Way w = way();
         return w == Way::Keys || w == Way::Display || w == Way::Online;
     }
-    // Select does what the button does where the page's scripts do nothing with it.
     // The opening movie's page (the boot project's MovieRoot, demo_movie's at the title's time-out).
     bool opening_movie_page() const {
         return runtime_ && !runtime_->finished() && runtime_->current_page() && runtime_->current_page()->name == "MovieRoot";
     }
+    // Select does what the button does where the page's scripts do nothing with it.
     bool select_is_ours() const {
         const auto [project, page] = page_id();
         return menu::select_is_app_button(project, page, in_ring(), quick_menu());
@@ -1220,7 +1252,6 @@ private:
     // as it, its lit face as lit as button_lit_, "GT4R menu" on it, narrowed to fit, with `free` UI units at its right left for
     // the key's name. False when the disc has no such button.
     bool draw_game_button(const gt3r::UiRect& d, float free) {
-        if (!live_drawer_ || !runtime_) return false;
         const std::optional<GameButton> g = game_button();
         if (!g) return false;
         const menu::Rect own = g->button->data.rect("geometry").value_or(menu::Rect{});
@@ -1375,6 +1406,7 @@ private:
     std::unique_ptr<menu::Project> project_;
     std::unique_ptr<PageDrawer> drawer_;
     std::vector<std::shared_ptr<LiveWidget>> pages_;
+    race::AchievementMenuFiles achievement_files_;
     std::unique_ptr<menu::Runtime> runtime_;
     u32 mods_seen_ = 0; // App::mods_generation when the menus last looked
     // The GT4R menu button: where it is drawn now (slide_menu_button) and how lit (fade_menu_button), and when they last moved.
@@ -1405,6 +1437,8 @@ private:
     std::unique_ptr<OnlineMenus> online_; // the online races' part of the menus
     std::unique_ptr<PageDrawer> live_drawer_;
     std::unique_ptr<MenuMovies> movies_; // the running menus' movie faces
+    campaign::Launch launch_;
+    std::shared_ptr<const campaign::Resolved> previous_;
     std::string new_card_;               // a new game to make there (started so)
     bool skip_opening_ = false;
     bool online_start_ = false; // the home screen's Online battle: the connection first, the home screen after
@@ -1413,6 +1447,8 @@ private:
     std::unique_ptr<MenuSlides> slides_; // and slide shows
     std::unique_ptr<MenuLoading> loading_; // the page between projects
     std::unique_ptr<MenuAdvertise> advertise_; // the pictures before the first menus
+    // The copyright notice and "Presents" before the menus are not shown: the game starts at the Polyphony Digital logo
+    // (GT4R_MENU advertise=1 shows them).
     bool advertise_on_ = false;
     MenuCursor cursor_;
     std::vector<menu::DrawnBox> boxes_; // the pages' widgets as last drawn, and where (app/menu_pointer.h)
@@ -1481,17 +1517,26 @@ private:
 } // namespace
 
 std::unique_ptr<Screen> make_menu_viewer(App& app) { return std::make_unique<MenuViewer>(app); }
-std::unique_ptr<Screen> make_game_screen(App& app, const std::string& new_card) { return std::make_unique<MenuViewer>(app, true, new_card); }
-std::unique_ptr<Screen> make_online_game_screen(App& app) { return std::make_unique<MenuViewer>(app, true, std::string(), true); }
+std::unique_ptr<Screen> make_career_screen(App& app, campaign::Launch launch) { return std::make_unique<MenuViewer>(app, true, std::move(launch)); }
+std::unique_ptr<Screen> make_game_screen(App& app, const std::string& new_card) {
+    SavesHooks fallback;
+    const auto id = new_card.empty() ? app.campaigns().libraries().active() : std::string();
+    auto launch = app.campaigns().prepare(id, "", !new_card.empty(), fallback.message);
+    if (!launch) return make_saves_screen(app, std::move(fallback));
+    if (!new_card.empty()) launch->card = new_card;
+    return make_career_screen(app, std::move(*launch));
+}
+std::unique_ptr<Screen> make_online_game_screen(App& app) { return std::make_unique<MenuViewer>(app, true, campaign::Launch{}, true); }
 std::unique_ptr<Screen> make_resumed_game_screen(App& app, race::suspend::Checkpoint&& cp) {
-    return std::make_unique<MenuViewer>(app, true, std::string(), false, std::move(cp));
+    SavesHooks fallback;
+    auto launch = app.campaigns().resume(cp.launch.save_card_id, fallback.message);
+    if (!launch) return make_saves_screen(app, std::move(fallback));
+    return std::make_unique<MenuViewer>(app, true, std::move(*launch), false, std::move(cp));
 }
 
 } // namespace gt4r
 
 // ---- The running menus drawn over another screen (menu_painter.h).
-
-#include "gt4r/app/menu_painter.h"
 
 namespace gt4r {
 

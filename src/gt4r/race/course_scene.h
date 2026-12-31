@@ -87,7 +87,7 @@ struct SoftwareOccluder {
     // Applies a 1-pixel 5-tap cross conservative min-erosion (keeping interior seams watertight while
     // eroding all exterior silhouettes inward by 1 full cell) and builds coarse tile minimums.
     void build_tiles();
-    // True only when the entire AABB (expanded by 0.15 m) is strictly behind solid occluders
+    // True when the AABB (expanded by 0.15 m) is wholly off screen, or at or behind solid occluders
     // across every pixel it covers. Never culls boxes crossing or behind the near plane.
     bool aabb_occluded(const render::Mat4& view_proj, const float mn[3], const float mx[3]) const;
 
@@ -145,6 +145,11 @@ public:
     AnimationState animation_state() const;
     void set_animation_state(const AnimationState& s);
 
+    // The course as it was built, for another race on it: undoes what a race changes. The animations and colors go back to
+    // their start (their pictures with the next upload_animations), no model is shaped, no cones are moved, no license
+    // test's line is loaded.
+    void begin_again();
+
     // The road reflection's sets (slots 9 and 13 with their lists 10 and 14) as a course file in
     // the shared engine's layout, for its own reflection pass; empty when the course has neither slot 9 nor slot 50
     // (race::road_reflection_course).
@@ -193,7 +198,7 @@ public:
         if (occluder_job_.valid()) occluder_job_.wait();
         return occluder_;
     }
-    // The sections other parts of the race view read (copies of the file's bytes; empty: none).
+    // The sections other parts of the race view read (views of the scene's own copy of the file, kept while it is; empty: none).
     ByteSpan section(int slot) const;
     // Mean colors of the sky's upper half and of the scenery: what a car's paint reflects where no
     // reflection picture is drawn.
@@ -264,7 +269,6 @@ private:
     std::array<gt3r::course::Visibility, 5> vis_; // slot 1's lists per View
     gt3r::course::Visibility env_vis_;            // slot 5's
     std::vector<u16> all_scenery_nodes_;
-    u16 max_scenery_node_ = 0;
     mutable bool proxy_table_built_ = false;
     mutable std::vector<ProxyNodeInfo> proxy_info_;
     mutable CourseProxyFilter proxy_filter_;
@@ -279,7 +283,6 @@ private:
     gt3r::race::Occluder occluder_;
     std::future<void> occluder_job_; // builds its tree; occluder() waits for it (after occluder_: it ends first)
     render::ItemLights lights_;
-    bool has_lights_ = false;
     Stats stats_;
     float horizon_[3] = {0.62f, 0.70f, 0.80f}, sky_rgb_[3] = {0.35f, 0.55f, 0.85f}, ground_[3] = {0.18f, 0.17f, 0.16f};
 };

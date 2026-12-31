@@ -19,12 +19,11 @@ namespace gt4r::tool {
 
 int cmd_carlods(Disc& disc, const std::vector<std::string>& args) {
     std::string folder = "car/lod";
-    std::vector<std::string> only;
+    std::vector<std::string> names;
     for (const std::string& a : args) {
         if (a.find('/') != std::string::npos) folder = a;
-        else only.push_back(a);
+        else names.push_back(a);
     }
-    std::vector<std::string> names = only;
     if (names.empty())
         for (const std::string& n : disc.volume().list_dir(folder))
             if (!n.empty() && n.find('.') == std::string::npos && n.back() != '/') names.push_back(n);

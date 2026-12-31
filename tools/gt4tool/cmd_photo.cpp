@@ -7,7 +7,7 @@
 //   gt4tool photo <disc> card <card folder> [outdir]
 //       the photos of a card's folder: number, portrait, KB, car, course; with [outdir] their JPEG files.
 //   gt4tool photo <disc> check <card folder>
-//       each photo's record, icon and icon.sys made again from what they hold and compared, and the JPEG
+//       each photo's record and icon made again from what they hold and compared, and the JPEG
 //       decoded and coded again: the sizes of both.
 //   gt4tool photo <disc> film <film file>
 //       a film's data (a card's F folder's file) unscrambled, its chunks listed.
@@ -17,6 +17,7 @@
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/menu/jpeg.h"
+#include "gt4r/menu/project.h"
 #include "gt4r/photo/film.h"
 #include "gt4r/photo/photo_course.h"
 #include "gt4r/photo/picture.h"
@@ -31,6 +32,10 @@
 #include <filesystem>
 #include <fstream>
 
+namespace gt4tool {
+gt4r::menu::FileReader disc_reader(gt4r::Disc& disc); // cmd_menu.cpp
+}
+
 namespace gt4r::tool {
 
 namespace {
@@ -40,16 +45,11 @@ Bytes read_file(const std::filesystem::path& p) {
     return Bytes((std::istreambuf_iterator<char>(in)), {});
 }
 
-std::optional<Bytes> disc_file(Disc& disc, const std::string& path) {
-    const gt3r::Volume::Entry* e = disc.volume().find(path);
-    if (!e) return std::nullopt;
-    return disc.volume().read(*e);
-}
-
 int locations(Disc& disc, const std::string& only) {
+    const auto read = gt4tool::disc_reader(disc);
     for (const std::string& name : disc.volume().list_dir("crs")) {
         if (!only.empty() && name != only) continue;
-        const std::optional<Bytes> file = disc_file(disc, "crs/" + name);
+        const std::optional<Bytes> file = read("crs/" + name);
         if (!file || !course::CourseFile::looks_like_course(*file)) continue;
         const ByteSpan s = course::CourseFile::parse(*file).section(*file, 51);
         if (s.empty()) continue;
@@ -77,7 +77,7 @@ int locations(Disc& disc, const std::string& only) {
 }
 
 int card(Disc& disc, const std::string& folder, const std::string& out) {
-    save::PhotoCard c(folder, [&disc](const std::string& path) { return disc_file(disc, path); }, disc.info().product);
+    save::PhotoCard c(folder, gt4tool::disc_reader(disc), disc.info().product);
     for (char kind : {'P', 'F'})
         for (const save::PhotoEntry& e : c.list(kind)) {
             std::printf("%c %s number %d%s %d KB", kind, e.folder.c_str(), e.number, e.portrait ? " portrait" : "", e.kb);
@@ -94,7 +94,7 @@ int card(Disc& disc, const std::string& folder, const std::string& out) {
 }
 
 int check(Disc& disc, const std::string& folder) {
-    auto reader = [&disc](const std::string& path) { return disc_file(disc, path); };
+    const auto reader = gt4tool::disc_reader(disc);
     save::PhotoCard c(folder, reader, disc.info().product);
     std::vector<save::PhotoEntry> entries = c.list('P');
     for (const save::PhotoEntry& e : c.list('F')) entries.push_back(e);
@@ -123,7 +123,6 @@ int check(Disc& disc, const std::string& folder) {
                 // (The head's random word is inside the file: every candidate is tried at its place.)
                 for (size_t o = 0; o + 4 <= file.size() && !same; o += 1) {
                     const u32 r = rd32(file, o);
-                    if (o > 0 && file.size() > 4096 && rd32(file, 0) != 0 && o % 1 != 0) continue;
                     const u64 n = file.size() - 4;
                     const double f = kind == save::FileKind::Info ? 0.468643 : kind == save::FileKind::Film ? 0.345678 : 0.404;
                     if (std::abs(double(o) - double(n) * f) > 2) continue;
@@ -255,7 +254,6 @@ int import_photos(const std::string& image, const std::string& folder) {
 } // namespace
 
 int cmd_photo(Disc& disc, const std::vector<std::string>& args) {
-    if (args.empty()) return std::puts("photo: locations | location <course> | card <folder> [outdir] | check <folder>"), 1;
     if (args[0] == "locations") return locations(disc, {});
     if (args[0] == "location" && args.size() > 1) return locations(disc, args[1]);
     if (args[0] == "card" && args.size() > 1) return card(disc, args[1], args.size() > 2 ? args[2] : std::string());

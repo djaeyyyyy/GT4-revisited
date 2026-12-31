@@ -11,6 +11,7 @@
 #include "gt4r/sim/showroom.h"
 
 #include <cstdio>
+#include <set>
 
 TEST(menu_championship_grid_by_weight_over_power) {
     // kg / PS: the player's 10 (not ranked), then the opponents' 3, 2, 5, 2, 2: the three 2s tie at the front in
@@ -36,11 +37,7 @@ TEST(disc_menu_championship_grid_race_two) {
     db::SpecDb* sdb = d.db.get();
     CHECK(sdb && d.showroom());
     if (!sdb || !d.showroom()) return;
-    const db::RaceEvents events(*sdb, [disc](const std::string& p) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc->volume().find(p);
-        if (!e) return std::nullopt;
-        return disc->volume().read(*e);
-    });
+    const db::RaceEvents events(*sdb, test::reader(*disc));
     const sim::Program program = sim::Program::load(*disc);
     const std::optional<db::RaceEvent> e = events.event("pr_tuning_0501");
     CHECK(e.has_value());
@@ -85,11 +82,7 @@ TEST(disc_menu_championship_grid_taken_up_again) {
     db::SpecDb* sdb = d.db.get();
     CHECK(sdb && d.showroom());
     if (!sdb || !d.showroom()) return;
-    const db::RaceEvents events(*sdb, [disc](const std::string& p) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc->volume().find(p);
-        if (!e) return std::nullopt;
-        return disc->volume().read(*e);
-    });
+    const db::RaceEvents events(*sdb, test::reader(*disc));
     const sim::Program program = sim::Program::load(*disc);
     for (const char* race : {"pr_tuning_0501", "pr_tuning_0502"}) {
         const std::optional<db::RaceEvent> e = events.event(race);
@@ -118,5 +111,57 @@ TEST(disc_menu_championship_grid_taken_up_again) {
         // RUF 1st, Opera 2nd, Spoon 3rd, NISMO 4th, Mine's 5th, the player 6th.
         // (Spec II's weights and powers: quotients 3 3 2 3 2, so Opera, Spoon, NISMO, RUF, Mine's, the player)
         CHECK(places == (test::spec_ii(*disc) ? std::vector<int>{5, 2, 3, 0, 4, 1} : std::vector<int>{5, 3, 0, 1, 4, 2}));
+    }
+}
+
+// A championship's field comes from its session's race (the series' label with the race's number, 0x3EF388 / 0x3BB440), not
+// from the series' own row: Spec II's GT300, GT500, Clubman League and Eight+ Cylinder Shootout series rows have no pool of
+// their own (one car in the last), their races' rows have the event's opponents. On the other discs every series row's pool
+// is its first race's, so the field is the same either way.
+TEST(disc_menu_championship_field_from_its_race) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc, "US");
+    f.rt->boot();
+    const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt);
+    db::SpecDb* sdb = n ? n->db().db.get() : nullptr;
+    CHECK(sdb != nullptr);
+    if (!sdb) return;
+    const db::RaceEvents events(*sdb, [disc](const std::string& p) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = disc->volume().find(p);
+        if (!e) return std::nullopt;
+        return disc->volume().read(*e);
+    });
+    menu::GameState& g = f.rt->game();
+    // The session's race by the races run; the series' label where no such row is.
+    g.series = {}, g.series.label = "jp_mazda_roadster_0500";
+    CHECK(menu::championship_session_race(*f.rt, "jp_mazda_roadster_0500") == "jp_mazda_roadster_0501");
+    g.series.races_run = 2;
+    CHECK(menu::championship_session_race(*f.rt, "jp_mazda_roadster_0500") == "jp_mazda_roadster_0503");
+    g.series.races_run = 5;
+    CHECK(menu::championship_session_race(*f.rt, "jp_mazda_roadster_0500") == "jp_mazda_roadster_0500");
+    g.series = {};
+    const std::vector<const char*> series = test::spec_ii(*disc) ? std::vector<const char*>{"jp_jgtc300_0500", "jp_jgtc500_0800", "pr_clubman_race_0400", "ex_eightcyl_0500"}
+                                                                  : std::vector<const char*>{"jp_mazda_roadster_0500", "pr_compact_0500"};
+    for (const char* label : series) {
+        const std::string race = menu::championship_session_race(*f.rt, label);
+        const std::optional<db::RaceEvent> e = events.event(race);
+        CHECK(race != label && e.has_value());
+        if (!e) continue;
+        std::set<std::string> pool;
+        for (const db::Opponent& o : events.pool(*e)) pool.insert(o.enemy);
+        menu::RaceRequest q;
+        q.sequence = "championship", q.race = race, q.car = "integra_r_99";
+        sim::ai::RaceRandom random;
+        const std::vector<sim::ai::GridEntry> grid = sim::ai::grid_for(events, q, random, false);
+        int opponents = 0;
+        for (const sim::ai::GridEntry& o : grid) {
+            if (o.player) continue;
+            ++opponents;
+            if (!pool.count(o.enemy)) std::printf("  %s: %s (%s) is not in %s's pool\n", label, o.car.c_str(), o.enemy.c_str(), race.c_str());
+            CHECK(pool.count(o.enemy) == 1);
+        }
+        std::printf("  %s: %d opponents from %s's pool of %zu\n", label, opponents, race.c_str(), pool.size());
+        CHECK(opponents == e->grid - 1);
     }
 }

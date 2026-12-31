@@ -91,8 +91,12 @@ RaceParticles::RaceParticles(bool prologue) : prologue_(prologue) {
 }
 
 void RaceParticles::load(render::GpuContext& ctx, const std::optional<Bytes>& pictures) {
-    spark_draw_.load(ctx, pictures);
+    load_sparks(ctx, pictures);
     leaf_draw_.load(ctx, pictures);
+}
+
+void RaceParticles::load_sparks(render::GpuContext& ctx, const std::optional<Bytes>& pictures) {
+    spark_draw_.load(ctx, pictures);
 }
 
 void RaceParticles::clear() {
@@ -127,6 +131,63 @@ void RaceParticles::emit_sparks(const CarState& car, const Mat4& body, std::span
         const s32 count = std::clamp(s32(std::min(depth * r.per_metre.host(), 1000.0f)), r.min_count, r.max_count);
         particles_.burst(exact({p.x, plane_height(n, d, p.x, p.z) + r.lift.host(), p.z}), exact(v), exact(n), F(d), count, random_);
     }
+}
+
+void effect_contacts(std::span<const sim::collide::Body> bodies, std::span<const sim::collide::Hit> hits,
+                     std::vector<gt3r::overlay::Contact>& out) {
+    using namespace sim::collide;
+    out.clear();
+    // Collision coordinates are (x, -z, height). Use the center of mass for the height of the flat outline.
+    auto velocity = [](const Body& b, float x, float y) {
+        const float w = b.yaw_rate.host();
+        return RVec{b.cvx.host() - w * (y - b.cy.host()), b.cvz.host(), -b.cvy.host() - w * (x - b.cx.host())};
+    };
+    auto add = [&](int car, int other, float x, float y, RVec normal, float impulse, bool held) {
+        if (size_t(car) >= bodies.size() || (other != -1 && size_t(other) >= bodies.size())) return;
+        const Body& b = bodies[size_t(car)];
+        const RVec v = velocity(b, x, y);
+        const RVec relative = other < 0 ? v : v - velocity(bodies[size_t(other)], x, y);
+        if (!(render::length(normal) > 0)) return;
+        normal = render::normalize(normal);
+        const float slide = std::fabs(relative.x * normal.z - relative.z * normal.x);
+        out.push_back({car + 1, other + 1, {x, b.cz.host(), -y}, normal, v, impulse, slide, held});
+    };
+    for (const Hit& h : hits) {
+        // Both cars record the impact. Keep the vertex's record, matching the hold below.
+        if (h.kind != 0 && !(h.kind == 1 && h.part < 8)) continue;
+        const RVec j{h.jx.host(), 0, -h.jy.host()};
+        add(h.car, h.other, h.x.host(), h.y.host(), j, render::length(j), false);
+    }
+    for (const Body& b : bodies) {
+        for (size_t i = 0; i < b.p.size(); ++i) {
+            const Point& q = b.p[i];
+            if (!(q.flags & 3)) continue;
+            const int other = q.flags & 1 ? -1 : q.other;
+            // An impact can leave its own point held during the very same step.
+            if (std::any_of(hits.begin(), hits.end(), [&](const Hit& h) {
+                    return h.car == b.car && h.part == int(i) && h.other == other;
+                })) continue;
+            RVec normal;
+            if (q.flags & 1) {
+                normal = {-q.ty.host(), 0, -q.tx.host()};
+            } else {
+                if (size_t(other) >= bodies.size() || unsigned(q.edge) >= 8) continue;
+                const auto& edge = bodies[size_t(other)].p;
+                const Point& a = edge[size_t(q.edge)], &z = edge[size_t((q.edge + 1) & 7)];
+                normal = {z.ey.host() - a.ey.host(), 0, z.ex.host() - a.ex.host()};
+            }
+            add(b.car, other, q.ex.host(), q.ey.host(), normal, 0, true);
+        }
+    }
+}
+
+void RaceParticles::emit(const gt3r::overlay::Emission& burst, const course::Runway& road) {
+    const RVec p = burst.position;
+    // At a wall the outline can extend just past the road mesh. Fall back to a level plane below the contact.
+    const auto ground = road_point(road, p.x, p.z, p.y + 0.1f);
+    const RVec n = ground ? ground->normal : RVec{0, 1, 0};
+    const float d = ground ? ground->d : 0.5f - p.y;
+    particles_.burst(exact(p), exact(burst.velocity), exact(n), F(d), burst.count, random_);
 }
 
 void RaceParticles::emit_leaves(const CarState& car, const course::Runway& road) {

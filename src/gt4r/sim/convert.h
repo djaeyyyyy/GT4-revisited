@@ -4,7 +4,7 @@
 // parameter block (0x1100 bytes) as the car's set-up makes it, in the PlayStation 2's arithmetic and the
 // program's order of operations, so the block comes out byte for byte as the program's (tools/gt4diff
 // compares the two on every car: `gt4r_diff <disc> params`). The step's records are then read out of the block
-// (convert_record): what the shared engine's mirror of the record has a place for, and Gran Turismo 4's own
+// (load_params): what the shared engine's mirror of the record has a place for, and Gran Turismo 4's own
 // part (record.h).
 
 #include "gt4r/sim/car_spec.h"

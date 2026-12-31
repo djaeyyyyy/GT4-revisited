@@ -91,7 +91,7 @@ TEST(disc_car_body_levels) {
 
 TEST(disc_wheel_face_sets) {
     // The still face set each wheel's levels ask for (mdls::Scene::wheel_face), the turning one after it: 3, 5, 7 on 714 of
-    // the 727 wheel sets of 9 or 15 texture sets; on those of 15 the rear wheels' own 9, 11, 13 on 46 (the 787B's gold rear
+    // the 787 wheel sets of 9 or 15 texture sets; on those of 15 the rear wheels' own 9, 11, 13 on 46 (the 787B's gold rear
     // wheels) and the right wheels' own on 25. docs/formats/model.md "Wheels and tires".
     if (test::discs().empty()) SKIP("set GT4R_DISC");
     bool ran = false;

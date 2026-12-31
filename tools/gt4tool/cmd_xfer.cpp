@@ -24,25 +24,8 @@ namespace gt4tool {
 menu::FileReader disc_reader(Disc& disc); // cmd_menu.cpp
 
 int cmd_xfer(Disc& disc, const std::vector<std::string>& a) {
-    if (a[0] == "texts" && a.size() >= 2) {
-        const menu::Project project(disc_reader(disc), a[1], a.size() > 3 ? a[3] : "US");
-        for (const std::string& page : project.text().pages()) {
-            if (a.size() > 2 && page.find(a[2]) == std::string::npos) continue;
-            for (const auto& [key, text] : *project.text().page(page)) {
-                std::string one = text;
-                for (size_t at = 0; (at = one.find('\n', at)) != std::string::npos;) one.replace(at, 1, "\\n");
-                std::printf("%s | %s | %s\n", page.c_str(), key.c_str(), one.c_str());
-            }
-        }
-        return 0;
-    }
-    if (a[0] == "rtext" && a.size() >= 2) {
-        const gt3r::Volume::Entry* e = disc.volume().find(a[1]);
-        if (!e) {
-            std::fprintf(stderr, "%s: not on the disc\n", a[1].c_str());
-            return 1;
-        }
-        const menu::TextTable table = menu::TextTable::parse(disc.volume().read(*e));
+    // A text table's texts, a line each (on the pages whose names hold a[2], when given).
+    auto print_texts = [&a](const menu::TextTable& table) {
         for (const std::string& page : table.pages()) {
             if (a.size() > 2 && page.find(a[2]) == std::string::npos) continue;
             for (const auto& [key, text] : *table.page(page)) {
@@ -51,6 +34,19 @@ int cmd_xfer(Disc& disc, const std::vector<std::string>& a) {
                 std::printf("%s | %s | %s\n", page.c_str(), key.c_str(), one.c_str());
             }
         }
+    };
+    if (a[0] == "texts" && a.size() >= 2) {
+        const menu::Project project(disc_reader(disc), a[1], a.size() > 3 ? a[3] : "US");
+        print_texts(project.text());
+        return 0;
+    }
+    if (a[0] == "rtext" && a.size() >= 2) {
+        const gt3r::Volume::Entry* e = disc.volume().find(a[1]);
+        if (!e) {
+            std::fprintf(stderr, "%s: not on the disc\n", a[1].c_str());
+            return 1;
+        }
+        print_texts(menu::TextTable::parse(disc.volume().read(*e)));
         return 0;
     }
     // What the transfer would take from a file, or finds in GT3 Revisited's folder and a card folder.

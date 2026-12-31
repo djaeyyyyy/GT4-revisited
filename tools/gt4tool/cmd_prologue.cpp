@@ -15,6 +15,7 @@
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/course/runway_gtrw.h"
 #include "gt4r/formats/db/specdb.h"
+#include "gt4r/menu/project.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/program_prologue.h"
 #include "formats/menu/imgs.h"
@@ -28,6 +29,10 @@
 #include <set>
 #include <string>
 #include <vector>
+
+namespace gt4tool {
+gt4r::menu::FileReader disc_reader(gt4r::Disc& disc); // cmd_menu.cpp
+}
 
 namespace gt4r {
 
@@ -92,10 +97,7 @@ std::string magic(ByteSpan d) {
 
 int survey(Disc& disc) {
     gt3r::Volume& vol = disc.volume();
-    auto read = [&](const std::string& p) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol.find(p);
-        return e ? std::optional<Bytes>(vol.read(*e)) : std::nullopt;
-    };
+    const auto read = gt4tool::disc_reader(disc);
     // The database.
     db::SpecDb sdb(read, [&](const std::string& d) { return vol.list_dir(d); }, "japanese");
     size_t rows = 0, plain = 0;
@@ -182,23 +184,22 @@ int drivers(Disc& disc) {
 
 int hud(Disc& disc) {
     namespace hr = gt3r::race;
-    auto read = [&disc](const char* path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc.volume().find(path);
-        if (!e) return std::nullopt;
-        return disc.volume().read(*e);
-    };
+    const auto read = gt4tool::disc_reader(disc);
     const std::optional<Bytes> modes = read("database/racemode_e3.db"), rows = read("database/racedetail_e3.db");
+    // (the built-in layouts, before the disc's are put in their place)
+    hr::clear_hud_tables();
+    std::vector<std::vector<hr::HudRow>> builtin;
+    for (int m = 0; m <= 15; ++m) {
+        const auto gt3 = hr::hud_layout(hr::HudMode(m));
+        builtin.emplace_back(gt3.begin(), gt3.end());
+    }
     if (!modes || !rows || !hr::set_hud_tables(*modes, *rows)) {
         std::fprintf(stderr, "error: the display's tables do not read\n");
         return 1;
     }
     for (int m = 0; m <= 15; ++m) {
-        const auto ours_span = hr::hud_layout(hr::HudMode(m));
-        const std::vector<hr::HudRow> ours(ours_span.begin(), ours_span.end());
-        hr::clear_hud_tables();
-        const auto gt3 = hr::hud_layout(hr::HudMode(m));
-        std::vector<hr::HudRow> gt3_rows(gt3.begin(), gt3.end());
-        hr::set_hud_tables(*modes, *rows);
+        const auto ours = hr::hud_layout(hr::HudMode(m));
+        const std::vector<hr::HudRow>& gt3_rows = builtin[size_t(m)];
         std::printf("mode %d: %zu rows (Gran Turismo 3: %zu)\n", m, ours.size(), gt3_rows.size());
         for (const hr::HudRow& r : ours) {
             bool same = false;

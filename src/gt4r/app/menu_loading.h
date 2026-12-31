@@ -88,8 +88,8 @@ public:
     }
     bool active() const { return active_; }
     // True once the black is whole: the next project may start under it.
-    // (The capture: once the tachometer is whole. ❓ The original's shows when the race's loader
-    // is under way and stays while the disc loads; ours is read at once after it.)
+    // (The capture: in the original style once the tachometer is whole, in the quick style once the page is drawn. ❓ The
+    // original's shows when the race's loader is under way and stays while the disc loads; ours is read at once after it.)
     bool covered() const { return active_ && (capture_ ? timing_.capture_ready(t_, drawn_) : t_ >= timing_.cover()); }
     // The next project has started: the page holds a moment (❓ the original holds it while the
     // disc loads; ours loads at once) and fades out.

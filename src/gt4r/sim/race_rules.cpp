@@ -11,7 +11,7 @@ namespace gt4r::sim {
 namespace {
 
 // Gran Turismo 4's penalty's speed cap (km/h): the constant 0x35E108 loads at 0x35E2B4 (SCUS-97328 v1.01; the disc test
-// race_rules_penalty_cap_is_the_program's reads it from the program's code).
+// disc_race_rules_penalty_cap_is_the_programs reads it from the program's code).
 constexpr u8 kPenaltyCap = 50;
 
 } // namespace

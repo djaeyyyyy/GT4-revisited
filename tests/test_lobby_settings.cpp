@@ -13,45 +13,15 @@
 #include <algorithm>
 #include <cstdio>
 
-namespace {
-
-menu::RuntimeConfig sheet_config(Disc& d) {
-    menu::RuntimeConfig c;
-    c.list = [&d](const std::string& folder) {
-        std::vector<std::string> out;
-        const std::string f = !folder.empty() && folder.back() == '/' ? folder : folder + "/";
-        for (const gt3r::Volume::Entry& e : d.volume().entries()) {
-            if (e.path.compare(0, f.size(), f) != 0) continue;
-            const size_t slash = e.path.find('/', f.size());
-            std::string name = e.path.substr(f.size(), slash == std::string::npos ? slash : slash + 1 - f.size());
-            if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(std::move(name));
-        }
-        return out;
-    };
-    c.program = [&d] { return d.read_program(); };
-    c.region = d.info().region, c.product = d.info().product;
-    if (const std::vector<std::string> languages = menu::project_languages(c.list, "boot"); !languages.empty()) {
-        c.language = languages[0];
-        if (std::find(languages.begin(), languages.end(), d.info().language) != languages.end()) c.language = d.info().language;
-    }
-    return c;
-}
-
-} // namespace
-
 TEST(disc_net_online_lobby_settings) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
-    if (disc->info().game != Game::GT4) SKIP("Prologue has no online races");
-    const menu::FileReader read = [disc](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc->volume().find(path);
-        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
-    };
+    const menu::FileReader read = test::reader(*disc);
     db::SpecDb db = sim::ai::open_specdb(*disc);
     const sim::Program program = sim::Program::load(*disc);
     if (!program.known()) SKIP("the disc's program is not known");
     const net::CarBuilder cars(db, program, read);
-    menu::SaveEditor editor(read, sheet_config(*disc));
+    menu::SaveEditor editor(read, editor_config(*disc));
     editor.start(menu::GameState{});
     int tried = 0, settings = 0, refused = 0, kept = 0;
     size_t n = 0;

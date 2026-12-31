@@ -86,6 +86,7 @@ void App::set_xr_settings(const gt3r::xr::Settings& s) {
 
 // The right controller points at the virtual screen (menus, movies; not while driving in stereo): a dot follows it and the
 // trigger clicks, as the mouse's events (of kXrPointerMouse, the engine's ui.h) in UI units, which the page takes as the mouse's.
+// A is the pad's Cross everywhere (the session's A clicks stay off): our pages and the game's menus take the trigger's click.
 void App::xr_pointer() {
     auto dispatch = [this](const SDL_Event& e) {
         pointer_.event(e);
@@ -103,7 +104,6 @@ void App::xr_pointer() {
             dispatch(e);
         }
         xr_pointer_on_ = xr_pointer_down_ = false;
-        xr_->set_a_clicks(false);
         ui_->set_pointer(false, 0, 0);
         return;
     }
@@ -132,8 +132,6 @@ void App::xr_pointer() {
         dispatch(e);
         xr_pointer_down_ = pressed;
     }
-    // (A is the pad's Cross everywhere: our pages and the game's menus take the trigger's click.)
-    xr_->set_a_clicks(false);
     ui_->set_pointer(true, x, y); // (buttons and tabs under it light up)
 }
 

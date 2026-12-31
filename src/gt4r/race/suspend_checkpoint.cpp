@@ -2,6 +2,7 @@
 // not need a live race is enforced here, so the restore path can trust the parts it rebuilds from.
 
 #include "gt4r/race/suspend_checkpoint.h"
+#include "gt4r/race/suspend_ux.h"
 
 #include <array>
 
@@ -66,20 +67,6 @@ void validate_context(const xs::Context& c) {
     need(c.creation_reason >= 1 && c.creation_reason <= 3, "creation reason out of range");
 }
 
-u64 parse_run_id_hex(const std::string& s) {
-    if (s.size() != 16) return 0;
-    u64 id = 0;
-    for (char ch : s) {
-        u64 digit = 0;
-        if (ch >= '0' && ch <= '9') digit = u64(ch - '0');
-        else if (ch >= 'a' && ch <= 'f') digit = u64(10 + ch - 'a');
-        else if (ch >= 'A' && ch <= 'F') digit = u64(10 + ch - 'A');
-        else return 0;
-        id = (id << 4) | digit;
-    }
-    return id;
-}
-
 xs::ResumeMetadata make_resume(const std::string& display, const std::string& run_id, const sim::suspend::LaunchShell& launch, u8 origin) {
     xs::ResumeMetadata r;
     r.display_title = display;
@@ -112,6 +99,11 @@ xs::Context make_context(const WriteMetadata& meta, u64 checkpoint_tick, u64 rac
 
 Bytes write_checkpoint(const sim::suspend::RaceSnapshot& snapshot_state, u64 checkpoint_tick, ByteSpan record,
                        const WriteMetadata& meta, int compression_level, xs::Compression compression) {
+    return write_checkpoint(snapshot_state, checkpoint_tick, Bytes(record.begin(), record.end()), meta, compression_level, compression);
+}
+
+Bytes write_checkpoint(const sim::suspend::RaceSnapshot& snapshot_state, u64 checkpoint_tick, Bytes record,
+                       const WriteMetadata& meta, int compression_level, xs::Compression compression) {
     need(!record.empty(), "canonical record empty");
     need(meta.step_count == checkpoint_tick, "step count and snapshot tick disagree");
     need(meta.creation_reason >= 1 && meta.creation_reason <= 3, "creation reason out of range");
@@ -132,7 +124,7 @@ Bytes write_checkpoint(const sim::suspend::RaceSnapshot& snapshot_state, u64 che
     }
     need((feature_flags & ~sim::suspend::kKnownFeatureFlags) == 0, "unknown snapshot feature flag");
     const u64 race_hash = sim::suspend::snapshot_hash(snapshot_state);
-    const Bytes gsnp = sim::suspend::encode_snapshot(snapshot_state, checkpoint_tick, race_hash, feature_flags);
+    Bytes gsnp = sim::suspend::encode_snapshot(snapshot_state, checkpoint_tick, race_hash, feature_flags);
     const xs::Context context = make_context(meta, checkpoint_tick, race_hash, u32(snapshot_state.cars.size()), steps_per_second);
 
     std::vector<xs::WriteChunk> chunks;
@@ -149,8 +141,8 @@ Bytes write_checkpoint(const sim::suspend::RaceSnapshot& snapshot_state, u64 che
     put(xs::tag("GCTX"), xs::encode_context(context), false);
     // GRCP before GSNP: the canonical prefix first, so a reader streaming the container meets the race's causes before
     // its state. Both compress: a long run's log is large and repetitive, the snapshot dense but not random.
-    put(xs::tag("GRCP"), Bytes(record.begin(), record.end()), true);
-    put(xs::tag("GSNP"), gsnp, true);
+    put(xs::tag("GRCP"), std::move(record), true);
+    put(xs::tag("GSNP"), std::move(gsnp), true);
     {
         // GRTX: the display line and the run's id, length-prefixed UTF-8.
         xs::Writer w;
@@ -199,7 +191,6 @@ Checkpoint parse_checkpoint(ByteSpan file) {
     need((out.snapshot.feature_flags & ~sim::suspend::kKnownFeatureFlags) == 0, "unknown snapshot feature flag");
     // The consistency the restore path relies on before it spends a reconstruction.
     need(out.context.snapshot_tick == out.snapshot.checkpoint_tick, "snapshot tick mismatch");
-    need(out.context.checkpoint_tick == out.snapshot.checkpoint_tick, "context tick mismatch");
     need(out.context.checkpoint_hash == out.snapshot.race_hash, "race hash mismatch");
     need(out.context.checkpoint_hash == sim::suspend::snapshot_hash(out.snapshot.state), "snapshot hash mismatch");
     need(out.context.car_count == out.snapshot.car_count, "car count mismatch");

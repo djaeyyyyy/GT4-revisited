@@ -81,7 +81,8 @@ void LogWriter::step(std::span<const CarInput> inputs, bool hold, bool player_by
     u32 changed = 0;
     for (size_t i = 0; i < inputs.size(); ++i)
         if (!same(last_[i].first, last_[i].second, inputs[i])) changed |= 1u << i;
-    ByteWriter p;
+    ByteWriter& p = step_payload_;
+    p.b.clear();
     p.u8v(u8((hold ? 1 : 0) | (player_by_computer ? 2 : 0)));
     p.u32v(hold_left);
     p.u8v(u8(inputs.size()));
@@ -113,27 +114,33 @@ LogOp LogReader::next(ByteReader& payload) {
 LogSweep sweep_log(ByteSpan log) {
     LogSweep out;
     LogReader reader(log);
+    const LoggedStep* last = nullptr;
     while (!reader.done()) {
         ByteReader p;
         const LogOp op = reader.next(p);
         if (op == LogOp::Step) {
-            const LoggedStep& st = reader.step(p);
+            last = &reader.step(p);
             if (!p.done()) throw FormatError("race log: a step's bytes overlong");
-            out.hold = st.hold, out.player_by_computer = st.player_by_computer, out.hold_left = st.hold_left;
-            out.cars = u8(st.inputs.size());
-            out.last.assign(st.inputs.size(), {});
-            for (size_t i = 0; i < st.inputs.size(); ++i) {
-                out.last[i].first = st.inputs[i];
-                if (st.inputs[i].pad) {
-                    out.last[i].second = *st.inputs[i].pad;
-                    out.last[i].first.pad = &out.last[i].second;
-                } else out.last[i].first.pad = nullptr;
-            }
             ++out.steps;
             continue;
         }
         if (op == LogOp::SetPlayer || op == LogOp::SetEquipment || op == LogOp::SetCondition || op == LogOp::SetBspecBook)
             out.setup_mutations.emplace_back(op, Bytes(p.d.begin(), p.d.end()));
+    }
+    // The reader has already carried unchanged inputs forward. Copy just the final set, including its pads,
+    // while the reader still owns them. A log can also contain only setup operations.
+    if (last) {
+        out.hold = last->hold, out.player_by_computer = last->player_by_computer, out.hold_left = last->hold_left;
+        out.cars = u8(last->inputs.size());
+        out.last.resize(last->inputs.size());
+        for (size_t i = 0; i < last->inputs.size(); ++i) {
+            auto& [input, pad] = out.last[i];
+            input = last->inputs[i];
+            if (input.pad) {
+                pad = *input.pad;
+                input.pad = &pad;
+            }
+        }
     }
     return out;
 }

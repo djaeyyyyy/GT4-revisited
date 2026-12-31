@@ -10,6 +10,7 @@
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/formats/model/mdls_skin.h"
 #include "gt4r/menu/model_motion.h"
+#include "gt4r/race/posed_figure.h"
 #include "render/gpu_model.h"
 #include "render/view3d.h"
 
@@ -90,11 +91,13 @@ public:
     const Man& man(int k) const { return men_[size_t(k)]; }
     int camera_sequence() const { return camera_sequence_; }
     float camera_time() const { return camera_time_; }
+    // How many times a man's or his shadow's vertices have been moved.
+    size_t skinned() const { return crew_.skin.made() + shadow_.skin.made(); }
 
     // Where the scene is (its state, clock, men and camera), to be put back (a replay's keyframes).
     struct Running {
         bool on = false, drawn = false;
-        int result = 0, state = 0, was = 0;
+        int result = 0, state = 0;
         float clock = 0;
         gt3r::render::Vec3 place{0, 0, 0};
         float heading = 0;
@@ -106,11 +109,11 @@ public:
         bool shot_on = false, shot_before_on = false;
     };
     Running running() const {
-        return {on_, drawn_, result_, state_, was_, clock_, place_, heading_, men_, brightness_, fade_rate_, cameras_shown_, camera_sequence_,
+        return {on_, drawn_, result_, state_, clock_, place_, heading_, men_, brightness_, fade_rate_, cameras_shown_, camera_sequence_,
                 camera_time_, shot_, shot_before_, shot_on_, shot_before_on_};
     }
     void set_running(const Running& r) {
-        on_ = r.on, drawn_ = r.drawn, result_ = r.result, state_ = r.state, was_ = r.was, clock_ = r.clock, place_ = r.place, heading_ = r.heading;
+        on_ = r.on, drawn_ = r.drawn, result_ = r.result, state_ = r.state, clock_ = r.clock, place_ = r.place, heading_ = r.heading;
         men_ = r.men, brightness_ = r.brightness, fade_rate_ = r.fade_rate, cameras_shown_ = r.cameras_shown, camera_sequence_ = r.camera_sequence;
         camera_time_ = r.camera_time, shot_ = r.shot, shot_before_ = r.shot_before, shot_on_ = r.shot_on, shot_before_on_ = r.shot_before_on;
     }
@@ -127,11 +130,10 @@ private:
     struct Set {
         std::vector<mdls::Bone> bones;
         std::vector<mdls::Symbol> symbols;
-        mdls::SkinTable skin;
+        FigureSkin skin;
         int skinned = -1;
         std::vector<std::unique_ptr<gt3r::render::GpuModel>> models;
-        gt3r::scene::Model stored;
-        std::array<std::unique_ptr<gt3r::render::GpuModel>, kMen> posed;
+        std::array<PosedFigure, kMen> posed;
     };
     Set crew_, shadow_;
     void build_set(ByteSpan set, Set& out, const char* name);
@@ -142,7 +144,7 @@ private:
     CarSizes car_;
     Height height_;
     bool on_ = false, drawn_ = false;
-    int result_ = 0, state_ = 0, was_ = 0;
+    int result_ = 0, state_ = 0;
     float clock_ = 0;
     gt3r::render::Vec3 place_{0, 0, 0};
     float heading_ = 0;

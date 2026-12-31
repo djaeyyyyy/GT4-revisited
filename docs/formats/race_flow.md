@@ -259,7 +259,11 @@ count, from +0x30 six entrants {u64 car, s32 paint, s32 points}, the player's fi
   in that same order, whatever the points.
 - The session's code (0x3EF388) is the series' label with its last two digits races run + 1. Each race
   of a series has its own RACE row by that code ("jp_mazda_roadster_0504" the cup's fourth race), whose
-  first code is its course: the order of the courses is the event's own, nothing drawn or saved.
+  first code is its course: the order of the courses is the event's own, nothing drawn or saved. The
+  field is drawn from that row's pool and its drivers race by that row, the first race's too. On the
+  retail discs every series row's pool and drivers are its first race's; Spec II's GT300, GT500,
+  Clubman League and Eight+ Cylinder Shootout series rows have no pool (the last one car), their
+  races' rows have the event's opponents.
 - Exit (0x119618): when no race was run since the menus opened (the race's work +0x480 0) the series
   is kept as it is; after a race it is kept with the races run counted (0x3EF088), or closed when that
   race was its last (0x3EF330). 0x119BD8 always writes the kept flag; when kept, it writes the rest of
@@ -267,8 +271,9 @@ count, from +0x30 six entrants {u64 car, s32 paint, s32 points}, the player's fi
   championship left before its first race is kept with its field). RETIRE_CHAMPIONSHIP and a series run
   to its end write the flag clear.
 
-Ours: `menu::start_quick_work` names the series at the sequence's start, the Drive screen records the
-field it draws (`menu::record_championship_field`), `GameState::suspend_series` keeps or closes it,
+Ours: `menu::start_quick_work` names the series at the sequence's start, the Drive screen draws the
+field from the session's race (`menu::championship_session_race`) and records it
+(`menu::record_championship_field`), `GameState::suspend_series` keeps or closes it,
 `menu::complete_race_request` takes the session's course from its RACE row, and
 `menu::resumed_championship_field` enters the kept entrants again.
 
@@ -511,6 +516,11 @@ Driving aids, Transmission, Tire type with Front and Rear (the tire lists only w
 work's QuickTune* values from the page and sets `IsQuickTuned` 1; the Info lines are the player's grid row's power and weight
 (`getPower`, `getWeight`) x (100 + level) / 100.
 
+Arcade normally starts the player last. For a custom grid with the player farther forward,
+`menu::set_quick_tune_row` replaces `numberOfEntries - 1` with `playerGridNumber` in the loaded
+`QuickTunePopup::store` and `ArcadeRoot::updateMyCarInfo` functions. The popup reads the player's
+stock figures and the grid shows the adjusted power, weight and front tire on that same row.
+
 - **The fill** (once per sequence, before the first menus: 0x111B50 for the race, 0x112FE8 for the time trial): every entry's tire
   kinds +0x160 / +0x161 the race's tire (12 on snow) with the flag +0x165; the work's power and weight levels (+0x3B0, +0x3AC) 0,
   the front and rear tire (+0x3B8, +0x3BC) the race's tire, the transmission (+0x3C0) and aids (+0x3C4) from the options, and the
@@ -679,7 +689,7 @@ sequence and the race's labels, the laps, the cars (label, paint), then tagged s
 four letters, u32 the bytes' size, the bytes; a section a reader does not know is kept): `GAME` the game it was run in (`gt4`,
 `prologue`; a file without it is Prologue's when it has a mode and no title, as Prologue's menus save them); `INFO` the title, the race's mode
 by the program's name, u32 its number (-1 none), u32 the time in ms, u8 the B-spec driver's run; `PICT` 64 x 64 RGBA8
-pixels; `WREC` the race's record (`"GT4RWREC"`, u32 its version, 1, u32 the body's size, u32 its deflated size, the
+pixels; `WREC` the race's record (`"GT4RWREC"`, u32 its version, u32 the body's size, u32 its deflated size, the
 deflated body: the set-up, the overrides, the choices, the commands, the computer's drive, u32 the steps, each car's end
 place, u32 the log's size and the log); `RPLD` an arcade race's or a license test's run as the program keeps it (replay.md
 "A replay of ours"). A file of the states' layout (`"GT4RRPL1"`) or a record of another version is refused ("This replay
@@ -689,6 +699,11 @@ computer drives the player's car), u32 the hold's steps left, u8 the cars, u32 a
 each such input (f32 steer, throttle, brake, steering command; u8 the switches; u8 the shift lock; u8 the control; with a
 pad frame its 32 bytes). `save=<n>` saves a run at its step n. The Drive screen (a card's own replay file too) plays one
 with `GT4R_RACE="replay_file=<path>"` through the course's replay cameras; each game's Replay Theater lists its own.
+Bit 8 (0x100) of the WREC version marks the [pit contact rule](../specs/physics.md) for new grids larger than six.
+Records without it use the original collision behavior. The low byte still identifies the record layout.
+
+Which game a file is of is read from its first 4 KB (`ReplayFile::decode_start`: `GAME` and `INFO` come before the picture and
+the recordings); a file whose start does not say, and in either game one that says it is Prologue's, is read whole.
 
 Save Replay in the race's menus (COMMAND_SAVE_REPLAY) opens `labomode` on its save page: the run is the list's new file
 (`GameState::pending_replay`; its title by the mode's name and number, as the page's script makes it), "Create new file" or a
@@ -891,7 +906,7 @@ engine's Gran Turismo 3 code). The player notices them roughly in this order.
 | Cones and boards knocked about | `gadget_bodies.*` | GT4 (0x3E2B28 with 0x3E3748 / 0x3E3840, 0x3E44E8 / 0x3E4708, 0x3E3C48 / 0x3E3ED0 / 0x3E43B8, 0x3E5108, set-up 0x3E2710; course.md "Cones and boards: the bodies") in host floats; the road query and the car boxes' extents judged | the road query 0x3E5A30; the car record's box extents (+0x48C .. +0x494) |
 | The demonstrations | `screen_race.cpp` `begin_demo`, `sim/ai/demo_driver.*`; headless `race/demonstration_run.*` (`gt4tool race <disc> demos us`) | GT4 (the recordings on our own race: starts, hold, run-up by the driver, rules, cones). ✔ 69 of the 70 US tests with a recorded time end on it to the millisecond (B-6 is 34 ms early, as in the program's own run of the file). B-8's recording names the Japanese database's car, run as the test's own on the US disc ("A section test's demonstration"); 14 files record no time | |
 | The disc's recorded races (the Replay Theater's Demo tab) | `screen_race.cpp` `load_recorded_race`, `play_demo`; headless `race/recorded_race.*` | GT4: the race set up from the file (replay.md): start, cars, drivers, pit stops; a pad run by its records, a B-spec run by its driver and the recorded commands, a free run from the recorder's moment. ✔ All thirteen of the US disc's end on their recorded times and best laps, in the app too | the replay's own play list (+0x148) |
-| A run of ours kept as the program's, a card's replay file played | `race/race_recording.*`, `formats/replay/demonstration.*` (`encode`), `screen_race.cpp` `recording`, `begin_behind`; `gt4tool race <disc> recording` | GT4: the recorder's stream, the race's header, the cipher and the card's scrambling (replay.md "A replay of ours"); arcade single races and license tests. Ours: the saved replay file round it (states, details) |
+| A run of ours kept as the program's, a card's replay file played | `race/race_recording.*`, `formats/replay/demonstration.*` (`encode`), `screen_race.cpp` `recording`; `gt4tool race <disc> recording` | GT4: the recorder's stream, the race's header, the cipher and the card's scrambling (replay.md "A replay of ours"); arcade single races and license tests. Ours: the saved replay file round it (states, details) |
 | Free runs: time trial, free run, Gran Turismo mode's practice | `screen_race.cpp` `free_run`, `apply_course_start`, `Session::count_rolling` | GT4 (DynamicsConductorFreeRun: vf30 0x3F5670 the run-up, vf14 the hand-over, vf37 no laps) | |
 | The best lap's ghost (time trial, free run, license tests; option `automatic_ghost`) | `screen_race.cpp` `Race::step_ghost`, `keep_ghost`, `ghost_recording`, `load_ghost`; `RaceWorld::set_ghost`; `save/best_lap_card.*` | GT4: the lap's recorder (its moment at the crossing, 0x35AB08, and the controller's record each step) kept when faster (0x3BA0E8); from the next crossing (a license test's next run) the ghost's car is put at that moment and driven by the records (0x3C08C0, 0x35ABA8, 0x345D70), out of the collisions, silent, see-through; counted in Position and marked on the map while its lap runs (✔ 25-sound-cars); kept for the sequence's next runs (0x3C0B30); Up shows or hides it. A training test (5, 10, 15: RaceTraining, a RaceSinglePlayer, not a RaceSolitaire) has no ghost: its virtuals 64 and 67 are RaceBase's empty ones, only RaceFreeRun's and RaceSolitaire's 67 set up the ghost's entry (0x3EA768), and its sequence (0x114E38) calls neither 0x3C0B30 nor 0x3C08C0 (✔ 41-training-ghost: a finished B-5 run and a retry, no ghost; the page after a run offers Save Replay, not Save or Load Best Lap Replay). A section test's lap (B-8) begins as the moving start hands the car to the player at the section's start. Saved as the program's GhostData (the race's header with one entry, the recorder's header of 0x14F4 bytes and its stream) in a card folder `<product>B…`; loaded back the same. ✔ A B-1 run's ghost, from memory and from its saved file, stops on the run's place to the millimetre | the ghost's car runs on a session of its own (`Session::solo`), not as the race's entry 1; a lap the computer drove keeps no ghost; a loaded license test's lap is run with the test's car, not the file's own (a free run's with its own, `race::recorded_lap_car`, the line's crossing given to its second step as the pit flow gives it, F +0x535 bit 0: test `a_recorded_laps_copy_follows_it`); drawn between its places at two steps as the cars are; see-through at a half ❓; Prologue's not done |
 | The Analyzer (`COMMAND_LOGGER`: time trial, free run, license tests) | `screen_race.cpp` `open_logger`, `logger_back`, `Race::logger_run`, `load_logger_track`; `menu/logger.*`; `app/logger_face.h` | GT4 ([logger.md](logger.md)): the sequence's loop (0x10FEE8), MLoggerControl (0x11F1E0), the analysis (0x122FA8: each track's lap run again, sampled by 0x11E450's rule), the face's sticks and keys (0x1206A0, 0x1BC2C0) and picture (0x120CF0). ✔ by picture: a B-1 run; a saved best lap loaded into Track B gives the same samples | the laps run again on a car of their own each (`Session::solo`) rather than the race in its replay mode; the shorter lap's samples end with its records (the program's car goes on until the longer ends ❓); the face's buffer drawn once (not its three blended copies); the course map's span not shown (the map and its marks are: `RaceHud::draw_map_on_screen`) |
@@ -936,4 +951,4 @@ engine's Gran Turismo 3 code). The player notices them roughly in this order.
 | A mod course's weather: rain, lightning with thunder, darkness | `race_world.cpp` (`collect`, `draw_view`, `present`), `db::SpecDb::course_weather` | **engine** (`gt3r::race::Rain`, `LightningSchedule`, `add_weather_overlay`, `WeatherSound`); **ours, no counterpart in GT4** ([course.md](course.md) "Course recipes", `[weather]`). The rain's streaks are drawn after the cars and the smoke with the scene's depth in every view the race draws whole: the one-player view, both halves of a split screen, the replays, the photos and a headset's eyes; not in the mirrors nor in the wet road's reflection (their items are gathered apart). The darkness and the flash go first in the view's overlay, so the sun's glare and the lamps' glows shine through them; each half of a split screen gets its own. The clock is the race's steps since the run began (`RaceWorld::Animations::weather_steps`, stepped with the course's animations): a replay run again, a replay of states, its keyframes and a photo's moment all carry it, so the flashes fall on the same steps (the thunder log line, `Race: thunder of strike ...`, gives the same strikes at the same times in a run and its replay). The rain's hiss plays while the race's sound does (not while paused); thunder for the strikes the clock passed since the last picture, none across a seek. Settings > Display > Weather effects (`[video] weather_effects`, taken as a race loads): Automatic (Full on computers, Reduced on phones and tablets), Full (4,000 streaks at heavy rain), Reduced (2,400), Off (no rain, flashes, thunder or darkening) | |
 | Cone and board shadows | `course_scene.cpp` `CourseScene::add_items` | GT4 (0x3E4A28, 0x3E4968, 0x3E50E0; [course.md](course.md) "Cones and boards") | how the shadow factor becomes opacity |
 
-Port-side large fields: mod single races and Quick Race custom races can field up to 32 cars. The road's six-place start grid is extended behind its last pair of columns for standing starts; rolling starts keep a six-car front and extend the tail backwards; the HUD draws a two-digit place; more than six cars use the plain paged results page (16 rows a page) and leave the disc's six-row results movie unused; the Race Monitor keeps its top six rows and draws cars past six as map dots; no GT4 demonstration recording is made above eight entries.
+Port-side large fields: mod single races, mod championships and Quick Race custom races can field up to 32 cars. A mod championship records its whole drawn field as its entrants (`menu::record_championship_field` from `Race::championship_field`, before any course's standing-grid trim) and keeps the entrants past the sixth beside the save. The road's six-place start grid is extended behind its last pair of columns for standing starts (the places follow from the road, the start surface, the course's way, the number of places and the widest and the longest car alone, and a restart with the same of each keeps them); rolling starts keep a six-car front and extend the tail backwards; the HUD draws a two-digit place; the race's own pages (its grid, an event's results after it) and the results movie, all of six rows, show more than six cars six places at a time in turn (`menu/grid_rows.cpp`, `turn_results`; without the movie a plain page of 16 rows a page); the Race Monitor keeps its top six rows and draws cars past six as map dots; no GT4 demonstration recording is made above eight entries.

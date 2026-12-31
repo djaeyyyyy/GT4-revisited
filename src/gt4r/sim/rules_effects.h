@@ -7,13 +7,11 @@
 
 namespace gt4r::sim::rules {
 
-struct WheelLayout;
-
 // One measure's curves for a kind of surface (0x84 bytes at 0x843A20 / 0x843C30 / 0x843E40 + 0x84 kind).
 struct SlideCurves {
     ex::Table<8> a; // +0x00 (x), +0x10 (y), its table +0x20: on the hub's sideways speed or the slip angle (4 points)
     ex::Table<8> b; // +0x2C (x), +0x4C (y), its table +0x6C: on the slide speed or the slip ratio
-    F base;         // +0x78 added to a measure that is not 0
+    F base;         // +0x78 added to a measure that is not 0 (to measure 1 always)
     F knee;         // +0x7C the speed ramp's threshold
     F gain;         // +0x80 the measure's gain on the speed ramp above it
 };
@@ -39,12 +37,13 @@ SlideTables slide_tables(const Program& program);
 // the others 0.
 int slide_kind(u8 surface);
 
-// 0x367148 (phase 19): each wheel's sliding measures (+0xB4, +0xB8, +0xBC; while a wheel has been off the ground six steps
-// or more 0, 1, 0) from its slip angle or sideways speed and its slip ratio or slide speed through the curves of its kind
-// of surface and its speed ramp; on surfaces 1, 10, 11 and 21 the sliding measure and the pitch by the load and the rim's
-// speed instead; an odd wheel's pitch x 0.75 at the step its sliding starts. The smoke and dust of the wheels on a surface
-// of kind 1 or 2 (surface 12 counts as kind 1) dirty the car (the condition block's +0xC, at most 0.8; x 4 on a course of
-// kind 0; none for a car whose condition block's byte +0x14 is set). `course_kind`: the conductor's byte (0x34C968).
+// 0x367148 (phase 19): each wheel's sliding measures (+0xB4, +0xB8, +0xBC; while a wheel has been off the ground six steps,
+// five at 50 a second, or more 0, 1, 0) from its slip angle or sideways speed and its slip ratio or slide speed through the
+// curves of its kind of surface and its speed ramp; on surfaces 1, 10, 11 and 21 the sliding measure and the pitch by the
+// load and the rim's speed instead; an odd wheel's pitch x 0.75 at the step its sliding starts. The smoke and dust of the
+// wheels on a surface of kind 1 or 2 (surface 12 counts as kind 1) dirty the car (the condition block's +0xC, at most 0.8;
+// x 4 on a course of kind 0; none for a car whose condition block's byte +0x14 is set). `course_kind`: the conductor's byte
+// (0x34C968).
 void slide_effects(ex::Car& c, const WheelLayout& l, const SlideTables& t, u8 course_kind);
 
 // What 0x3667A8 hands the course's effects for a wheel (its record of 0x3C bytes, to 0x395C70 with the car's index F + 0x440;

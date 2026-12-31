@@ -15,15 +15,29 @@ namespace {
 
 constexpr std::string_view kTiles = "image/piece/wheel_mini/", kLogos = "image/gtmode/gtauto/logo/";
 
+constexpr size_t kRimHead = 0x80; // what is_glb_rim (12) and is_mdls (0x80) look at, sizes included
+
+// The first bytes of a rim's file, all its format is told by: a pack can hold hundreds of megabytes of rims, and a rim is
+// read when a car wears it. A file that does not open for reading in parts (one of no known size) is read whole; null when
+// it cannot be read at all.
+std::optional<Bytes> rim_head(const std::string& path) {
+    try {
+        if (const std::unique_ptr<gt3r::File> file = gt3r::File::open(path))
+            return file->read_at(0, size_t(std::min<u64>(file->size(), kRimHead)));
+    } catch (const std::exception&) {
+    }
+    return gt3r::read_host_file(path);
+}
+
 // Why a rim cannot be drawn by this game, else empty: a disc rim (the file layer checked it is there), a wheel model set
 // (MDLS), or a binary glTF rim (race/car_visual.cpp draws it as the engine loads it). Only a glTF rim can be reshaped.
 std::string rim_problem(const std::string& rim, bool shaped) {
     if (rim.empty()) return {};
     if (!gt3r::disc_rim(rim).empty()) return shaped ? "a disc rim cannot be reshaped ([shape]) here; only a glTF rim" : std::string();
-    const std::optional<Bytes> data = gt3r::read_host_file(rim);
-    if (!data) return "cannot read " + rim;
-    if (gt3r::is_glb_rim(*data)) return {};
-    if (mdls::is_mdls(*data)) return shaped ? "an MDLS rim cannot be reshaped ([shape]); only a glTF rim" : std::string();
+    const std::optional<Bytes> head = rim_head(rim);
+    if (!head) return "cannot read " + rim;
+    if (gt3r::is_glb_rim(*head)) return {};
+    if (mdls::is_mdls(*head)) return shaped ? "an MDLS rim cannot be reshaped ([shape]); only a glTF rim" : std::string();
     return rim + " is neither a binary glTF rim nor a Gran Turismo 4 wheel model (MDLS)";
 }
 

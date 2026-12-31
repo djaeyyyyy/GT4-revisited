@@ -13,6 +13,7 @@
 
 namespace gt4r {
 
+inline constexpr int kGameBananaGame = 26837;
 inline constexpr const char* kAppName = "GT4 Revisited";
 inline constexpr const char* kAppId = "org.gt4revisited.gt4r";
 

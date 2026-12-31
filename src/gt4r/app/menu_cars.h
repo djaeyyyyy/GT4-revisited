@@ -13,6 +13,7 @@
 #include "gt4r/menu/stage_motion.h"
 #include "gt4r/race/car_visual.h"
 #include "gt4r/race/mod_car_body.h"
+#include "gt4r/race/posed_figure.h"
 #include "render/view3d.h"
 
 #include <SDL3/SDL_render.h>
@@ -40,7 +41,6 @@ public:
     void end_frame();
     // Draws a car face (PageDrawer::draw_live): `at` its rectangle in the page, `dst` on the screen.
     void draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity);
-    size_t shown() const { return faces_.size(); }
     // The faces' views and the drawing targets let go (another screen covers the menus, so end_frame does not run); the
     // cars stay built, and the next draw makes the targets again.
     void release_pictures();
@@ -97,19 +97,18 @@ private:
         bool stream_told = false;
         // The posed copies of its skinned sets, one per model motion (two motions of one set are
         // two copies in a picture).
-        std::vector<std::unique_ptr<gt3r::render::GpuModel>> posed;
+        std::vector<race::PosedFigure> posed;
         // Its own 3D view: the car drawn once a shown picture, at the render scale (MenuCars::draw).
         std::unique_ptr<gt3r::render::View3D> view;
         u64 drawn = 0; // the shown picture (shown_) it was last drawn in
     };
     // A model set of a page's packs (loadModelSet): its models as stored, and for a skinned set
-    // its bones and the vertices' weights.
+    // its bones and the skinned model bound to them.
     struct ModelSet {
         std::vector<std::unique_ptr<gt3r::render::GpuModel>> models; // by model index
-        std::vector<gt3r::scene::Model> stored;                     // by model index (skinned sets)
         std::vector<mdls::Bone> bones;
         std::vector<mdls::Symbol> symbols;
-        mdls::SkinTable skin;
+        race::FigureSkin skin;
         int skinned_model = -1; // the model drawn with the bones (symbol SKINNING)
     };
     // `wing`: a fitted wing's WING label, "" none; `wheel`: a fitted wheel's WHEEL label, "" the mod's default rim or the car's own.

@@ -24,17 +24,9 @@ Disc* disc_of(const std::string& region) {
     return nullptr;
 }
 
-std::function<std::optional<Bytes>(const std::string&)> reader(Disc& d) {
-    gt3r::Volume* vol = &d.volume();
-    return [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-}
-
 // The disc's database with the mods' files `list` names; the files of `files_dir` over the disc's (the mods' files/).
 std::unique_ptr<db::SpecDb> db_with(Disc& d, std::string list, std::string files_dir = {}) {
-    auto read = reader(d);
+    auto read = test::reader(d);
     gt3r::Volume* vol = &d.volume();
     return std::make_unique<db::SpecDb>(
         [read, list, files_dir](const std::string& path) -> std::optional<Bytes> {
@@ -64,7 +56,7 @@ TEST(car_export) {
         const std::optional<db::CarRecords> back = db::CarRecords::parse(rec->serialize());
         CHECK(back && back->rows.size() == rec->rows.size() && back->texts.size() == rec->texts.size() && back->car_file == rec->car_file);
     }
-    const std::optional<db::CarExport> ex = db::export_car(*source, reader(*eu), "vauxhall_vx220_00", (dir / "cars_sles").string(), eu->info().key, "Europe", &why);
+    const std::optional<db::CarExport> ex = db::export_car(*source, test::reader(*eu), "vauxhall_vx220_00", (dir / "cars_sles").string(), eu->info().key, "Europe", &why);
     CHECK(ex);
     if (!ex) return std::printf("  %s\n", why.c_str()), void();
     CHECK(ex->label == "vauxhall_vx220_00_" + db::export_suffix(eu->info().key));
@@ -104,5 +96,12 @@ TEST(car_export) {
     std::unique_ptr<db::SpecDb> own = db_with(*eu, list);
     const std::vector<db::ModCarStatus>& st2 = own->mod_cars().statuses();
     CHECK(st2.size() == 1 && st2[0].loaded() && !own->mod_cars().def(ex->label)->imported);
+    const auto yaw = [](db::SpecDb& sdb, const std::string& label) -> int {
+        const auto parts = db::car_parts(sdb, label);
+        const auto chassis = parts ? db::Chassis::read(db::part_row(sdb, parts->part(db::PartTable::Chassis))) : std::nullopt;
+        return chassis ? chassis->yaw_inertia : -1;
+    };
+    const int original = yaw(*source, "vauxhall_vx220_00");
+    CHECK(original >= 0 && yaw(*target, ex->label) == original && yaw(*own, ex->label) == original);
     fs::remove_all(dir);
 }

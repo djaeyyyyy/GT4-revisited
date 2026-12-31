@@ -30,6 +30,9 @@ own code or is judged rather than read.
   missions and menus; its saves in a folder of their own.
 - **The app**: Settings, Controls with rumble and wheels, mods and texture packs, online races
   ([specs/net.md](specs/net.md)).
+- [GT Mode campaigns](design/campaigns.md) have their own saves, event lists, progression,
+  rewards and dealer stock. Campaign creator can start with an empty campaign or link to
+  events and dealers on the current disc or in another campaign. Event creator supports opponent liveries.
 
 ## Next
 

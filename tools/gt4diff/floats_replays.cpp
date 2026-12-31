@@ -238,10 +238,9 @@ ReplayBeside run_replay_beside(Disc& disc, const std::string& name) {
     return r;
 }
 
-int run_floats_replays(Disc& disc, const std::vector<std::string>& args) {
+int run_floats_replays(Disc& disc, const std::vector<std::string>& args, const FloatDemoOptions& options) {
     const sim::Program program = sim::Program::load(disc);
-    std::vector<std::string> names = theater_replays(disc);
-    if (!args.empty()) names = {args[0]};
+    const std::vector<std::string> names = args.empty() ? theater_replays(disc) : std::vector<std::string>{args[0]};
     for (const std::string& n : names) {
         const std::optional<Bytes> found = replay_bytes(disc, n);
         if (!found) {
@@ -279,11 +278,7 @@ int run_floats_replays(Disc& disc, const std::vector<std::string>& args) {
             }
         }
         if (args.size() > 1 && args[1] == "run") {
-            FloatDemoOptions opt;
-            if (const char* e = std::getenv("GT4R_FLOATS_HOLD")) opt.hold = std::atoi(e);
-            if (const char* e = std::getenv("GT4R_FLOATS_EXTRA")) opt.extra = std::atoi(e);
-            opt.verbose = std::getenv("GT4R_FLOATS_VERBOSE") != nullptr;
-            opt.ours = std::getenv("GT4R_FLOATS_OURS") != nullptr;
+            FloatDemoOptions opt = options;
             // GT4R_FLOATS_ALONE=1: our own race of it beside the program's (2: ours alone, no program).
             std::unique_ptr<AloneBeside> alone;
             db::SpecDb sdb = open_db(disc);

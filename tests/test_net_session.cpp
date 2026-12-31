@@ -214,9 +214,7 @@ std::function<race::CarInput(sim::Session&, s64)> along_the_road(float weave) {
 // The start at one moment on both machines (their clocks 5 s apart), the cars where their owners have them; through a relay
 // server on this machine and directly, with datagrams lost.
 TEST(net_session_race) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     struct Case {
         bool relay;
         float loss;
@@ -251,9 +249,7 @@ TEST(net_session_race) {
 
 // The race's finish by the owners' clocks, and a machine whose connection goes: it drives on alone.
 TEST(net_session_finish_and_loss) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     Party party(w, false);
     if (!party.start(1, 1, 0, 0)) {
         CHECK(false && "the lobby did not start the race");
@@ -280,9 +276,7 @@ TEST(net_session_finish_and_loss) {
 
 // The picture at 120 frames a second while the machines' clock estimates wander: it never steps back, and moves evenly.
 TEST(net_session_120hz) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     Party party(w, false);
     if (!party.start(1, 1, 5000, 0)) {
         CHECK(false && "the lobby did not start the race");
@@ -317,9 +311,7 @@ TEST(net_session_120hz) {
 // The host drives two CPU cars in its race: the guest has them where the host does, hears of their finishes and their laps'
 // end, and nothing of theirs is reported. A hit the guest's machine saw on one is the host's to answer for.
 TEST(net_session_cpu_cars) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     Party party(w, false);
     party.cpu = {"ka_01", "s500_63"};
     if (!party.start(1, 2, 5000, 0.05f)) {

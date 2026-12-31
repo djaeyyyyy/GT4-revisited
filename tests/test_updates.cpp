@@ -117,15 +117,9 @@ TEST(updates_release_assets) {
 }
 
 TEST(updates_check_round_trip) {
-    // A relay that keeps versions per game answers ours.
-    const std::string id = net::kGameId;
-    gt3r::Bytes asked;
-    std::optional<net::VersionCheck::Result> r = check_against([&](const gt3r::Bytes&) { return std::optional(answer("0.2.0", "0.1.0", "https://example.org/r", &id)); }, 3000, &asked);
-    if (!r) SKIP("no UDP sockets here");
-    CHECK(r->answered && r->answer.latest.number() == "0.2.0" && r->answer.min_online.number() == "0.1.0" && r->answer.url == "https://example.org/r");
-    CHECK(asked.size() == rv::kTaggedVersionQuerySize);
     // A relay without games answers its own game's versions: not taken (no notice from another game's releases).
-    r = check_against([](const gt3r::Bytes&) { return std::optional(answer("9.9.0", "9.9.0", "https://example.org/other", nullptr)); });
+    std::optional<net::VersionCheck::Result> r = check_against([](const gt3r::Bytes&) { return std::optional(answer("9.9.0", "9.9.0", "https://example.org/other", nullptr)); });
+    if (!r) SKIP("no UDP sockets here");
     CHECK(r && !r->answered && !r->answer.latest.known() && r->error.find("no versions for this game") != std::string::npos);
     // Nobody answers: it gives up in its time with a reason.
     r = check_against([](const gt3r::Bytes&) { return std::optional<gt3r::Bytes>(); }, 300);

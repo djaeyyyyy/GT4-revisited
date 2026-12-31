@@ -5,6 +5,7 @@
 
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/race/race_display.h"
+#include "gt4r/sim/ai/run.h"
 #include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/rules_start.h"
@@ -19,28 +20,12 @@ using namespace gt4r;
 
 namespace {
 
-db::SpecDb open_db(Disc& disc) {
-    gt3r::Volume* vol = &disc.volume();
-    return db::SpecDb(
-        [vol](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = vol->find(path);
-            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-        },
-        [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
-}
-
 std::shared_ptr<const course::Runway> open_road(Disc& disc, const std::string& name) {
     const gt3r::Volume::Entry* e = disc.volume().find("crs/" + name);
     if (!e) return nullptr;
     const Bytes data = disc.volume().read(*e);
     const course::CourseFile file = course::CourseFile::parse(data);
     return std::make_shared<const course::Runway>(course::Runway::parse(file.section(data, course::kSlotRunway)));
-}
-
-Disc* full_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
 }
 
 } // namespace
@@ -55,9 +40,9 @@ TEST(sim_rolling_start_places) {
 }
 
 TEST(sim_disc_rolling_start) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    db::SpecDb sdb = open_db(*disc);
+    db::SpecDb sdb = sim::ai::open_specdb(*disc);
     const sim::Program program = sim::Program::load(*disc);
     const std::shared_ptr<const course::Runway> road = open_road(*disc, "tsukuba");
     CHECK(road != nullptr);
@@ -122,9 +107,9 @@ std::unique_ptr<sim::Session> canyon_start(Disc& disc, db::SpecDb& sdb, const si
 } // namespace
 
 TEST(sim_disc_start_countdown) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    db::SpecDb sdb = open_db(*disc);
+    db::SpecDb sdb = sim::ai::open_specdb(*disc);
     const sim::Program program = sim::Program::load(*disc);
     std::unique_ptr<sim::Session> s = canyon_start(*disc, sdb, program);
     CHECK(s != nullptr);
@@ -150,9 +135,9 @@ TEST(sim_disc_start_countdown) {
 }
 
 TEST(sim_disc_start_pit_hold_and_place) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    db::SpecDb sdb = open_db(*disc);
+    db::SpecDb sdb = sim::ai::open_specdb(*disc);
     const sim::Program program = sim::Program::load(*disc);
     std::unique_ptr<sim::Session> s = canyon_start(*disc, sdb, program);
     CHECK(s != nullptr);
@@ -181,9 +166,9 @@ TEST(sim_disc_start_pit_hold_and_place) {
 }
 
 TEST(sim_disc_contacts) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    db::SpecDb sdb = open_db(*disc);
+    db::SpecDb sdb = sim::ai::open_specdb(*disc);
     const sim::Program program = sim::Program::load(*disc);
     const std::shared_ptr<const course::Runway> road = open_road(*disc, "testcourse_1000m");
     CHECK(road != nullptr);
@@ -248,7 +233,7 @@ TEST(sim_disc_loaded_moment_and_driver_places) {
 }
 
 TEST(sim_disc_wall_contact) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // Straight on at full throttle into Tsukuba's first corner: the wall's contact, with no car named.
     const std::string cars[] = {"nsx_r_02"};
@@ -279,7 +264,7 @@ TEST(sim_disc_rev_counter_faces_of_every_car) {
         const sim::Program program = sim::Program::load(*disc);
         if (!program.known()) continue;
         ++ran;
-        db::SpecDb sdb = open_db(*disc);
+        db::SpecDb sdb = sim::ai::open_specdb(*disc);
         const std::shared_ptr<const course::Runway> road = open_road(*disc, "tsukuba");
         const db::Labels* cars = sdb.labels("GENERIC_CAR");
         CHECK(road != nullptr && cars != nullptr);

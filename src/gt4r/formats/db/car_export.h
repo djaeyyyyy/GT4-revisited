@@ -46,6 +46,9 @@ struct CarRecords {
     const std::string* text(const std::string& pool, u32 index) const;
 };
 
+// A table's name by the id the rows name it with: the parts 0 .. 33, then the event tables ("" for another id).
+std::string table_name(u32 t);
+
 // Every row car `label` of `db` names; none (with `error`) for a car the disc lacks or a mod car.
 std::optional<CarRecords> collect_car_records(SpecDb& db, const std::string& label, std::string* error = nullptr);
 

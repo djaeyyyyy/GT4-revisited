@@ -865,7 +865,7 @@ void install_actor_natives(Runtime& rt, script::Module& menu) {
     // The transitions: period gives the step a picture, 1 / (period x 60) (colour 1/15, cross
     // 1/30, block 2/15 when not set).
     for (const char* name : {"MColorTransition", "MCrossTransition", "MBlockTransition"})
-        menu.define(name, Vm::native(name, [r, name](Vm&, const Value&, Args) {
+        menu.define(name, Vm::native(name, [name](Vm&, const Value&, Args) {
             auto t = std::make_shared<Transition>(name);
             Transition* p = t.get();
             const std::string kind = name;
@@ -899,7 +899,6 @@ void install_actor_natives(Runtime& rt, script::Module& menu) {
             number_field(*t, "magnify_ratio", &p->magnify_ratio);
             number_field(*t, "magnify_diff", &p->magnify_diff);
             number_field(*t, "with_black", &p->with_black);
-            (void)r;
             return object_value(t);
         }));
 

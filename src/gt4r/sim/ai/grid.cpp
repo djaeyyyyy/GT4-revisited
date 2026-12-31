@@ -86,8 +86,22 @@ std::vector<GridEntry> draw_pool(const std::vector<db::Opponent>& pool, int plac
     return out;
 }
 
+// In a listed lineup, choose the entries themselves in order. Sorting a random
+// draw by model loses both the selected variants and repeated models' liveries.
+static std::vector<GridEntry> event_grid(const db::RaceEvents& events, const db::RaceEvent& event, int count,
+                                         RaceRandom& random, const std::string& skip = {}) {
+    const auto pool = events.pool(event);
+    if (pool.empty() || !events.listed_grid(event)) return draw_pool(pool, count, random, skip);
+    std::vector<GridEntry> out;
+    for (int i = 0; i < count; ++i) {
+        const auto& o = pool[size_t(i) % pool.size()];
+        out.push_back({o.car, o.paint, o.parts, o.param, o.enemy});
+    }
+    return out;
+}
+
 std::vector<GridEntry> preview_grid(const db::RaceEvents& events, const db::RaceEvent& event, RaceRandom& random) {
-    std::vector<GridEntry> out = draw_pool(events.pool(event), event.grid, random);
+    std::vector<GridEntry> out = event_grid(events, event, event.grid, random);
     out.erase(std::remove_if(out.begin(), out.end(), [](const GridEntry& g) { return g.car.empty(); }), out.end());
     return out;
 }
@@ -98,7 +112,7 @@ std::vector<GridEntry> grid_for(const db::RaceEvents& events, const menu::RaceRe
     const std::optional<db::RaceEvent> event = request.race.empty() ? std::nullopt : events.event(request.race);
     const int places = event ? grid_places(events, *event, request) : 0;
     // The event's pool, drawn for every opponent place.
-    if (event) out = draw_pool(events.pool(*event), places - 1, random, skip_player_car ? request.car : std::string());
+    if (event) out = event_grid(events, *event, places - 1, random, skip_player_car ? request.car : std::string());
     GridEntry me;
     me.car = request.car, me.paint = request.paint, me.player = true;
     if (drawn) {

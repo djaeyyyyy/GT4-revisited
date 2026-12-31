@@ -98,13 +98,10 @@ public:
     bool music_active() const;  // ... or its last notes still sound
     int music_number() const;   // the sequence playing, -1 when none
     int music_loops() const;    // times the loop's end has been passed
-    double music_ticks() const; // the sequence's clock
 
     // --- effect sequences ---
     // Plays the bank's effect sequence [set][entry]; 0 when the bank has none.
     u32 play_effect(std::shared_ptr<const sound::InstBank> bank, int set, int entry, const SoundParams& p = {});
-    void set_effect(u32 id, const SoundParams& p);
-    void stop_effect(u32 id);
     bool effect_playing(u32 id) const; // events left, or notes still sounding
 
     // --- held notes ---
@@ -153,7 +150,7 @@ private:
         u64 order = 0;
     };
     struct Channel {
-        u8 program = 0, hold = 0, volume = 0x7F, expression = 0x7F, pan = 0x40, lfo_rate = 0, lfo_depth = 0, bend = 0x40;
+        u8 program = 0, volume = 0x7F, expression = 0x7F, pan = 0x40, bend = 0x40;
         u8 reverb = 0;
         int gain_l = 0x3FFF, gain_r = 0x3FFF;
         const sound::Program* voice = nullptr;

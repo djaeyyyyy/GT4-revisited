@@ -247,18 +247,15 @@ void patch_program(Bytes& b, size_t start, ConvertStats& st, const Scene& scene,
             }
             if (op == 0x4C) weight = int(rd16(d, a));
             else if (const int cell = car_value_callback(d, op, a); cell >= 0) weight = cell;
-            if (weights && weight >= 0) { // (the register each shape drawn has its weight from)
-                if (op == 0x04) (*weights)[b[a]] = u16(weight);
-                else if (op == 0x05) (*weights)[rd16(d, a)] = u16(weight);
-                else if (op == 0x35)
-                    for (u32 k = 0; k < rd16(d, a + 2); ++k) (*weights)[rd16(d, a) + k] = u16(weight);
-            }
-            if (shapes) { // the shapes this program can draw
-                if (op == 0x04) shapes->insert(b[a]);
-                else if (op == 0x05) shapes->insert(rd16(d, a));
-                else if (op == 0x35)
-                    for (u32 k = 0; k < rd16(d, a + 2); ++k) shapes->insert(rd16(d, a) + k);
-            }
+            // A shape this program can draw, and the register it has its weight from.
+            const auto drawn = [&](u32 shape) {
+                if (weights && weight >= 0) (*weights)[shape] = u16(weight);
+                if (shapes) shapes->insert(shape);
+            };
+            if (op == 0x04) drawn(b[a]);
+            else if (op == 0x05) drawn(rd16(d, a));
+            else if (op == 0x35)
+                for (u32 k = 0; k < rd16(d, a + 2); ++k) drawn(rd16(d, a) + k);
             if (op == 0x50 && b[a] == kWheelFaceSlot && scene.wheel_face >= 0 && face >= 0) {
                 ++st.replaced_commands;
                 b[pc] = kSelectSet, b[a] = u8(face + scene.wheel_face); // the asked face set, or the turning one after it
@@ -463,7 +460,6 @@ bool rewrite_packet(ByteSpan packet, float scale, bool packed_shape, float color
     using Vec = std::array<float, 4>;
     struct Array {
         std::vector<Vec> v;
-        std::vector<bool> set;
         bool any = false;
     };
     Array pos[2], uv[2], env[2], nrm[2];
@@ -485,7 +481,7 @@ bool rewrite_packet(ByteSpan packet, float scale, bool packed_shape, float color
         Array* a = &slot[0];
         if (at >= n && at >= 0x20) a = &slot[1], at -= 0x20;
         if (at + u.count > 0x40) return false;
-        if (a->v.size() < at + u.count) a->v.resize(at + u.count, Vec{0, 0, 0, 0}), a->set.resize(at + u.count, false);
+        if (a->v.size() < at + u.count) a->v.resize(at + u.count, Vec{0, 0, 0, 0});
         std::vector<std::array<u32, 4>> w = ps2::unpack_words(u);
         for (u32 i = 0; i < u.count; ++i) {
             Vec f{0, 0, 0, 0};
@@ -499,7 +495,7 @@ bool rewrite_packet(ByteSpan packet, float scale, bool packed_shape, float color
                 if (mode == 2) r[j] = v;
                 f[j] = float(s32(v)) * k;
             }
-            a->v[at + i] = f, a->set[at + i] = true;
+            a->v[at + i] = f;
         }
         a->any = true;
         return true;
@@ -558,9 +554,9 @@ bool rewrite_packet(ByteSpan packet, float scale, bool packed_shape, float color
     if (skin) {
         pos[0] = {}, nrm[0] = {}, env[0] = {};
         for (const SkinVertex& v : skin->vertices) {
-            pos[0].v.push_back({v.pos[0], v.pos[1], v.pos[2], 1}), pos[0].set.push_back(true);
+            pos[0].v.push_back({v.pos[0], v.pos[1], v.pos[2], 1});
             Array& normals = skin->dest == 0x40 ? env[0] : nrm[0];
-            if (skin->dest) normals.v.push_back({v.normal[0], v.normal[1], v.normal[2], 0}), normals.set.push_back(true), normals.any = true;
+            if (skin->dest) normals.v.push_back({v.normal[0], v.normal[1], v.normal[2], 0}), normals.any = true;
         }
         pos[0].any = !skin->vertices.empty();
         packed = true;
@@ -718,22 +714,21 @@ Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene) {
         float weight = scene.morph_weight;
         if (const auto w = weight_of.find(s); w != weight_of.end())
             if (const auto given = scene.morph_weights.find(w->second); given != scene.morph_weights.end()) weight = given->second;
+        const u32 flags = rd16(src, so + 8);
         for (u32 k = 0; k < count; ++k) {
             const size_t e = so + 0x10 + 8 * size_t(k);
             const u32 po = so + rd32(src, e), qwc = rd16(src, e + 4);
             if (po > h.size || h.size - po < u64(qwc) * 16) throw FormatError("MDLS: packet out of range");
             ++st.packets;
-            const u32 shape_flags = rd16(src, so + 8);
             std::optional<SkinBlock> skin;
-            if (shape_flags & kShapeSkinned) skin = read_skin_block(src, po + size_t(qwc) * 16, (shape_flags & kShapeSkinPacked) != 0);
-            const bool p = rewrite_packet(src.subspan(po, size_t(qwc) * 16), scale, (shape_flags & 0x80) != 0 && scale > 0, scene.color_scale,
+            if (flags & kShapeSkinned) skin = read_skin_block(src, po + size_t(qwc) * 16, (flags & kShapeSkinPacked) != 0);
+            const bool p = rewrite_packet(src.subspan(po, size_t(qwc) * 16), scale, (flags & 0x80) != 0 && scale > 0, scene.color_scale,
                                           weight, packets[k], st, skin ? &*skin : nullptr);
             st.packed_packets += p;
             packed |= p || scene.color_scale != 1.0f; // (scaled colours are written again too)
             morph |= has_second_key(packets[k].b);
         }
         // The kind (bits 0-4) as GTM1 has it, with its mark of a shape with two key frames.
-        const u32 flags = rd16(src, so + 8);
         // (A skinned shape's marks 0x8000 / 0x4000 / 0x2000 say how its blocks are stored: they
         // are written out as plain vertices.)
         const u32 gtm1_flags = (flags & ((flags & kShapeSkinned) ? 0x1F1F : 0xFF1F)) | (morph ? 0x40u : 0u);
@@ -771,7 +766,6 @@ Bytes to_gtm1(ByteSpan mdls, ConvertStats* stats, const Scene& scene) {
         std::vector<u8> use(h.materials, 0); // bit 0 kind 4, bit 1 another kind
         for (u32 s = 0; s < h.shapes; ++s) {
             const size_t so = chunks[s];
-            if (so + 0x10 > out.size()) continue;
             const u32 kind = rd16(out, so + 8) & 0x1F, count = rd16(out, so + 10);
             for (u32 k = 0; k < count && so + 0x18 + 8 * size_t(k) <= out.size(); ++k) {
                 const u32 mat = rd16(out, so + 0x10 + 8 * size_t(k) + 6) >> 9;
@@ -927,13 +921,12 @@ void soft_draws_write_no_depth(gt3r::scene::Model& m) {
 }
 
 gt3r::scene::Model build_model(ByteSpan mdls, const Options& opt, const std::string& name) {
-    const Bytes block = to_gtm1(mdls, nullptr, opt.scene);
     gt3r::gtm1::Options o;
     o.node = opt.model;
     o.run.lod = opt.lod;
     o.run.texture_lod = opt.texture_list;
     o.textures = opt.textures;
-    return gt3r::gtm1::decode_gtm1(block, o, name);
+    return build_model(mdls, o, opt.scene, name);
 }
 
 namespace {

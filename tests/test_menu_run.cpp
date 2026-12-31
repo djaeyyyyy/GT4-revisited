@@ -4,6 +4,7 @@
 
 #include "test_framework.h"
 #include "menu_run_flow.h"
+#include "menu_script.h"
 
 #include "disc/core_image.h"
 #include "gt4r/menu/faces_car.h"
@@ -26,17 +27,19 @@ using script::Value;
 
 namespace {
 
-menu::FileReader no_files() {
-    return [](const std::string&) -> std::optional<Bytes> { return std::nullopt; };
+// The whole numbers in a text, in order ("1/1 cars" and "1 of 1 cars": 1, 1).
+std::vector<int> numbers_in(const std::string& s) {
+    std::vector<int> v;
+    for (size_t i = 0; i < s.size(); ++i)
+        if (s[i] >= '0' && s[i] <= '9') {
+            int n = 0;
+            for (; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i) n = n * 10 + (s[i] - '0');
+            v.push_back(n);
+        }
+    return v;
 }
 
-Value call(script::Vm& vm, const Value& of, const char* method, std::vector<Value> args = {}) { return vm.call(vm.attribute(of, method), args); }
-void assign(script::Vm& vm, const Value& of, const char* member, const Value& v) { vm.member(of, member)->set(vm, v); }
-Value native(std::function<Value(script::Vm&, script::Args)> fn) {
-    return script::Vm::native("test", [fn](script::Vm& vm, const Value&, script::Args a) { return fn(vm, a); });
-}
-
-// A page with two buttons side by side and a box of three rows that shows one at a time.
+// A page with two buttons side by side and a box of four rows that shows one at a time.
 const char* kLayout = R"(Project {
 	name string {"TestProject"}
 	children [2] {
@@ -275,7 +278,7 @@ TEST(menu_actors_move_as_the_program_does) {
     rt.update();
     CHECK(right->data.rect("geometry")->y == 100);
     // MBlinkActor sets a face's own alpha: a composite has none and stays as it is (its blink on
-    // a face: test_menu_draw.cpp).
+    // a face: test_menu_draw2.cpp).
     const Value blink = call(vm, menu_module, "MBlinkActor", {menu::widget_value(right)});
     assign(vm, menu::widget_value(right), "actor", blink);
     assign(vm, blink, "period", Value::number(0.1f));
@@ -298,8 +301,6 @@ TEST(menu_actors_move_as_the_program_does) {
     CHECK(call(vm, w, "interpolateY", {Value::integer(200), Value::number(0.5f)}).i == 1 && left->data.rect("geometry")->y == 200);
 }
 
-// The game's state: the options as text and back, the sequencing the scripts set, the race
-// request read once a project finished.
 // The Japanese program's money text: every sum 100 times what is kept ("1,000,000" for a new game's 10,000), by the
 // region's magnification (MUtility.GetPriceMagnification, 0x42E440); what is kept, compared and added stays the disc's.
 TEST(menu_money_text_japan) {
@@ -340,6 +341,8 @@ TEST(menu_laps_without_request) {
     CHECK(menu::laps_without_request(g, "solo_event", false, 0) == 0);
 }
 
+// The game's state: the options as text and back, the sequencing the scripts set, the race
+// request read once a project finished.
 TEST(menu_game_state) {
     menu::GameState g;
     g.option_defaults("us");
@@ -499,6 +502,20 @@ TEST(menu_program_tables_one_walk_made_up) {
         CHECK(t.tuners == list_searched_alone(program, base, "renault", "hks", {}));
         CHECK(t.makers == list_searched_alone(program, base, "renault", "polyphony", "hks"));
         CHECK(t.makers.size() == 4 && t.makers.count(52) && t.tuners.size() == 4 && t.tuners.count(76) && t.tuners.count(56));
+    }
+}
+
+// The lists at the end of a large program, behind first letters of no name, at each place a word can have in the runs the
+// search compares at once.
+TEST(menu_program_tables_large_program) {
+    const u32 base = 0x100000;
+    for (size_t before = 1 << 16; before < (1 << 16) + 1024; before += 4) {
+        const Bytes lists = made_up_program(base + u32(before), 76);
+        Bytes program(before, 0);
+        for (size_t at = 0; at < before; at += 512) program[at] = u8(at >> 9), program[at + 1] = 'r';
+        program.insert(program.end(), lists.begin(), lists.end());
+        const menu::ProgramTables t = menu::ProgramTables::find(program, base);
+        CHECK(t.makers.size() == 4 && t.tuners.at(76) == "hks" && t.countries.at(2) == "JP" && t.categories.at(3) == "CONCEPT");
     }
 }
 
@@ -726,7 +743,7 @@ TEST(disc_menu_arcade_to_race) {
         CHECK(race->difficulty == "NORMAL" && race->manual == 0 && race->assist_tcs == 1);
         // The entry table the scripts read and wrote: entry 0 is the player's car, never "nil".
         CHECK(std::find(race->entries.begin(), race->entries.end(), "nil") == race->entries.end());
-        CHECK(race->entries.empty() || race->entries[0] == race->car);
+        CHECK(!race->entries.empty() && race->entries[0] == race->car);
         std::printf("  race asked for: %s, %s (%s, paint %d) at %s (course %d of %d), %d cars, race \"%s\"\n", race->sequence.c_str(), race->car.c_str(),
                     maker.c_str(), race->paint, race->course.c_str(), course_index, courses, race->max_entry, race->race.c_str());
     }
@@ -740,11 +757,13 @@ TEST(disc_menu_arcade_next_maker_starts_at_its_first_car) {
     for (const auto& d : test::discs()) {
         if (d->info().game != Game::GT4) continue;
         Flow f(*d);
-        if (!f.boot_to_title()) continue;
+        ++run;
+        CHECK(f.boot_to_title(true));
+        if (f.page() != "TopRoot") continue;
         f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Accept}); // single race, a category, a course
         if (f.page() == "CourseRoot") f.press({menu::Key::Accept});                             // its direction
+        CHECK(f.page() == "MakerRoot");
         if (f.page() != "MakerRoot") continue;
-        ++run;
         f.press({menu::Key::Accept}); // down into the makers
         std::string before;
         int makers = 0, longest = 0;
@@ -1028,7 +1047,7 @@ TEST(disc_menu_buy_a_car) {
     f.press({menu::Key::Accept});
     CHECK(f.page() == "GarageRoot" && f.clean());
     const std::shared_ptr<menu::LiveWidget> cars = f.rt->current_page()->child("Info") ? f.rt->current_page()->child("Info")->child("cars") : nullptr;
-    CHECK(cars && cars->data.text("text").find("1") != std::string::npos);
+    CHECK(cars && numbers_in(cars->data.text("text")) == std::vector<int>({1, 1}));
     if (cars) std::printf("  the garage: %s\n", cars->data.text("text").c_str());
 }
 
@@ -1333,19 +1352,22 @@ TEST(disc_menu_gt_mode_places) {
     h.focus_on("Garage");
     h.press({menu::Key::Accept});
     const std::string count = h.text_of("cars"); // (the US disc's "1/1 cars", Europe's "1 of 1 cars")
-    CHECK(h.page() == "GarageRoot" && count.size() > 2 && count[0] == '1' && count.find('1', 1) != std::string::npos);
+    CHECK(h.page() == "GarageRoot" && numbers_in(count) == std::vector<int>({1, 1}));
     h.focus_on("Line0");
     h.press({menu::Key::Accept});
     CHECK(h.page() == "CarViewRoot" && h.focus() == "Change");
     // Sold: a quarter of its used price, the place left free, no car driven.
     const s64 money = h.rt->game().money;
+    script::Vm& hvm = h.rt->vm();
+    const Value riding = hvm.attribute(hvm.attribute(hvm.lookup("game"), "garage"), "riding_car");
+    const s64 quarter = riding.p ? hvm.call(hvm.attribute(riding, "getUsedSellPrice"), {}).i : 0;
     h.press({menu::Key::Left, menu::Key::Accept});
     CHECK(h.page() == "BuyCarDialog");
     h.press({menu::Key::Right, menu::Key::Accept}); // "sell"
     CHECK(h.page() == "ConfirmDialog");
     h.press({menu::Key::Accept}); // yes
     for (int i = 0; i < 4 && h.page() == "ConfirmDialog"; ++i) h.press({menu::Key::Accept});
-    CHECK(h.rt->game().garage_count() == 0 && h.rt->game().riding_car == -1 && h.rt->game().money > money);
+    CHECK(h.rt->game().garage_count() == 0 && h.rt->game().riding_car == -1 && quarter > 0 && h.rt->game().money == money + quarter);
     std::printf("  sold for %lld credits\n", static_cast<long long>(h.rt->game().money - money));
     CHECK(h.clean());
 }
@@ -1649,7 +1671,8 @@ TEST(disc_menu_course_rankings) {
     const Value first[1] = {Value::integer(0)};
     const std::string fastest = vm.call(vm.attribute(mtmax, "getBestSpeed"), first).as_string();
     std::printf("  the top speed test: %d ranked, the first %s\n", int(vm.call(vm.attribute(mtmax, "getRankNumMaxSpeed"), {}).i), fastest.c_str());
-    CHECK(vm.call(vm.attribute(mtmax, "getRankNumMaxSpeed"), {}).i == 2 && (fastest.rfind("320", 0) == 0 || fastest.rfind("199", 0) == 0));
+    const bool mph = std::string(f.rt->game().velocity_unit().name) == "mph";
+    CHECK(vm.call(vm.attribute(mtmax, "getRankNumMaxSpeed"), {}).i == 2 && fastest == (mph ? "199mph" : "320km/h"));
     // Names are compared exactly (0x433C98): no unit for any other text.
     CHECK(menu::machine_test_unit("0_400") == 0 && menu::machine_test_unit("LASVEGAS") == 3 && menu::machine_test_unit("max") < 0 &&
           menu::machine_test_unit("1000") < 0);
@@ -1857,7 +1880,8 @@ TEST(menu_focus_moves_as_the_search_orders) {
     CHECK(go(menu::Key::Left) == "A" && go(menu::Key::Down) == "D" && go(menu::Key::Right) == "E" && go(menu::Key::Up) == "E");
     // With a clip angle the page lets the focus go to the side.
     top->set_property("navigate_clip_angle", Value::integer(80));
-    CHECK(go(menu::Key::Up) == "B" || go(menu::Key::Up) == "C");
+    const std::string side = go(menu::Key::Up);
+    CHECK(side == "B" || side == "C");
     // Without wraparound the end is the end.
     top->set_property("navigate_wraparound", Value::integer(0));
     rt.set_focus(*top, top->child("C"));
@@ -1932,8 +1956,9 @@ TEST(disc_menu_gt_mode_tooltip_follows_the_focus) {
     for (const auto& d : test::discs()) {
         if (d->info().game != Game::GT4) continue;
         Flow f(*d);
-        if (!f.gt_mode_with_a_car() || f.page() != "TopRoot") continue;
         ++run;
+        CHECK(f.gt_mode_with_a_car());
+        if (f.page() != "TopRoot") continue;
         auto tip = [&f]() -> std::string {
             const auto page = f.rt->current_page();
             const auto common = page ? page->child("Common") : nullptr;
@@ -2001,8 +2026,7 @@ TEST(disc_menu_full_restoration) {
         if (!item) return "no restoration";
         t.rt->set_focus(*t.rt->current_page(), item);
         t.press({menu::Key::Accept});
-        const std::string said = t.page() == "ConfirmDialog" ? t.text_of("message") : t.page();
-        return said;
+        return t.page() == "ConfirmDialog" ? t.text_of("message") : t.page();
     };
     auto leave = [&] {
         for (int i = 0; i < 8 && t.page() != "TopRoot"; ++i) t.press({t.page() == "ConfirmDialog" ? menu::Key::Accept : menu::Key::Cancel});

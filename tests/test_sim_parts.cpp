@@ -27,12 +27,6 @@ using namespace gt4r;
 
 namespace {
 
-Disc* full_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
 // The calls of the taps named, each equal at every call; `calls` of each by name.
 size_t check_taps(const diff::StepResult& r, const char* car, std::initializer_list<const char*> names, std::map<std::string, size_t>& calls) {
     size_t bad = 0;
@@ -70,7 +64,7 @@ TEST(sim_parts_tuned_grid_equipment) {
 }
 
 TEST(sim_parts_suspension_ramp_spin_emits_equal_in_the_step) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The cars whose suspension adds the speed-switched part's term (damping rows 1, 4, 2; 3 for the MTR GMV on a loose
     // course) and an ordinary one.
@@ -96,7 +90,7 @@ TEST(sim_parts_suspension_ramp_spin_emits_equal_in_the_step) {
 }
 
 TEST(sim_parts_forced_categories_equal_in_the_step) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // No car of the disc is of category 6 or 1: the first car made one before the race (P + 0x32). Category 6: an emit per
     // wheel group; category 1 (a pod) with the handbrake pulled for 150 steps: it sits down, its wheels' spring rates 0 in
@@ -118,7 +112,7 @@ TEST(sim_parts_forced_categories_equal_in_the_step) {
 }
 
 TEST(sim_parts_direct_calls_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The program's own 0x35D248 and 0x3668F0 called on a car of a running race with what the step's runs do not meet: every
     // index of a car, sitting count and wheel layout; category 6's pairs with the one or the other wheel's ground the larger,

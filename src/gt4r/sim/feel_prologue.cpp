@@ -108,9 +108,8 @@ void part_step(ex::Car& c, const CarPart& x, FeelPart& f) {
     rules::speed_part(c, f.part, kind == 1 || kind == 2 || kind == 4 ? kind : 3, f.part_state);
 }
 
-void part_downforce(ex::Car& c, const CarPart& x, const FeelPart& f, const ex::Slipstream& s) {
+void part_downforce(ex::Car& c, const CarPart& x, const FeelPart& f, F a) {
     if (x.part_kind < 1 || x.part_kind > 2) return;
-    const F a = (s.downforce_share + (kOne - s.downforce_share) * (kOne - c.slip_filter)) * (c.speed * c.speed);
     c.downforce[1] = c.downforce[1] + x.part_lift * a * f.part_state;
 }
 

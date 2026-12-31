@@ -13,6 +13,7 @@
 #include "gt4r/race/race_flow.h"
 #include "gt4r/race/race_start.h"
 #include "gt4r/race/start_rule.h"
+#include "gt4r/sim/ai/demo_driver.h"
 #include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/ai/run.h"
 #include "gt4r/sim/car_spec.h"
@@ -125,6 +126,38 @@ TEST(race_demonstrations_disc) {
         }
     }
     if (!ran) SKIP("no Gran Turismo 4 US disc");
+}
+
+// Coffee Break 2, 3 and 5 end on the final cone, 1 and 4 require avoiding cones.
+TEST(race_coffee_break_cone_judging) {
+    Disc* disc = test::known_gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    db::SpecDb sdb = sim::ai::open_specdb(*disc);
+    for (const char* label : {"usl0c0001", "usl0c0002", "usl0c0003", "usl0c0004", "usl0c0005"}) {
+        const auto r = race::run_demonstration(*disc, sdb, label);
+        CHECK(r.ran && r.fail == 0 && r.recorded_ms > 0 && r.exact());
+    }
+
+    // Keep each recorded start, then go straight through the cones. A wall or pit
+    // marking later on can also fail the run, so compare when judging stops.
+    const sim::Program program = sim::Program::load(*disc);
+    for (const char* label : {"usl0b0001", "usl0c0001", "usl0c0004"}) {
+        auto run = sim::ai::DemoRun::load(*disc, program, label);
+        CHECK(run && run->steps() > 500 && run->pads.size() == run->steps());
+        if (!run || run->steps() <= 500 || run->pads.size() != run->steps()) continue;
+        for (size_t i = 500; i < run->steps(); ++i) {
+            auto& p = run->pads[i].bytes;
+            p[4] = p[5] = p[10] = p[11] = 0; // straight ahead, no brake
+            p[8] = 0, p[9] = 16; // throttle 4096
+            run->demo.streams[0].frames[i].bytes = p;
+        }
+        race::DemonstrationOptions o;
+        o.run = &*run;
+        const auto hit = race::run_demonstration(*disc, sdb, label, o);
+        o.cones = false;
+        const auto clear = race::run_demonstration(*disc, sdb, label, o);
+        CHECK(hit.ran && clear.ran && hit.fail == int(race::LicenseFail::Hit) && hit.steps < clear.steps);
+    }
 }
 
 TEST(race_driving_mode_changed_in_the_race) {
@@ -575,7 +608,6 @@ TEST(race_first_line_extension_nearest_disc) {
     starts.add_lines(*ai, sim::ai::Tables::load(program));
     CHECK(r.lines != nullptr);
     for (size_t i = 0; i < s->cars().size(); ++i) {
-        const std::string& label = names[i];
         const int place = int(i);
         const course::Vec3 pos = s->cars()[i].position;
         const float v = s->cars()[i].course_v;
@@ -587,7 +619,6 @@ TEST(race_first_line_extension_nearest_disc) {
             CHECK(r.lines->has(line)); // extension starts on an existing line
             CHECK(race::first_line(r, p, true, place, program, v, &pos) == 7); // pad car unchanged
         }
-        (void)label;
     }
 }
 

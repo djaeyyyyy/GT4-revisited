@@ -44,6 +44,14 @@ public:
         int weight = 0;          // kg (getCatMs), 0: none
         std::string drivetrain;  // "FR", "FF", "4WD", "MR", "RR", "--"
     };
+    // Reuse the creator's running editor and its cached default parts.
+    struct Stock {
+        std::string country, drive, layout, aspiration;
+        int power = 0, weight = 0, year = 0;
+        u32 price = 0;
+    };
+    static Stock stock(SaveEditor& editor, const std::string& label);
+
     const std::vector<Car>& cars() const { return cars_; }
     const Car* car(const std::string& label) const;
 
@@ -114,6 +122,7 @@ private:
     std::string text(const std::string& page, const std::string& group, const std::string& key);
     static std::string country_name(const std::string& code); // "JP" -> "Japan"
     std::map<std::string, std::string> names_; // car label -> its name to show
+    static Stock stock(Database& db, const std::string& label, ByteSpan row, float power_factor);
     void read_cars();
     std::optional<Row> custom_rule(SaveEditor& ed, const script::Value& car, const std::string& label, std::string_view rule) const;
 };

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <string_view>
 
 namespace gt4r {
 
@@ -14,9 +15,10 @@ namespace {
 constexpr size_t kCacheBytes = 64u << 20;
 constexpr size_t kCacheFiles = 8;
 
+// The temporary tree borrows names from files_, which is complete before the tree is built.
 struct Folder {
-    std::map<std::string, std::unique_ptr<Folder>> folders;
-    std::vector<std::pair<std::string, size_t>> files; // name, index
+    std::map<std::string_view, std::unique_ptr<Folder>> folders;
+    std::vector<std::pair<std::string_view, size_t>> files; // name, index
     u32 node = 0;
     u32 name = 0;
 };
@@ -29,10 +31,10 @@ ArchiveImage::ArchiveImage(gt3r::Reader& disc, std::vector<ImageFile> files) : d
     // The folder tree.
     Folder root;
     for (size_t i = 0; i < files_.size(); ++i) {
-        const std::string& p = files_[i].path;
+        const std::string_view p = files_[i].path;
         Folder* f = &root;
         size_t at = 0;
-        for (size_t slash; (slash = p.find('/', at)) != std::string::npos; at = slash + 1) {
+        for (size_t slash; (slash = p.find('/', at)) != std::string_view::npos; at = slash + 1) {
             std::unique_ptr<Folder>& sub = f->folders[p.substr(at, slash - at)];
             if (!sub) sub = std::make_unique<Folder>();
             f = sub.get();
@@ -42,14 +44,14 @@ ArchiveImage::ArchiveImage(gt3r::Reader& disc, std::vector<ImageFile> files) : d
     // Node offsets (a folder, its files, then its folders), then the names.
     u32 next = 0x14;
     Bytes names;
-    auto name = [&](const std::string& s) {
+    auto name = [&](std::string_view s) {
         const u32 o = u32(names.size());
         for (char c : s) names.push_back(u8(~u8(c)));
         names.push_back(0xFF);
         return o;
     };
     std::vector<u32> file_node(files_.size()), file_name(files_.size());
-    auto place = [&](auto&& self, Folder& f, const std::string& own) -> void {
+    auto place = [&](auto&& self, Folder& f, std::string_view own) -> void {
         f.node = next;
         f.name = name(own);
         next += 8 + 4 * u32(1 + f.files.size() + f.folders.size());
@@ -122,16 +124,9 @@ void ArchiveImage::read_at(u64 offset, void* out, size_t len) {
             // The file at or before the offset: its bytes, or the padding up to the next file.
             const size_t next = size_t(std::upper_bound(starts_.begin(), starts_.end(), offset) - starts_.begin());
             const u64 gap_end = next < starts_.size() ? starts_[next] : size_;
-            size_t i = next; // the last file starting at or before `offset` that has bytes there
-            bool inside = false;
-            while (i-- > 0) {
-                if (offset - starts_[i] < files_[i].size) {
-                    inside = true;
-                    break;
-                }
-                if (files_[i].size) break; // (empty files share their start with the next file)
-            }
-            if (!inside) {
+            // The last file starting at or before `offset` (never an empty one: those share their start with the next file).
+            const size_t i = next - 1;
+            if (next == 0 || offset - starts_[i] >= files_[i].size) {
                 n = size_t(std::min<u64>(len, gap_end - offset));
                 std::memset(dst, 0, n);
             } else {

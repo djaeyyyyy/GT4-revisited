@@ -21,14 +21,7 @@ namespace render = gt3r::render;
 
 namespace menu_draw5_test {
 
-bool throws(const std::function<void()>& f) {
-    try {
-        f();
-    } catch (const FormatError&) {
-        return true;
-    }
-    return false;
-}
+using test::throws;
 
 void put16(Bytes& b, u32 v) { b.push_back(u8(v)), b.push_back(u8(v >> 8)); }
 void putf(Bytes& b, float f) {
@@ -165,22 +158,18 @@ TEST(menu_model_motion_clock) {
     CHECK(c.steps(1000) == 30);
 }
 
-std::optional<Bytes> gtauto_entry(Disc& d, const char* name) {
-    const gt3r::Volume::Entry* e = d.volume().find("projects/gtmode/US/GTAutoRoot.gpb");
-    if (!e) return std::nullopt;
-    static Bytes file;
-    file = d.volume().read(*e);
-    const menu::ImagePack pack = menu::ImagePack::parse(file);
-    const menu::ImagePack::Entry* en = pack.find(name);
-    if (!en) return std::nullopt;
-    return pack.read(*en);
-}
-
 // The mechanic: 20 bones, every skinned vertex found again in the decoded model, a man 1.8 m tall
-// standing on the floor; walked in by GTAutoEntranceMotion he stands beside the car, feet down.
-void check_mechanic(Disc& gt4) {
-    const std::optional<Bytes> man = gtauto_entry(gt4, "image/gtmode/gtauto/pitmanFix.mdl");
-    const std::optional<Bytes> walk = gtauto_entry(gt4, "image/gtmode/gtauto/GTAutoEntranceMotion.mot");
+// standing on the floor; walked in by GTAutoEntranceMotion he stands beside the car, feet down. `gtauto`: GTAutoRoot.gpb.
+void check_mechanic(Disc& gt4, const gt3r::Volume::Entry& gtauto) {
+    const Bytes file = gt4.volume().read(gtauto);
+    const menu::ImagePack pack = menu::ImagePack::parse(file);
+    const auto entry = [&pack](const char* name) -> std::optional<Bytes> {
+        const menu::ImagePack::Entry* en = pack.find(name);
+        if (!en) return std::nullopt;
+        return pack.read(*en);
+    };
+    const std::optional<Bytes> man = entry("image/gtmode/gtauto/pitmanFix.mdl");
+    const std::optional<Bytes> walk = entry("image/gtmode/gtauto/GTAutoEntranceMotion.mot");
     CHECK(man && walk);
     if (!man || !walk) return;
     const std::vector<mdls::Bone> bones = mdls::read_bones(*man);
@@ -247,95 +236,89 @@ void check_mechanic(Disc& gt4) {
 TEST(disc_gtauto_mechanic_skinned_and_walking) {
     bool any = false;
     for (const auto& disc : test::discs())
-        if (disc->info().game == Game::GT4 && disc->volume().find("projects/gtmode/US/GTAutoRoot.gpb")) any = true, check_mechanic(*disc);
+        if (const gt3r::Volume::Entry* e = disc->volume().find("projects/gtmode/US/GTAutoRoot.gpb"); e && disc->info().game == Game::GT4)
+            any = true, check_mechanic(*disc, *e);
     if (!any) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+}
+
+// `body(hn, spacing)` with the system font's hn_14 and its spacing, from the last Gran Turismo 4 reference disc (skipped without one).
+template <typename Body>
+void with_hn_14(const Body& body) {
+    Disc* gt4 = nullptr;
+    for (const auto& disc : test::reference_discs())
+        if (disc->info().game == Game::GT4) gt4 = disc;
+    if (!gt4) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    gt3r::Vfs vfs(&gt4->volume());
+    const std::optional<Bytes> fnt = vfs.read("font/system.fnt");
+    CHECK(fnt.has_value());
+    if (!fnt) return;
+    const gt3r::text::FontFile fonts = menu::read_fonts(*fnt);
+    const std::map<std::string, menu::FontSpacing> spacing = menu::read_font_spacing(*fnt);
+    const gt3r::text::LatinFont* hn = nullptr;
+    for (const auto& f : fonts.fonts)
+        if (f.name == "hn_14") hn = &f;
+    CHECK(hn && spacing.count("hn_14"));
+    if (!hn || !spacing.count("hn_14")) return;
+    body(hn, spacing.at("hn_14"));
 }
 
 // An equalized line broken to fit ends a space short of the width, each space at most 2.5 spaces
 // wide (0x245C90, 0x24600C); the last line keeps plain spaces.
 TEST(disc_menu_equalized_line_spread) {
-    Disc* gt4 = nullptr;
-    for (const auto& disc : test::reference_discs())
-        if (disc->info().game == Game::GT4) gt4 = disc;
-    if (!gt4) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
-    gt3r::Vfs vfs(&gt4->volume());
-    const std::optional<Bytes> fnt = vfs.read("font/system.fnt");
-    CHECK(fnt.has_value());
-    if (!fnt) return;
-    const gt3r::text::FontFile fonts = menu::read_fonts(*fnt);
-    const std::map<std::string, menu::FontSpacing> spacing = menu::read_font_spacing(*fnt);
-    const gt3r::text::LatinFont* hn = nullptr;
-    for (const auto& f : fonts.fonts)
-        if (f.name == "hn_14") hn = &f;
-    CHECK(hn && spacing.count("hn_14"));
-    if (!hn || !spacing.count("hn_14")) return;
-    menu::TextStyle st;
-    st.font = hn, st.spacing = spacing.at("hn_14");
-    st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
-    const float space = float(hn->glyph(' ') ? hn->glyph(' ')->advance : 0);
-    auto right = [](const menu::TextLayout& l, float below) {
-        float r = 0;
-        for (const menu::PlacedGlyph& g : l.glyphs)
-            if (g.y < below) r = std::max(r, g.x + g.w);
-        return r;
-    };
-    const menu::TextLayout plain = menu::layout_menu_text("a complete stop. Your elapsed", st, 0, 0);
-    const float natural = right(plain, 1e9f);
-    st.justify_width = natural + 30;
-    const menu::TextLayout wide = menu::layout_menu_text("a complete stop. Your elapsed\vtime", st, 0, 0);
-    // The line's pen (plain.width and the half space a line's width leaves out) made the width less a space: its 4
-    // spaces share the rest, under the cap (9 each). A line split at a hyphen ends at the width.
-    const float pen = plain.width + float(int(space) / 2);
-    CHECK(std::fabs(right(wide, 10) - natural - (natural + 30 - space - pen)) < 1.0f);
-    const menu::TextLayout split = menu::layout_menu_text("a complete stop. Your elapsed\x0etime", st, 0, 0);
-    CHECK(std::fabs(right(split, 10) - natural - (natural + 30 - pen)) < 1.0f);
-    st.justify_width = natural + 400;
-    const menu::TextLayout capped = menu::layout_menu_text("a complete stop. Your elapsed\vtime", st, 0, 0);
-    CHECK(std::fabs(right(capped, 10) - (natural + 4 * 1.5f * space)) < 1.0f);
-    const menu::TextLayout last = menu::layout_menu_text("a complete stop. Your elapsed", st, 0, 0);
-    CHECK(std::fabs(right(last, 1e9f) - natural) < 0.5f);
+    with_hn_14([](const gt3r::text::LatinFont* hn, const menu::FontSpacing& spacing) {
+        menu::TextStyle st;
+        st.font = hn, st.spacing = spacing;
+        st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
+        const float space = float(hn->glyph(' ') ? hn->glyph(' ')->advance : 0);
+        auto right = [](const menu::TextLayout& l, float below) {
+            float r = 0;
+            for (const menu::PlacedGlyph& g : l.glyphs)
+                if (g.y < below) r = std::max(r, g.x + g.w);
+            return r;
+        };
+        const menu::TextLayout plain = menu::layout_menu_text("a complete stop. Your elapsed", st, 0, 0);
+        const float natural = right(plain, 1e9f);
+        st.justify_width = natural + 30;
+        const menu::TextLayout wide = menu::layout_menu_text("a complete stop. Your elapsed\vtime", st, 0, 0);
+        // The line's pen (plain.width and the half space a line's width leaves out) made the width less a space: its 4
+        // spaces share the rest, under the cap (9 each). A line split at a hyphen ends at the width.
+        const float pen = plain.width + float(int(space) / 2);
+        CHECK(std::fabs(right(wide, 10) - natural - (natural + 30 - space - pen)) < 1.0f);
+        const menu::TextLayout split = menu::layout_menu_text("a complete stop. Your elapsed\x0etime", st, 0, 0);
+        CHECK(std::fabs(right(split, 10) - natural - (natural + 30 - pen)) < 1.0f);
+        st.justify_width = natural + 400;
+        const menu::TextLayout capped = menu::layout_menu_text("a complete stop. Your elapsed\vtime", st, 0, 0);
+        CHECK(std::fabs(right(capped, 10) - (natural + 4 * 1.5f * space)) < 1.0f);
+        const menu::TextLayout last = menu::layout_menu_text("a complete stop. Your elapsed", st, 0, 0);
+        CHECK(std::fabs(right(last, 1e9f) - natural) < 0.5f);
+    });
 }
 
 // The widths of a text's beginnings from one walk are those of each beginning laid out by itself (a
 // long text's line breaks are found from them: the Driving Missions' descriptions).
 TEST(disc_menu_text_beginning_widths) {
-    Disc* gt4 = nullptr;
-    for (const auto& disc : test::reference_discs())
-        if (disc->info().game == Game::GT4) gt4 = disc;
-    if (!gt4) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
-    gt3r::Vfs vfs(&gt4->volume());
-    const std::optional<Bytes> fnt = vfs.read("font/system.fnt");
-    CHECK(fnt.has_value());
-    if (!fnt) return;
-    const gt3r::text::FontFile fonts = menu::read_fonts(*fnt);
-    const std::map<std::string, menu::FontSpacing> spacing = menu::read_font_spacing(*fnt);
-    const gt3r::text::LatinFont* hn = nullptr;
-    for (const auto& f : fonts.fonts)
-        if (f.name == "hn_14") hn = &f;
-    CHECK(hn && spacing.count("hn_14"));
-    if (!hn || !spacing.count("hn_14")) return;
-    for (const bool one_line : {false, true}) {
-        menu::TextStyle st;
-        st.font = hn, st.spacing = spacing.at("hn_14"), st.scale_x = 0.85f, st.one_line = one_line;
-        const std::string text = "AVATAR Wave, To ya. 100%% %C f00red%Cfff \xC3\xA9t\xC3\xA9 %Bc pad\nA longer second line\vand a third, Tokyo";
-        const std::vector<std::pair<size_t, float>> widths = menu::menu_text_widths(text, st);
-        CHECK(!widths.empty() && widths.back().first == text.size());
-        size_t steps = 0;
-        for (const auto& [end, width] : widths) {
-            const float alone = menu::layout_menu_text(std::string_view(text).substr(0, end), st, 0, 0).width;
-            if (width != alone) std::printf("  at %zu: %.3f, by itself %.3f\n", end, double(width), double(alone));
-            CHECK(width == alone);
-            ++steps;
+    with_hn_14([](const gt3r::text::LatinFont* hn, const menu::FontSpacing& spacing) {
+        for (const bool one_line : {false, true}) {
+            menu::TextStyle st;
+            st.font = hn, st.spacing = spacing, st.scale_x = 0.85f, st.one_line = one_line;
+            const std::string text = "AVATAR Wave, To ya. 100%% %C f00red%Cfff \xC3\xA9t\xC3\xA9 %Bc pad\nA longer second line\vand a third, Tokyo";
+            const std::vector<std::pair<size_t, float>> widths = menu::menu_text_widths(text, st);
+            CHECK(!widths.empty() && widths.back().first == text.size());
+            CHECK(widths.size() > 60);
+            for (const auto& [end, width] : widths) {
+                const float alone = menu::layout_menu_text(std::string_view(text).substr(0, end), st, 0, 0).width;
+                if (width != alone) std::printf("  at %zu: %.3f, by itself %.3f\n", end, double(width), double(alone));
+                CHECK(width == alone);
+            }
+            // In the menus a text's last letter takes its own width instead of its step.
+            menu::TextStyle ahead = st;
+            ahead.last_by_width = true;
+            const gt3r::text::FontGlyph* g = hn->glyph('a');
+            const float whole = menu::layout_menu_text("aa", st, 0, 0).width, shorter = menu::layout_menu_text("aa", ahead, 0, 0).width;
+            CHECK(g && std::fabs(whole - shorter - float(int(g->advance) - int(g->width)) * st.scale_x) < 0.001f);
+            CHECK(menu::layout_menu_text("aa\n", ahead, 0, 0).width == whole);
         }
-        CHECK(steps > 60);
-        // In the menus a text's last letter takes its own width instead of its step.
-        menu::TextStyle ahead = st;
-        ahead.last_by_width = true;
-        const gt3r::text::FontGlyph* g = hn->glyph('a');
-        const float whole = menu::layout_menu_text("aa", st, 0, 0).width, shorter = menu::layout_menu_text("aa", ahead, 0, 0).width;
-        CHECK(g && std::fabs(whole - shorter - float(int(g->advance) - int(g->width)) * st.scale_x) < 0.001f);
-        CHECK(menu::layout_menu_text("aa\n", ahead, 0, 0).width == whole);
-    }
+    });
 }
 
 } // namespace menu_draw5_test

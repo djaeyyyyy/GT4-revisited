@@ -95,10 +95,6 @@ TEST(disc_menu_prologue_double_byte_text) {
     CHECK(message.find("専用メモリーカード") != std::string::npos);
 }
 
-} // namespace menu_draw3_test
-
-namespace menu_draw3_test {
-
 // The boxes cut their children to their rectangles unless their layout says not (mBox's
 // constructor); other composites do not.
 TEST(menu_boxes_clip_by_default) {
@@ -120,10 +116,6 @@ TEST(menu_car_face_loaded_motion_and_sets) {
     CHECK(!s.advanced && s.option_motion == "image/gtmode/gtauto/car_wash_cam.mot" && s.option_motion_frame == 120);
     CHECK(s.model_sets.size() == 2 && s.model_sets[1] == "image/b.mdl");
 }
-
-} // namespace menu_draw3_test
-
-namespace menu_draw3_test {
 
 // A tool tip: one that fits rises into the middle and stays; a longer one starts 5 % in, waits
 // the face's width x 0.4 / 80 seconds, scrolls left at 80 units a second until gone, and comes

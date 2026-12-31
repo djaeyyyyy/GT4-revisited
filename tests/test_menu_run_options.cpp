@@ -59,9 +59,8 @@ TEST(disc_menu_options_arcade_laps_shown) {
     Flow f(*disc);
     CHECK(f.boot_to_title());
     // A mass is in kilograms whatever the units of speed and power (docs/formats/menu.md, Units).
-    for (const char* speed : {"MPH", "km/h"}) {
-        f.rt->game().options["unit_velocity"] = 0;
-        for (int i = 0; i < 2 && f.rt->game().option_text("unit_velocity") != speed; ++i) f.rt->game().options["unit_velocity"] = i;
+    for (const char* speed : {"MPH", "KMPH"}) {
+        f.rt->game().options["unit_velocity"] = std::string(speed);
         CHECK(f.rt->vm().call(f.rt->vm().lookup("main::menu::MUnit::GetUnitOfMass"), {}).to_string() == "kg");
     }
     // A course's length and height in the program's own miles and feet: the Nordschleife's 300 m are 984.2 ft (3.2808).

@@ -18,8 +18,9 @@
 // page (ArcadeProject::MakerRoot) lists MakerData `<nation>_makers` that have cars: the key goes on its country's.
 
 #include "gt4r/formats/db/mod_cars.h"
+#include "gt4r/formats/db/mod_events.h"
 #include "gt4r/formats/db/mod_makers.h"
-#include "gt4r/menu/game_internal.h"
+#include "gt4r/menu/campaign_menus.h"
 #include "gt4r/menu/runtime_internal.h"
 
 #include "base/file.h"
@@ -113,8 +114,10 @@ int dealer_pictures(Runtime& rt, const std::string& key) {
     return count;
 }
 
+} // namespace
+
 // The mods' makers on their countries' pages of GTmodeProject's NationData (and DealerData), once each.
-void add_mod_makers_to_nations(GameNatives& n) {
+void add_mod_makers_to_menus(GameNatives& n) {
     Database& d = n.db();
     if (!d.db || d.db->mod_makers().empty()) return;
     script::Vm& vm = n.rt.vm();
@@ -181,13 +184,23 @@ void add_mod_makers_to_nations(GameNatives& n) {
     }
 }
 
-} // namespace
-
 std::optional<std::pair<float, float>> mod_picture_size(Runtime& rt, const std::string& path) {
     const std::shared_ptr<GameNatives> n = natives_of(rt);
     if (!n || !n->db().db) return std::nullopt;
+    if (n->config.campaign && path.ends_with(".png") && n->config.campaign->automatic_picture(path))
+        return std::pair{float(db::kModEventIconW), float(db::kModEventIconH)};
     const std::optional<db::ModPicture> p = n->db().db->mod_picture(path);
-    if (!p || p->png.empty() || !p->disc.empty()) return std::nullopt; // (a mod car's picture takes its stand-in's size)
+    if (!p) return std::nullopt;
+    // EventHallRoot tests whether the ticket exists before it chooses a
+    // layout. An edited disc event still uses the picture in the hall's
+    // pack, including its original size when the author supplies a PNG.
+    if (p->disc.starts_with("image/gtmode/event/ticket/")) {
+        if (auto* project = rt.project())
+            for (const auto& page : rt.open_pages())
+                if (const auto* image = project->image(page->name, p->disc))
+                    return std::pair{float(image->layout_width()), float(image->layout_height())};
+    } else if (!p->disc.empty()) return std::nullopt;
+    if (p->png.empty()) return std::nullopt;
     try {
         if (const std::optional<Bytes> file = gt3r::read_host_file(p->png)) {
             const gt3r::PngImage png = gt3r::decode_png(*file, 2048);
@@ -215,10 +228,12 @@ void add_mod_cars_to_lists(GameNatives& n, const std::shared_ptr<Module>& into) 
         const std::shared_ptr<script::Variable> data = into->find(name);
         return data ? data->value.as<Module>() : nullptr;
     };
+    if (n.config.campaign && (module("NewCarData") || module("LegendCarData") || module("CompleteCarData"))) {
+        campaign_dealers(n, into);
+        return;
+    }
     add_to(n, module("NewCarData"), module("LegendCarData"), module("CompleteCarData"), module("CarData"));
 }
-
-void add_mod_makers_to_menus(GameNatives& n) { add_mod_makers_to_nations(n); }
 
 namespace {
 
@@ -241,7 +256,7 @@ static void garage_without(GameState& s, const std::map<std::string, u64>& gone)
         const auto it = gone.find(e.car);
         if (e.car.empty() || it == gone.end()) continue;
         // (its words as the save writes a car's, kept as a car the database lacks is: save/game_data.cpp)
-        e.kept_flags = (e.kept_flags & ~(u64(0x7FFFFFF) | (u64(0x1FFF) << 32))) | u64(e.used) | u64(e.record.has_value()) << 1 | u64(e.paint & 0x7F) << 2 |
+        e.kept_flags = (e.kept_flags & ~(u64(0x7FFFFFF) | (u64(0x1FFF) << 32))) | u64(e.used) | u64(e.record.has_value()) << 1 | u64(e.saved_paint() & 0x7F) << 2 |
                        u64(e.power & 0x3FFFF) << 9 | u64(e.weight & 0x1FFF) << 32;
         e.kept_day = (e.kept_day & 0xFF000000u) | ((e.day - GameState::kFirstDay) & 0xFFFFFF);
         e.kept_rank = (e.kept_rank & ~u64(0x3FF)) | u64(e.ride_rank & 0x3FF);
@@ -317,10 +332,11 @@ std::vector<std::string> refresh_mod_cars(Runtime& rt) {
     }
     recount_dealer_pictures(*n); // (before the makers new since, which are counted as they are added)
     std::vector<std::string> added = d.db->add_mod_cars();
+    if (!added.empty()) garage_with(rt.game(), d);
+    for (GarageEntry& e : rt.game().garage) e.refresh_livery();
     if (added.empty()) return added;
-    garage_with(rt.game(), d); // (a car of the garage the database lacked: there again)
     use_mod_makers(d); // (a mod's makers installed since)
-    add_mod_makers_to_nations(*n);
+    add_mod_makers_to_menus(*n);
     d.cars = d.db->cars();
     d.by_label.clear();
     for (size_t i = 0; i < d.cars.size(); ++i) d.by_label[d.cars[i].label] = i;

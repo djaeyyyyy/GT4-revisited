@@ -27,7 +27,6 @@ u32 race_average() { return running_release() == sim::Release::OnlineTest ? 0x32
 // options (its virtual +0x20 of the table at controller + 0xD0) and a race object's virtual answering 1.
 constexpr u32 kStubOptions = 0x10000C, kStubOne = 0x100010;
 
-u32 car_a0(Ee& e) { return u32(e.a(0)); }
 u32 cond_of(Ee& ee, u32 car) { return ee.r32(car + 4); }
 u32 pad_block(Ee& ee, u32 car) { return cond_of(ee, car) + cond_off(rules::kPadBlock) + rules::kPadSize * ee.r8(car + car_off(kF + 0x440)); }
 u32 controller_vt(Ee& ee, u32 car) { return ee.r32(ee.r32(car + 0xC) + 0xD0); }
@@ -38,9 +37,6 @@ u64 g_seen[4] = {};
 
 rules::ForceTables force_tables(Ee& ee) {
     return with_tables(ee, [](auto w, auto b) { return rules::read_force_tables(w, b); });
-}
-rules::SteerTables steer_tables(Ee& ee) {
-    return with_tables(ee, [](auto w, auto b) { return rules::steer_tables(w, b); });
 }
 
 s16 g_strength = 1, g_turn = 1; // what kStubOptions answers

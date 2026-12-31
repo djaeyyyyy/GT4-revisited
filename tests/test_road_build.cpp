@@ -103,7 +103,7 @@ Bytes make_road(u32 n) {
     for (u32 w = 0; w < 4; ++w) {
         const size_t o = d.size();
         d.resize(o + 0x10);
-        putf(d, o, wall[w][0]), putf(d, o + 4, wall[w][1]), putf(d, o + 8, wall[w][2]), put32(d, o + 12, (w & 1) ? 0xFFFF : 2);
+        putf(d, o, wall[w][0]), putf(d, o + 4, wall[w][1]), putf(d, o + 8, wall[w][2]), put32(d, o + 12, (w & 1) ? 0xFFFE : 2);
     }
     put32(d, 0x88, 2), put32(d, 0x8C, u32(d.size()));
     d.push_back(0), d.push_back(0), d.push_back(2), d.push_back(0);
@@ -188,6 +188,7 @@ TEST(road_build_small_road) {
     const Bytes road = make_road(40);
     const course::Runway orig = course::Runway::parse(road);
     CHECK(orig.triangles.size() == 80 && orig.wall_vertices.size() == 4);
+    CHECK(orig.wall_segments() == (std::vector<std::pair<u32, u32>>{{0, 1}, {1, 0}, {2, 3}, {3, 2}}));
     const RoadMesh own = course::rnw4_road_mesh(road);
     const auto& names = course::gt4_road_surfaces();
     gt3r::GlbPlainLayer layer = gt3r::course::road_glb_layer(own, names);

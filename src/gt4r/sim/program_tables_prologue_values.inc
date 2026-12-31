@@ -159,7 +159,7 @@ void pack(Pack& p, const WheelArea& s) { p(s.wheel_layouts)(s.special_rows); }
 struct CamberArea {
     F camber_ref; // +0x000 (0x504294) the camber force's reference
     F camber_gain; // +0x004 (0x504298) ... and gain
-    std::array<u8, 32> other_08; // +0x008 (0x50429C) (read by the step's tables; unnamed)
+    std::array<u8, 32> other_08; // +0x008 (0x50429C) (read by the step's tables; its first 6 floats: kInLine)
 };
 constexpr CamberArea kCamberArea{
     .camber_ref = F::raw(0x41F00000),
@@ -239,7 +239,7 @@ struct Controls {
     std::array<u8, 8> diff_letters; // +0x1A0 (0x504AD0) the differential type letters
     u8 awd_gain; // +0x1A8 (0x504AD8) four wheel drive system 3's gain
     u8 awd_capacity; // +0x1A9 (0x504AD9) ... and capacity
-    std::array<u8, 42> other_1aa; // +0x1AA (0x504ADA) (read by the step's tables; unnamed)
+    std::array<u8, 42> other_1aa; // +0x1AA (0x504ADA) (read by the step's tables; +0, +6, +0xE: kAwd3's; +0x28, +0x29: the aids')
     u8 asm_keep; // +0x1D4 (0x504B04) an entry with the stability control off keeps its switches' bits 6 and 7
     std::array<u8, 3> other_1d5; // +0x1D5 (0x504B05) (not read)
     std::array<u8, 528> effects; // +0x1D8 (0x504B08) the effects block (the engine sound's scales +0x1FC .., the tire effects)

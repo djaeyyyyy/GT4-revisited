@@ -130,7 +130,7 @@ struct Demonstration {
     // The controls: recorder 0 only (mode 0: count 0, one stream), or one stream per recorder (count n).
     std::vector<ControlStream> streams;
 
-    // nullopt (with *error) when the file is not a deciphered ReplayData of the program's layout. The cipher's
+    // nullopt (with *error) when the file is not a deciphered ReplayData of version 4 or 5 (either layout). The cipher's
     // tables are the program's (0x655C90, 0x655888): a program that is not the mapped build gives nullopt.
     static std::optional<Demonstration> parse(ByteSpan file, const sim::Program& program, std::string* error = nullptr);
     // The file of it as the program writes one (Serialize::ReplayData, then not scrambled): its body enciphered under its key.

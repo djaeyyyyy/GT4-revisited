@@ -1,8 +1,11 @@
 #include "gt4r/audio/car_sound.h"
 
 #include "base/log.h"
+#include "base/file.h"
+#include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/sim/equipment.h"
+#include "gt4r/sim/ground.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
@@ -27,9 +30,15 @@ std::optional<u32> part(db::SpecDb& db, const std::string& car, const char* tabl
     return l->id(prefix + car + "_a");
 }
 
-} // namespace
-
-namespace {
+// The banks of the sound number f.id in the variant `variant` (CarSoundFiles::variant_name): its folder's name, the engine's
+// and the exhaust's paths.
+void set_banks(CarSoundFiles& f, int variant) {
+    f.variant = CarSoundFiles::variant_name(variant);
+    char name[16];
+    std::snprintf(name, sizeof name, "%05d", f.id);
+    f.engine = std::string("sound/engine/") + name;
+    f.exhaust = "sound/" + f.variant + "/" + name;
+}
 
 // The files the four parts' rows name (an empty row: no such part).
 CarSoundFiles files_of(ByteSpan engine, ByteSpan muffler, ByteSpan turbine, ByteSpan gear) {
@@ -39,11 +48,19 @@ CarSoundFiles files_of(ByteSpan engine, ByteSpan muffler, ByteSpan turbine, Byte
     if (muffler.size() > kMufflerVariant) f.muffler = muffler[kMufflerVariant] & 3;
     f.turbo = turbine.size() > kTurboKind && turbine[kTurboKind] != 0;
     f.whine = gear.size() > kGearWhine && gear[kGearWhine] != 0;
-    f.variant = CarSoundFiles::variant_name(f.variant_index());
-    char name[16];
-    std::snprintf(name, sizeof name, "%05d", f.id);
-    f.engine = std::string("sound/engine/") + name;
-    f.exhaust = "sound/" + f.variant + "/" + name;
+    set_banks(f, f.variant_index());
+    return f;
+}
+
+// Use the car's own identity, even if several cars share an ENGINE sound number.
+// This keeps a partial sound pack independent of other mods and of scan order.
+CarSoundFiles with_banks(CarSoundFiles f, const db::ModCarDef* car) {
+    if (car) {
+        f.mod_engine = car->file_path(car->engine_bank);
+        const auto& specific = car->exhaust_banks[size_t(f.muffler)];
+        f.mod_exhaust = car->file_path(specific.empty() ? car->exhaust_banks[0] : specific);
+        for (size_t i = 0; i < f.recordings.size(); ++i) f.recordings[i] = car->file_path(car->effects[i]);
+    }
     return f;
 }
 
@@ -55,13 +72,16 @@ CarSoundFiles car_sound_files(db::SpecDb& db, const std::string& car) {
         const std::optional<u32> id = t ? part(db, car, table, prefix) : std::nullopt;
         return id ? t->row(*id) : ByteSpan();
     };
-    return files_of(row("ENGINE", "en_"), row("MUFFLER", "mu_"), row("TURBINEKIT", "tk_"), row("GEAR", "ge_"));
+    return with_banks(files_of(row("ENGINE", "en_"), row("MUFFLER", "mu_"), row("TURBINEKIT", "tk_"), row("GEAR", "ge_")),
+                      db.mod_cars().def(car));
 }
 
 CarSoundFiles car_sound_files(db::SpecDb& db, const sim::Equipment& eq) {
     using E = sim::Equipment;
     const auto row = [&](u32 slot) { return db::part_row(db, eq.part(slot)); };
-    return files_of(row(E::Engine), row(E::Muffler), row(E::TurbineKit), row(E::Gear));
+    auto f = files_of(row(E::Engine), row(E::Muffler), row(E::TurbineKit), row(E::Gear));
+    if (db.mod_cars().empty()) return f;
+    return with_banks(std::move(f), db.mod_cars().def(db.label_of("GENERIC_CAR", db::part_row_id(eq.part(E::Car)))));
 }
 
 std::string CarSoundFiles::shared_exhaust(int id, int index) {
@@ -129,6 +149,17 @@ gt3r::sound::EngineBank parse_engine_bank(ByteSpan d) {
     return b;
 }
 
+std::shared_ptr<const gt3r::sound::EngineBank> read_mod_bank(const std::string& path) {
+    try {
+        const auto file = gt3r::File::open(path);
+        if (file && file->size() <= kBankBytes)
+            return std::make_shared<const gt3r::sound::EngineBank>(parse_engine_bank(file->read_at(0, size_t(file->size()))));
+    } catch (const std::exception& e) {
+        LOG_WARN("%s: %s", path.c_str(), e.what());
+    }
+    return {};
+}
+
 // --- the mix ----------------------------------------------------------------------------
 
 namespace {
@@ -157,19 +188,7 @@ bool tarmac(int surface) { return surface == 0 || (surface >= 7 && surface <= 9)
 
 } // namespace
 
-int sound_surface(u8 material, u8 flags) {
-    if (!(flags & 2)) return material;
-    switch (material) {
-    case 0:
-    case 7: return 20;
-    case 1:
-    case 10:
-    case 11:
-    case 12: return 21;
-    case 9: return 22;
-    default: return material;
-    }
-}
+int sound_surface(u8 material, u8 flags) { return sim::surface_index(material, flags); }
 
 SoundView sound_view(SoundListener::Kind kind, bool target) {
     switch (kind) {
@@ -263,28 +282,23 @@ bool CarSound::load(const std::string& car_label) {
     return load(car_sound_files(vfs_, car_label));
 }
 
-bool CarSound::load(const CarSoundFiles& files) {
-    files_ = files;
-    if (files_.engine.empty()) return false;
-    return load(files_.id, files_.variant_index());
-}
-
-bool CarSound::load(const sim::Equipment& equipment) {
-    files_ = car_sound_files(vfs_, equipment);
-    if (files_.engine.empty()) return false;
-    return load(files_.id, files_.variant_index());
-}
+bool CarSound::load(const sim::Equipment& equipment) { return load(car_sound_files(vfs_, equipment)); }
 
 bool CarSound::load(int sound_id, int variant) {
+    CarSoundFiles f;
+    f.id = sound_id;
+    f.muffler = variant & 3;
+    f.turbo = (variant & 4) != 0;
+    set_banks(f, variant);
+    return load(f);
+}
+
+bool CarSound::load(const CarSoundFiles& files) {
     stop();
-    files_.id = sound_id;
-    files_.muffler = variant & 3;
-    files_.turbo = (variant & 4) != 0;
-    files_.variant = CarSoundFiles::variant_name(variant);
-    char name[16];
-    std::snprintf(name, sizeof name, "%05d", sound_id);
-    files_.engine = std::string("sound/engine/") + name;
-    files_.exhaust = "sound/" + files_.variant + "/" + name;
+    files_ = files;
+    load_effects();
+    if (files_.engine.empty()) return false;
+    const int sound_id = files_.id, variant = files_.variant_index();
     const auto bank = [&](const std::string& path) -> std::shared_ptr<const gt3r::sound::EngineBank> {
         if (banks_)
             if (const auto it = banks_->find(path); it != banks_->end()) return it->second;
@@ -299,8 +313,19 @@ bool CarSound::load(int sound_id, int variant) {
     };
     // (Spec II's program looks for both kinds in the folders exh0 .. exh3, which only its disc has.)
     if (const std::string own = CarSoundFiles::shared_exhaust(sound_id, variant); vfs_.exists(own)) files_.exhaust = own;
-    engine_.set_bank(bank(files_.engine));
-    exhaust_.set_bank(bank(files_.exhaust));
+    const auto selected = [&](const std::string& path, const std::string& fallback) {
+        if (!path.empty()) {
+            const std::string key = "mod:" + path;
+            if (banks_) {
+                auto [it, fresh] = banks_->try_emplace(key);
+                if (fresh) it->second = read_mod_bank(path);
+                if (it->second) return it->second;
+            } else if (auto own = read_mod_bank(path)) return own;
+        }
+        return bank(fallback);
+    };
+    engine_.set_bank(selected(files_.mod_engine, files_.engine));
+    exhaust_.set_bank(selected(files_.mod_exhaust, files_.exhaust));
     engine_level_ = exhaust_level_ = 0;
     if (!wind_tried_) {
         wind_tried_ = true;
@@ -317,6 +342,7 @@ const char* CarSound::wheel_note_name(int note) {
 
 CarSound::Effect CarSound::effect(const char* name) {
     Effect e;
+    if (!library_) return e;
     const sound::EffectEntry* entry = library_->effects().find(name);
     if (!entry || entry->sequence) return e;
     e.bank = library_->effect_bank(entry->bank);
@@ -324,14 +350,40 @@ CarSound::Effect CarSound::effect(const char* name) {
     return e;
 }
 
-void CarSound::resolve() {
-    resolved_ = true;
-    if (!effects_ || !library_) return;
+void CarSound::load_effects() {
+    if (!effects_) return;
     turbine_fx_ = effect("turbine"), whine_fx_ = effect("turbine2");
     cabin_fx_ = effect("in_car"), nitrous_fx_ = effect("nos");
     if (!cabin_fx_) cabin_fx_ = effect("in_car_l"); // (the online public test's two: in_car_l is in_car, in_car_r has volume 0)
     blow_off_fx_ = effect("b_off"), landing_fx_ = effect("on_bound");
     backfire_fx_[0] = effect("backfire"), backfire_fx_[1] = effect("backfire2");
+    // Only convert recordings for this grid. A sound shared across a pack is
+    // encoded once per playback mode, before the first simulation step.
+    EffectCache local;
+    auto& cache = effect_cache_ ? *effect_cache_ : local;
+    auto custom = [&](CarEffect slot, Effect& target) {
+        const auto& path = files_.recordings[size_t(slot)];
+        if (path.empty()) return false;
+        const bool loop = slot == CarEffect::Turbo || slot == CarEffect::Whine;
+        auto [it, fresh] = cache.try_emplace(std::make_pair(path, loop));
+        if (fresh) {
+            try {
+                it->second = make_car_effect(read_recording(path, 44100), loop);
+            } catch (const std::exception& e) {
+                LOG_WARN("%s: %s", path.c_str(), e.what());
+            }
+        }
+        if (!it->second) return false;
+        target = {it->second, 0};
+        return true;
+    };
+    custom(CarEffect::Turbo, turbine_fx_);
+    custom(CarEffect::BlowOff, blow_off_fx_);
+    if (custom(CarEffect::Whine, whine_fx_)) files_.whine = true;
+    const bool first = custom(CarEffect::Backfire, backfire_fx_[0]);
+    const bool second = custom(CarEffect::Backfire2, backfire_fx_[1]);
+    if (first && !second) backfire_fx_[1] = backfire_fx_[0];
+    if (second && !first) backfire_fx_[0] = backfire_fx_[1];
     heartbeat_fx_ = effect("heartbeat");
     clash_fx_[0] = effect("clash"), clash_fx_[1] = effect("clash2"), clash_fx_[2] = effect("clash4");
     for (int n = 0; n < kWheelNotes; ++n) wheel_fx_[size_t(n)] = effect(wheel_note_name(n));
@@ -372,7 +424,6 @@ void CarSound::play_once(const Effect& e, float strength, float gain, const Plac
 }
 
 void CarSound::update(const CarSoundState& car, const SoundListener& listener, bool target) {
-    if (!resolved_) resolve();
     const RaceMix& mix = *mix_;
     const RaceSoundTables& t = mix.tables;
     const RaceSoundTables::Params& k = t.params;

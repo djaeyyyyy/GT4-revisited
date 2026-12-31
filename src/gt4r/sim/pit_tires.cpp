@@ -1,4 +1,5 @@
 #include "gt4r/sim/pit_tires.h"
+#include "gt4r/formats/db/mod_cars.h"
 
 #include <cstdio>
 #include <cstring>
@@ -64,8 +65,17 @@ PitTires pit_tires(db::SpecDb& db, const Program& program, const Equipment& eq, 
         t.fitted[size_t(a)] = kind;
         t.least[size_t(a)] = program.b(kLeast + kind), t.most[size_t(a)] = program.b(kMost + kind);
         const u32 table = u32(a == 0 ? db::PartTable::FrontTire : db::PartTable::RearTire);
-        for (int k = t.least[size_t(a)]; k <= int(t.most[size_t(a)]); ++k)
-            if (size_t(k - t.least[size_t(a)]) < 5) t.parts[size_t(a)][size_t(k - t.least[size_t(a)])] = fitting_part(parts, table, u8(k));
+        for (int k = t.least[size_t(a)]; k <= int(t.most[size_t(a)]); ++k) {
+            const auto index = size_t(k - t.least[size_t(a)]);
+            if (index >= t.parts[size_t(a)].size()) break;
+            auto& id = t.parts[size_t(a)][index];
+            id = fitting_part(parts, table, u8(k));
+            // The pit can replace the tires the mod car started on even
+            // when the tune shop has no listing for them.
+            if (k == kind && id == db::kNoPart && !db.mod_cars().empty() &&
+                db.mod_cars().def(db.label_of("GENERIC_CAR", db::part_row_id(eq.part(Equipment::Car)))))
+                id = eq.part(a == 0 ? Equipment::FrontTire : Equipment::RearTire);
+        }
     }
     return t;
 }
@@ -84,11 +94,10 @@ u8 fit_chosen_tires(Equipment& eq, PitTires& t, u8 front, u8 rear) {
     return changed;
 }
 
-void change_tire_records(db::SpecDb& db, const Program& program, const Equipment& eq, int course_kind, ParamBlock& p, u32 axles, Spec* spec) {
+void change_tire_records(db::SpecDb& db, const Program& program, const Equipment& eq, int course_kind, ParamBlock& p, u32 axles) {
     Spec s;
     build_spec(db, program, eq, course_kind, s);
     convert_tire_records(s, program, p, axles);
-    if (spec) *spec = s;
 }
 
 } // namespace gt4r::sim

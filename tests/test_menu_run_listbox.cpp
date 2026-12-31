@@ -3,10 +3,12 @@
 // focus_callback(new, old), the update countdown, the keys after the script. Layouts made up here.
 
 #include "test_framework.h"
+#include "menu_script.h"
 
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/runtime_internal.h"
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <string>
@@ -15,10 +17,6 @@ using namespace gt4r;
 using script::Value;
 
 namespace {
-
-menu::FileReader no_files() {
-    return [](const std::string&) -> std::optional<Bytes> { return std::nullopt; };
-}
 
 const char* kLayout = R"(Project {
 	name string {"TestProject"}
@@ -33,11 +31,6 @@ const char* kLayout = R"(Project {
 	}
 })";
 
-Value call(script::Vm& vm, const Value& of, const char* method, std::vector<Value> args = {}) { return vm.call(vm.attribute(of, method), args); }
-void assign(script::Vm& vm, const Value& of, const char* member, const Value& v) { vm.member(of, member)->set(vm, v); }
-Value native(std::function<Value(script::Vm&, script::Args)> fn) {
-    return script::Vm::native("test", [fn](script::Vm& vm, const Value&, script::Args a) { return fn(vm, a); });
-}
 std::string indexes(const Value& v) {
     std::string out;
     if (const std::vector<Value>* items = v.items())
@@ -96,9 +89,10 @@ TEST(menu_list_box_rows_scroll_and_callbacks) {
     for (int i = 0; i < 120; ++i) rt.update();
     CHECK(vm.attribute(lv, "focus_index").i == 10 && std::fabs(list->scroll + 160) < 0.01f);
     CHECK(list->list_first == 8 && list->list_last == 12);
-    bool focus_told = false;
-    for (const std::string& t : told) focus_told = focus_told || t.rfind("focus 10 ", 0) == 0; // keys taken in one picture are told once
-    CHECK(focus_told);
+    std::vector<std::string> focus_told;
+    for (const std::string& t : told)
+        if (t.rfind("focus ", 0) == 0) focus_told.push_back(t);
+    CHECK(focus_told == std::vector<std::string>{"focus 10 0"}); // keys taken in one picture are told once
     // An insensitive row is passed; the end holds without `repeat` and the key goes on.
     call(vm, lv, "setItemInsensitive", {Value::integer(11), Value::integer(1)});
     rt.key(menu::Key::Down);
@@ -108,16 +102,20 @@ TEST(menu_list_box_rows_scroll_and_callbacks) {
     rt.key(menu::Key::Down);
     rt.settle();
     CHECK(vm.attribute(lv, "focus_index").i == 19);
-    // setItemUpdate(i, 2): update_callback hears it two pictures on.
-    told.clear();
+    // setItemUpdate(i, 2): update_callback hears it two pictures on, once.
     for (int i = 0; i < 60; ++i) rt.update();
+    told.clear();
+    const auto countdown = [&] { return call(vm, lv, "getItemUpdate", {Value::integer(18)}).i; };
+    const auto updates = [&] { return std::count(told.begin(), told.end(), std::string("update 18")); };
     call(vm, lv, "setItemUpdate", {Value::integer(18), Value::integer(2)});
+    CHECK(countdown() == 2);
     rt.update();
+    CHECK(countdown() == 1 && updates() == 0);
     rt.update();
     rt.settle();
-    bool updated = false;
-    for (const std::string& t : told) updated = updated || t == "update 18";
-    CHECK(updated);
+    CHECK(countdown() == 0 && updates() == 1);
+    for (int i = 0; i < 10; ++i) rt.update();
+    CHECK(updates() == 1);
 }
 
 // Event queue priority (0x28EB38) and widget-removal event purging (mWidget::vf65, 0x263428 -> 0x250BF8):

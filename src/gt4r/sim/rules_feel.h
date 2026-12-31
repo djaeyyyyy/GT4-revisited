@@ -8,13 +8,7 @@
 #include "gt4r/sim/car_layout.h"
 #include "gt4r/sim/rules.h"
 
-namespace gt4r::sim {
-class Program;
-}
-
 namespace gt4r::sim::rules {
-
-struct WheelLayout;
 
 // A car's block at cond + 0xCAB8 + 0x30 k (0x3455F0 sets it at the car's set-up: the lags at the heading and pitch, the
 // rest 0). +0x1C .. +0x24 are the collision step's results (§7).
@@ -103,14 +97,14 @@ void sway(const ex::Car& c, ViewState& v, const FeelTables& t, F blend);
 // 0.4; each x 127 x its scale, averaged with the last step's; a hybrid's halved and both 0 while its engine is below idle;
 // + 0x606 the turbo's spool and F + 0x504 the blow-off each times its scale; all 0 for a car not drawn as one in the race
 // (draw mode 3; the online public test's 0x212CD8: 3 or more). Spec II's (its module's 0x212D68 .. 0x212DC0): a hybrid's engine
-// is not silenced under its idle, and a load under 0.105 counts as 0.5 with the exhaust's last level forgotten, so an engine off
-// the throttle stays heard.
+// is not silenced under its idle, and a load under 0.105 counts as the car's roll for a car a computer drives (control 1 or 2,
+// or a driver kind not 0), else 0.5, with the intake's last level forgotten, so an engine off the throttle stays heard.
 void engine_sound(ex::Car& c, const FeelTables& t, u8 gearbox_kind, int draw_mode);
 
 // 0x36CEE8: the pad's vibration into `pad` (cond + 0xCA58 + 0x10 k: +0x01 the level 0 .. 127; a car a computer drives both
-// bytes 0): the strongest of the driving force at the wheels ahead of the center of gravity (x their mean squared slip
-// ratio + 0.1), the braking force there, a wall's hit (F + 0x610) and the bumps (the dampers' forces) and kerb strips under
-// the wheels ahead (surfaces 1, 10, 11, 21: the load times the speed) while the start does not hold the car. The online
+// bytes 0): the strongest of the driving and braking forces at the wheels ahead of the center of gravity (the driving x
+// their mean squared slip ratio + 0.1), a wall's hit (F + 0x610), and the bumps (the dampers' forces, every wheel) and kerb
+// strips under the wheels ahead (surfaces 1, 10, 11, 21: the load times the speed) while the start does not hold the car. The online
 // public test's (0x2311A8, `online_test`) leaves a wheel ahead without load out of the forces, the slip and their count.
 void pad_rumble(const ex::Car& c, const WheelLayout& l, std::array<u8, 2>& pad, bool online_test = false);
 

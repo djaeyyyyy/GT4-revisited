@@ -16,20 +16,13 @@ using script::Vm;
 
 namespace {
 
-std::shared_ptr<script::Reference> attribute(std::function<Value()> read, std::function<void(const Value&)> write = {}) {
-    auto a = std::make_shared<Accessor>();
-    a->read = std::move(read), a->write = std::move(write);
-    return a;
-}
 std::shared_ptr<script::Reference> method(const std::string& name, script::NativeFunction f) {
     return std::make_shared<script::Variable>(Vm::native(name, std::move(f)));
 }
 float num(const Value& v) { return v.is_number() ? v.as_float() : 0.0f; }
 
-const char* find_type(const LiveWidget& w, const char* type) { return w.is(type) ? type : nullptr; }
-
 std::shared_ptr<LiveWidget> find_in(const std::shared_ptr<LiveWidget>& w, const char* type) {
-    if (find_type(*w, type)) return w;
+    if (w->is(type)) return w;
     for (const auto& c : w->children)
         if (auto f = find_in(c, type)) return f;
     return nullptr;
@@ -39,25 +32,23 @@ std::shared_ptr<script::Reference> map_member(Runtime& rt, const std::string& n)
     Runtime* r = &rt;
     // (Without a shoot, a page only looked at: the attributes of a shoot of its own that nothing shows.)
     static PhotoShoot idle{photo::PhotoCourse{}, {}};
-    PhotoShoot* s = rt.photo ? rt.photo.get() : &idle;
     auto shoot = [r] { return r->photo ? r->photo.get() : &idle; };
-    (void)s;
     if (n == "operate_mode")
-        return attribute([shoot] { return Value::string(photo::mode_name(shoot()->mode)); }, [shoot](const Value& v) { shoot()->mode = photo::mode_by_name(v.to_string()); });
-    if (n == "view_angle") return attribute([shoot] { return Value::number(shoot()->view_angle); }, [shoot](const Value& v) { shoot()->view_angle = num(v); });
-    if (n == "aperture") return attribute([shoot] { return Value::number(shoot()->aperture); }, [shoot](const Value& v) { shoot()->aperture = num(v); });
-    if (n == "stand") return attribute([shoot] { return Value::integer(shoot()->stand); }, [shoot](const Value& v) { shoot()->stand = v.truthy(); });
-    if (n == "wheel_angle") return attribute([shoot] { return Value::number(shoot()->wheel_angle); }, [shoot](const Value& v) { shoot()->wheel_angle = num(v); });
-    if (n == "lightness") return attribute([shoot] { return Value::number(shoot()->filters.lightness); }, [shoot](const Value& v) { shoot()->filters.lightness = num(v); });
+        return accessor([shoot] { return Value::string(photo::mode_name(shoot()->mode)); }, [shoot](const Value& v) { shoot()->mode = photo::mode_by_name(v.to_string()); });
+    if (n == "view_angle") return accessor([shoot] { return Value::number(shoot()->view_angle); }, [shoot](const Value& v) { shoot()->view_angle = num(v); });
+    if (n == "aperture") return accessor([shoot] { return Value::number(shoot()->aperture); }, [shoot](const Value& v) { shoot()->aperture = num(v); });
+    if (n == "stand") return accessor([shoot] { return Value::integer(shoot()->stand); }, [shoot](const Value& v) { shoot()->stand = v.truthy(); });
+    if (n == "wheel_angle") return accessor([shoot] { return Value::number(shoot()->wheel_angle); }, [shoot](const Value& v) { shoot()->wheel_angle = num(v); });
+    if (n == "lightness") return accessor([shoot] { return Value::number(shoot()->filters.lightness); }, [shoot](const Value& v) { shoot()->filters.lightness = num(v); });
     if (n == "color_filter")
-        return attribute([shoot] { return Value::string(photo::filter_name(shoot()->filters.color)); },
+        return accessor([shoot] { return Value::string(photo::filter_name(shoot()->filters.color)); },
                          [shoot](const Value& v) { shoot()->filters.color = photo::filter_by_name(v.to_string()); });
-    if (n == "brightness") return attribute([shoot] { return Value::integer(shoot()->filters.brightness); }, [shoot](const Value& v) { shoot()->filters.brightness = int(num(v)); });
-    if (n == "contrast") return attribute([shoot] { return Value::integer(shoot()->filters.contrast); }, [shoot](const Value& v) { shoot()->filters.contrast = int(num(v)); });
+    if (n == "brightness") return accessor([shoot] { return Value::integer(shoot()->filters.brightness); }, [shoot](const Value& v) { shoot()->filters.brightness = int(num(v)); });
+    if (n == "contrast") return accessor([shoot] { return Value::integer(shoot()->filters.contrast); }, [shoot](const Value& v) { shoot()->filters.contrast = int(num(v)); });
     if (n == "whiteBalance")
-        return attribute([shoot] { return Value::integer(shoot()->filters.white_balance); }, [shoot](const Value& v) { shoot()->filters.white_balance = int(num(v)); });
+        return accessor([shoot] { return Value::integer(shoot()->filters.white_balance); }, [shoot](const Value& v) { shoot()->filters.white_balance = int(num(v)); });
     // (Nothing writes it but the widget's making: always 1.)
-    if (n == "can_shoot") return attribute([] { return Value::integer(1); }, [](const Value&) {});
+    if (n == "can_shoot") return accessor([] { return Value::integer(1); }, [](const Value&) {});
     if (n == "setBaseLen") return method(n, [](Vm&, const Value&, Args) { return Value{}; }); // (0x194190: nothing)
     // getAperture(context, i): the program's i-th f-number (1 .. 16), set on the lens too (0x195270).
     if (n == "getAperture")
@@ -100,12 +91,12 @@ std::shared_ptr<script::Reference> render_member(Runtime& rt, const std::string&
         if (!r->photo_picture) r->photo_picture = std::make_shared<PhotoPicture>();
         return *r->photo_picture;
     };
-    if (n == "imageWidth") return attribute([picture] { return Value::integer(picture().width); });
-    if (n == "imageHeight") return attribute([picture] { return Value::integer(picture().height); });
-    if (n == "portrait") return attribute([] { return Value::integer(0); }); // (the pictures here are upright)
-    if (n == "imageScale") return attribute([picture] { return Value::number(picture().scale); }, [picture](const Value& v) { picture().scale = num(v); });
-    if (n == "ofs_x") return attribute([picture] { return Value::number(picture().ofs_x); }, [picture](const Value& v) { picture().ofs_x = num(v); });
-    if (n == "ofs_y") return attribute([picture] { return Value::number(picture().ofs_y); }, [picture](const Value& v) { picture().ofs_y = num(v); });
+    if (n == "imageWidth") return accessor([picture] { return Value::integer(picture().width); });
+    if (n == "imageHeight") return accessor([picture] { return Value::integer(picture().height); });
+    if (n == "portrait") return accessor([] { return Value::integer(0); }); // (the pictures here are upright)
+    if (n == "imageScale") return accessor([picture] { return Value::number(picture().scale); }, [picture](const Value& v) { picture().scale = num(v); });
+    if (n == "ofs_x") return accessor([picture] { return Value::number(picture().ofs_x); }, [picture](const Value& v) { picture().ofs_x = num(v); });
+    if (n == "ofs_y") return accessor([picture] { return Value::number(picture().ofs_y); }, [picture](const Value& v) { picture().ofs_y = num(v); });
     if (n == "isRendering" || n == "rendering") return method(n, [r](Vm&, const Value&, Args) { return Value::integer(r->photo && r->photo->rendering); });
     if (n == "allocateImageBuffer")
         return method(n, [r](Vm&, const Value&, Args) {

@@ -59,6 +59,24 @@ Plain files are read from the disc where they are; a packed file is unpacked whe
 touches it. Above that, `gt3r::Volume`, `gt3r::Vfs` (mods), the music and movie streams and
 every decoder work unchanged.
 
+## GT Mode campaigns
+
+The [Campaign creator](design/campaigns.md) and the game share `campaign::resolve`.
+`campaign/catalog.cpp` reads the open disc's tickets, dealer lists and progression data.
+The creator writes references to those entries and any fields the author changes.
+`app/campaign_session.cpp` checks the disc key and enabled packs, then supplies the
+resolved campaign to GT Mode for the lifetime of that career.
+
+`menu/campaign_menus.cpp` chooses the tickets the player sees. `formats/db/mod_events.cpp`
+builds temporary race rows for edited and new events. The menus and the starting grid
+use the same race codes. `formats/db/event_paints.cpp` resolves each opponent's livery
+by car and pack ID, with a factory paint for missing packs.
+
+`campaign/library.cpp` selects a save library per disc and campaign. The game and garage
+stay in their usual formats. `save/campaign_files.cpp` writes them and a companion
+containing the campaign identity and results as one recoverable generation. Records
+use stable ticket and round IDs so that moving a ticket preserves its wins.
+
 ## The race view
 
 `src/gt4r/race/` draws a race from the states of a `race::Simulation` (`simulation.h`) and
@@ -74,6 +92,17 @@ the road's line. The app's part is `app/screen_race.cpp` (the *Drive* screen) an
 every change made to the race (`race/race_log.*`), `app/world_record.*` keeps that with what the race was built from, and a
 replay restarts the race from it and steps it by the log (docs/formats/race_flow.md "Saved replays").
 
+B-spec's Race Monitor covers the whole race view. While it is up, `RaceWorld::render` steps what goes on from frame to frame
+(the scenery's fades, the lamps, the light occlusion) and draws only the pictures a later one is made from
+(`race/covered_picture.h`): those shortly before a cut that dissolves, the first at a new size, one in 30 in any case, so that a
+dissolve always has a recent picture to start from, and all of them with the motion trail, the optional lighting and spray passes
+or shader mods on. Car detail and dynamic resolution do not judge the frames without a scene.
+
+The race view is left out the same way while the player has the window minimized or hidden (`App::follow_window`,
+`app/unseen_window.h`, which lists the runs that keep drawing it), but for ten pictures a second. A picture without the race is not
+presented, so a window wrongly taken for minimized still shows the race. Everything else goes on at its rate, the menus
+included. A window that is only covered by others is drawn as usual.
+
 ## Loading a race
 
 `app/race_world.cpp` reads the cars' files; a few threads decode their shapes
@@ -83,10 +112,15 @@ main thread hands them to the GPU, a car's equal pictures once, and decodes cars
 one it needs is not ready. The course's triangles for the
 sight tests are sorted on a thread of their own (`CourseScene::occluder`). What several parts
 of a race read is worked out once: the program unpacked (`Disc::program_image`, begun on a
-thread as the disc opens; every `sim::Program` of a disc holds that one image), the sound banks
+thread as the disc opens; every `sim::Program` of a disc holds that one image), which Prologue
+build that program is, or that it is none (`sim::PrologueProgram::of`, kept as long as the image;
+a restart asks it several times), the sound banks
 of the race's cars (`audio::EngineBanks`), the triangles of a road by cells of the ground for
 the heights beside it (`course::Runway::Cells`). A course's animated models are decoded a key of
-all of them at a time (`race/animated_models.cpp`). A `gtm1::Gtm1` points into the block it was
+all of them at a time (`race/animated_models.cpp`), beside the still scenery where there are four
+processors or more and 7 GB of memory (`AnimatedModels::begin`), on one decoding thread fewer
+until the scenery is done; their set-up scripts run on the main thread, whose
+random numbers they draw. A `gtm1::Gtm1` points into the block it was
 parsed from: the block has to outlive it.
 
 The course itself is read and built while the menus are still up, from when the player has
@@ -95,6 +129,12 @@ and course pages; Quick race's setup page): `race::CourseAhead` builds the scene
 its uploads kept for the main thread, and the race takes it when its disc, course and road
 section are the same (a license test and a mission build their own). It must be forgotten
 before the disc, its mods or the texture packs change.
+
+The same race built again at once (into and out of a championship's Free Qualify; a resumed race's
+first Retry, or Exit and Start) hands its course and its cars' models over (`app/race_parts.*`)
+when everything they are made from is the same (`RaceParts::Source`: a new input of a course or a
+car's model goes there too); otherwise they are let go before the new ones are loaded. Everything
+else of a race is made new. What a race changes in its course, `CourseScene::begin_again` puts back.
 
 ## Device test
 

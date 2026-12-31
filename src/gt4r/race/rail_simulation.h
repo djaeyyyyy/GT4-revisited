@@ -72,7 +72,6 @@ private:
         float yaw = 0;     // of the body against the line's direction, radians
         // The body on its springs: pitch (+ nose up), roll (+ right side down), heave, and their rates.
         float pitch = 0, pitch_rate = 0, roll = 0, roll_rate = 0, heave = 0, heave_rate = 0;
-        float spin[4] = {};
         float last_ground[4] = {};
         bool has_ground = false;
         int gear = 1;

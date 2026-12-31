@@ -41,7 +41,7 @@ void install_demonstration(GameNatives& n, Object& game) {
             return Value{};
         }
         d->count = arg_int(a, 0), d->replay_time = arg_int(a, 1), d->repeat = d->left = arg_int(a, 2);
-        d->skip_time = 3, d->index = 0, d->skip_at = 0, d->card_at = 0, d->card_seed = timer_draw(*np);
+        d->skip_time = 3, d->index = 0, d->card_at = 0, d->card_seed = timer_draw(*np);
         d->movie_left = s->option_int("demo_movie_interval", 3) - 1;
         return Value{};
     });
@@ -69,6 +69,22 @@ void install_demonstration(GameNatives& n, Object& game) {
     game.set("demonstration", object_value(demo));
 }
 
+// The configuration's setNextDemo(index) for the list's entry, then the list's index on (from its start past its end): its
+// answer as a truth (false without one).
+static bool set_next_demo(Runtime& rt, GameState::Demonstration& d) {
+    Vm& vm = rt.vm();
+    const Value f = vm.lookup("setNextDemo");
+    Value got;
+    if (f.p && f.p->callable()) try {
+            const Value at[1] = {Value::integer(d.index)};
+            got = vm.call(f, at);
+        } catch (const script::ScriptError& e) {
+            rt.note(std::string("setNextDemo stopped: ") + e.what());
+        }
+    if (++d.index >= d.count) d.index = 0;
+    return got.truthy();
+}
+
 // 0x434770: the next demonstration. When the movie's count has run out (and the option asks for the movie at all), the
 // movie (kind menu: project demo_movie, "opening"); else the configuration's setNextDemo(index) sets the kind, name and
 // argument of the list's entry (the list from its start past its end). Then the movie's count down (from the option
@@ -81,17 +97,7 @@ bool next_demonstration(Runtime& rt) {
     if (d.movie_left <= 0 && interval > 0) {
         d.type = 2, d.name = "demo_movie", d.arg = "opening";
     } else {
-        Vm& vm = rt.vm();
-        const Value f = vm.lookup("setNextDemo");
-        Value got;
-        if (f.p && f.p->callable()) try {
-                const Value at[1] = {Value::integer(d.index)};
-                got = vm.call(f, at);
-            } catch (const script::ScriptError& e) {
-                rt.note(std::string("setNextDemo stopped: ") + e.what());
-            }
-        if (++d.index >= d.count) d.index = 0;
-        more = got.truthy();
+        more = set_next_demo(rt, d);
     }
     if (--d.movie_left < 0) d.movie_left = interval - 1;
     if (--d.left <= 0) d.left = d.repeat, more = false;
@@ -103,17 +109,7 @@ bool next_demonstration(Runtime& rt) {
 // last.
 static bool next_prologue_demonstration(Runtime& rt) {
     GameState::Demonstration& d = rt.game().demonstration;
-    Vm& vm = rt.vm();
-    const Value f = vm.lookup("setNextDemo");
-    Value got;
-    if (f.p && f.p->callable()) try {
-            const Value at[1] = {Value::integer(d.index)};
-            got = vm.call(f, at);
-        } catch (const script::ScriptError& e) {
-            rt.note(std::string("setNextDemo stopped: ") + e.what());
-        }
-    bool more = got.truthy();
-    if (++d.index >= d.count) d.index = 0;
+    bool more = set_next_demo(rt, d);
     if (--d.left < 0) d.left = d.repeat, more = false;
     return more;
 }

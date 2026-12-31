@@ -22,16 +22,6 @@
 
 using namespace gt4r;
 
-namespace {
-
-Disc* gt4_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
-} // namespace
-
 TEST(race_row_start_hold) {
     std::vector<u8> row(151, 0);
     race::StartType t = race::StartType::Rolling;
@@ -45,13 +35,10 @@ TEST(race_row_start_hold) {
     CHECK(race::row_start(row, t, s) && race::start_hold_steps(t, s) == 600);
     row[0x40] = 3;
     CHECK(race::row_start(row, t, s) && race::start_hold_steps(t, s) == 0);
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     gt3r::Volume* vol = &disc->volume();
-    const sim::FileReader read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
+    const sim::FileReader read = test::reader(*disc);
     db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
     const db::RaceEvents events(db, read);
     // The four machine tests hold 7 s; the arcade's sample race and an event 10 s; a license test that stands 8 s.
@@ -68,13 +55,10 @@ TEST(race_row_start_hold) {
 }
 
 TEST(quick_tune_on_the_player_car) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     gt3r::Volume* vol = &disc->volume();
-    const sim::FileReader read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
+    const sim::FileReader read = test::reader(*disc);
     db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
     const sim::Program program = sim::Program::load(*disc);
     const sim::Showroom showroom(db, program);
@@ -141,6 +125,7 @@ TEST(quick_tune_on_the_player_car) {
         }
     }
     std::printf("  %d cars as sold have a gearbox the slider sets\n", made);
+    CHECK(made > 0);
 
     // Driven: full throttle from Tsukuba's grid, 8 s; the tuned car is further and faster.
     const std::optional<Bytes> data = read("crs/tsukuba");

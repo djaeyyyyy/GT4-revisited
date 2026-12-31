@@ -1,4 +1,5 @@
 #include "gt4r/menu/no_card.h"
+#include "gt4r/campaign/library.h"
 
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/save/codec.h"
@@ -101,24 +102,6 @@ std::string folded(const std::string& path) {
     return out + line;
 }
 
-// The state's bytes that a save would write: what tells whether the game has changed.
-u32 print_of(GameNatives& n) {
-    GameState& s = n.state();
-    n.collect();
-    // (Where the menus stand is no change of the game.)
-    const std::string project = std::exchange(s.major_menu_project, {}), page = std::exchange(s.major_menu_page, {}), widget = std::exchange(s.major_menu_widget, {});
-    const int depth = std::exchange(s.saved_menu_depth, -1);
-    const Bytes stack = std::exchange(s.saved_menu_stack, {});
-    Bytes all = n.card().payload(s);
-    s.major_menu_project = project, s.major_menu_page = page, s.major_menu_widget = widget, s.saved_menu_depth = depth, s.saved_menu_stack = stack;
-    for (const GarageEntry& e : s.garage)
-        if (e.record) all.insert(all.end(), e.record->bytes.begin(), e.record->bytes.end());
-    const s64 money = s.money;
-    const u8* m = reinterpret_cast<const u8*>(&money);
-    all.insert(all.end(), m, m + sizeof money);
-    return save::crc32(all) | 1u;
-}
-
 // A notice in the game's own dialog, once the scripts are idle.
 void tell(Runtime& rt, const std::string& text) {
     const Value open = rt.vm().attribute(rt.project_value(), "openConfirmDialog");
@@ -128,7 +111,43 @@ void tell(Runtime& rt, const std::string& text) {
 
 } // namespace
 
-u32 game_print(GameNatives& n) { return print_of(n); }
+// The state's bytes that a save would write: what tells whether the game has changed.
+u32 game_print(GameNatives& n) {
+    GameState& s = n.state();
+    n.collect();
+    // (Where the menus stand is no change of the game.)
+    const std::string project = std::exchange(s.major_menu_project, {}), page = std::exchange(s.major_menu_page, {}), widget = std::exchange(s.major_menu_widget, {});
+    const int depth = std::exchange(s.saved_menu_depth, -1);
+    const Bytes stack = std::exchange(s.saved_menu_stack, {});
+    Bytes all = n.card().payload(s);
+    s.major_menu_project = project, s.major_menu_page = page, s.major_menu_widget = widget, s.saved_menu_depth = depth, s.saved_menu_stack = stack;
+    for (const GarageEntry& e : s.garage) {
+        if (e.record) {
+            const auto record = e.saved_record();
+            all.insert(all.end(), record.bytes.begin(), record.bytes.end());
+        }
+        // Include empty slots so two undriven cars can trade liveries.
+        all.insert(all.end(), e.livery.begin(), e.livery.end());
+        all.push_back(0);
+    }
+    const s64 money = s.money;
+    const u8* m = reinterpret_cast<const u8*>(&money);
+    all.insert(all.end(), m, m + sizeof money);
+    // Campaign progress, prize claims, add-on event results and mod courses' records live beside the card.
+    if (s.course_record.size() > kCourseUnit * kCourseUnits) all.insert(all.end(), s.course_record.begin() + kCourseUnit * kCourseUnits, s.course_record.end());
+    for (const auto& [key, value] : s.mod_race_units) {
+        if (value == 0x0000FFF0u) continue;
+        all.insert(all.end(), key.begin(), key.end());
+        all.push_back(0);
+        for (int i = 0; i < 4; ++i) all.push_back(u8(value >> (8 * i)));
+    }
+    if (s.suspended)
+        for (const auto& e : s.series.entrants) {
+            all.insert(all.end(), e.livery.begin(), e.livery.end());
+            all.push_back(0);
+        }
+    return save::crc32(all) | 1u;
+}
 
 std::vector<std::pair<std::string, std::string>> card_answer_keys() {
     std::vector<std::pair<std::string, std::string>> out;
@@ -240,7 +259,7 @@ std::string save_game_now(Runtime& rt) {
     if (rt.is_prologue() ? !n->checked : !n->state().valid_game_data) return "No game has been started yet: Gran Turismo mode starts one.";
     const save::Result r = n->write_game("Game Data");
     if (r != save::Result::Ok) return "The game could not be saved in " + n->card().folder() + ". Check that the folder can be written in.";
-    n->saved_print = print_of(*n);
+    n->saved_print = game_print(*n);
     return {};
 }
 
@@ -264,7 +283,7 @@ void autosave(Runtime& rt) {
     // the stack and page Gran Turismo mode keeps to come back to, and a game loaded from it opens a page with nothing on it.
     // The map after the race saves it.
     if (s.during_quick_menu || (rt.project() && rt.project()->name().rfind("quick", 0) == 0)) return;
-    const u32 now = print_of(*n);
+    const u32 now = game_print(*n);
     if (!n->saved_print) { // the game as it was loaded (or a disc just started)
         n->saved_print = now;
         return;
@@ -288,10 +307,11 @@ void autosave(Runtime& rt) {
 
 std::optional<ActiveSaveHandle> active_save_handle(Runtime& rt, const std::string& card_id) {
     const std::shared_ptr<GameNatives> n = natives_of(rt);
-    if (!n || rt.config().console_card || rt.data_dir().empty()) return std::nullopt;
+    if (!n || rt.config().console_card || rt.config().campaign_test || rt.data_dir().empty()) return std::nullopt;
     save::GameSave& card = n->card();
     const auto name = [&](const std::string& path) {
-        return std::filesystem::path(path).lexically_relative(rt.data_dir()).generic_string();
+        const auto prefix = rt.config().campaign ? campaign::card_prefix(*rt.config().campaign) : std::string();
+        return prefix + std::filesystem::path(path).lexically_relative(rt.data_dir()).generic_string();
     };
     const std::string current = name(card.card());
     if (card_id.empty() || card_id == current) return ActiveSaveHandle{n->card_save, n->codes(), current};

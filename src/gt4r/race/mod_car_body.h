@@ -5,6 +5,7 @@
 // body car's wheels, lamps, shadows, driver and camera places (CarVisual::Options::mod_body).
 
 #include "gt4r/base/types.h"
+#include "gt4r/formats/db/mod_car_cameras.h"
 #include "formats/model/car_model.h"
 #include "formats/model/gltf.h"
 #include "scene/model.h"
@@ -39,10 +40,15 @@ struct ModCarBody {
     std::string glb_path;
     std::optional<std::array<float, 3>> paint;    // its paint materials' color (0..1): the paint chosen of [paints]
     float lower = 0;                              // m: [model] lower_mm
+    bool show_driver = true;
     std::optional<bool> driver_left;              // ModCarDef::driver_left: its driver's side, true left (unset: the body car's)
+    std::string cockpit;                          // [model] cockpit: that car's model (its driver sits here), "" the body car's
+    std::optional<std::array<float, 3>> driver_seat, steering_wheel; // where, in glTF frame
+    std::optional<float> steering_wheel_radius, steering_wheel_tilt; // m; degrees from upright
     gt3r::race::ModLamps lamps; // [lamps]: the body of its own's lamp glows (race/car_lamp_list.h)
     std::vector<ExhaustSpec> exhausts;            // [model] exhaust: exhaust ends in glTF frame
     std::optional<WingSpec> wing;                 // [model] wing: fitted wing mount and width in glTF frame
+    db::ModCarCameras cameras;                    // [model] camera_<name>: the body's own camera places in glTF frame
     std::vector<gt3r::GlbMaterialSettings> materials; // [material.<name>]: its materials' lighting and reflections
     // [model] tire / tire_blur and each axle's own (tire_front, tire_rear, tire_blur_front, tire_blur_rear): the host files of
     // the tires' pictures ("" for a key left out), read with tire_reader (db::ModCars::tire_picture) when the model is built.
@@ -57,6 +63,9 @@ struct ModCarBody {
     // own (tire_blur_front, tire_blur_rear), else on an axle wearing `tire`'s picture tire_blur, else the still one.
     // Decodes on first use (any thread); each picture once, whichever axles wear it.
     std::array<std::shared_ptr<const gt3r::scene::Texture>, 2> tire_pictures(int axle = 0) const;
+    // Placement of the body car's parts, including the ones kept with a replacement GLB.
+    const gt3r::BodyFit* point_fit() const { return fit ? &*fit : donor_fit ? &*donor_fit : nullptr; }
+    void fit_shadows(std::array<gt3r::scene::Model, 3>& models) const;
     // What tells two bodies apart (the race keeps one model of each).
     std::string key() const;
 };

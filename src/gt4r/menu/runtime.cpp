@@ -7,10 +7,12 @@
 #include "gt4r/menu/race_natives.h"
 
 #include "gt4r/menu/game_settings.h"
+#include "gt4r/menu/grid_rows.h"
 #include "gt4r/menu/photo_natives.h"
 #include "gt4r/menu/logger.h"
 
 #include "gt4r/menu/no_card.h"
+#include "gt4r/menu/campaign_menus.h"
 #include "gt4r/menu/runtime_internal.h"
 #include "gt4r/save/host_files.h"
 #include "gt4r/save/memory_card.h"
@@ -74,7 +76,6 @@ std::optional<Key> key_by_name(const std::string& name) {
     for (const KeyCode& c : kKeys)
         if (name == c.name) return c.key;
     if (name == "cross") return Key::Accept;
-    if (name == "triangle") return Key::Cancel;
     return std::nullopt;
 }
 
@@ -396,14 +397,11 @@ void Runtime::install_natives() {
         if (!a.empty()) push_event(a[0]);
         return Value{};
     });
-    render->method("flushKeyEvent", [this](Vm&, const Value&, Args) {
-        flush_key_events();
-        return Value{};
-    });
-    render->method("flushEvent", [this](Vm&, const Value&, Args) {
-        flush_key_events();
-        return Value{};
-    });
+    for (const char* flush : {"flushKeyEvent", "flushEvent"})
+        render->method(flush, [this](Vm&, const Value&, Args) {
+            flush_key_events();
+            return Value{};
+        });
     render->method("filterEvent", [](Vm&, const Value&, Args) { return Value{}; });
     render->method("getCommonPage", [this](Vm&, const Value&, Args a) {
         const Value page = widget_value(common_page(arg_text(a, 0)));
@@ -533,6 +531,12 @@ std::shared_ptr<Project> Runtime::load_project_files(const std::string& name, co
     auto project = std::make_shared<Project>(read_, name, language);
     project->set_face_alpha(is_prologue());
     if (!config_.console_card) reword_card_texts(*project, language);
+    if (name == "gtmode" && config_.campaign && !config_.campaign->rules.transfer && !config_.online_test()) {
+        project->reword("GTmodeProject::TopRoot", "NOTICE|Home_firstday", "Check the event halls for\nthis campaign's races and\nentry requirements.");
+        const auto* tip = project->text().find("GTmodeProject::StatusRoot", "TOOLTIP|StatusRoot");
+        if (tip && tip->find("%Ba") != std::string::npos)
+            project->reword("GTmodeProject::StatusRoot", "TOOLTIP|StatusRoot", tip->substr(0, tip->find("%Ba")));
+    }
     return project;
 }
 
@@ -576,16 +580,17 @@ void Runtime::add_localized_text(const std::string& page, const std::string& key
 }
 
 std::string Runtime::translate(const Value& module, const std::string& page, const std::string& key) {
-    if (!page.empty()) {
-        if (const auto p = added_localized_text_.find(page); p != added_localized_text_.end())
+    const auto m = module.as<script::Module>();
+    // (a text of the module itself, without a page, under the module's path)
+    if (const std::string own = page.empty() && m ? m->path() : page; !own.empty()) {
+        if (const auto p = added_localized_text_.find(own); p != added_localized_text_.end())
             if (const auto k = p->second.find(key); k != p->second.end()) {
                 static const std::string none;
                 if (const std::string& t = gt3r::data::mod_event_text(k->second, none, config_.language); &t != &none) return t;
             }
-        if (const auto p = added_text_.find(page); p != added_text_.end())
+        if (const auto p = added_text_.find(own); p != added_text_.end())
             if (const auto t = p->second.find(key); t != p->second.end()) return t->second;
     }
-    const auto m = module.as<script::Module>();
     const auto live = module.as<LiveWidget>();
     Project* project = live && live->page() ? project_of(*live->page()) : live && live.get() == common_widget_.get() ? common_.get() : project_.get();
     for (Project* p : {project, project_.get(), common_.get()}) {
@@ -639,8 +644,10 @@ void Runtime::start_project(const std::string& asked, const std::string& languag
     by_sides_ = by_sides_ || packs_by_sides(project_->layout());
     root_widget_ = LiveWidget::build(project_->layout(), vm_->root(), this);
     note("project " + name + " (" + root_widget_->name + ")");
+    if (game_->quick_work) add_grid_rows(*root_widget_, *game_->quick_work); // (ours: more cars than a race's page has rows for)
     vm_->instructions = 0, vm_->budget = kCallBudget;
     vm_->require("/projects/" + name + "/" + name);
+    if (name == "quick-arcade" && game_->quick_work) set_quick_tune_row(*vm_, *game_->quick_work);
     root_widget_->adopt_prototypes();
     // quick-championship attaches move actors only to occupied rows, but both
     // onInitialize functions warp all six before hiding unused rows and
@@ -669,11 +676,7 @@ void Runtime::start_project(const std::string& asked, const std::string& languag
         // they are kept)
         if (w->data.type == "MComponent") return;
         for (auto& c : w->children) load(c);
-        const Value callee = w->handler("onLoad");
-        if (callee.is_nil()) return;
-        Event e;
-        e.kind = Event::Kind::Call, e.callee = callee, e.args = {update_context_}, e.what = w->path() + "::onLoad";
-        enqueue(std::move(e));
+        queue_call(*w, "onLoad", {update_context_});
     };
     load(root_widget_);
     // A project whose onLoad opens no page: Prologue's projects name their first page by their
@@ -742,8 +745,7 @@ std::optional<RaceRequest> Runtime::race_request() const {
     const std::string& next = game_->next_sequence;
     // load_replay is a sequence of menus (the Replay Theater); a replay chosen there is "replay".
     if (!finished_ || next.empty() || next == "menu" || next == "boot" || next == "load_replay" || next == "photo_labo") return std::nullopt;
-    RaceRequest r = game_->race;
-    r.sequence = next;
+    RaceRequest r = kept_race_request(*game_, next);
     complete_race_request(const_cast<Runtime&>(*this), r);
     return r;
 }
@@ -777,10 +779,8 @@ bool Runtime::advance() {
     else if (sequence_ == "boot" && next != "boot") game_->last_sequence = sequence_, sequence_ = "menu";
     game_->next_sequence.clear();
     game_->next_menu_project.clear();
-    const std::string arg = game_->next_menu_arg;
     start_project(next);
     game_->next_menu_arg.clear();
-    (void)arg;
     return true;
 }
 
@@ -866,7 +866,7 @@ void Runtime::run(const Value& callee, std::vector<Value> args, std::string what
     if (at < running_.size()) running_[at].task = std::move(task);
 }
 
-void Runtime::run_chain(std::vector<std::shared_ptr<LiveWidget>> chain, size_t at, std::string name, std::vector<Value> args, std::function<void(bool)> done) {
+void Runtime::run_chain(std::vector<std::shared_ptr<LiveWidget>> chain, size_t at, std::string name, std::vector<Value> args) {
     for (; at < chain.size(); ++at) {
         const Value callee = chain[at]->handler(name);
         if (callee.is_nil()) continue;
@@ -874,22 +874,19 @@ void Runtime::run_chain(std::vector<std::shared_ptr<LiveWidget>> chain, size_t a
         // The title's Save Game is the saved games' page (no_card.h).
         if (!config_.console_card && name == "onActivate" && project_name_ == "arcade" && chain[at]->name == "Save" && current_page() && current_page()->name == "TopRoot") {
             saves_asked_ = true;
-            if (done) done(true);
             return;
         }
         // An activate or cancel function also gets the widget it belongs to (the scripts'
         // `object.getFocusedWidget()` on a page). ❓ From the scripts' use.
         std::vector<Value> call_args = args;
         if (name == "onActivate" || name == "onCancel") call_args.push_back(widget_value(chain[at]));
-        run(callee, call_args, what, [this, chain, at, name, args, done](const Value& result) mutable {
+        run(callee, call_args, what, [this, chain, at, name, args](const Value& result) mutable {
             // A number other than 0 ends it (the program's STOP 1 and FILTER 2).
-            if (result.is_number() && result.as_float() != 0) {
-                if (done) done(true);
-            } else run_chain(std::move(chain), at + 1, std::move(name), std::move(args), std::move(done));
+            if (result.is_number() && result.as_float() != 0) return;
+            run_chain(std::move(chain), at + 1, std::move(name), std::move(args));
         });
         return;
     }
-    if (done) done(false);
 }
 
 void Runtime::enter_event_loop() {
@@ -910,20 +907,17 @@ void Runtime::leave_event_loop() {
 
 // The program's event queue (0x250CE0 -> 0x28EB38, popped by 0x2509E0): ordered by priority
 // (lower runs first: 0 normal script/key events, 10 list visible/focus callbacks, 20 list
-// update_callback), FIFO within equal priority.
+// update_callback), FIFO within equal priority (the program's sequence number, mEvent +0x10).
 void Runtime::enqueue(Event e) {
-    e.seq = next_event_seq_++;
     auto it = events_.begin();
-    while (it != events_.end() && (it->priority < e.priority || (it->priority == e.priority && it->seq < e.seq))) ++it;
+    while (it != events_.end() && it->priority <= e.priority) ++it;
     events_.insert(it, std::move(e));
 }
 
 void Runtime::queue_call(LiveWidget& w, const std::string& name, std::vector<Value> args) {
     const Value callee = w.handler(name);
     if (callee.is_nil()) return;
-    Event e;
-    e.kind = Event::Kind::Call, e.callee = callee, e.args = std::move(args), e.what = w.path() + "::" + name;
-    enqueue(std::move(e));
+    queue_function(callee, std::move(args), w.path() + "::" + name);
 }
 
 void Runtime::queue_function(const Value& callee, std::vector<Value> args, std::string what, int priority, std::weak_ptr<LiveWidget> widget) {
@@ -1001,7 +995,7 @@ void Runtime::dispatch(Event& e) {
         if (object->label == "MActivateEvent") {
             std::vector<std::shared_ptr<LiveWidget>> up;
             for (LiveWidget* w = target.get(); w; w = w->parent_widget()) up.push_back(w->self());
-            return run_chain(std::move(up), 0, "onActivate", {render_context_, e.value}, {});
+            return run_chain(std::move(up), 0, "onActivate", {render_context_, e.value});
         }
         for (const KeyCode& c : kKeys)
             if (s32(object->number("keysym")) == c.sym) return object->label == "MKeyPressEvent" ? dispatch_key(c.key, target) : dispatch_release(c.key, target);
@@ -1074,9 +1068,8 @@ void Runtime::pump() {
             if (std::find(watchers_.begin(), watchers_.end(), w) == watchers_.end()) continue; // removed meanwhile
             if (!watcher_call(*w, function, context) || !function.p || !function.p->callable()) continue;
             watcher_called(*w);
-            const size_t queued = events_.size();
             run(function, {context}, "a watcher's function");
-            if (events_.size() > queued && due_watchers_.empty()) break;
+            if (!events_.empty() && due_watchers_.empty()) break;
             continue;
         }
         Event e = std::move(events_.front());
@@ -1126,6 +1119,7 @@ void Runtime::update() {
     step_frame_objects();
     if (!transition_defers_focus(vm_->attribute(render_context_, "transition"))) queue_focus_events();
     pump();
+    if (config_.campaign && running_.empty() && events_.empty()) campaign_page(*this);
     if (autosave_due_ && !suspend_exit_ && running_.empty() && events_.empty()) {
         autosave_due_ = false;
         // (Gran Turismo 4's scripts save the game where the program saves it, as often and no more: the map with something to
@@ -1196,13 +1190,11 @@ void Runtime::open_page(std::shared_ptr<LiveWidget> page, bool replace, std::fun
     // from the same angle as before.
     const std::function<void(LiveWidget&)> fresh_cars = [&](LiveWidget& w) {
         if (w.is("CarFace"))
-            if (const auto it = w.extras.find("car_model"); it != w.extras.end())
-                if (const auto cell = std::dynamic_pointer_cast<script::Variable>(it->second))
-                    if (const auto model = cell->value.as<CarModelObject>()) {
-                        if (model->first_picture) model->m = *model->first_picture;
-                        else model->m.placed_car.clear();
-                        model->m.clock.running = false, model->m.clock.since = 0, model->m.clock.base = 0;
-                    }
+            if (const auto model = face_value(w, "car_model").as<CarModelObject>()) {
+                if (model->first_picture) model->m = *model->first_picture;
+                else model->m.placed_car.clear();
+                model->m.clock.running = false, model->m.clock.since = 0, model->m.clock.base = 0;
+            }
         for (const auto& c : w.children)
             if (c) fresh_cars(*c);
     };
@@ -1423,6 +1415,9 @@ void Runtime::dispatch_key(Key pressed, const std::shared_ptr<LiveWidget>& to) {
     const std::shared_ptr<LiveWidget> page = pages_.empty() ? nullptr : pages_.back();
     if (!page) return;
     const std::shared_ptr<LiveWidget> focus = to ? to : page->focus.lock();
+    if (config_.campaign && pressed == Key::Start && page->name == "StatusRoot" && project_name() == "gtmode" &&
+        !config_.campaign->rules.transfer && !config_.online_test()) return;
+    if (config_.campaign && focus && pressed == Key::Accept && campaign_blocked(*this, *page, *focus)) return;
     std::vector<std::shared_ptr<LiveWidget>> chain;
     for (LiveWidget* w = focus ? focus.get() : page.get(); w; w = w->parent_widget()) {
         chain.push_back(w->self());
@@ -1456,7 +1451,7 @@ void Runtime::dispatch_key(Key pressed, const std::shared_ptr<LiveWidget>& to) {
                 e->set("widget", widget_value(target)), e->set("context", render_context_);
                 std::vector<std::shared_ptr<LiveWidget>> up;
                 for (LiveWidget* w = target.get(); w; w = w->parent_widget()) up.push_back(w->self());
-                run_chain(std::move(up), 0, accept ? "onActivate" : "onCancel", {render_context_, object_value(e)}, {});
+                run_chain(std::move(up), 0, accept ? "onActivate" : "onCancel", {render_context_, object_value(e)});
             } else if (k == Key::Up || k == Key::Down || k == Key::Left || k == Key::Right) navigate(k);
             return;
         }
@@ -1495,7 +1490,7 @@ void Runtime::dispatch_release(Key k, const std::shared_ptr<LiveWidget>& to) {
     event->set("keysym", Value::integer(keysym(k)));
     event->set("state", Value::integer(0)), event->set("port", Value::integer(0));
     event->set("widget", widget_value(page)), event->set("context", render_context_);
-    run_chain(std::move(chain), 0, "onKeyRelease", {render_context_, object_value(event)}, {});
+    run_chain(std::move(chain), 0, "onKeyRelease", {render_context_, object_value(event)});
 }
 
 // The focus moves as the program's search orders the page's candidates (0x270118; the
@@ -1552,7 +1547,6 @@ void Runtime::navigate(Key k) {
         bool valid = false;
         float angle = 0, distance = 10000, across = 0;
         int group = 0;
-        size_t order = 0;
     };
     auto measure = [&](const FocusCandidate& c, float shift) {
         Measure m;
@@ -1581,8 +1575,7 @@ void Runtime::navigate(Key k) {
         if (x.group != y.group) return x.group > y.group;
         if (x.angle != y.angle) return x.angle < y.angle;
         if (x.distance != y.distance) return x.distance < y.distance;
-        if (x.across != y.across) return x.across < y.across;
-        return x.order < y.order;
+        return x.across < y.across;
     };
     std::shared_ptr<LiveWidget> best;
     for (int pass = 0; pass < 2 && !best; ++pass) {
@@ -1591,7 +1584,6 @@ void Runtime::navigate(Key k) {
         for (size_t i = 0; i < all.size(); ++i) {
             if (all[i].widget == focus) continue;
             Measure m = measure(all[i], pass ? 10000.0f : 0.0f);
-            m.order = i;
             if (!m.valid) continue;
             if (!best || before(m, best_m)) best = all[i].widget, best_m = m;
         }

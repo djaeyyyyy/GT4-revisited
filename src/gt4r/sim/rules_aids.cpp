@@ -63,6 +63,12 @@ void lower(u32& cap, u8 other) {
     if (cap == 0 || other < cap) cap = other;
 }
 
+// The indicators' damped follower: `value` toward `target` over dt, its rate kept in `rate`.
+F follow(F target, F value, F& rate, F dt) {
+    rate = rate + ((target - value) * kFollowSpring - rate * kFollowDamp) * dt;
+    return value + rate * dt;
+}
+
 } // namespace
 
 std::array<F, 5> tcs_classes(const s8* bytes) {
@@ -81,9 +87,8 @@ AidTables aid_tables(const Program& program) {
     if (g.online_test) {
         // (the online public test's race set-up, 0x208AA8, makes them of the static block's bytes, a tenth each: the cut's
         // of +0x138, the understeer's scale of +0x134, the oversteer's of +0x135)
-        const F tenth = F::raw(0x3DCCCCCC);
-        g.ascc_cut_gain = int_to_f(g.ascc_cut) * tenth;
-        g.under_scale = int_to_f(g.under_scale_on) * tenth, g.over_scale = int_to_f(g.over_scale_on) * tenth;
+        g.ascc_cut_gain = int_to_f(g.ascc_cut) * kTenth;
+        g.under_scale = int_to_f(g.under_scale_on) * kTenth, g.over_scale = int_to_f(g.over_scale_on) * kTenth;
     }
     return g;
 }
@@ -104,30 +109,26 @@ size_t tire_index(const TireExtra& t, const WheelLayout& l, int w, u8 surface) {
 
 F rising_slip(s16 n, const F* x, const F* y, F v) {
     if (v <= y[0]) return x[0];
-    F f = x[0];
     for (int i = 0; i < n - 1; ++i) {
         if (k0 <= x[i]) return k0;
         if (!(y[i + 1] < v)) {
             const F t = (v - y[i]) / (y[i + 1] - y[i]);
             return x[i + 1] * t + x[i] * (kOne - t);
         }
-        f = x[i + 1];
     }
-    return f;
+    return x[n > 1 ? n - 1 : 0];
 }
 
 F falling_slip(s16 n, const F* x, const F* y, F v) {
     if (v <= y[n - 1]) return x[n - 1];
-    F f = x[n - 1];
     for (int i = n - 1; i > 0; --i) {
         if (x[i] <= k0) return k0;
         if (!(y[i - 1] < v)) {
             const F t = (v - y[i]) / (y[i - 1] - y[i]);
             return x[i - 1] * t + x[i] * (kOne - t);
         }
-        f = x[i - 1];
     }
-    return f;
+    return x[0];
 }
 
 void indicators(ex::Car& c, AidExtra& x, const TireExtra& t, const WheelLayout& l, const AidTables& g) {
@@ -181,16 +182,8 @@ void indicators(ex::Car& c, AidExtra& x, const TireExtra& t, const WheelLayout& 
         }
     }
     const F dt = c.dt;
-    if (g.under_follow != 0) {
-        const F rate = x.understeer_v + ((under - x.understeer) * kFollowSpring - x.understeer_v * kFollowDamp) * dt;
-        x.understeer_v = rate;
-        under = x.understeer + rate * dt;
-    }
-    if (g.over_follow != 0) {
-        const F rate = x.oversteer_v + ((over - x.oversteer) * kFollowSpring - x.oversteer_v * kFollowDamp) * dt;
-        x.oversteer_v = rate;
-        over = x.oversteer + rate * dt;
-    }
+    if (g.under_follow != 0) under = follow(under, x.understeer, x.understeer_v, dt);
+    if (g.over_follow != 0) over = follow(over, x.oversteer, x.oversteer_v, dt);
     x.oversteer = over;
     x.understeer = under;
 }
@@ -325,22 +318,18 @@ void brakes(ex::Car& c, AidExtra& x, const TireExtra& t, const WheelLayout& l, c
         const size_t axle = axle_of(l, w) & 1;
         const F p = wh.brake, peak = wh.peak_force * x.abs_peak[axle];
         if (p == k0) continue;
-        F f = peak * (kOne - (wh.slip_ratio - cap[size_t(w)]) * (x.abs_gain[axle] * wh.slip_gain));
-        if (f < k0) f = k0;
-        else if (kOne < f) f = kOne;
+        F f = clamp01(peak * (kOne - (wh.slip_ratio - cap[size_t(w)]) * (x.abs_gain[axle] * wh.slip_gain)));
         f = f * p;
         wh.brake = f == k0 ? kFloor : f;
     }
 }
 
 F tcs_lateral(F x, F a, F b) {
-    const F zero = F(), one = F::raw(0x3F800000);
-    if (x < zero) x = -x;
-    x = x - b;
-    if (x < zero) return one;
+    x = abs_of(x) - b;
+    if (x < k0) return kOne;
     x = x * a;
-    if (one < x) return zero;
-    return one - x;
+    if (kOne < x) return k0;
+    return kOne - x;
 }
 
 void tcs(ex::Car& c, AidExtra& x, const TireExtra& t, const DriveExtra& d, const WheelLayout& l, const AidTables& g, const ex::Aids& a) {
@@ -404,9 +393,7 @@ void tcs(ex::Car& c, AidExtra& x, const TireExtra& t, const DriveExtra& d, const
         if ((d.d.kind == 1 || d.d.kind == 2) && c.gear != 0) q = t / (d.d.ratio[1] * d.ratio_word);
         base = (q + c.torque_friction) / (c.torque_wot + c.torque_friction);
     }
-    F f = base + (slip - target) * (a.tcs_gain * gain);
-    if (f < k0) f = k0;
-    else if (kOne < f) f = kOne;
+    F f = clamp01(base + (slip - target) * (a.tcs_gain * gain));
     if (v < kHundredKmh) {
         if (f < kOne) x.tcs_status = 2;
         c.throttle = c.throttle * f;
@@ -439,6 +426,15 @@ void driver_aids(ex::Car& c, AidExtra& x, const TireExtra& t, const DriveExtra& 
 }
 
 namespace {
+
+// The cornering throttle hold: with the assist's bit 2 on a human-driven car (control 0 or 3), the throttle at least the
+// speed's hold x the lateral G's share (0 .. 1).
+void cornering_hold(ex::Car& c, const AidExtra& x, const DriveExtra& d, s8 control) {
+    if ((x.assist & 2) == 0 || !(control == 0 || control == 3) || c.driver_kind != 0) return;
+    const F k = clamp01(c.lat_g * c.lat_g * kHold - kHoldStart);
+    const F f = hold_throttle(c, x, d, c.speed) * k;
+    if (c.throttle_pedal < f) c.throttle = f;
+}
 
 // The online public test's speed caps and cornering hold (0x20DE00), before the aids: its start pace kept per car
 // (0x20DC18 / 0x20DCF0), its driver's limit, and over a cap the brakes as well as the throttle.
@@ -475,13 +471,7 @@ void caps_online_test(ex::Car& c, AidExtra& x, const DriveExtra& d, const WheelL
             if (c.w[size_t(i)].brake < brake) c.w[size_t(i)].brake = brake;
         if (c.brake_pedal < brake) c.brake_pedal = brake;
     }
-    if ((x.assist & 2) != 0 && (control == 0 || control == 3) && c.driver_kind == 0) {
-        F k = c.lat_g * c.lat_g * kHold - kHoldStart;
-        if (kOne < k) k = kOne;
-        else if (k < k0) k = k0;
-        const F f = hold_throttle(c, x, d, c.speed) * k;
-        if (c.throttle_pedal < f) c.throttle = f;
-    }
+    cornering_hold(c, x, d, control);
 }
 
 } // namespace
@@ -504,12 +494,10 @@ void aids(ex::Car& c, AidExtra& x, const TireExtra& t, const DriveExtra& d, cons
             x.tcs_status = block_tcs_on(x.own), x.ascc_status = block_ascc_on(x.own, g);
         }
     }
-    if (g.online_test) {
-        c.understeer = x.understeer, c.oversteer = x.oversteer;
-        c.tcs_status = x.tcs_status, c.ascc_status = x.ascc_status;
-        return;
-    }
-    // The race's speed caps.
+    c.understeer = x.understeer, c.oversteer = x.oversteer;
+    c.tcs_status = x.tcs_status, c.ascc_status = x.ascc_status;
+    if (g.online_test) return;
+    // The race's speed caps, then the cornering hold.
     u32 cap = control == 2 ? r.speed_cap[1] : r.speed_cap[0];
     if (start_counter(x) != 0) lower(cap, r.start_cap);
     if (out_of_fuel(x)) lower(cap, r.fuel_cap);
@@ -520,14 +508,7 @@ void aids(ex::Car& c, AidExtra& x, const TireExtra& t, const DriveExtra& d, cons
         const F f = hold_throttle(c, x, d, int_to_f(s32(cap)) * kPerKmh);
         if (f < c.throttle) c.throttle = f;
     }
-    // The cornering throttle hold.
-    if ((x.assist & 2) != 0 && (control == 0 || control == 3) && c.driver_kind == 0) {
-        F k = c.lat_g * c.lat_g * kHold - kHoldStart;
-        if (kOne < k) k = kOne;
-        else if (k < k0) k = k0;
-        const F f = hold_throttle(c, x, d, c.speed) * k;
-        if (c.throttle_pedal < f) c.throttle = f;
-    }
+    cornering_hold(c, x, d, control);
     c.understeer = x.understeer, c.oversteer = x.oversteer;
     c.tcs_status = x.tcs_status, c.ascc_status = x.ascc_status;
 }

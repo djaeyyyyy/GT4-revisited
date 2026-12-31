@@ -19,14 +19,6 @@ using gt4r::net::ServiceEvent;
 
 namespace {
 
-sim::FileReader reader(Disc& disc) {
-    gt3r::Volume* vol = &disc.volume();
-    return [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-}
-
 // A kind the pit has a part for on `axle` other than the one fitted (-1: none), the softest (or the hardest).
 int other_kind(const sim::PitTires& t, int axle, bool hardest = false) {
     const int lo = int(t.least[size_t(axle)]), hi = int(t.most[size_t(axle)]);
@@ -35,12 +27,11 @@ int other_kind(const sim::PitTires& t, int axle, bool hardest = false) {
     return -1;
 }
 
-// Machine 0's car is driven by its computer driver (B-spec) and sent into the pits at `pit_at` s, where it takes the other
+// Machine 0's car is driven by its computer driver (B-spec) and sent into the pits at 20 s, where it takes the other
 // kind of tires and fuel; its pit stop's events go into its service log, as the race screen's hooks put them there.
 struct PitOwner {
     std::unique_ptr<sim::ai::Field> field;
     std::unique_ptr<sim::ai::PitStops> pits;
-    sim::ai::PitHooks hooks;
     int want = -1;
     bool chose = false;
     s64 boxed = -1, left = -1; // the race's clock at the box and when the hold ran out
@@ -74,11 +65,11 @@ Result pit_race(World& w, const Link& link, bool service, bool hardest, int seco
     owner->field = sim::ai::Field::open(*w.disc, w.course, *m0.session, computer);
     owner->field->set_bspec(0);
     sim::ai::PitHooks h = sim::ai::session_pit_hooks(*m0.session);
-    sim::ai::add_tire_change(h, *m0.session, w.db, w.program, reader(*w.disc));
+    sim::ai::add_tire_change(h, *m0.session, w.db, w.program, test::reader(*w.disc));
     const std::pair<int, int> fitted = h.tires(0);
     {
         sim::Equipment eq = m0.session->equipment(0);
-        const sim::PitTires t = sim::pit_tires(w.db, w.program, eq, sim::fitting_parts(reader(*w.disc), w.db, eq.part(sim::Equipment::Car)));
+        const sim::PitTires t = sim::pit_tires(w.db, w.program, eq, sim::fitting_parts(test::reader(*w.disc), w.db, eq.part(sim::Equipment::Car)));
         owner->want = other_kind(t, 0, hardest);
     }
     // (the hooks as the race screen's: the player's car's service logged by the race's clock; before the step its start's,
@@ -97,7 +88,6 @@ Result pit_race(World& w, const Link& link, bool service, bool hardest, int seco
     h.face_box = [f = h.face_box, note](size_t i, gt3r::ee::F hd) { f(i, hd), i == 0 ? note(true, K::Face, hd.bits) : void(); };
     h.set_fuel = [f = h.set_fuel, note](size_t i, gt3r::ee::F l) { f(i, l), i == 0 ? note(true, K::Fuel, l.bits) : void(); };
     h.flags = [f = h.flags, note](size_t i, u8 x) { f(i, x), i == 0 ? note(true, K::Flags, x) : void(); };
-    owner->hooks = h;
     owner->pits = std::make_unique<sim::ai::PitStops>(*owner->field, w.program, m0.session->cars().size(), h);
     m0.inputs = [owner](Machine& m, std::vector<race::CarInput>& in) {
         if (m.clock < 0) return owner->field->hold(in);
@@ -117,7 +107,7 @@ Result pit_race(World& w, const Link& link, bool service, bool hardest, int seco
     r.machines[1]->drive = weaving(0.9f, 0.2f, 1.3);
     r.machines[1]->take_service = service;
     // (the other machine's predictions change tires as the program does)
-    for (auto& m : r.machines) m->field->set_tire_change(gt4r::net::tire_change_on(w.db, w.program, reader(*w.disc)));
+    for (auto& m : r.machines) m->field->set_tire_change(gt4r::net::tire_change_on(w.db, w.program, test::reader(*w.disc)));
 
     Result out;
     out.kinds_before = fitted.first;
@@ -154,7 +144,7 @@ Result pit_race(World& w, const Link& link, bool service, bool hardest, int seco
             if (k - touched > 120) out.after_apart.add(e);
         }
     }
-    out.kinds_after = owner->hooks.tires(0).first;
+    out.kinds_after = h.tires(0).first;
     out.reruns = r.machines[1]->field->remote(1).reruns();
     for (auto& m : r.machines) out.warnings += m->warnings, out.warning += m->warning;
     std::printf("    (%s: the box at %.2f s, out at %.2f s, %d stop, kind %d, fuel %.2f of %.2f)\n", service ? "with" : "without", double(owner->boxed) / 3000, double(owner->left) / 3000,
@@ -219,9 +209,7 @@ TEST(net_service_section) {
 // with it the stop runs as its owner's (held, in its box) and the prediction's car as its owner last sent it is on the owner's
 // tires and fuel, bit for bit. GT4R_NET_TABLE=1: every delay with and without loss, both ways.
 TEST(net_race_pit_stop_service) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     struct Case {
         Link link;
         bool hardest;

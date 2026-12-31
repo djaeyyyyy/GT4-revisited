@@ -42,13 +42,6 @@ int ListScroll::keep(int selected, int count, int shown) {
     return first;
 }
 
-void ListScroll::turn(float wheel, int& selected, int count, int shown) {
-    if (wheel == 0 || count <= 0) return;
-    const int by = wheel > 0 ? -std::max(1, int(std::lround(wheel))) : std::max(1, int(std::lround(-wheel)));
-    first = std::clamp(first + by, 0, std::max(0, count - shown));
-    selected = std::clamp(selected, first, std::min(count, first + shown) - 1);
-}
-
 void RowPointer::rows(int list, int first, int count, float x, float y, float w, float h) {
     if (count > 0) areas_.push_back({{x, y, w, h * float(count)}, list, first, count});
 }

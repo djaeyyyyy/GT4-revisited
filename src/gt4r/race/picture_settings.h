@@ -20,8 +20,8 @@ namespace gt4r::race {
 // settings and the photos, 220 for the Dive camera's own colors, 235 for a course's (Env0 +0x980). In the EE's arithmetic with
 // the program's own log and exp series (0x4A8AD0, 0x4A8BB0), level for level the program's (gt4r_diff grade).
 std::array<std::array<u8, 3>, 256> correction_levels(const float gamma[3], float black, float white, float most);
-// The correction as the 3D view's grade pass: the levels above (with a shared engine that takes a grade's own tables; an older
-// one fits its curve through the gammas' middle), then the saturation mix with the saturation held to -1 .. 1 (0x4A7D90:
+// The correction as the 3D view's grade pass: the levels above (the grade's own tables, DrawOptions::PostGrade::own_table),
+// then the saturation mix with the saturation held to -1 .. 1 (0x4A7D90:
 // more than 1 is 1). Off when the correction changes nothing (0x3EFD08).
 gt3r::render::DrawOptions::PostGrade correction_grade(const float gamma[3], float black, float white, float saturation, float most);
 

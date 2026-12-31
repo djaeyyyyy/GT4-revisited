@@ -1,7 +1,6 @@
 // The suspend checkpoint's live-log continuation tests (docs/formats/suspend.md): a writer resumed from a record's
 // prefix (or a pre-validated LogSweep) encodes the steps that follow bit for bit as the writer that never stopped, and
-// malformed prefixes or sweeps are rejected. Disc-backed live race scenario tests (fuel/wear, pit stops, B-spec, start
-// hold) remain to be added alongside C3+.
+// malformed prefixes or sweeps are rejected.
 
 #include "net_machines.h"
 
@@ -76,6 +75,22 @@ TEST(suspend_log_sweep_reconstruction) {
     CHECK(sweep.setup_mutations.size() == 2);
     CHECK(sweep.setup_mutations[0].first == race::LogOp::SetPlayer);
     CHECK(sweep.setup_mutations[1].first == race::LogOp::SetCondition);
+
+    // A trailing operation keeps the last step, including an unchanged pad. The sweep owns its copy.
+    const race::ByteWriter mutation{sweep.setup_mutations[1].second};
+    w.clear();
+    w.op(race::LogOp::SetCondition, mutation);
+    const race::LogSweep empty = race::sweep_log(w.bytes());
+    CHECK(empty.steps == 0 && empty.last.empty() && empty.setup_mutations.size() == 1);
+    const race::CarInput input = drive_input(0.5f, 1.0f, true, 7);
+    w.step({&input, 1}, false, false, 0);
+    w.step({&input, 1}, true, true, 12);
+    w.op(race::LogOp::SetCondition, mutation);
+    const race::LogSweep last = race::sweep_log(w.bytes());
+    CHECK(last.steps == 2 && last.hold && last.player_by_computer && last.hold_left == 12);
+    CHECK(last.last.size() == 1 && last.last[0].first.pad == &last.last[0].second);
+    CHECK(last.last.size() == 1 && last.last[0].second.bytes == input.pad->bytes);
+    CHECK(last.setup_mutations.size() == 2 && w.matches_sweep(w.bytes()));
 }
 
 TEST(suspend_log_resume_byte_identical) {

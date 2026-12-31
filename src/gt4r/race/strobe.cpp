@@ -1,19 +1,15 @@
 #include "gt4r/race/strobe.h"
 
+#include "base/config.h"
+
 #include <algorithm>
-#include <cctype>
 #include <cmath>
-#include <cstring>
 
 namespace gt4r::race {
 
 namespace {
 
-float f32_at(ByteSpan d, size_t o) {
-    float f;
-    std::memcpy(&f, d.data() + o, 4);
-    return f;
-}
+float f32_at(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 
 struct List {
     u32 at = 0, count = 0;
@@ -34,23 +30,23 @@ std::string chars(ByteSpan d, List l) {
     while (!s.empty() && s.back() == 0) s.pop_back();
     return s;
 }
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
 
 using Point = StrobeMovie::Point;
 
 float cross(const Point& o, const Point& a, const Point& b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+
+float signed_area(const std::vector<Point>& p) {
+    float a = 0;
+    for (size_t i = 0; i < p.size(); ++i) a += p[i].x * p[(i + 1) % p.size()].y - p[(i + 1) % p.size()].x * p[i].y;
+    return a;
+}
 
 // A simple polygon's triangles by cutting ears.
 void triangulate(std::vector<Point> p, std::vector<Point>& out) {
     // (A closing point that repeats the first is dropped.)
     if (p.size() > 1 && std::fabs(p.front().x - p.back().x) < 1e-4f && std::fabs(p.front().y - p.back().y) < 1e-4f) p.pop_back();
     if (p.size() < 3) return;
-    float area = 0;
-    for (size_t i = 0; i < p.size(); ++i) area += p[i].x * p[(i + 1) % p.size()].y - p[(i + 1) % p.size()].x * p[i].y;
-    if (area < 0) std::reverse(p.begin(), p.end());
+    if (signed_area(p) < 0) std::reverse(p.begin(), p.end());
     std::vector<size_t> idx(p.size());
     for (size_t i = 0; i < idx.size(); ++i) idx[i] = i;
     size_t guard = 0;
@@ -62,7 +58,6 @@ void triangulate(std::vector<Point> p, std::vector<Point>& out) {
             bool inside = false;
             for (size_t k : idx) {
                 const Point& q = p[k];
-                if (&q == &a || &q == &b || &q == &c) continue;
                 const auto same = [&q](const Point& o) { return std::fabs(q.x - o.x) < 1e-5f && std::fabs(q.y - o.y) < 1e-5f; };
                 if (same(a) || same(b) || same(c)) continue; // (a bridge's second copy of a corner)
                 if (cross(a, b, q) >= 0 && cross(b, c, q) >= 0 && cross(c, a, q) >= 0) {
@@ -99,12 +94,6 @@ bool inside_polygon(const Point& p, const std::vector<Point>& poly) {
 bool segments_cross(const Point& a, const Point& b, const Point& c, const Point& d) {
     const float d1 = cross(a, b, c), d2 = cross(a, b, d), d3 = cross(c, d, a), d4 = cross(c, d, b);
     return ((d1 > 1e-6f && d2 < -1e-6f) || (d1 < -1e-6f && d2 > 1e-6f)) && ((d3 > 1e-6f && d4 < -1e-6f) || (d3 < -1e-6f && d4 > 1e-6f));
-}
-
-float signed_area(const std::vector<Point>& p) {
-    float a = 0;
-    for (size_t i = 0; i < p.size(); ++i) a += p[i].x * p[(i + 1) % p.size()].y - p[(i + 1) % p.size()].x * p[i].y;
-    return a;
 }
 
 // A shape group's paths filled together, as the program's tessellator takes all of a group's contours at once
@@ -189,9 +178,9 @@ const StrobeMovie::Key& StrobeMovie::Track::key_at(int frame) const {
 }
 
 int StrobeMovie::Sprite::label(const std::string& name) const {
-    const std::string want = lower(name);
+    const std::string want = gt3r::to_lower(name);
     for (const auto& [frame, l] : labels)
-        if (lower(l) == want) return frame;
+        if (gt3r::to_lower(l) == want) return frame;
     return -1;
 }
 

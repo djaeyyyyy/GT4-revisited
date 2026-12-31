@@ -21,14 +21,6 @@ namespace {
 
 constexpr const char* kLanguages[] = {"US", "FR", "DE", "IT", "ES"};
 
-// The stand-ins a flow reached that are not on the known list (menu/stand_ins.h).
-int unknown_stand_ins(Flow& f, const std::string& where) {
-    int n = 0;
-    for (const auto& [what, uses] : f.rt->vm().stub_uses)
-        if (!menu::known_stand_in(what)) ++n, std::printf("  %s: stand-in %s (%u)\n", where.c_str(), what.c_str(), uses);
-    return n;
-}
-
 // From power on to the title in a language of the language page, with a new game.
 bool title_in(Flow& f, const std::string& language) {
     f.rt->boot();

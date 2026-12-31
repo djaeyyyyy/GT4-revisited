@@ -1,11 +1,11 @@
 #include "gt4r/audio/sound_library.h"
 
+#include "base/config.h"
 #include "base/log.h"
 #include "vfs/vfs.h"
 
 #include <cstdlib>
 #include <algorithm>
-#include <cctype>
 #include <string_view>
 
 namespace gt4r::audio {
@@ -27,11 +27,6 @@ bool sound_log_players() {
 namespace {
 
 const char* const kRegions[] = {"us", "jp", "uk", "eu", "kr", "tw", "cn"};
-
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
 
 } // namespace
 
@@ -148,7 +143,7 @@ std::shared_ptr<const sound::InstBank> SoundLibrary::effect_bank(int bank) {
 
 void SoundLibrary::set_shutter(const std::string& type) {
     std::lock_guard lock(mutex_);
-    const std::string t = lower(type);
+    const std::string t = gt3r::to_lower(type);
     if (t == shutter_) return;
     shutter_ = t;
     ++bank_generation_[4];
@@ -206,7 +201,7 @@ const std::vector<std::string>& SoundLibrary::music_groups() {
 int SoundLibrary::music_group(const std::string& name) {
     std::lock_guard lock(mutex_);
     load_music_index();
-    const std::string n = lower(name);
+    const std::string n = gt3r::to_lower(name);
     for (size_t i = 0; i < groups_.size(); ++i)
         if (!groups_[i].empty() && groups_[i] == n) return int(i);
     return -1;

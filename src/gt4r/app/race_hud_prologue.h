@@ -46,7 +46,6 @@ public:
         u8 asm_status = 0, tcs_status = 0;    // 0 off, 1 on, 2 acting
         float rev_limit = 7000, shift_rpm = 6500; // the limiter's and the automatic up-shift's revolutions (P + 0x1C4, + 0x226)
         bool parking_brake = false;
-        bool failed = false;                  // the test failed (the result's message)
         bool onboard = false;                 // the view's meters are the car's own (not a start camera's)
         bool wrong_way = false;               // the wrong-way sign (0x3C0878)
         bool auto_drive = false;              // the car's driver brings it to the line

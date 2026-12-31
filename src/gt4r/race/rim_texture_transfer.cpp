@@ -17,7 +17,6 @@ struct Corner {
 struct Tri {
     std::array<Corner, 3> k;
     int texture;
-    int order; // its primitive's place in the model's drawing (drawn earlier: smaller)
     bool two_sided; // drawn from both sides (else only where its corners run counter-clockwise, as the renderer culls)
 };
 
@@ -28,14 +27,12 @@ constexpr u32 kOverlay = scene::kAdditive | scene::kMultiplyDest | scene::kCopla
 // The lit textured triangles of a model's color layers: not its reflection passes, nor the layers drawn over others (kOverlay).
 std::vector<Tri> lit_triangles(const scene::Model& m) {
     std::vector<Tri> out;
-    int order = 0;
     for (const scene::Mesh& mesh : m.meshes)
         for (const scene::Primitive& p : mesh.primitives) {
-            ++order;
             if (p.texture < 0 || size_t(p.texture) >= m.textures.size() || (p.flags & (scene::kEnvironmentMap | kOverlay))) continue;
             for (u32 i = 0; i + 2 < p.index_count; i += 3) {
                 Tri t;
-                t.texture = p.texture, t.order = order, t.two_sided = (p.flags & scene::kDoubleSided) != 0;
+                t.texture = p.texture, t.two_sided = (p.flags & scene::kDoubleSided) != 0;
                 for (u32 j = 0; j < 3; ++j) {
                     const scene::Vertex& v = mesh.vertices[mesh.indices[p.first_index + i + j]];
                     t.k[j] = {v.pos[0], v.pos[1], v.pos[2], v.uv[0], v.uv[1]};
@@ -122,10 +119,6 @@ u32 sample(const scene::Texture& t, float u, float v) {
     return out;
 }
 
-} // namespace
-
-namespace {
-
 // A picture's color at a point of a triangle (bilinear, weighted by alpha); 0 for an unusable picture.
 u32 color_at(const scene::Model& m, const Tri& t, const float b[3]) {
     const scene::Texture& tex = m.textures[size_t(t.texture)];
@@ -133,7 +126,7 @@ u32 color_at(const scene::Model& m, const Tri& t, const float b[3]) {
     return sample(tex, b[0] * t.k[0].u + b[1] * t.k[1].u + b[2] * t.k[2].u, b[0] * t.k[0].v + b[1] * t.k[1].v + b[2] * t.k[2].v);
 }
 
-constexpr int kTurnSteps = 360, kTurnRings = 20;
+constexpr int kTurnRings = 20;
 constexpr float kTurnFrom = 0.05f, kTurnTo = 0.95f; // the rings' radii, of the wheel's largest
 constexpr float kHub = 0.25f;                       // the hub and its bolt holes: the rings within this (of the largest radius)
 constexpr float kTie = 0.05f;                       // turns matching within this of the best count as tied (decided by the hub)
@@ -158,8 +151,25 @@ std::vector<float> face_pattern(const scene::Model& m, const Lookup& lookup, flo
     return p;
 }
 
-
 } // namespace
+
+std::array<double, kTurnSteps> turn_sums(const float* a, const float* b) {
+    constexpr int kSide = 8; // turns summed side by side, each in the order of k
+    static_assert(kTurnSteps % kSide == 0);
+    std::array<double, 2 * kTurnSteps> twice; // (b twice round: no turn wraps)
+    for (size_t k = 0; k < kTurnSteps; ++k) twice[k] = twice[k + kTurnSteps] = double(b[k]);
+    std::array<double, kTurnSteps> out;
+    for (int turn = 0; turn < kTurnSteps; turn += kSide) {
+        double sum[kSide] = {};
+        for (int k = 0; k < kTurnSteps; ++k) {
+            const double x = double(a[k]);
+            const double* y = &twice[size_t(k + turn)];
+            for (int s = 0; s < kSide; ++s) sum[s] += x * y[s];
+        }
+        std::copy(sum, sum + kSide, &out[size_t(turn)]);
+    }
+    return out;
+}
 
 bool rim_color_layer(u32 flags) { return !(flags & (scene::kEnvironmentMap | kOverlay)); }
 
@@ -198,15 +208,13 @@ RimTransfer take_race_rim_colors(scene::Model& showroom_wheel, const scene::Mode
         }
         if (ss <= 1e-6 || rr <= 1e-6) return;
         std::vector<double> all(kTurnSteps, 0), hub(kTurnSteps, 0);
-        for (int sft = 0; sft < kTurnSteps; ++sft)
-            for (int ring = 0; ring < kTurnRings; ++ring) {
-                const float* a = &ps[size_t(ring) * kTurnSteps];
-                const float* b = &pr[size_t(ring) * kTurnSteps];
-                double sum = 0;
-                for (int k = 0; k < kTurnSteps; ++k) sum += double(a[k]) * b[(k + sft) % kTurnSteps];
-                all[size_t(sft)] += sum;
-                if (ring < hub_rings) hub[size_t(sft)] += sum;
+        for (int ring = 0; ring < kTurnRings; ++ring) {
+            const std::array<double, kTurnSteps> sums = turn_sums(&ps[size_t(ring) * kTurnSteps], &pr[size_t(ring) * kTurnSteps]);
+            for (size_t sft = 0; sft < sums.size(); ++sft) {
+                all[sft] += sums[sft];
+                if (ring < hub_rings) hub[sft] += sums[sft];
             }
+        }
         const double norm = std::sqrt(ss * rr), hub_norm = hs > 1e-6 && hr > 1e-6 ? std::sqrt(hs * hr) : 0;
         int best_s = 0;
         for (int sft = 1; sft < kTurnSteps; ++sft)

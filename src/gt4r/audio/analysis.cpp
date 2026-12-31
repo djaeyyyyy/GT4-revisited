@@ -277,7 +277,7 @@ std::vector<double> pitch_track(const Signal& s, double lo, double hi, double ho
             out.push_back(0);
             continue;
         }
-        // Candidates 1/96 octave apart; the value at a harmonic is the interpolated log power.
+        // Candidates 1/96 octave apart, scored by the log power at each harmonic.
         auto at = [&](double f) {
             const double x = f / bin_hz;
             const size_t k = size_t(x);
@@ -296,9 +296,11 @@ std::vector<double> pitch_track(const Signal& s, double lo, double hi, double ho
     return out;
 }
 
-std::vector<double> band_track(const Signal& s, double lo, double hi, double hop) {
+namespace {
+
+// band_track over `n`-sample windows.
+std::vector<double> band_power(const Signal& s, double lo, double hi, double hop, size_t n) {
     std::vector<double> out;
-    const size_t n = 2048;
     Analyzer analyze(n);
     const double bin_hz = double(s.rate) / double(n);
     const size_t step = std::max<size_t>(1, size_t(hop * s.rate));
@@ -311,23 +313,15 @@ std::vector<double> band_track(const Signal& s, double lo, double hi, double hop
     return out;
 }
 
+} // namespace
+
+std::vector<double> band_track(const Signal& s, double lo, double hi, double hop) { return band_power(s, lo, hi, hop, 2048); }
+
 std::vector<Onset> onsets(const Signal& s, double lo, double hi, double min_rise_db, double gap) {
     // Band power every 5 ms over 1024-sample windows.
     const double hop = 0.005;
     const Signal at48 = s.rate == 48000 ? s : resample(s, 48000);
-    std::vector<double> track;
-    {
-        const size_t n = 1024;
-        Analyzer analyze(n);
-        const double bin_hz = 48000.0 / double(n);
-        const size_t step = size_t(hop * 48000);
-        for (size_t centre = 0; centre < at48.frames(); centre += step) {
-            const auto& p = analyze(at48, ptrdiff_t(centre) - ptrdiff_t(n / 2));
-            double sum = 0;
-            for (size_t k = size_t(lo / bin_hz); k <= size_t(hi / bin_hz) && k < p.size(); ++k) sum += p[k];
-            track.push_back(to_db(sum));
-        }
-    }
+    const std::vector<double> track = band_power(at48, lo, hi, hop, 1024);
     // The mean power of the 30 ms from a frame against the 100 ms that end 10 ms before it.
     std::vector<double> power(track.size());
     for (size_t i = 0; i < track.size(); ++i) power[i] = std::pow(10.0, track[i] / 10.0);
@@ -362,10 +356,10 @@ std::vector<Alignment> align(const Signal& needle, const Signal& haystack, int b
     // taken off; the score is the correlation of the whole stretch.
     constexpr int kPer = 6;
     constexpr double kLo = 100, kHi = 8000, kHop = 0.05;
+    const size_t bands = size_t(std::floor(std::log2(kHi / kLo) * kPer));
     auto features = [&](const Signal& s0) {
         const Signal s = s0.rate == 48000 ? s0 : resample(s0, 48000);
         const size_t n = 2048, step = size_t(kHop * 48000);
-        const size_t bands = size_t(std::floor(std::log2(kHi / kLo) * kPer));
         Analyzer analyze(n);
         std::vector<float> out;
         std::vector<double> b(bands);
@@ -377,19 +371,17 @@ std::vector<Alignment> align(const Signal& needle, const Signal& haystack, int b
             mean /= double(bands);
             for (double x : b) out.push_back(float(x - mean));
         }
-        return std::make_pair(out, bands);
+        return out;
     };
-    const auto [a, bands] = features(needle);
-    const auto [h, bands_h] = features(haystack);
+    const std::vector<float> a = features(needle), h = features(haystack);
     std::vector<Alignment> scores;
     const size_t na = a.size() / bands, nh = h.size() / bands;
     if (na == 0 || nh < na) return {};
     for (size_t off = 0; off + na <= nh; ++off) scores.push_back({double(off) * kHop, correlation(a.data(), h.data() + off * bands, na * bands)});
     std::vector<Alignment> out;
     // The best few, each a second or more from the others.
-    std::vector<Alignment> sorted = scores;
-    std::sort(sorted.begin(), sorted.end(), [](const Alignment& x, const Alignment& y) { return x.score > y.score; });
-    for (const Alignment& c : sorted) {
+    std::sort(scores.begin(), scores.end(), [](const Alignment& x, const Alignment& y) { return x.score > y.score; });
+    for (const Alignment& c : scores) {
         if (int(out.size()) >= best) break;
         bool near = false;
         for (const Alignment& o : out) near |= std::fabs(o.offset - c.offset) < 1.0;

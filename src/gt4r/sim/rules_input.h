@@ -32,7 +32,7 @@ struct PadFrame {
                                // recording, which keeps only the counted bytes, keeps the clutch pedal's +0x1F)
     s16 steer = 0;             // +0x04 + left, +-4096 (digital: the sign)
     u8 b6 = 0;                 // +0x06 ❓
-    u8 nitrous = 0;            // +0x07 not 0: the nitrous button
+    u8 nitrous = 0;            // +0x07 not 0: the nitrous button (the online public test's: bit 0)
     u16 throttle = 0;          // +0x08 0 .. 4096 (digital: the low four bits, 1 pressed)
     u16 brake = 0;             // +0x0A
     u16 back = 0;              // +0x0C the back axis (reverse)
@@ -81,7 +81,7 @@ struct PadTables {
     std::array<F, 3> wheel6_ratio;    // 0x62025C / 0x620260 / 0x620264: kind 6's steering per unit, by K +0x61 / +0x64 / +0x62
                                       // (900 / (60 b x 4096); 1 / 4096 for 0): P + 0x10D3 0, not 0, a loose course
     F analog_jump;                    // 0x620268: K +0x04 x 0.01: an analog axis's x + j (1 - x) once it moves
-    std::array<F, 6> ramp;            // 0x620270 + 4 k: K +0x14 + k: 100 / (60 b), at most 1: a digital (or slewed) axis's
+    std::array<F, 6> ramp;            // 0x620270 + 4 k: K +0x14 + k: 100 / (b x steps a second), at most 1: a digital (or slewed) axis's
                                       // rise and fall a step: throttle up, down, brake up, down, third axis up, down
     // the controller settings' bytes read as they are
     u8 slew_analog = 0;               // K +0x11 (0x622121): an analog throttle / brake slews by the ramps (not a wheel's)
@@ -117,7 +117,7 @@ struct PadTables {
                                       // rate's gains
     std::array<F, 5> lean_follow;     // 0x620748 / 74C / 750 / 754 / 758: the lean follower's spring, damping, return,
                                       // rate limit and the steer's gain
-    std::array<F, 4> lean_steer;      // 0x62078C / 790 / 794 / 798: the steering's spring (toward / away) and damping
+    std::array<F, 4> lean_steer;      // 0x62078C / 790 / 794 / 798: the steering's spring (away / toward) and damping
     F lean_rate_max;                  // 0x62079C
     F lean_yaw;                       // 0x6207A0
     F special_blend;                  // 0x6207B4: a car of category 6's follower of the steering command (car + 0x77C)
@@ -165,7 +165,7 @@ template <class W, class B> PadTables read_pad_tables(W&& read, B&& byte) {
     for (u32 k = 0; k < 5; ++k) t.pace_shift[k] = byte(0x6220A8 + k), t.pace_brake[k] = f(0x6220B0 + 4 * k), t.pace_corner[k] = f(0x6220C8 + 4 * k);
     return t;
 }
-// The tables' values equal, bit for bit; `why` names the first that is not.
+// The tables' values equal, bit for bit (but `online_test`); `why` names every one that is not.
 bool same(const PadTables& a, const PadTables& b, std::string* why = nullptr);
 
 // ---- the record ------------------------------------------------------------------------------------------------
@@ -208,7 +208,8 @@ struct InputExtra {
                                   // a wheel (kind 4), a loose surface (a pad on a marked surface, a wheel on a loose course)
     u8 wheel_ratio = 0;           // P + 0x10D3: a kind 6 wheel's steering ratio and its curve
 };
-// Every member of InputExtra with its place in Gran Turismo 4's record: v(name, index (-1: single), block, offset, member).
+// Every member of InputExtra but follow_value (record_image.cpp's) with its place in Gran Turismo 4's record:
+// v(name, index (-1: single), block, offset, member).
 template <class X, class V> void input_fields(X& x, V&& v) {
     using layout::Block;
     const Block P = Block::Params, C = Block::Car;
@@ -270,7 +271,7 @@ struct InputHooks {
 void pad_hud(ex::Car& c, const PadFrame& f);
 // The phase's steering prefilter (0x349FD0): with the row's order (+0x1A) not 0, the frame's steering + gain x its change
 // (order 2: + gain^2 x the change's change), within +-4096; F + 0x454 / + 0x456 take the frame's own.
-void steer_prefilter(ex::Car& c, InputExtra& x, const PadTables& t, const InputRace& race, PadFrame& f);
+void steer_prefilter(InputExtra& x, const PadTables& t, const InputRace& race, PadFrame& f);
 // 0x348588: x toward `target` by `step`, not past it.
 void slew(F& x, F target, F step);
 // 0x35A9D0: a pedal curve at x; with `slope`, its slope there.
@@ -288,10 +289,11 @@ void lean_steer(ex::Car& c, sim::Extra& x, const PadTables& t, const SteerTables
 // 0x3481D8: the clutch request F + 0x514 for an ordinary box (style: the pedal style the controls took; `pedal`: a bound
 // clutch pedal works the car's clutch, clutch_pedal_works).
 void pad_clutch(ex::Car& c, const PadFrame& f, u8 style, bool pedal);
-// 0x348368: the one-speed box's clutch request (a brake over 0.1 at a standstill opens it).
-void one_speed_clutch(ex::Car& c);
 // 0x348428: the one-speed box's creep (0x368548: the throttle at least 0.3 (1 - v / 4.17 m/s)) and its reverse request.
 void one_speed_creep(ex::Car& c, const PadFrame& f);
+// A stepless box's creep: with the handbrake off or the car moving at 1 km/h or more, the throttle at least what holds the
+// engine 500 rpm above its idle; `released` (throttle and back axis at 0) in neutral asks for reverse.
+void stepless_creep(ex::Car& c, bool released);
 // 0x349418: the pad's controls: the steering (0x348850, or the lean), the throttle and back axis by the pedal style, the
 // brake, the shift, the third axis, the clutch by the gearbox's kind and the stepless box's creep.
 void pad_controls(ex::Car& c, sim::Extra& x, const WheelLayout& l, const PadTables& t, const SteerTables& g, const InputRace& race,

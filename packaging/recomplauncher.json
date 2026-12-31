@@ -171,6 +171,7 @@
     "{data}/memorycard2",
     "{data}/config.ini"
   ],
+  "mods": {"loader":"folder","stores":{"gamebanana":26837}},
   "folders": {
     "saves": [{ "path": "{data}/games" }],
     "mods": [{ "path": "{data}/mods" }],

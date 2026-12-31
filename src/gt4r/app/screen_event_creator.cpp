@@ -8,16 +8,21 @@
 //
 // Pages: the player's events; an event (title, description, banner, ticket, hall, single races or a championship, its car rules,
 // prizes, opponents and races); a race (course, laps, the drivers' skill, its own opponents or the event's, how many race you,
-// the start, tire wear, the grid and your place on it); a lineup (the event's opponents, or a race's own) and a car of it (the
+// the start, tire wear, fuel usage, the grid and your place on it); a lineup (the event's opponents, or a race's own) and a car of it (the
 // car, its version: as sold, as one of the disc's races fields it, or tuned with parts of your choice; its color and place in
 // the list); the prizes (per place, the champion's bonus, a prize car); a championship's points; the car rules and the list of
-// the cars allowed. "Put back" on an editing page restores what the page opened on.
+// the cars allowed. Each subpage can undo its own edits.
 //
 // Export .zip writes the event as a mod of its own (formats/db/mod_events.h mod_event_zip) that the Mods page installs.
 
+#include "gt4r/race/car_liveries.h"
 #include "gt4r/app/app.h"
+#include "gt4r/app/screen_campaign_creator.h"
+#include "gt4r/campaign/edit_event.h"
 #include "gt4r/app/car_picker.h"
+#include "gt4r/app/car_icon.h"
 #include "gt4r/app/course_picker.h"
+#include "gt4r/app/lobby_side.h"
 #include "gt4r/app/page.h"
 #include "gt4r/app/text_field.h"
 
@@ -48,7 +53,6 @@ using gt3r::data::ModEventRace;
 using gt3r::data::ModEventTune;
 
 constexpr const char* kModId = "my_events";
-constexpr int kMaxGridPlaces = 6; // a championship's points: a place each
 constexpr size_t kMaxPool = 32;
 constexpr int kMaxLaps = 99;
 constexpr u32 kPrizeStep = 500;
@@ -114,15 +118,19 @@ struct EventPicture {
         removed = false;
         return true;
     }
-    void draw(SDL_Renderer* renderer, const SDL_FRect& dst) {
+    void draw(SDL_Renderer* renderer, const SDL_FRect& dst, std::string_view campaign = {}, std::string_view title = {}) {
         if (tex_dirty) {
             tex_dirty = false;
-            if (std::optional<Bytes> b = bytes()) try {
+            const auto upload = [&](const auto& img) {
+                tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
+                if (tex) SDL_UpdateTexture(tex, nullptr, img.rgba.data(), int(img.width * 4)), SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
+            };
+            try {
+                if (std::optional<Bytes> b = bytes()) {
                     const gt3r::PngImage img = gt3r::decode_png(*b, 4096);
-                    tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
-                    if (tex) SDL_UpdateTexture(tex, nullptr, img.rgba.data(), int(img.width * 4)), SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
-                } catch (const std::exception&) {
-                }
+                    upload(img);
+                } else if (!campaign.empty()) upload(campaign_event_art(campaign, title, w, h, *suffix != 0));
+            } catch (const std::exception&) {}
         }
         if (tex) SDL_RenderTexture(renderer, tex, nullptr, &dst);
     }
@@ -130,28 +138,71 @@ struct EventPicture {
 
 class EventCreatorScreen : public Screen {
 public:
-    explicit EventCreatorScreen(App& app) : app_(app) {
+    explicit EventCreatorScreen(App& app, std::optional<campaign::EventEdit> edit = {}, bool prizes = false)
+        : app_(app), campaign_(std::move(edit)), mods_seen_(app.mods_generation()) {
         db::SpecDb* sdb = app.db();
         if (!sdb || !app.vfs()) throw FormatError("This disc's database is not read yet.");
         if (sdb->prologue()) throw FormatError("Gran Turismo 4 Prologue has no Gran Turismo mode to add events to.");
         language_ = menus_config(app, "boot").language;
         cars_ = CarCatalog::of(app);
         read_disc(app);
-        read_events();
-        pages_.emplace_back(Page::List);
+        if (campaign_) {
+            const auto& edit = *campaign_;
+            if (edit.create) {
+                new_event();
+                ed_.title = "My " + edit.id;
+                std::replace(ed_.title.begin(), ed_.title.end(), '_', ' ');
+                ed_.field = {{cars_->find("civic_sir2_92") ? "civic_sir2_92" : cars_->cars().front().label, 0xFFFFFFFFu}};
+            } else {
+                ed_ = edit.opened;
+                if (!edit.original.empty()) {
+                    const auto stem = edit.original.substr(0, edit.original.rfind('_'));
+                    disc_banner_ = "piece/event_flyer/" + stem + ".img";
+                    if (!app.vfs()->exists(disc_banner_)) disc_banner_ = "piece/event_flyer/ts_" + stem + ".img";
+                    if (!app.vfs()->exists(disc_banner_)) disc_banner_.clear();
+                }
+                auto picture = [&](const std::string& name) {
+                    if (edit.reference() || name.empty()) return name;
+                    return campaign::in_package(edit.draft->manifest.root, name) ? edit.draft->manifest.root + "/" + name : std::string();
+                };
+                banner_.open(picture(ed_.picture)), ticket_.open(picture(ed_.icon));
+                open_now(prizes ? Page::Prizes : Page::Event);
+            }
+            id_ = edit.id, ed_.league = edit.hall;
+        } else {
+            read_events();
+            pages_.emplace_back(Page::List);
+        }
     }
 
     ~EventCreatorScreen() override {
+        car_preview_.reset();
+        if (campaign_) return;
         if (dirty_ && pages_.size() > 1) persist();
-        flush();
+        if (saved_) app_.rescan_mods(); // (the mods read again, once the creator closes: Gran Turismo mode lists the events)
     }
 
     bool landscape_ui() const override { return true; }
     void update(App& app, double dt) override {
+        if (mods_seen_ != app.mods_generation()) {
+            mods_seen_ = app.mods_generation();
+            pages_.back().rows.close_choices();
+            car_preview_.reset();
+            course_preview_.reset();
+            disc_picture_.reset();
+            menus_.reset();
+            fits_.clear();
+            try {
+                cars_ = CarCatalog::of(app);
+                if (pages_.back().kind == Page::List) read_events();
+            } catch (const std::exception& e) {
+                note_ = e.what();
+            }
+        }
         if (question_.open()) return question_.update(app);
         if (typing_ != Typing::None) return edit_text(app);
-        take_files(app);
-        if (pages_.size() > 1 && dirty_) persist();
+        take_files();
+        if (!campaign_ && pages_.size() > 1 && dirty_) persist();
         PageState& p = pages_.back();
         build(p);
         const int was = p.rows.selected;
@@ -160,7 +211,8 @@ public:
             for (const auto& a : app.pointer()) details_.input(a);
         }
         const auto done = p.rows.update(app);
-        if (p.kind == Page::List && p.rows.selected != was) details_.jump(0);
+        if (p.rows.selected != was && (p.kind == Page::List || p.kind == Page::Pool || p.kind == Page::Lineups || p.kind == Page::Event))
+            details_.jump(0);
         if (go_) {
             const std::function<void()> go = std::exchange(go_, {});
             go();
@@ -180,28 +232,40 @@ public:
             page_header(app, ui, "EVENT CREATOR", typing_label_);
             return field_.draw(ui);
         }
-        page_header(app, ui, "Event creator", title(p));
+        const bool save = campaign_ && pages_.size() == 1;
+        gt3r::UiRect save_button;
+        if (campaign_) {
+            gt3r::UiRect back;
+            if (save) save_button = {ui.safe().right() - 148, ui.safe().y, 144, ui.header_height()};
+            const bool compact = save && ui.safe().w < 600;
+            const bool compact_prizes = compact && p.kind == Page::Prizes;
+            const auto heading = compact_prizes ? "Prizes" : compact ? ed_.title : title(p);
+            gt3r::menu_header(ui, heading, compact_prizes ? ed_.title : campaign_->draft->manifest.name, &back, "Back", save_button.x);
+            app.set_back_button(back);
+        } else page_header(app, ui, "Event creator", title(p));
         auto area = gt3r::menu_body(ui);
         if (typing_ != Typing::None) area = gt3r::menu_message(ui, area, typing_label_ + "   " + field_.text + "_");
         else if (!note_.empty()) area = gt3r::menu_message(ui, area, note_);
         const float w = std::clamp(area.w * .36f, 170.0f, 335.0f);
         area.w -= w;
-        p.rows.render(ui, area);
+        p.rows.render(ui, area, true, p.save_row, save_button);
         side(app, ui, p, {area.right(), area.y, w, area.h});
-        ui.footer(p.rows.hint() + "   {Triangle} Back");
+        ui.footer(p.rows.hint() + (save && dirty_ && !p.rows.choosing() ? "   {Triangle} Save and return" : "   {Triangle} Back"));
         p.rows.overlay(ui);
         if (question_.open()) question_.render(ui);
     }
 
 private:
-    enum class Page { List, Event, Race, Pool, Entry, Prizes, Points, Rules, Allowed };
+    enum class Page { List, Event, Race, Lineups, Pool, Entry, Prizes, Points, Rules, Allowed };
     enum class Typing { None, Title, Description, Sum };
     struct PageState {
         Page kind = Page::List;
-        int race = -1;  // Race, Pool (-1: the event's opponents)
+        int race = -1;  // Race, selected lineup, Pool or Entry (-1: the event's opponents)
         int entry = -1; // Entry
         PageRows rows;
-        std::optional<gt3r::data::ModEventDef> opened; // the event as an editing page found it (Put back)
+        int save_row = -1, first_opponent = 0, lineup_row = -1;
+        size_t prize_preview = 0;
+        std::optional<db::EventDefinition> opened; // the event as an editing page found it
         explicit PageState(Page k = Page::List, int r = -1, int e = -1) : kind(k), race(r), entry(e) {}
     };
     struct Version {
@@ -238,33 +302,43 @@ private:
                             }
                             break;
                         }
-        // What the disc's races pay at most (the limit for an event's prizes), and whether any race has tire wear.
+        // What the disc's races pay at most (the limit for an event's prizes).
         for (const std::string& label : rows.labels())
             if (std::optional<db::RaceEvent> e = rows.event(label)) {
                 for (size_t k = 0; k < 6; ++k) max_prize_ = std::max<u32>(max_prize_, u32(e->prize[k]) * 100);
                 max_bonus_ = std::max<u32>(max_bonus_, u32(std::max<s16>(e->prize_x2c, 0)) * 100);
-                if (e->bytes.size() > 0x4F && e->bytes[0x4F]) wear_ = true;
             }
         if (!max_prize_) max_prize_ = 100000;
         if (!max_bonus_) max_bonus_ = 100000;
-        // The first race of each hall: a new event's opponents.
-        for (int h = 0; h < 3; ++h) {
-            const char* code = h == 0 ? "am_sunday_0001" : h == 1 ? "pr_clubman_0001" : "ex_gtallstar_1001";
-            if (std::optional<db::RaceEvent> e = rows.event(code))
-                for (const db::Opponent& o : rows.pool(*e))
-                    if (!o.enemy.empty() && cars_->find(o.car)) hall_field_[h].push_back({o.enemy, o.paint < 0 ? 0xFFFFFFFFu : u32(o.paint)});
-        }
+        // The Beginner hall's first race: a new event's opponents.
+        if (std::optional<db::RaceEvent> e = rows.event("am_sunday_0001"))
+            for (const db::Opponent& o : rows.pool(*e))
+                if (!o.enemy.empty() && cars_->find(o.car)) new_field_.push_back({o.enemy, o.paint < 0 ? 0xFFFFFFFFu : u32(o.paint)});
         if (const db::Table* t = app.db()->table("ALLOW_ENTRY")) list_room_ = t->row_size() / 8;
     }
 
     std::string mod_dir() const { return app_.mods_dir() + "/" + kModId; }
+    // A car's own paints' names (the catalog's list goes on with its liveries).
+    std::vector<std::string> own_paints(const std::string& car) {
+        const std::vector<CarCatalog::Paint>& all = cars_->paints(car);
+        const int own = gt3r::race::custom_paints()->disc_count(gt3r::to_lower(car));
+        std::vector<std::string> out;
+        for (size_t i = 0; i < all.size() && (own <= 0 || i < size_t(own)); ++i) out.push_back(all[i].name);
+        return out;
+    }
+    // (a prize car's livery goes to the file by its name: its number changes as others are installed)
+    db::PaintName paint_name() {
+        return [this](const std::string& car, int paint) { return race::livery_pick_name(car, own_paints(car), paint); };
+    }
     void read_events() {
         std::vector<std::string> failed;
-        events_ = db::read_mod_event_folder(mod_dir(), &failed);
+        events_ = db::read_mod_event_folder(mod_dir(), &failed, [this](const std::string& car, const std::string& name) {
+            return race::pick_named(car, own_paints(car), name);
+        });
         for (const std::string& f : failed) LOG_WARN("Event creator: %s", f.c_str());
     }
 
-    // The menus, for what the course data says (its field) and the game's championship points.
+    // The menus, for the game's championship points.
     menu::Runtime* menus() {
         if (!menus_) try {
                 gt3r::Vfs* vfs = app_.vfs();
@@ -275,8 +349,6 @@ private:
             }
         return menus_.get();
     }
-    // The opponents a race may draw: 31 for a single race, 5 for a championship.
-    int course_room() const { return db::mod_race_opponent_room(ed_.championship); }
     int game_points(int place) {
         if (menu::Runtime* rt = menus()) return rt->points_for_place(place);
         return 0;
@@ -312,18 +384,25 @@ private:
         if (is_tune(c)) return out + ", tuned";
         if (enemy_car_.count(c.label))
             for (const Version& v : versions(entry_car(c)))
-                if (v.label == c.label) return out + ", " + v.name.substr(6);
+                if (v.label == c.label && v.name.substr(6) != ed_.title) return out + ", " + v.name.substr(6);
         return out;
     }
     std::string paint_name(const std::string& car, u32 paint) {
-        if (paint == 0xFFFFFFFFu) return "Drawn at the start";
-        const std::vector<CarCatalog::Paint>& p = cars_->paints(car);
-        return paint < p.size() ? p[paint].name : "Color " + std::to_string(paint + 1);
+        if (paint == 0xFFFFFFFFu) return "Random at race start";
+        if (const auto* ref = ed_.paint(paint); ref && (car != ref->car || ref->pick() < 0))
+            return "Missing " + ref->id + " (color " + std::to_string(ref->finish + 1) + ")";
+        const int pick = ed_.pick(paint);
+        const int place = cars_->place(car, pick);
+        return place >= 0 ? cars_->paints(car)[size_t(place)].name : "Color " + std::to_string(pick + 1);
     }
 
     // The lineup a Pool or Entry page edits: the event's opponents (race -1) or a race's own.
     std::vector<ModEventCar>& pool(int race) { return race < 0 || race >= int(ed_.races.size()) ? ed_.field : ed_.races[size_t(race)].opponents; }
     const std::vector<ModEventCar>& race_pool(const ModEventRace& r) const { return !ed_.championship && !r.opponents.empty() ? r.opponents : ed_.field; }
+    size_t race_lineups() const {
+        if (ed_.championship) return 0;
+        return size_t(std::count_if(ed_.races.begin(), ed_.races.end(), [](const auto& race) { return !race.opponents.empty(); }));
+    }
     int racing_you(const ModEventRace& r) {
         const int most = db::mod_race_opponent_room(ed_.championship);
         const int n = r.cars >= 0 ? r.cars : std::min(int(race_pool(r).size()), gt3r::data::ModEventDef::kDefaultOpponents);
@@ -339,14 +418,20 @@ private:
         const std::string t = ed_.title;
         switch (p.kind) {
         case Page::List: return "GT Mode events";
-        case Page::Event: return t;
-        case Page::Race: return t + ": race " + std::to_string(p.race + 1);
-        case Page::Pool: return t + (p.race < 0 ? std::string(": opponents") : ": race " + std::to_string(p.race + 1) + ", its cars");
-        case Page::Entry: return t + ": an opponent";
-        case Page::Prizes: return t + ": prizes";
-        case Page::Points: return t + ": points";
-        case Page::Rules: return t + ": car rules";
-        case Page::Allowed: return t + ": cars allowed";
+        case Page::Event:
+            if (!campaign_) return t;
+            return (campaign_->create ? "New event" : campaign_->reference() ? "Edit event" : "Edit shared event") + ("  /  " + t);
+        case Page::Race: return t + "  /  Race " + std::to_string(p.race + 1);
+        case Page::Lineups: return t + "  /  Opponents";
+        case Page::Pool:
+        case Page::Entry:
+            if (p.kind == Page::Pool && p.race < 0 && race_lineups()) return t + "  /  Default lineup";
+            return t + (p.race < 0 ? "" : "  /  Race " + std::to_string(p.race + 1)) +
+                (p.kind == Page::Pool ? "  /  Opponents" : "  /  Opponent " + std::to_string(p.entry + 1));
+        case Page::Prizes: return t + "  /  Prizes";
+        case Page::Points: return t + "  /  Points";
+        case Page::Rules: return t + "  /  Entry rules";
+        case Page::Allowed: return t + "  /  Allowed cars";
         }
         return t;
     }
@@ -358,6 +443,7 @@ private:
         case Page::List: return build_list(r);
         case Page::Event: return build_event(r);
         case Page::Race: return build_race(r, p.race);
+        case Page::Lineups: return build_lineups(p);
         case Page::Pool: return build_pool(r, p.race);
         case Page::Entry: return build_entry(r, p.race, p.entry);
         case Page::Prizes: return build_prizes(r);
@@ -388,19 +474,33 @@ private:
     std::string destination(const std::string& league) const { return db::mod_event_destination(league, league_maker(league)); }
 
     void build_event(PageRows& r) {
-        r.action("Title", ed_.title, "type it", [this] { type(Typing::Title, "Title", ed_.title); });
-        r.action("Description", ed_.description.empty() ? std::string("None") : ed_.description, "type it",
+        if (campaign_) r.heading("Event details");
+        r.action("Title", ed_.title, "Edit title", [this] { type(Typing::Title, "Title", ed_.title); });
+        r.action("Description", ed_.description.empty() ? std::string("None") : ed_.description, "Edit description",
                  [this] { type(Typing::Description, "Description", ed_.description); });
-        PageRow& banner = r.action("Banner", banner_.state(), "choose a picture (PNG, 640 x 285 shown)", [this] { picking_icon_ = false, picture_window_.open_file(app_, kPngFilters, 1); });
+        const auto artwork = [&](const EventPicture& picture) {
+            if (campaign_ && !picture.has()) return std::string(disc_banner_.empty() ? "Automatic" : "Disc artwork");
+            return picture.state();
+        };
+        PageRow& banner = r.action("Banner", artwork(banner_), "Choose a PNG (640 x 285)", [this] { picking_icon_ = false, picture_window_.open_file(app_, kPngFilters, 1); });
         if (banner_.has()) banner.other = [this] {
             question_.ask("Remove banner?", {ed_.title, "The event's banner file will be removed."}, "Remove", "Cancel",
                           [this] { banner_.remove(), dirty_ = true; });
         }, banner.other_hint = "Remove banner";
-        PageRow& ticket = r.action("Ticket", ticket_.state(), "choose a picture (PNG, 296 x 132 shown)", [this] { picking_icon_ = true, picture_window_.open_file(app_, kPngFilters, 1); });
+        PageRow& ticket = r.action("Menu ticket", artwork(ticket_), "Choose a PNG (296 x 132)", [this] { picking_icon_ = true, picture_window_.open_file(app_, kPngFilters, 1); });
         if (ticket_.has()) ticket.other = [this] {
             question_.ask("Remove ticket?", {ed_.title, "The event's ticket file will be removed."}, "Remove", "Cancel",
                           [this] { ticket_.remove(), dirty_ = true; });
         }, ticket.other_hint = "Remove ticket";
+        if (campaign_) {
+            r.info("Hall", destination(ed_.league));
+        } else build_destination(r);
+        if (campaign_ && campaign_->reference()) r.info("Format", ed_.championship ? "Championship" : "Single races");
+        else r.choice("Format", {"Single races", "Championship"}, ed_.championship ? 1 : 0, [this](size_t i) { ed_.championship = i == 1, dirty_ = true; });
+        build_event_settings(r);
+    }
+
+    void build_destination(PageRows& r) {
         const db::ModEventHall hall = db::mod_event_hall(ed_.league);
         std::map<std::string, std::string> dealers;
         for (const auto& car : cars_->cars())
@@ -416,21 +516,37 @@ private:
             dealers.emplace(ed_.league, destination(ed_.league));
             r.pick("Dealer", {dealers.begin(), dealers.end()}, ed_.league, [this](const std::string& key) { ed_.league = key, dirty_ = true; });
         }
-        r.choice("Format", {"Single races", "Championship"}, ed_.championship ? 1 : 0, [this](size_t i) { ed_.championship = i == 1, dirty_ = true; });
-        r.action("Car rules", rules_summary(), "which cars may enter", [this] { open(Page::Rules); });
-        r.action("Prizes", money(ed_.prizes[0]) + " for 1st", "the prize money and a prize car", [this] { open(Page::Prizes); });
-        r.action("Opponents", count_of(ed_.field.size(), "car", "cars"),
-                 ed_.championship ? "the cars of the championship's field" : "the cars a race without its own lineup draws from",
-                 [this] { open(Page::Pool, -1); });
+    }
+
+    void campaign_actions(PageRows& r) {
+        pages_.back().save_row = int(r.rows.size());
+        r.action("Save and return", "", "Save to this campaign", [this] { go_ = [this] { back(); }; });
+        if (!dirty_) return;
+        r.action("Discard changes", "", "Leave the campaign unchanged", [this] {
+            question_.ask("Discard changes?", {ed_.title}, "Discard", "Cancel", [this] { dirty_ = false, app_.pop(); });
+        });
+    }
+
+    void build_event_settings(PageRows& r) {
+        if (campaign_) r.heading("Race settings");
+        r.action("Car rules", rules_summary(), "Choose which cars may enter", [this] { open(Page::Rules); });
+        r.action("Prizes", money(ed_.prizes[0]) + " for 1st", "Edit prize money and prize cars", [this] { open(Page::Prizes); });
+        const auto separate = race_lineups();
+        pages_.back().lineup_row = int(r.rows.size());
+        r.action("Opponents", separate ? "Set per race" : count_of(ed_.field.size(), "car", "cars"),
+                 separate ? "Choose a lineup to edit" : "Edit opponents and liveries",
+                 [this, separate] { open(separate ? Page::Lineups : Page::Pool); });
         r.heading("Races");
         for (size_t k = 0; k < ed_.races.size(); ++k) {
             const ModEventRace& race = ed_.races[k];
             const bool own = !ed_.championship && !race.opponents.empty();
-            r.action("Race " + std::to_string(k + 1), course_name(race.course) + ", " + count_of(size_t(race.laps), "lap", "laps") + (own ? ", own cars" : ""),
-                     "its course, laps and opponents", [this, k] { open(Page::Race, int(k)); });
+            const auto minutes = ed_.limits.time_limit(k);
+            const auto length = minutes ? std::to_string(minutes) + " min" : count_of(size_t(race.laps), "lap", "laps");
+            r.action("Race " + std::to_string(k + 1), course_name(race.course) + ", " + length + (own ? ", custom lineup" : ""),
+                     "Edit track, race length and opponents", [this, k] { open(Page::Race, int(k)); });
         }
-        if (int(ed_.races.size()) < ModEventDef::kMaxRaces)
-            r.action("Add a race", "", "up to " + std::to_string(ModEventDef::kMaxRaces), [this] {
+        if ((!campaign_ || !campaign_->reference()) && int(ed_.races.size()) < (campaign_ ? 99 : ModEventDef::kMaxRaces))
+            r.action("Add a race", "", "up to " + std::to_string(campaign_ ? 99 : ModEventDef::kMaxRaces), [this] {
                 go_ = [this] {
                     ModEventRace race;
                     race.course = ed_.races.empty() ? courses_.front().label : ed_.races.back().course;
@@ -439,6 +555,7 @@ private:
                     ed_.races.push_back(race), dirty_ = true;
                 };
             });
+        if (campaign_) return campaign_actions(r);
         r.heading("");
         r.action("Export .zip", "", "save it as a mod others install from the Mods page", [this] {
             if (lacks_opponents()) return void(note_ = "Choose its opponents first.");
@@ -454,7 +571,7 @@ private:
     void build_race(PageRows& r, int k) {
         if (k < 0 || k >= int(ed_.races.size())) return;
         ModEventRace& race = ed_.races[size_t(k)];
-        r.action("Course", course_name(race.course), "choose another", [this, k] {
+        r.action("Course", course_name(race.course), "Choose a track", [this, k] {
             go_ = [this, k] {
                 app_.push(make_course_picker(app_, "Event creator", courses_, ed_.races[size_t(k)].course,
                     [this, k](const std::string& course) {
@@ -483,61 +600,102 @@ private:
                 r.choice("Laps", laps, size_t(std::clamp(race.laps, 1, kMaxLaps) - 1), [&race, this](size_t i) { race.laps = int(i) + 1, dirty_ = true; });
             }
         }
-        r.choice("Skill", {"The hall's", "Easy", "Normal", "Hard"}, size_t(std::clamp(race.skill, -1, 2) + 1),
+        r.choice("Opponent skill", {"Hall default", "Easy", "Normal", "Hard"}, size_t(std::clamp(race.skill, -1, 2) + 1),
                  [&race, this](size_t i) { race.skill = int(i) - 1, dirty_ = true; });
         if (!ed_.championship) {
-            r.choice("Opponents", {"The event's", "Its own cars"}, race.opponents.empty() ? 0 : 1, [&race, this](size_t i) {
+            r.choice("Lineup", {"Event default", "Custom for this race"}, race.opponents.empty() ? 0 : 1, [&race, this](size_t i) {
                 if (i == 1 && race.opponents.empty()) race.opponents = ed_.field;
                 if (i == 0) race.opponents.clear();
                 dirty_ = true;
             });
             if (!race.opponents.empty())
-                r.action("Its cars", count_of(race.opponents.size(), "car", "cars"), "the cars this race draws from", [this, k] { open(Page::Pool, k); });
+                r.action("Race opponents", count_of(race.opponents.size(), "car", "cars"), "Edit the lineup for this race", [this, k] { open(Page::Pool, k); });
         }
         {
             const int most = db::mod_race_opponent_room(ed_.championship), now = racing_you(race);
             std::vector<std::string> counts{"None"};
             for (int n = 1; n <= most; ++n) counts.push_back(count_of(size_t(n), "car", "cars"));
-            r.choice("Racing you", counts, size_t(now), [&race, this](size_t i) { race.cars = int(i), dirty_ = true; });
+            r.choice("Opponents per race", counts, size_t(now), [&race, this](size_t i) { race.cars = int(i), dirty_ = true; });
         }
-        r.choice("Start", {"The course's", "Standing", "Rolling"}, size_t(std::clamp(race.start, -1, 1) + 1),
+        r.choice("Start", {"Track default", "Standing", "Rolling"}, size_t(std::clamp(race.start, -1, 1) + 1),
                  [&race, this](size_t i) { race.start = int(i) - 1, dirty_ = true; });
-        if (wear_)
-            r.choice("Tire wear", {"The hall's", "Off", "On"}, size_t(std::clamp(race.wear, -1, 1) + 1),
-                     [&race, this](size_t i) { race.wear = int(i) - 1, dirty_ = true; });
-        if (race.cars != 0) {
-            r.choice("Grid", {"The game's", "As listed"}, race.grid == 1 ? 1 : 0, [&race, this](size_t i) { race.grid = int(i), dirty_ = true; });
-            r.choice("Your place", {"Last", "1st (pole)"}, race.place == 1 ? 1 : 0, [&race, this](size_t i) { race.place = int(i), dirty_ = true; });
+        {
+            // (choosing a tire wear scale clears the race's tire_wear key)
+            const auto choice = [&](const char* label, const auto& choices, int& scale, auto name, auto of, bool wear) {
+                std::vector<std::string> labels;
+                size_t at = 0;
+                for (size_t i = 0; i < std::size(choices); ++i) {
+                    labels.push_back(name(choices[i]));
+                    if (of(choices[i]) == scale) at = i;
+                }
+                r.choice(label, labels, at, [this, &race, &scale, &choices, of, wear](size_t i) {
+                    scale = of(choices[i]), dirty_ = true;
+                    if (wear) race.wear = -1;
+                });
+            };
+            choice("Tire wear", kTireWearChoices, race.tire_wear_scale, tire_wear_label, tire_wear_scale_of, true);
+            choice("Fuel usage", kFuelUsageChoices, race.fuel_usage_scale, fuel_usage_label, fuel_usage_scale_of, false);
+        }
+        if (const int opponents = racing_you(race); opponents > 0) {
+            r.choice("Grid order", {"Game default", "As listed"}, race.grid == 1 ? 1 : 0, [&race, this](size_t i) { race.grid = int(i), dirty_ = true; });
+            std::vector<std::string> places{"Last", "1st (pole)"};
+            for (int n = 2; n <= opponents; ++n) places.push_back(ordinal(n));
+            r.choice("Player start position", places, race.place > 0 && race.place <= opponents ? size_t(race.place) : 0,
+                     [&race, this](size_t i) { race.place = int(i), dirty_ = true; });
         }
         r.heading("");
         put_back_row(r);
+        if (campaign_ && campaign_->reference()) return;
         r.action("Remove race", "", "remove", [this, k] {
             if (ed_.races.size() <= 1) return void(note_ = "An event needs at least one race.");
             question_.ask("Remove race?", {ed_.title, course_name(ed_.races[size_t(k)].course)}, "Remove", "Cancel", [this, k] {
                 ed_.races.erase(ed_.races.begin() + k), dirty_ = true;
+                if (campaign_ && size_t(k) < campaign_->rounds.size()) campaign_->rounds.erase(campaign_->rounds.begin() + k);
                 if (size_t(k) < ed_.limits.time_limits.size()) ed_.limits.time_limits.erase(ed_.limits.time_limits.begin() + k);
                 pages_.pop_back();
             });
         });
     }
 
+    void build_lineups(PageState& p) {
+        auto& rows = p.rows;
+        p.race = -1;
+        rows.heading("Race lineups");
+        for (size_t i = 0; i < ed_.races.size(); ++i) {
+            const auto& race = ed_.races[i];
+            if (race.opponents.empty()) continue;
+            rows.action("Race " + std::to_string(i + 1) + "  /  " + course_name(race.course),
+                        count_of(race.opponents.size(), "car", "cars"), "Edit opponents and liveries for this race",
+                        [this, i] { open(Page::Pool, int(i)); });
+            if (rows.selected == int(rows.rows.size()) - 1) p.race = int(i);
+        }
+        const size_t shared = ed_.races.size() - race_lineups();
+        rows.heading("Event default");
+        rows.action("Default lineup", shared ? count_of(shared, "race", "races") : "Unused",
+                    "Edit opponents for races that use the event default", [this] { open(Page::Pool); });
+    }
+
     void build_pool(PageRows& r, int race) {
         std::vector<ModEventCar>& p = pool(race);
         if (p.size() < kMaxPool)
-            r.action("Add a car", "", "choose a car, then its version and color", [this, race] {
+            r.action("Add opponent", "", "Choose a car and livery", [this, race] {
                 go_ = [this, race] {
                     CarPickerOptions o;
+                    o.filter = &car_filter_;
                     o.title = "Opponent";
                     app_.push(make_car_picker(app_, cars_, o, [this, race](const PickedCar& c) {
                         std::vector<ModEventCar>& q = pool(race);
                         if (q.size() >= kMaxPool) return;
-                        q.push_back({c.label, u32(c.paint)}), dirty_ = true;
+                        q.push_back({c.label, ed_.select_paint(c.label, c.paint)}), dirty_ = true;
                         open_now(Page::Entry, race, int(q.size()) - 1);
                     }));
                 };
             });
+        r.heading(race >= 0 ? "Race lineup" : ed_.championship ? "Championship lineup" : "Default lineup");
+        pages_.back().first_opponent = int(r.rows.size());
+        if (!p.empty() && r.selected < 0) r.selected = pages_.back().first_opponent;
         for (size_t i = 0; i < p.size(); ++i)
-            r.action(std::to_string(i + 1) + ".", entry_name(p[i]), "its version, color and place in the list", [this, race, i] { open(Page::Entry, race, int(i)); });
+            r.action(std::to_string(i + 1) + ".", entry_name(p[i]) + (p[i].color == 0xFFFFFFFFu ? "" : ", " + paint_name(entry_car(p[i]), p[i].color)), "Edit car, livery and position", [this, race, i] { open(Page::Entry, race, int(i)); });
         r.heading("");
         put_back_row(r);
     }
@@ -550,10 +708,11 @@ private:
         r.action("Car", cars_->name(car), "choose another (as sold)", [this, race, i, car, color = c.color] {
             go_ = [this, race, i, car, color] {
                 CarPickerOptions o;
+                o.filter = &car_filter_;
                 o.title = "Opponent";
-                o.now = {car, color == 0xFFFFFFFFu ? -1 : int(color)};
+                o.now = {car, ed_.pick(color)};
                 app_.push(make_car_picker(app_, cars_, o, [this, race, i](const PickedCar& pc) {
-                    if (i < int(pool(race).size())) pool(race)[size_t(i)] = {pc.label, u32(pc.paint)}, dirty_ = true;
+                    if (i < int(pool(race).size())) pool(race)[size_t(i)] = {pc.label, ed_.select_paint(pc.label, pc.paint)}, dirty_ = true;
                 }));
             };
         });
@@ -563,22 +722,27 @@ private:
             if (is_tune(c) ? vs[k].label == "tune:" : vs[k].label == c.label) vi = k;
         std::vector<std::string> names;
         for (const Version& v : vs) names.push_back(v.name);
-        r.choice("Version", names, vi, [this, &c, vs, car](size_t k) {
+        r.choice("Car setup", names, vi, [this, &c, vs, car](size_t k) {
             const std::string& l = vs[k].label;
             c.label = l.empty() ? car : l == "tune:" ? "tune:" + new_tune(car) : l;
             dirty_ = true;
         });
         {
             const std::vector<CarCatalog::Paint>& paints = cars_->paints(car);
-            std::vector<std::string> pn = {"Drawn at the start"};
+            std::vector<std::string> pn = {"Random at race start"};
             for (const CarCatalog::Paint& pt : paints) pn.push_back(pt.name);
-            const size_t now = c.color == 0xFFFFFFFFu ? 0 : std::min<size_t>(c.color + 1, pn.size() - 1);
-            r.choice("Color", pn, now, [this, &c](size_t k) { c.color = k == 0 ? 0xFFFFFFFFu : u32(k - 1), dirty_ = true; });
+            const auto* ref = ed_.paint(c.color);
+            const int place = ref && (ref->car != car || ref->pick() < 0) ? -1 : cars_->place(car, ed_.pick(c.color));
+            size_t now = size_t(place + 1);
+            if (!now && c.color != 0xFFFFFFFFu) now = pn.size(), pn.push_back(paint_name(car, c.color));
+            r.choice("Color / livery", pn, now, [this, &c, car, count = paints.size()](size_t k) {
+                if (k <= count) c.color = ed_.select_paint(car, cars_->pick(car, int(k) - 1)), dirty_ = true;
+            });
         }
         if (p.size() > 1) {
             std::vector<std::string> places;
             for (size_t k = 1; k <= p.size(); ++k) places.push_back(std::to_string(k) + " of " + std::to_string(p.size()));
-            r.choice("In the list", places, size_t(i), [this, race, i](size_t to) {
+            r.choice("List position", places, size_t(i), [this, race, i](size_t to) {
                 std::vector<ModEventCar>& q = pool(race);
                 const ModEventCar moved = q[size_t(i)];
                 q.erase(q.begin() + i), q.insert(q.begin() + long(to), moved);
@@ -587,7 +751,7 @@ private:
         }
         if (is_tune(c))
             if (ModEventTune* t = tune(c.label.substr(5))) {
-                r.heading("Its parts");
+                r.heading("Tuning parts");
                 db::SpecDb* sdb = app_.db();
                 for (const db::ModTuneCategory& cat : db::mod_tune_categories()) {
                     std::vector<std::pair<std::string, std::string>> offered;
@@ -630,29 +794,31 @@ private:
         return name;
     }
 
-    PageRow& sum_row(PageRows& r, std::string label, u32& v, u32 cap) {
-        PageRow& row = r.action(std::move(label), money(v), "type a sum", [this, &v, cap] { type_sum(&v, cap); });
+    void sum_row(PageRows& r, std::string label, u32& v, u32 cap) {
+        PageRow& row = r.action(std::move(label), money(v), "Enter an amount", [this, &v, cap] { type_sum(&v, cap); });
         row.kind = PageRow::Kind::Choice;
         row.change = [this, &v, cap](int d) {
             v = u32(std::clamp<s64>(s64(v) + d * s64(kPrizeStep), 0, cap)), dirty_ = true;
         };
-        return row;
     }
 
     void build_prizes(PageRows& r) {
+        if (campaign_) r.heading(ed_.races.size() > 1 ? "Prize money per race" : "Prize money");
         for (size_t k = 0; k < 6; ++k) sum_row(r, ordinal(int(k) + 1) + " place", ed_.prizes[k], max_prize_);
         if (ed_.championship) {
             sum_row(r, "Champion's bonus", ed_.bonus, max_bonus_);
-            r.action("Points", points_summary(), "the points each place scores", [this] { open(Page::Points); });
+            r.action("Points system", points_summary(), "the points each place scores", [this] { open(Page::Points); });
         }
         const std::string won = ed_.championship ? "winning the championship" : ed_.races.size() == 1 ? "winning the race" : "winning every race";
+        if (campaign_) r.heading(ed_.championship ? "Win the championship" : ed_.races.size() == 1 ? "Win the race" : "Win every race");
         // Two to four cars go to the roulette (menu/prize_roulette.h), which draws one at every win; single races of more than
         // one race give one car.
         const size_t room = ed_.prize_room();
         auto choose = [this](size_t at) {
             go_ = [this, at] {
                 CarPickerOptions o;
-                o.title = "Prize car";
+                o.filter = &car_filter_;
+                o.title = "Prize car", o.factory_only = campaign_.has_value();
                 if (at < ed_.prize_cars.size()) o.now = {ed_.prize_cars[at].car, ed_.prize_cars[at].paint};
                 app_.push(make_car_picker(app_, cars_, o, [this, at](const PickedCar& c) {
                     if (at < ed_.prize_cars.size()) ed_.prize_cars[at] = {c.label, c.paint};
@@ -662,7 +828,10 @@ private:
             };
         };
         const bool several = ed_.prize_cars.size() > 1 && room > 1;
+        pages_.back().prize_preview = 0;
         for (size_t i = 0; i < std::min(ed_.prize_cars.size(), room); ++i) {
+            const auto row = int(r.rows.size());
+            if (r.selected == row || r.selected == row + 1) pages_.back().prize_preview = i;
             const ModEventPrize& prize = ed_.prize_cars[i];
             PageRow& car = r.action(several ? "Prize car " + std::to_string(i + 1) : "Prize car", cars_->name(prize.car),
                                     several ? "Change prize car" : "Choose a car for " + won, [choose, i] { choose(i); });
@@ -672,32 +841,48 @@ private:
             };
             car.other_hint = "Remove prize car";
             std::vector<std::string> pn = {"Random"};
-            for (const CarCatalog::Paint& pt : cars_->paints(prize.car)) pn.push_back(pt.name);
-            r.choice("Its color", pn, size_t(std::clamp(prize.paint + 1, 0, int(pn.size()) - 1)),
-                     [this, i](size_t k) { ed_.prize_cars[i].paint = int(k) - 1, dirty_ = true; });
+            for (const CarCatalog::Paint& pt : cars_->paints(prize.car))
+                if (!campaign_ || !pt.custom) pn.push_back(pt.name);
+            size_t selected = size_t(cars_->place(prize.car, prize.paint) + 1);
+            const size_t choices = pn.size();
+            if (prize.paint >= 0 && (!selected || selected >= choices)) {
+                selected = choices;
+                pn.push_back("Color " + std::to_string(prize.paint + 1));
+            }
+            r.choice("Prize car color", pn, selected, [this, i, choices](size_t k) {
+                if (k < choices) ed_.prize_cars[i].paint = cars_->pick(ed_.prize_cars[i].car, int(k) - 1), dirty_ = true;
+            });
         }
-        if (ed_.prize_cars.empty()) r.action("Prize car", "None", "choose a car, given for " + won, [choose] { choose(0); });
+        if (ed_.prize_cars.empty()) r.action("Prize car", "None", "Choose a car for " + won, [choose] { choose(0); });
         else if (ed_.prize_cars.size() < room)
             r.action("Add a car for the roulette", "", "Draw one prize car per win",
                      [choose, at = ed_.prize_cars.size()] { choose(at); });
+        if (campaign_ && pages_.size() == 1) return campaign_actions(r);
         r.heading("");
         put_back_row(r);
     }
 
-    std::string points_summary() {
-        if (ed_.points.empty()) return "The game's";
-        std::string s;
-        for (int v : ed_.points) s += (s.empty() ? "" : ", ") + std::to_string(v);
-        return s;
+    std::string points_summary() const {
+        if (ed_.points.empty()) return "Original";
+        return ed_.points == db::kTopTenPoints ? "Top 10" : "Custom";
     }
     void build_points(PageRows& r) {
-        for (int p = 0; p < kMaxGridPlaces; ++p) {
+        r.action("Original", "10, 6, 4, 3, 2, 1", "Use the game's points on any grid", [this] {
+            ed_.points.clear();
+            dirty_ = true;
+        });
+        r.action("Top 10", "25, 18, 15, 12, 10, 8, 6, 4, 2, 1", "Award points to the first ten places", [this] {
+            ed_.points = db::kTopTenPoints;
+            dirty_ = true;
+        });
+        r.heading("Custom");
+        for (int p = 0; p < ModEventDef::kMaxPoints; ++p) {
             const int v = ed_.points.empty() ? game_points(p) : p < int(ed_.points.size()) ? ed_.points[size_t(p)] : 0;
             PageRow& row = r.info(ordinal(p + 1), count_of(size_t(v), "point", "points"));
             row.kind = PageRow::Kind::Choice;
             row.change = [this, p](int d) {
                 if (ed_.points.empty())
-                    for (int k = 0; k < kMaxGridPlaces; ++k) ed_.points.push_back(game_points(k));
+                    for (int k = 0; k < ModEventDef::kMaxPoints; ++k) ed_.points.push_back(game_points(k));
                 if (int(ed_.points.size()) <= p) ed_.points.resize(size_t(p) + 1, 0);
                 int& e = ed_.points[size_t(p)];
                 e = std::clamp(e + d, 0, ModEventDef::kMaxPointsValue);
@@ -705,8 +890,6 @@ private:
                 dirty_ = true;
             };
         }
-        r.heading("");
-        r.action("The game's points", "", "score as the game's championships do", [this] { ed_.points.clear(), dirty_ = true; });
         put_back_row(r);
     }
 
@@ -731,7 +914,7 @@ private:
         r.choice("Drivetrain", {"Any", "FF", "FR", "4WD", "MR", "RR"}, size_t(std::clamp(ed_.drivetrain, 0, 5)), [this](size_t i) { ed_.drivetrain = int(i), dirty_ = true; });
         r.choice("Engine", {"Any", "NA", "Turbo"}, size_t(std::clamp(ed_.aspiration, 0, 2)), [this](size_t i) { ed_.aspiration = int(i), dirty_ = true; });
         gt3r::data::ModEventLimits& l = ed_.limits;
-        r.choice("Tires", {"The course's", "Any", "Standard", "Standard or sports", "Dirt", "Snow"}, size_t(std::clamp(l.tires, -1, 4) + 1),
+        r.choice("Tires", {"Track default", "Any", "Standard", "Standard or sports", "Dirt", "Snow"}, size_t(std::clamp(l.tires, -1, 4) + 1),
                  [this](size_t i) { ed_.limits.tires = int(i) - 1, dirty_ = true; });
         r.choice("Country", {"Any", "Japan", "USA", "UK", "Italy", "France", "Germany", "Europe"}, size_t(std::clamp(l.country, 0, 7)),
                  [this](size_t i) { ed_.limits.country = int(i), dirty_ = true; });
@@ -774,6 +957,7 @@ private:
             r.action("Add a car", "", "choose a car", [this] {
                 go_ = [this] {
                     CarPickerOptions o;
+                    o.filter = &car_filter_;
                     o.title = "Allowed car";
                     o.colors = false;
                     app_.push(make_car_picker(app_, cars_, o, [this](const PickedCar& c) {
@@ -794,7 +978,7 @@ private:
     }
 
     void put_back_row(PageRows& r) {
-        r.action("Put back", "", "undo this page's changes", [this] {
+        r.action("Undo changes on this page", "", "Restore settings and go back", [this] {
             go_ = [this] {
                 if (pages_.back().opened) ed_ = *pages_.back().opened, dirty_ = true;
                 pages_.pop_back();
@@ -805,6 +989,7 @@ private:
     // ---- The right side ------------------------------------------------------------------------------------------------
     void side(App& app, Ui& ui, const PageState& p, gt3r::UiRect area) {
         gt3r::MenuClip clip(ui, area);
+        if (p.kind != Page::Entry && p.kind != Page::Pool && p.kind != Page::Prizes) car_preview_.reset();
         const float x = area.x + 14, w = area.w - 28, top = area.y + 10 - details_.offset();
         float y = top;
         const auto line = [&](const std::string& t, Color c = colors::kText) {
@@ -839,41 +1024,120 @@ private:
             }
         } else if (p.kind == Page::Event) {
             const SDL_FRect banner{x, y, w, w * 285 / 640};
-            ui.fill(banner.x, banner.y, banner.w, banner.h, colors::kPanel);
-            banner_.draw(app.renderer(), banner);
-            if (!banner_.tex) ui.text_center_in(banner.x, banner.w, banner.y + banner.h / 2 - 5, "No banner", colors::kDim);
-            y += banner.h + 6;
-            const SDL_FRect ticket{x, y, 120, 120 * 132 / 296};
-            ui.fill(ticket.x, ticket.y, ticket.w, ticket.h, colors::kPanel);
-            ticket_.draw(app.renderer(), ticket);
-            if (!ticket_.tex) ui.text_center_in(ticket.x, ticket.w, ticket.y + ticket.h / 2 - 5, "No ticket", colors::kDim);
-            y += ticket.h + 8;
-            line("In Gran Turismo mode: " + destination(ed_.league), colors::kDim);
-            if (lacks_opponents()) line("No opponents yet.", colors::kBad);
-        } else if (p.kind == Page::Race && p.race >= 0 && p.race < int(ed_.races.size())) {
-            const ModEventRace& r = ed_.races[size_t(p.race)];
-            line(course_name(r.course), colors::kAccent);
-            line("Up to " + count_of(size_t(course_room()), "opponent", "opponents") + ".", colors::kDim);
-            y += 6;
-            line(ed_.championship || r.opponents.empty() ? "It draws from the event's opponents:" : "It draws from its own cars:", colors::kDim);
-            for (const ModEventCar& c : race_pool(r)) {
-                line(entry_name(c));
+            const auto name = campaign_ ? campaign_->draft->manifest.name : std::string();
+            const bool automatic = campaign_ && disc_banner_.empty();
+            if (campaign_ && !automatic && !banner_.has()) {
+                if (!disc_picture_) disc_picture_ = std::make_unique<DiscPicture>();
+                if (disc_picture_->draw_in(app, disc_banner_, banner)) y += banner.h + 8;
+            } else {
+                banner_.draw(app.renderer(), banner, name, ed_.title);
+                if (banner_.tex) y += banner.h + 8;
             }
-        } else if (p.kind == Page::Pool) {
-            line(std::to_string(pool(p.race).size()) + " of at most " + std::to_string(kMaxPool) + " cars.", colors::kDim);
-            line("A fixed grid uses this order.", colors::kDim);
-        } else if (p.kind == Page::Entry) {
-            line("As sold: the car as the dealers sell it. \"As in\": the car as one of the disc's races fields it. Your tune: the "
-                 "car with the tune shops' parts you choose, the rest its own.", colors::kDim);
+            if (ticket_.has() || automatic) {
+                const float tw = std::min(130.f, w);
+                const SDL_FRect ticket{x, y, tw, tw * 132 / 296};
+                ticket_.draw(app.renderer(), ticket, name, ed_.title);
+                if (ticket_.tex) y += ticket.h + 10;
+            }
+            if (p.rows.selected == p.lineup_row) {
+                const auto own = race_lineups();
+                line(own ? "Race lineups" : ed_.championship ? "Championship lineup" : "Default lineup", colors::kAccent);
+                if (own) line("Choose a race to edit its opponents and liveries.", colors::kDim);
+                else line("All races in this event use the same opponents and liveries.", colors::kDim);
+            } else if (campaign_) {
+                line(campaign_->create ? "New event" : campaign_->reference() ? "This event only" : "Shared event", colors::kAccent);
+                if (campaign_->create) line("Save to add this event to " + destination(ed_.league) + ".", colors::kDim);
+                else if (campaign_->reference()) line("The original event stays unchanged.", colors::kDim);
+                else line("Saving updates every use of this event in the campaign.", colors::kDim);
+            } else line(destination(ed_.league), colors::kAccent);
+            if (!ed_.description.empty()) line(ed_.description);
+            if (lacks_opponents()) line("No opponents yet.", colors::kBad);
+        } else if (p.kind == Page::Lineups && p.race < 0) {
+            line("Default lineup", colors::kAccent);
+            const auto shared = ed_.races.size() - race_lineups();
+            if (!shared) line("Every race has its own opponents. To use these cars, set Lineup to Event default in a race.", colors::kDim);
+            else line(count_of(shared, "race uses these cars.", "races use these cars."), colors::kDim);
+            for (const auto& car : ed_.field) line(entry_name(car));
+        } else if ((p.kind == Page::Race || p.kind == Page::Lineups) && p.race >= 0 && p.race < int(ed_.races.size())) {
+            const ModEventRace& r = ed_.races[size_t(p.race)];
+            if (!course_preview_) course_preview_ = std::make_unique<CoursePicker>(app);
+            if (course_preview_->draw_preview(r.course, {x, y, w, w * .49f})) y += w * .49f + 8;
+            line(course_name(r.course), colors::kAccent);
+            const auto& opponents = race_pool(r);
+            line(count_of(size_t(racing_you(r)), "opponent", "opponents") + " per race", colors::kDim);
+            y += 6;
+            const std::string lineup = ed_.championship ? "Championship lineup" : r.opponents.empty() ? "Default lineup" : "Race lineup";
+            line(lineup + "  /  " + count_of(opponents.size(), "car", "cars"), colors::kAccent);
+            for (const ModEventCar& c : opponents) {
+                const auto car = entry_car(c);
+                std::string label = cars_->name(car);
+                if (c.color != 0xFFFFFFFFu) label += ", " + paint_name(car, c.color);
+                line(label);
+            }
+        } else if (p.kind == Page::Pool || p.kind == Page::Entry) {
+            const auto& field = pool(p.race);
+            const int index = p.kind == Page::Entry ? p.entry : p.rows.selected - p.first_opponent;
+            if (index >= 0 && index < int(field.size())) {
+                const auto& opponent = field[size_t(index)];
+                gt3r::PickerCar car;
+                car.label = entry_car(opponent);
+                const auto* ref = ed_.paint(opponent.color);
+                const bool missing = ref && (car.label != ref->car || ref->pick() < 0);
+                const int pick = missing ? ref->finish : ed_.pick(opponent.color);
+                const float h = std::clamp(w * .58f, 96.0f, 172.0f);
+                if (!car_preview_) car_preview_ = std::make_unique<TurningCar>();
+                car_preview_->draw(app, {x, y, w, h}, car, pick);
+                y += h + 6;
+                line(cars_->name(car.label));
+                line(missing ? "Missing livery" : paint_name(car.label, opponent.color), colors::kAccent);
+                if (ref) {
+                    line(ref->id, colors::kDim);
+                    const auto fallback = paint_name(car.label, u32(ref->finish));
+                    if (missing) line("Using " + fallback + ". Install or enable the livery to restore it.", colors::kDim);
+                    else line("If the livery is missing, the car uses " + fallback + ".", colors::kDim);
+                } else {
+                    if (pick < 0) line("The preview shows one possible paint.", colors::kDim);
+                    line("Installed liveries for this model follow its factory colors.", colors::kDim);
+                }
+                y += 6;
+            }
+            if (p.kind == Page::Pool) {
+                line(count_of(field.size(), "car in lineup", "cars in lineup"), colors::kAccent);
+                if (p.race >= 0 && size_t(p.race) < ed_.races.size()) {
+                    const auto& race = ed_.races[size_t(p.race)];
+                    line(course_name(race.course), colors::kDim);
+                    line(count_of(size_t(racing_you(race)), "opponent", "opponents") + " per race", colors::kDim);
+                } else line("A fixed grid follows the order on the left.", colors::kDim);
+            } else if (p.rows.selected == 1) {
+                line("Car setup", colors::kAccent);
+                line("Choose the stock car, a setup from a disc race or a custom tune.", colors::kDim);
+            }
         } else if (p.kind == Page::Prizes) {
-            line("Up to " + money(max_prize_) + " a place, what this disc's races pay.", colors::kDim);
-            line(ed_.prize_cars.size() > 1 && ed_.prize_room() > 1
+            if (campaign_ && p.prize_preview < ed_.prize_cars.size()) {
+                const auto& prize = ed_.prize_cars[p.prize_preview];
+                gt3r::PickerCar car;
+                car.label = prize.car;
+                const float h = std::clamp(w * .58f, 96.0f, 172.0f);
+                if (!car_preview_) car_preview_ = std::make_unique<TurningCar>();
+                car_preview_->draw(app, {x, y, w, h}, car, prize.paint);
+                y += h + 6;
+                line(cars_->name(prize.car), colors::kAccent);
+                if (ed_.prize_cars.size() > 1) line("One car is drawn from the list for each prize.", colors::kDim);
+            }
+            line("Each place pays up to " + money(max_prize_), colors::kDim);
+            if (campaign_) {
+                if (campaign_->reference() && ed_.races.size() > 1)
+                    line("To set a different payout for one race, select that race on the event page.", colors::kDim);
+                if (!campaign_->reference()) line("Each use of this event has its own prize requirements and frequency.", colors::kDim);
+            }
+            else line(ed_.prize_cars.size() > 1 && ed_.prize_room() > 1
                      ? "The roulette picks one of the prize cars every time the event is won; a car listed twice comes up twice as often."
                  : ed_.championship ? "The prize car is given every time the championship is won."
                                     : "The prize car is given once, the first time the event is won.",
                  colors::kDim);
         } else if (p.kind == Page::Points) {
-            line("The points each place scores in a round of the championship.", colors::kDim);
+            line(points_summary(), colors::kAccent);
+            line("Choose a preset or adjust individual places. The same points apply in every round.", colors::kDim);
         } else if (p.kind == Page::Rules || p.kind == Page::Allowed) {
             line("The rules Gran Turismo mode checks before you enter: the license, the car's type, drivetrain and engine, and "
                  "the list of the cars allowed.", colors::kDim);
@@ -889,12 +1153,26 @@ private:
     }
     void open_now(Page kind, int race = -1, int entry = -1) {
         PageState p(kind, race, entry);
-        if (kind != Page::Event) p.opened = ed_;
+        if (kind != Page::Event && kind != Page::Lineups) p.opened = ed_;
         pages_.push_back(std::move(p));
         details_.jump(0), note_.clear();
     }
     void back() {
         details_.jump(0), note_.clear();
+        if (campaign_) {
+            if (pages_.size() > 1) return pages_.pop_back();
+            if (dirty_) {
+                auto change = [](const EventPicture& img) -> std::optional<Bytes> {
+                    return img.removed ? std::optional<Bytes>(Bytes{}) : img.png;
+                };
+                if (!campaign_->save(ed_, change(banner_), change(ticket_), note_)) {
+                    question_.ask("Could not save this event", {note_}, "Discard changes", "Keep editing", [this] { app_.pop(); });
+                    return;
+                }
+                dirty_ = false;
+            }
+            return app_.pop();
+        }
         if (pages_.size() > 1) {
             if (dirty_) persist();
             if (pages_.back().kind == Page::Event) read_events();
@@ -910,14 +1188,14 @@ private:
         return r;
     }
     void new_event() {
-        ed_ = gt3r::data::ModEventDef{};
+        ed_ = db::EventDefinition{};
         ed_.title = "My event " + std::to_string(events_.size() + 1);
         ed_.league = db::mod_event_league(db::ModEventHall::Beginner);
-        ed_.prizes = {5000, 3000, 2000, 1000, 500, 250};
+        ed_.prizes = {5000, 3000, 2000, 1000, 500, campaign_ ? 200u : 250u};
         for (u32& p : ed_.prizes) p = std::min(p, max_prize_);
         ed_.bonus = std::min<u32>(10000, max_bonus_);
         ed_.races.push_back(first_race());
-        ed_.field = hall_field_[0];
+        ed_.field = new_field_;
         if (ed_.field.empty()) ed_.field.push_back({cars_->cars().front().label, 0xFFFFFFFFu});
         id_.clear();
         banner_.open({}), ticket_.open({});
@@ -933,7 +1211,8 @@ private:
         const auto keep = [this](std::vector<ModEventCar>& v) { std::erase_if(v, [this](const ModEventCar& c) { return !cars_->find(entry_car(c)); }); };
         keep(ed_.field);
         for (ModEventRace& r : ed_.races) keep(r.opponents);
-        std::erase_if(ed_.races, [this](const ModEventRace& r) { return std::none_of(courses_.begin(), courses_.end(), [&](const auto& c) { return c.label == r.course; }); });
+        for (size_t k = ed_.races.size(); k-- > 0;)
+            if (std::none_of(courses_.begin(), courses_.end(), [&](const auto& c) { return c.label == ed_.races[k].course; })) ed_.races.erase(ed_.races.begin() + long(k));
         if (ed_.races.empty()) ed_.races.push_back(first_race());
         dirty_ = false;
         open_now(Page::Event);
@@ -968,16 +1247,14 @@ private:
         });
         // Single races of more than one race give one car: the prize page shows only the first, and only it is kept.
         if (ed_.prize_cars.size() > ed_.prize_room()) ed_.prize_cars.resize(ed_.prize_room());
+        for (size_t k = 0; k < ed_.races.size(); ++k)
+            if (ed_.race_tire_wear(k) != TireWearSetting::Default) ed_.races[k].wear = -1;
         if (!banner_.save(dir, id_, ed_.picture) || !ticket_.save(dir, id_, ed_.icon)) return void(note_ = "Could not save the picture.");
-        const std::string text = gt3r::data::format_mod_event(ed_);
+        const std::string text = db::mod_event_text(ed_, paint_name());
         if (!gt3r::write_host_file(dir + "/events/" + id_ + ".ini", ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size())))
             return void(note_ = "Could not save the event.");
         saved_ = true;
         LOG_INFO("Event creator: saved %s (%s)", ed_.title.c_str(), id_.c_str());
-    }
-    // The mods read again (Gran Turismo mode lists the events), once the creator closes.
-    void flush() {
-        if (std::exchange(saved_, false)) app_.rescan_mods();
     }
     void delete_event() {
         const std::string dir = mod_dir();
@@ -992,7 +1269,7 @@ private:
     }
 
     // The file windows' answers: a picture chosen, the .zip's place.
-    void take_files(App& app) {
+    void take_files() {
         std::string path, error;
         if (picture_window_.take(path, error)) {
             if (!error.empty()) note_ = error;
@@ -1008,10 +1285,9 @@ private:
         if (export_window_.take(path, error)) {
             if (!error.empty()) note_ = error;
             if (path.empty()) return;
-            const Bytes zip = db::mod_event_zip(ed_, id_.empty() ? db::mod_event_id(ed_.title) : id_, banner_.bytes(), ticket_.bytes());
+            const Bytes zip = db::mod_event_zip(ed_, id_.empty() ? db::mod_event_id(ed_.title) : id_, banner_.bytes(), ticket_.bytes(), paint_name());
             note_ = gt3r::write_host_file(path, zip) ? "Exported: others install it from the Mods page." : "Could not save the .zip.";
         }
-        (void)app;
     }
 
     // ---- Typing --------------------------------------------------------------------------------------------------------
@@ -1032,10 +1308,17 @@ private:
         note_.clear();
         if (r != TextField::Result::Done) return;
         const std::string t(gt3r::trim(field_.text));
-        if (what == Typing::Title && !t.empty()) ed_.title = t;
+        if (what == Typing::Title && !t.empty()) {
+            ed_.title = t;
+            if (campaign_) banner_.drop_texture(), ticket_.drop_texture();
+        }
         if (what == Typing::Description) ed_.description = t;
         if (what == Typing::Sum && sum_ && !t.empty()) {
             const unsigned long long v = std::strtoull(t.substr(0, 10).c_str(), nullptr, 10);
+            if (campaign_ && v % 100) {
+                note_ = "Choose a multiple of 100 credits.";
+                return;
+            }
             if (v > sum_cap_) note_ = "At most " + money(sum_cap_) + ", what this disc's races pay.";
             *sum_ = u32(std::min<unsigned long long>(v, sum_cap_));
         }
@@ -1043,22 +1326,28 @@ private:
     }
 
     App& app_;
+    std::optional<campaign::EventEdit> campaign_;
+    u32 mods_seen_;
     std::string language_;
     std::shared_ptr<CarCatalog> cars_;
+    gt3r::PickerFilter car_filter_;
+    std::unique_ptr<TurningCar> car_preview_;
+    std::unique_ptr<CoursePicker> course_preview_;
+    std::unique_ptr<DiscPicture> disc_picture_;
+    std::string disc_banner_;
     std::vector<gt3r::PickerCourse> courses_;
     std::map<std::string, std::vector<Version>> versions_;    // per car: the disc's versions of it
     std::map<std::string, std::string> enemy_car_;            // an ENEMY_CARS label's car
-    std::array<std::vector<ModEventCar>, 3> hall_field_;      // each hall's first race's opponents
+    std::vector<ModEventCar> new_field_;                      // the Beginner hall's first race's opponents
     std::map<std::string, bool> fits_;
     std::unique_ptr<menu::Runtime> menus_;
     u32 max_prize_ = 0, max_bonus_ = 0;
     size_t list_room_ = 0;
-    bool wear_ = false;
 
-    std::vector<gt3r::data::ModEventDef> events_;
+    std::vector<db::EventDefinition> events_;
     std::vector<PageState> pages_;
     std::function<void()> go_;
-    gt3r::data::ModEventDef ed_;
+    db::EventDefinition ed_;
     std::string id_; // its file's name ("" not saved yet)
     bool dirty_ = false, saved_ = false;
     PageQuestion question_;
@@ -1079,5 +1368,8 @@ private:
 } // namespace
 
 std::unique_ptr<Screen> make_event_creator_screen(App& app) { return std::make_unique<EventCreatorScreen>(app); }
+std::unique_ptr<Screen> make_campaign_event_screen(App& app, campaign::EventEdit edit, bool prizes) {
+    return std::make_unique<EventCreatorScreen>(app, std::move(edit), prizes);
+}
 
 } // namespace gt4r

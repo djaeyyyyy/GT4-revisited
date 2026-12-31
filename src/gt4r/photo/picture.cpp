@@ -5,8 +5,8 @@
 #include "gt4r/save/codec.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
-#include <cstring>
 
 namespace gt4r::photo {
 
@@ -115,9 +115,7 @@ int jpeg_quality(const std::string& name) { return name == "STANDARD" ? 50 : nam
 
 namespace {
 
-constexpr u8 kZigzag[64] = {0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,  12, 19, 26, 33, 40, 48,
-                            41, 34, 27, 20, 13, 6,  7,  14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23,
-                            30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
+using menu::kZigzag;
 // The JPEG standard's own example tables (its annex K).
 constexpr u8 kLuma[64] = {16, 11, 10, 16, 24,  40,  51,  61,  12, 12, 14, 19, 26,  58,  60,  55,  14, 13, 16, 24, 40,  57,
                           69, 56, 14, 17, 22,  29,  51,  87,  80, 62, 18, 22, 37,  56,  68,  109, 103, 77, 24, 35, 55,  64,
@@ -249,11 +247,7 @@ Bytes encode_jpeg(const std::vector<u8>& rgb, int w, int h, int quality, const s
         o.byte(0);
         auto le = [&o](u32 v) { o.byte(int(v & 255)), o.byte(int(v >> 8 & 255)), o.byte(int(v >> 16 & 255)), o.byte(int(v >> 24)); };
         le(1), le(3);
-        for (float v : {focus->x, focus->y, focus->x0, focus->y0, focus->x1, focus->y1}) {
-            u32 bits;
-            std::memcpy(&bits, &v, 4);
-            le(bits);
-        }
+        for (float v : {focus->x, focus->y, focus->x0, focus->y0, focus->x1, focus->y1}) le(std::bit_cast<u32>(v));
     }
     for (int t = 0; t < 2; ++t) {
         o.word(0xFFDB), o.word(67), o.byte(t);

@@ -3,6 +3,7 @@
 //   gt4tool cardb <disc> list                 every car: label, maker, name, year, power, weight, drivetrain, price
 //   gt4tool cardb <disc> <car label> [what]   a car's spec sheet, curve, upgrades and events (what: specs | curve | parts |
 //                                             events; all by default)
+//   gt4tool cardb <disc> --batch <what> <label>...    the same report for several cars
 
 #include "gt4r/disc/disc.h"
 #include "gt4r/menu/car_database.h"
@@ -21,7 +22,8 @@ menu::FolderLister disc_lister(Disc& disc); // cmd_menu.cpp
 
 namespace gt4r::tool {
 
-int cmd_cardb(Disc& disc, const std::vector<std::string>& a) {
+// The Car database page's configuration: the disc's lists, program, region and language.
+menu::RuntimeConfig car_db_config(Disc& disc) {
     menu::RuntimeConfig config;
     config.list = gt4tool::disc_lister(disc);
     config.program_image = [&disc] { return disc.program_image(); };
@@ -31,22 +33,23 @@ int cmd_cardb(Disc& disc, const std::vector<std::string>& a) {
         config.language = languages[0];
         if (std::find(languages.begin(), languages.end(), disc.info().language) != languages.end()) config.language = disc.info().language;
     }
-    menu::CarDatabase cdb(gt4tool::disc_reader(disc), config);
+    return config;
+}
+
+namespace {
+
+void print_summary(const menu::CarDatabase& cdb) {
     if (!cdb.error().empty()) std::printf("%s\n", cdb.error().c_str());
     std::printf("%zu cars, %s, %s / %s\n", cdb.cars().size(), cdb.prologue() ? "Prologue" : "Gran Turismo 4", cdb.power_unit().c_str(), cdb.torque_unit().c_str());
-    if (a[0] == "list") {
-        for (const menu::CarDatabase::Car& c : cdb.cars())
-            std::printf("%-28s %-16s %-44s %4d %5d %s %5d kg %-3s %s%s\n", c.label.c_str(), c.maker.c_str(), c.name.c_str(), c.year, c.power, cdb.power_unit().c_str(), c.weight,
-                        c.drivetrain.c_str(), cdb.credits(c.price).c_str(), c.for_sale ? "" : " (not for sale)");
-        return 0;
-    }
-    const std::string& label = a[0];
+}
+
+int print_car(menu::CarDatabase& cdb, const std::string& label, const std::string& what) {
+    print_summary(cdb);
     const menu::CarDatabase::Car* c = cdb.car(label);
     if (!c) {
         std::printf("no car %s\n", label.c_str());
         return 1;
     }
-    const std::string what = a.size() > 1 ? a[1] : "";
     std::printf("%s  (%s, %s)\n", c->name.c_str(), c->maker.c_str(), c->country.c_str());
     if (what.empty() || what == "specs")
         for (const menu::CarDatabase::Row& r : cdb.specs(label))
@@ -72,6 +75,31 @@ int cmd_cardb(Disc& disc, const std::vector<std::string>& a) {
         std::printf("-- %d of %d events\n", allowed, n);
     }
     return 0;
+}
+
+} // namespace
+
+int cmd_cardb(Disc& disc, const std::vector<std::string>& a) {
+    const bool batch = a[0] == "--batch";
+    if (batch && (a.size() < 3 || (a[1] != "specs" && a[1] != "curve" && a[1] != "parts" &&
+                                  a[1] != "events" && a[1] != "all"))) {
+        std::fprintf(stderr, "usage: gt4tool cardb <disc> --batch <specs|curve|parts|events|all> <label>...\n");
+        return 2;
+    }
+    menu::CarDatabase cdb(gt4tool::disc_reader(disc), car_db_config(disc));
+    if (a[0] == "list") {
+        print_summary(cdb);
+        for (const menu::CarDatabase::Car& c : cdb.cars())
+            std::printf("%-28s %-16s %-44s %4d %5d %s %5d kg %-3s %s%s\n", c.label.c_str(), c.maker.c_str(), c.name.c_str(), c.year, c.power, cdb.power_unit().c_str(), c.weight,
+                        c.drivetrain.c_str(), cdb.credits(c.price).c_str(), c.for_sale ? "" : " (not for sale)");
+        return 0;
+    }
+    const std::string what = a.size() > 1 && a[1] != "all" ? a[1] : "";
+    if (!batch) return print_car(cdb, a[0], what);
+    int status = 0;
+    for (size_t i = 2; i < a.size(); ++i)
+        if (print_car(cdb, a[i], what)) status = 1;
+    return status;
 }
 
 } // namespace gt4r::tool

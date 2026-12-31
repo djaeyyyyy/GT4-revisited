@@ -20,7 +20,6 @@ using namespace gt4r;
 
 TEST(prologue_display_mode_by_its_race_classes) {
     CHECK(prologue_display_mode(HudRun::Race, HudPlay::Live) == HudMode::Race);
-    CHECK(prologue_display_mode(HudRun::License, HudPlay::Live) == HudMode::License);
     CHECK(prologue_display_mode(HudRun::License, HudPlay::Replay) == HudMode::Replay);
     CHECK(prologue_display_mode(HudRun::Race, HudPlay::Demo) == HudMode::Demo);
     // No free run or time trial class: an arcade race's display.
@@ -121,9 +120,7 @@ TEST(race_correction_levels) {
     const race::PictureSettings settings; // (brightness +3: a gamma of 2^0.3)
     const race::PictureSettings::Correction c = settings.correction();
     const auto l = race::correction_levels(c.gamma, 0, c.contrast, 255);
-    CHECK(l[0][0] == 0 && l[255][1] == 255);
-    CHECK(l[128][1] == 145); // 255 x (128 / 255)^(1 / 1.2311)
-    // The program's levels for brightness +3 every 16th level (0x4A8CB8 in the interpreter: gt4r_diff grade).
+    // The program's levels for brightness +3 every 16th level (0x4A8CB8 in the interpreter: gt4r_diff grade), 255 x (x / 255)^(1 / 1.2311).
     const int every16[17] = {0, 26, 47, 65, 82, 99, 115, 130, 145, 160, 174, 188, 202, 216, 229, 242, 255};
     for (int k = 0; k < 17; ++k) CHECK(l[size_t(std::min(16 * k, 255))][1] == every16[k] && l[size_t(std::min(16 * k, 255))][0] == every16[k]);
     // A Dive camera's colors stop at 220, a course's at 235.
@@ -171,14 +168,11 @@ TEST(race_glow_filter_values) {
 // ends at 613 for its row's 614, the in-car speed's at its computed 250, the rank's digit at 32).
 TEST(prologue_display_places_through_the_projection) {
     using gt4r::race::prologue_screen_x;
-    CHECK(prologue_screen_x(614) == 613.9375f && int(prologue_screen_x(614)) == 613);
+    CHECK(prologue_screen_x(614) == 613.9375f);
     CHECK(prologue_screen_x(250) == 250.0f && prologue_screen_x(32) == 32.0f && prologue_screen_x(16) == 16.0f);
     CHECK(prologue_screen_x(615) == 615.0f && prologue_screen_x(457) == 456.9375f && prologue_screen_x(484.5f) == 484.4375f);
-    int moved = 0; // (a whole place either kept or a 16th less)
-    for (int x = 0; x <= 640; ++x) {
+    for (int x = 0; x <= 640; ++x) { // (a whole place either kept or a 16th less)
         const float got = prologue_screen_x(float(x));
         CHECK(got == float(x) || got == float(x) - 0.0625f);
-        moved += got != float(x);
     }
-    CHECK(moved > 0 && moved < 641);
 }

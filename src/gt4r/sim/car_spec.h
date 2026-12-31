@@ -48,7 +48,7 @@ u8 aid_switches(Spec& s, const Program& program, bool asm_on, bool tcs_on, bool 
 
 // 0x443240: a computed gearbox's ratios from its slider into the equipment's gear words (Gran Turismo 4's
 // generator 0x354FF8; on Prologue its 0x406190 and 0x3E0BE0). False (nothing done) for a gearbox with stored
-// ratios, more than 7 gears, or a program that is neither's.
+// ratios, more gears than the program takes (11; Prologue's 7), or a program that is neither's.
 bool computed_gears(db::SpecDb& db, const Program& program, Equipment& eq);
 
 // A car as sold with its settings and a computed gearbox's ratios: stock_equipment, then computed_gears.

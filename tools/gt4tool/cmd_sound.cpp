@@ -70,12 +70,6 @@ namespace {
 
 using Args = std::vector<std::string>;
 
-bool ends_with(const std::string& s, const char* tail) {
-    const size_t n = std::strlen(tail);
-    return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
-}
-bool starts_with(const std::string& s, const char* head) { return s.rfind(head, 0) == 0; }
-
 Bytes read(Disc& disc, const std::string& path) {
     const gt3r::Volume::Entry* e = disc.volume().find(path);
     if (!e) throw FormatError("no such file: " + path);
@@ -104,10 +98,10 @@ int survey(Disc& disc) {
     size_t programs = 0, tones = 0, effect_sequences = 0, sequences = 0, notes = 0, layers = 0, records = 0, markers = 0;
     std::map<int, size_t> controllers;
     for (const ImageFile& f : disc.files()) {
-        const bool sound_folder = starts_with(f.path, "sound/") || starts_with(f.path, "music/") || starts_with(f.path, "bgm/") ||
-                                  starts_with(f.path, "narration/") || starts_with(f.path, "crs/");
-        if (!sound_folder || ends_with(f.path, ".ads") || f.size < 4) continue;
-        if (starts_with(f.path, "crs/")) continue; // (course ambience sits inside the course files: see docs/formats/course.md)
+        // (not crs/: course ambience sits inside the course files, see docs/formats/course.md)
+        const bool sound_folder =
+            f.path.starts_with("sound/") || f.path.starts_with("music/") || f.path.starts_with("bgm/") || f.path.starts_with("narration/");
+        if (!sound_folder || f.path.ends_with(".ads") || f.size < 4) continue;
         Bytes d;
         try {
             d = read(disc, f.path);
@@ -221,7 +215,7 @@ int effects(Disc& disc) {
 
 int music(Disc& disc) {
     for (const ImageFile& f : disc.files()) {
-        if (!ends_with(f.path, ".inf") || f.size < 0x14) continue;
+        if (!f.path.ends_with(".inf") || f.size < 0x14) continue;
         const Bytes d = read(disc, f.path);
         if (!gt3r::has_magic(d, "MSEQ") && !gt3r::has_magic(d, "MADS")) continue;
         const sound::MusicIndex index = sound::MusicIndex::parse(d);
@@ -254,7 +248,7 @@ int pages(Disc& disc) {
     std::map<std::string, size_t> music;
     size_t count = 0;
     for (const ImageFile& f : disc.files()) {
-        if (!starts_with(f.path, "projects/") || !ends_with(f.path, ".mproject")) continue;
+        if (!f.path.starts_with("projects/") || !f.path.ends_with(".mproject")) continue;
         try {
             const Bytes d = read(disc, f.path);
             const std::string project = f.path.substr(9, f.path.find('/', 9) - 9);
@@ -393,19 +387,31 @@ int race_tables(Disc& disc) {
     return 0;
 }
 
-int pass_wav(Disc& disc, const Args& a) {
-    gt3r::Vfs vfs(&disc.volume());
+// A car's sounds on an offline mixer with the race's mix.
+struct OfflineCar {
+    gt3r::Vfs vfs;
     audio::OfflineSound s;
-    auto library = std::make_shared<audio::SoundLibrary>(vfs);
-    auto mix = std::make_shared<audio::RaceMix>();
-    mix->tables = audio::RaceSoundTables::from_core(disc.read_program());
-    mix->master = library->levels().level(int(audio::OutputMode::Stereo), sound::VolumeTable::Race) * 115.0f / 128.0f;
-    audio::CarSound car(vfs, s.mixer(), &s.driver(), library);
-    car.set_mix(mix);
-    if (!car.load(a[1])) {
-        std::fprintf(stderr, "error: the car's engine sounds do not load\n");
-        return 1;
+    std::shared_ptr<audio::SoundLibrary> library;
+    audio::CarSound car;
+    explicit OfflineCar(Disc& disc) : vfs(&disc.volume()), library(std::make_shared<audio::SoundLibrary>(vfs)), car(vfs, s.mixer(), &s.driver(), library) {
+        auto mix = std::make_shared<audio::RaceMix>();
+        mix->tables = audio::RaceSoundTables::from_core(disc.read_program());
+        mix->master = library->levels().level(int(audio::OutputMode::Stereo), sound::VolumeTable::Race) * 115.0f / 128.0f;
+        car.set_mix(mix);
     }
+    // The car's sounds (an error printed when its engine sounds do not load).
+    bool load(const std::string& label) {
+        if (car.load(label)) return true;
+        std::fprintf(stderr, "error: the car's engine sounds do not load\n");
+        return false;
+    }
+};
+
+int pass_wav(Disc& disc, const Args& a) {
+    OfflineCar offline(disc);
+    if (!offline.load(a[1])) return 1;
+    audio::OfflineSound& s = offline.s;
+    audio::CarSound& car = offline.car;
     const float speed = (a.size() > 3 ? float(std::atof(a[3].c_str())) : 150.0f) / 3.6f;
     const int steps = 5 * audio::SoundDriver::kUpdateRate;
     s.advance(steps, [&](int i) {
@@ -429,18 +435,10 @@ int pass_wav(Disc& disc, const Args& a) {
 }
 
 int drive_wav(Disc& disc, const Args& a) {
-    gt3r::Vfs vfs(&disc.volume());
-    audio::OfflineSound s;
-    auto library = std::make_shared<audio::SoundLibrary>(vfs);
-    auto mix = std::make_shared<audio::RaceMix>();
-    mix->tables = audio::RaceSoundTables::from_core(disc.read_program());
-    mix->master = library->levels().level(int(audio::OutputMode::Stereo), sound::VolumeTable::Race) * 115.0f / 128.0f;
-    audio::CarSound car(vfs, s.mixer(), &s.driver(), library);
-    car.set_mix(mix);
-    if (!car.load(a[1])) {
-        std::fprintf(stderr, "error: the car's engine sounds do not load\n");
-        return 1;
-    }
+    OfflineCar offline(disc);
+    if (!offline.load(a[1])) return 1;
+    audio::OfflineSound& s = offline.s;
+    audio::CarSound& car = offline.car;
     float rpm0 = 0, rpm1 = 0;
     std::vector<std::array<float, 5>> track; // seconds, rpm, throttle, clutch, speed
     if (a[3][0] == '@') {
@@ -597,7 +595,6 @@ int stream_wav(Disc& disc, const Args& a) {
         audio::with_output_level(mixer);
         const size_t body = std::min<size_t>(h.body_offset, data.size()), size = std::min<size_t>(h.body_size, data.size() - body);
         const size_t blocks = size / (size_t(h.interleave) * h.channels);
-        std::vector<gt3r::VoiceId> voices;
         for (u32 c = 0; c < h.channels && c < 2; ++c) {
             auto mono = std::make_shared<Bytes>();
             for (size_t k = 0; k < blocks; ++k) {
@@ -612,7 +609,7 @@ int stream_wav(Disc& disc, const Args& a) {
             const s16 v = s16(std::clamp(int(level * 16383.0f), 0, 0x3FFF));
             p.vol_l = c == 0 || h.channels == 1 ? v : 0, p.vol_r = c == 1 || h.channels == 1 ? v : 0;
             p.adsr1 = 0x000F, p.adsr2 = 0x0000;
-            voices.push_back(mixer.key_on(p));
+            mixer.key_on(p);
         }
         const size_t frames = size_t(double(want) / h.sample_rate * gt3r::VoiceMixer::kRate);
         std::vector<s16> out(2 * frames);

@@ -54,7 +54,11 @@ At stage 1 a man without work is marked (0x35BD10, from the driver's kind and th
 take (0x11) tires if 4 or 2, fuel if 8 or 2; else 0x40 front, 0x80 rear, 0x100 fuel; kind 4 nobody); he is gone, and his
 motion stands, from the next change of stage.
 
-Places: the box is the stop line's point 8 less the car's place on the grid, on the road, at the point's heading. Until
+On larger grids several opponents can [share a box](../specs/ai.md). While their bodies overlap at a stop, the view
+shows the car being watched. Otherwise a departing car stays visible until clear, and the car with the shortest
+remaining hold takes priority over other cars in the box. Each car's service continues while hidden.
+
+The crew stands at the car's assigned point on the stop line, facing that point's heading. Until
 stage 2 the men wait there, afterwards at the car (its x and z; the box's height and heading). A man is drawn 0.94 of his
 size. A tire man stands at his hub's outer face (hub x -/+ half the tire), looking across the car; waiting, both of a side
 at the outermost x and random steps further out (0.1 .. 0.25 front, 0.6 .. 0.7 rear). The sign: 1 m ahead of the front, at

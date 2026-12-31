@@ -13,7 +13,7 @@ struct ModelFaceSettings {
     std::string model_set_path; // an entry of the page's pack, or a file of the disc
     bool from_disk = false;
     std::string env_image_path;
-    float translate[3] = {0, 0, 0}, rotate[3] = {0, 0, 0}, rotate_v[3] = {0, 0, 0};
+    float translate[3] = {0, 0, 0}, rotate[3] = {0, 0, 0};
 };
 ModelFaceSettings model_face_settings(const Widget& face);
 

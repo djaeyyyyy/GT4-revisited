@@ -3,6 +3,10 @@
 #include "gt4r/sim/program.h"
 #include "sim/exact/program_locate.h"
 
+#include <atomic>
+#include <map>
+#include <mutex>
+
 namespace gt4r::sim {
 
 namespace {
@@ -40,6 +44,8 @@ constexpr Stretch kScaj20066[] = {
     {0x7151A8, 0x715208, 0x102BF0}, // (memory, not in the image: the hybrid's tables point at it)
 };
 
+std::atomic<u32> g_searches{0};
+
 } // namespace
 
 const std::vector<PrologueProgram::TablePlace>& PrologueProgram::tables() {
@@ -60,6 +66,7 @@ const std::vector<PrologueProgram::TablePlace>& PrologueProgram::tables() {
 }
 
 PrologueProgram PrologueProgram::locate(ByteSpan image, u32 load_address) {
+    g_searches.fetch_add(1, std::memory_order_relaxed);
     PrologueProgram p;
     const ex::CodeIndex index(image, load_address, 0);
     bool in[2] = {true, true};
@@ -83,7 +90,21 @@ u32 PrologueProgram::at(Build build, u32 address) {
     return 0;
 }
 
-PrologueProgram PrologueProgram::locate(const Program& program) { return locate(program.image(), program.base()); }
+std::shared_ptr<const PrologueProgram> PrologueProgram::of(const std::shared_ptr<const gt3r::CoreImage>& image) {
+    // By the image's owner, not its address: an entry is its image's alone, also when a later image takes the address.
+    static std::mutex m;
+    static std::map<std::weak_ptr<const gt3r::CoreImage>, std::shared_ptr<const PrologueProgram>, std::owner_less<>> found;
+    std::lock_guard<std::mutex> lock(m);
+    if (const auto it = found.find(image); it != found.end()) return it->second;
+    std::erase_if(found, [](const auto& e) { return e.first.expired(); });
+    auto build = std::make_shared<const PrologueProgram>(locate(image->program, image->load_address));
+    found.emplace(image, build);
+    return build;
+}
+
+PrologueProgram PrologueProgram::locate(const Program& program) { return program.prologue_build() ? *program.prologue_build() : PrologueProgram{}; }
+
+u32 PrologueProgram::searches() { return g_searches.load(std::memory_order_relaxed); }
 
 bool PrologueProgram::apply(const Program& program, ex::ProgramData& d) const {
     if (!recognized_) return false;

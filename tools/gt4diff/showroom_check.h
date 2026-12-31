@@ -6,8 +6,10 @@
 #include "gt4r/disc/disc.h"
 
 #include <string>
+#include <utility>
 
 namespace gt3r::diff { class Ee; }
+namespace gt4r::sim { struct Charts; }
 
 namespace gt4r::diff {
 
@@ -63,10 +65,11 @@ PickerResult run_picker(Disc& disc, bool print);
 struct ChartsResult {
     bool ran = false;
     size_t cars = 0, engine_equal = 0, gears_equal = 0;
-    std::string first_engine, first_gears;
     bool equal() const { return ran && cars && engine_equal == cars && gears_equal == cars; }
 };
 ChartsResult run_charts(Disc& disc, bool print);
+// The program's engine chart at `engine` and gear chart at `gears` against ours, every field: whether each is equal.
+std::pair<bool, bool> same_charts(gt3r::diff::Ee& ee, u32 engine, u32 gears, const sim::Charts& ours);
 // The B-spec driver's book (menu/game_bspec.h) on made-up books against the program's: the four figures
 // (0x468B58 on [0x622F4C] + 0x3E4), the race's record (0x468710) and the record written back (0x468860,
 // both ways of `doubled`, with and without the course's marks), for a car of each class.

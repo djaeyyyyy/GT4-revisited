@@ -17,11 +17,7 @@ using RVec = render::Vec3;
 constexpr u32 kSeed = 0x54321098; // the object's seed at its start (0x3D6C18)
 constexpr int kFrames = 6;        // the shapes a model switches between by the callback's id 0
 
-float f32_at(ByteSpan d, size_t o) {
-    float v;
-    std::memcpy(&v, d.data() + o, 4);
-    return v;
-}
+float f32_at(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 
 Mat4 columns(const RVec& x, const RVec& y, const RVec& z, const RVec& at) {
     Mat4 m;

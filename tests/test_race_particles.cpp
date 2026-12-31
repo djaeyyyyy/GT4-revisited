@@ -2,6 +2,9 @@
 
 #include "gt4r/photo/film.h"
 #include "gt4r/race/race_particles.h"
+#include "gt4r/sim/ground.h"
+#include "base/config.h"
+#include "vfs/vfs.h"
 #include "test_framework.h"
 
 #include <cmath>
@@ -169,4 +172,89 @@ TEST(race_particles_film_round_trip) {
     bad[1] = 7;
     CHECK(!photo::film::read_particles(bad, none.particles()) && none.particles().active() == 0);
     CHECK(photo::film::read_particles(photo::film::no_particles(), none.particles()) && none.particles().active() == 0);
+}
+
+// A car runs into a wall at x = 1.1 m, traveling along it toward -z. Exercise the solver, Lua example and effect pool together.
+TEST(race_particles_wall_effect_mod) {
+    using namespace sim::collide;
+    auto road = flat_road(0, 0);
+    road.wall_vertices = {{{1.1f, 2, 10}, 2}, {{1.1f, 2, -10}, 0xffff}};
+    road.wall_indices = {0};
+    road.triangles[0].flags = 1u << 24;
+    sim::RoadGround ground(road);
+    Walls walls(road, ground);
+    std::vector<Body> bodies(1);
+    Body& b = bodies.front();
+    build(b, 0, F(2.f), F(2.f), F(2.f), F(1200.f), F(1600.f));
+    b.hint = 0;
+    b.cz = F(2.5f), b.cvx = F(10.f), b.cvy = F(30.f);
+    std::vector<CarIn> inputs(1);
+    inputs[0].dt = F(1.f / 60);
+    std::vector<Hit> hits;
+    step_all(bodies, inputs, walls, &hits);
+    std::vector<gt3r::overlay::Contact> contacts;
+    race::effect_contacts(bodies, hits, contacts);
+    CHECK(!hits.empty() && !contacts.empty());
+    if (contacts.empty()) return;
+    const auto& c = contacts.front();
+    CHECK(c.entry == 1 && c.other == 0 && !c.held && c.impulse > 0);
+    CHECK(std::fabs(c.position.x - 1.1f) < .001f && c.position.y == 2.5f && c.normal.x < -.99f);
+    CHECK(c.sliding_speed > 5);
+
+    gt3r::IniDocument config;
+    gt3r::Vfs fs(nullptr);
+    fs.scan_mods(std::string(GT4R_SOURCE_DIR) + "/engine/gt3r/examples/mods", &config);
+    gt3r::overlay::Host host;
+    host.reload(&fs, config);
+    const auto* mod = host.find("collision_sparks");
+    CHECK(mod && mod->available() && host.contacts(contacts).empty());
+    if (!mod) return;
+    mod->allow(config, true);
+    host.reload(&fs, config);
+    auto emitted = host.contacts(contacts);
+    CHECK(!emitted.empty());
+    race::RaceParticles effects, stock;
+    for (const auto& e : emitted) effects.emit(e, road);
+    CHECK(effects.particles().active() > 0);
+    if (effects.particles().active()) {
+        const auto& p = effects.particles().pool()[size_t(effects.particles().first())];
+        CHECK(p.pos.y.host() == 2.5f && p.plane_d.host() == -2.f);
+    }
+    for (int i = 0; i < 128; ++i)
+        for (const auto& e : emitted) effects.emit(e, road);
+    CHECK(effects.particles().active() == 128 && stock.particles().active() == 0);
+    const render::Vec3 point{};
+    stock.emit_sparks(car_at(120), render::translate({0, 1.95f, 0}), {&point, 1}, nullptr, road);
+    CHECK(stock.particles().active() > 0);
+    effects.clear();
+    CHECK(effects.particles().active() == 0);
+}
+
+TEST(race_particles_contact_slip_and_holds) {
+    using namespace sim::collide;
+    std::vector<Body> bodies(2);
+    auto& a = bodies[0];
+    auto& b = bodies[1];
+    b.car = 1;
+    a.cvy = F(40.f), b.cvy = F(30.f);
+    a.p[0].flags = 2, a.p[0].other = 1, a.p[0].edge = 7;
+    a.p[0].ex = F(1.f), a.p[0].ey = F(3.f);
+    b.p[7].ey = F(-2.f), b.p[0].ey = F(2.f);
+    std::vector<gt3r::overlay::Contact> contacts;
+    std::vector<Hit> hits{{1, 1, 15, F(1.f), 0, F(1.f), F(3.f), F(-15000.f), F()},
+                          {0, 1, 0, F(1.f), 1, F(1.f), F(3.f), F(15000.f), F()}};
+    race::effect_contacts(bodies, hits, contacts);
+    CHECK(contacts.size() == 1 && contacts[0].impulse == 15000 && !contacts[0].held);
+    race::effect_contacts(bodies, {}, contacts);
+    CHECK(contacts.size() == 1 && contacts[0].held && contacts[0].entry == 1 && contacts[0].other == 2);
+    CHECK(!contacts.empty() && contacts[0].normal.x == 1 && contacts[0].position.z == -3 && contacts[0].sliding_speed == 10);
+    b.cvy = a.cvy;
+    race::effect_contacts(bodies, {}, contacts);
+    CHECK(contacts.size() == 1 && contacts[0].sliding_speed == 0);
+    a.p[0].flags = 1, a.p[0].ty = F(1.f);
+    race::effect_contacts(bodies, {}, contacts);
+    CHECK(contacts.size() == 1 && !contacts[0].other && contacts[0].normal.x == -1 && contacts[0].sliding_speed == 40);
+    a.p[0].flags = 0;
+    race::effect_contacts(bodies, {}, contacts);
+    CHECK(contacts.empty());
 }

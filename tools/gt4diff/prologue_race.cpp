@@ -62,34 +62,27 @@ void boot(Ee& ee, Disc& disc) {
     const std::string folder = "specdb/GT4_PROLOGUE1000/";
     const std::string language = ee.read_cstr(ee.r32(kLanguageNames));
     ee.w32(kDatabase + 4, 0);
-    for (u32 t = 0; t < 39; ++t) {
+    // Table t's file (`ext`) under an object of `ctor`'s at the database's `at` + 4 t.
+    const auto load = [&](u32 t, const char* ext, u32 ctor, u32 at) {
         std::string name = ee.read_cstr(ee.r32(kTableNames + 4 * t));
         for (u32 k = 0; k < 3; ++k)
             if (ee.r32(kLanguageTables + 4 * k) == t) name += language;
-        const gt3r::Volume::Entry* e = disc.volume().find(folder + name + ".dbt");
-        if (!e) continue;
+        const gt3r::Volume::Entry* e = disc.volume().find(folder + name + ext);
+        if (!e) return;
         const Bytes file = disc.volume().read(*e);
-        const u32 image = ee.alloc_bytes(file, 16), table = ee.alloc(8);
-        ee.call(kTableCtor, {Arg::ptr(table)});
-        ee.w32(table, image);
-        ee.w32(kDatabase + 0x124 + 4 * t, table);
-    }
+        const u32 image = ee.alloc_bytes(file, 16), object = ee.alloc(8);
+        ee.call(ctor, {Arg::ptr(object)});
+        ee.w32(object, image);
+        ee.w32(kDatabase + at + 4 * t, object);
+    };
+    for (u32 t = 0; t < 39; ++t) load(t, ".dbt", kTableCtor, 0x124);
     // The label indexes of the tables listed at 0x573D00 (up to 0x27), each file's (.idi) image under a LabelInformation
     // object (0x4065B0) at the database's +0x88 + 4 t: what a lookup by label (0x407450) reads, e.g. the spec builder's
     // special cars (0x3B3998).
     for (u32 k = 0; k < 40; ++k) {
         const u32 t = ee.r32(kLabelTables + 4 * k);
         if (t >= 39) break;
-        std::string name = ee.read_cstr(ee.r32(kTableNames + 4 * t));
-        for (u32 j = 0; j < 3; ++j)
-            if (ee.r32(kLanguageTables + 4 * j) == t) name += language;
-        const gt3r::Volume::Entry* e = disc.volume().find(folder + name + ".idi");
-        if (!e) continue;
-        const Bytes file = disc.volume().read(*e);
-        const u32 image = ee.alloc_bytes(file, 16), labels = ee.alloc(8);
-        ee.call(kLabelsCtor, {Arg::ptr(labels)});
-        ee.w32(labels, image);
-        ee.w32(kDatabase + 0x88 + 4 * t, labels);
+        load(t, ".idi", kLabelsCtor, 0x88);
     }
 }
 
@@ -172,7 +165,6 @@ bool setup_race(Ee& ee, Disc& disc, db::SpecDb& sdb, const std::string& course, 
             ee.w32(entry + kEntryAsm, aids ? 1 : 0), ee.w32(entry + kEntryTcs, aids ? 1 : 0);
             if (lesson && lesson->entry) lesson->entry(ee, entry, i);
             ee.w32(arr + 4 * u32(i), entry);
-            r.entries.push_back(entry);
         }
         r.cond = ee.alloc(kCondSize, 64);
         ee.call(lesson ? lesson->conductor : kConductorCtor, {Arg::ptr(r.cond)}, 50'000'000);

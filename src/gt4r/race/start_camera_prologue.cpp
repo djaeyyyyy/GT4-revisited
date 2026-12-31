@@ -64,10 +64,8 @@ bool PrologueFinishCamera::pose(const gt3r::render::Vec3& car, ViewPose& out) co
     namespace render = gt3r::render;
     const float rad = 3.14159265f / 180, p = pitch * rad, a = angle * rad;
     const render::Vec3 eye = car + render::Vec3{-std::sin(a) * std::cos(p), std::sin(p), std::cos(a) * std::cos(p)} * distance;
-    const render::Vec3 ahead = render::normalize(car - eye), right = render::normalize(render::cross(ahead, {0, 1, 0})), up = render::cross(right, ahead);
     out.eye = eye;
-    out.view.m = {right.x, up.x, -ahead.x, 0, right.y, up.y, -ahead.y, 0, right.z, up.z, -ahead.z, 0,
-                  -render::dot(right, eye), -render::dot(up, eye), render::dot(ahead, eye), 1};
+    out.view = render::look_at(eye, car, {0, 1, 0});
     out.fov = fov * rad;
     out.body_hidden = false;
     return true;

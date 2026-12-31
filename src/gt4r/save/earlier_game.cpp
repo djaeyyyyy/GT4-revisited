@@ -36,12 +36,6 @@ bool ends_ci(const std::string& s, const char* suffix) {
     return true;
 }
 
-u64 le(ByteSpan d, size_t at, size_t n) {
-    u64 v = 0;
-    for (size_t i = 0; i < n; ++i) v |= u64(d[at + i]) << (8 * i);
-    return v;
-}
-
 std::string text_at(ByteSpan d, size_t at, size_t n) {
     std::string s;
     for (size_t i = 0; i < n && at + i < d.size() && d[at + i]; ++i) s.push_back(char(d[at + i]));
@@ -87,10 +81,6 @@ std::optional<EarlierGame> prologue_from_card(const std::vector<gt3r::ps2::McDir
 // The region's Gran Turismo 3 folder in a card's folders (with `prologue`, else a Prologue game's).
 std::optional<EarlierGame> from_card(const std::vector<gt3r::ps2::McDir>& dirs, const std::string& region, std::string* why, bool prologue = false) {
     const std::string folder = gt3_folder(region);
-    bool gt3_there = false;
-    for (const gt3r::ps2::McDir& d : dirs) gt3_there |= d.name == folder;
-    if (prologue && !gt3_there)
-        if (std::optional<EarlierGame> g = prologue_from_card(dirs)) return g;
     for (const gt3r::ps2::McDir& d : dirs) {
         if (d.name != folder) continue;
         for (const gt3r::ps2::McFile& f : d.files)
@@ -102,6 +92,8 @@ std::optional<EarlierGame> from_card(const std::vector<gt3r::ps2::McDir>& dirs, 
         if (why) *why = "its " + folder + " folder has no game data";
         return std::nullopt;
     }
+    if (prologue)
+        if (std::optional<EarlierGame> g = prologue_from_card(dirs)) return g;
     if (why) {
         std::string others;
         for (const gt3r::ps2::McDir& d : dirs) {
@@ -112,6 +104,16 @@ std::optional<EarlierGame> from_card(const std::vector<gt3r::ps2::McDir>& dirs, 
                               : "it holds another release's Gran Turismo 3 game (" + others + "); this disc reads " + folder;
     }
     return std::nullopt;
+}
+
+EarlierGame gt3r_game(const gt3r::game::GameState& s) {
+    EarlierGame g;
+    g.kind = EarlierGame::Kind::Gt3;
+    g.from = "GT3 Revisited";
+    g.name = s.file_comment; // (as GT3 Revisited names it: else its file's name)
+    g.credits = s.credits;
+    for (size_t k = 0; k < kGt3Tests; ++k) g.medals.push_back(u8(s8(int(s.license_tests[k].medal))));
+    return g;
 }
 
 } // namespace
@@ -163,15 +165,14 @@ std::optional<EarlierGame> read_gt3_data_file(ByteSpan d, const std::string& reg
         if (why) *why = w;
         return std::nullopt;
     };
-    if (d.size() < kGt3Licenses || le(d, 0, 4) != kGt3Header || le(d, 0x0A, 2) != kGt3Major) return fail("it is no Gran Turismo 3 game data");
-    const u16 minor = u16(le(d, 8, 2));
+    if (d.size() < kGt3Licenses || rd32(d, 0) != kGt3Header || rd16(d, 0x0A) != kGt3Major) return fail("it is no Gran Turismo 3 game data");
+    const u16 minor = rd16(d, 8);
     if (minor != gt3_minor(region))
         return fail(std::string("it is the ") + gt3_release(minor) + " Gran Turismo 3's game; this disc reads the " + gt3_release(gt3_minor(region)) + " one's");
     EarlierGame g;
-    g.kind = EarlierGame::Kind::Gt3;
     g.from = "PS2 save";
-    g.credits = s64(~le(d, kGt3Credits, 8));
-    const u64 cars = u32(~le(d, kGt3Cars, 4)), wheels = u32(~le(d, kGt3Wheels, 4));
+    g.credits = s64(~gt3r::rd64(d, kGt3Credits));
+    const u64 cars = u32(~rd32(d, kGt3Cars)), wheels = u32(~rd32(d, kGt3Wheels));
     const u64 at = kGt3Licenses + cars * kGt3Car + wheels * kGt3Wheel;
     if (cars > 100'000 || wheels > 100'000 || at + kGt3Tests * kGt3License > d.size()) return fail("its game data is cut short");
     for (size_t k = 0; k < kGt3Tests; ++k) g.medals.push_back(u8(~d[at + k * kGt3License]));
@@ -181,7 +182,7 @@ std::optional<EarlierGame> read_gt3_data_file(ByteSpan d, const std::string& reg
 }
 
 std::optional<EarlierGame> read_prologue_data_file(ByteSpan d, size_t medals_at, std::string* why) {
-    if (d.size() < medals_at + kPrologueUnits * kPrologueUnit || le(d, 0, 4) != 0xFF60BAD0u) {
+    if (d.size() < medals_at + kPrologueUnits * kPrologueUnit || rd32(d, 0) != 0xFF60BAD0u) {
         if (why) *why = "it is no Gran Turismo 4 Prologue game data";
         return std::nullopt;
     }
@@ -195,14 +196,7 @@ std::optional<EarlierGame> read_prologue_data_file(ByteSpan d, size_t medals_at,
 
 std::optional<EarlierGame> read_gt3r_save(ByteSpan file, std::string* why) {
     try {
-        const gt3r::game::GameState s = gt3r::game::load_from_text(std::string(file.begin(), file.end()));
-        EarlierGame g;
-        g.kind = EarlierGame::Kind::Gt3;
-        g.from = "GT3 Revisited";
-        g.name = s.file_comment; // (as GT3 Revisited names it: else its file's name)
-        g.credits = s.credits;
-        for (size_t k = 0; k < kGt3Tests; ++k) g.medals.push_back(u8(s8(int(s.license_tests[k].medal))));
-        return g;
+        return gt3r_game(gt3r::game::load_from_text(std::string(file.begin(), file.end())));
     } catch (const std::exception& e) {
         if (why) *why = std::string("its GT3 Revisited save cannot be read (") + e.what() + ")";
         return std::nullopt;
@@ -211,8 +205,7 @@ std::optional<EarlierGame> read_gt3r_save(ByteSpan file, std::string* why) {
 
 std::optional<EarlierGame> read_earlier_file(ByteSpan b, const std::string& name, const std::string& region, std::string* why, bool prologue) {
     std::optional<EarlierGame> g;
-    static const char kGt3r[] = "GT3R-GTMODE";
-    if (b.size() >= sizeof kGt3r - 1 && std::memcmp(b.data(), kGt3r, sizeof kGt3r - 1) == 0) {
+    if (gt3r::has_magic(b, "GT3R-GTMODE")) {
         g = read_gt3r_save(b, why);
     } else if (gt3r::ps2::is_card_image(b)) {
         try {
@@ -221,9 +214,9 @@ std::optional<EarlierGame> read_earlier_file(ByteSpan b, const std::string& name
         } catch (const std::exception& e) {
             if (why) *why = std::string("its memory card cannot be read (") + e.what() + ")";
         }
-    } else if (b.size() >= 4 && le(b, 0, 4) == kGt3Header) {
+    } else if (b.size() >= 4 && rd32(b, 0) == kGt3Header) {
         g = read_gt3_data_file(b, region, why);
-    } else if (prologue && b.size() >= 4 && le(b, 0, 4) == 0xFF60BAD0u) {
+    } else if (prologue && b.size() >= 4 && rd32(b, 0) == 0xFF60BAD0u) {
         g = read_prologue_data_file(b, 0x34, why); // (a data file alone: the Japanese release's, as our library keeps it)
     } else if (b.size() >= 0x400 && (ends_ci(name, ".psu") || std::memcmp(b.data() + 0x40, "B", 1) == 0)) {
         try {
@@ -255,10 +248,7 @@ std::vector<EarlierGame> find_gt3r_games(const std::string& gt3r_dir, const std:
     const std::string key = region == "us" ? "" : region == "uk" ? "eu" : "jp";
     const std::string library = folder + "saves" + kSep + (key.empty() ? "" : key + kSep);
     if (looked) *looked = library;
-    auto add = [&](const std::string& path, s64 mtime, bool current) {
-        const std::optional<Bytes> b = gt3r::read_host_file(path);
-        if (!b) return;
-        std::optional<EarlierGame> g = read_gt3r_save(*b);
+    auto add = [&](std::optional<EarlierGame> g, const std::string& path, s64 mtime, bool current) {
         if (!g) return;
         g->where = path, g->when = std::time_t(mtime), g->current = current;
         if (g->name.empty()) {
@@ -271,11 +261,12 @@ std::vector<EarlierGame> find_gt3r_games(const std::string& gt3r_dir, const std:
         const gt3r::game::SaveLibrary lib(library);
         const std::string current = lib.current();
         for (const gt3r::game::SaveInfo& s : lib.list()) // (newest first)
-            add(s.path, s.mtime, gt3r::game::same_save_file(s.path, current));
+            if (s.state) add(gt3r_game(*s.state), s.path, s.mtime, gt3r::game::same_save_file(s.path, current));
         std::stable_partition(out.begin(), out.end(), [](const EarlierGame& g) { return g.current; });
     } else if (key.empty() && gt3r::host_path_exists(data + "gtmode.sav")) {
         if (looked) *looked = data;
-        add(data + "gtmode.sav", gt3r::host_file_mtime(data + "gtmode.sav").value_or(0), true);
+        const std::optional<Bytes> b = gt3r::read_host_file(data + "gtmode.sav");
+        add(b ? read_gt3r_save(*b) : std::nullopt, data + "gtmode.sav", gt3r::host_file_mtime(data + "gtmode.sav").value_or(0), true);
     }
     return out;
 }

@@ -9,6 +9,8 @@
 #include "gt4r/sim/rules_motors.h"
 #include "gt4r/sim/rules_tires.h"
 
+#include <span>
+
 namespace gt4r::sim::rules {
 
 // The engine block (P + 0x134): the engine's (sim/exact/car_record.h Engine, P + 0x138 there) with a
@@ -139,13 +141,16 @@ DriveTables drive_tables_bytes(const Program& program); // (without the hybrid's
 
 // 0x34EB00: a turbo stage's boost at rpm n.
 F turbo_boost(const EngineBlock& e, gt3r::s16 n, int stage);
+// 0x34EB00: a turbo stage's boost at rpm n by its knee rpm, curve shape (0 falling to the knee, 1 rising, 2 straight
+// to the peak, others none), peak and coefficient; past the knee a quarter of the falling curve, none from 3 * knee.
+F turbo_curve(gt3r::s32 n, gt3r::s32 knee, gt3r::u8 shape, F peak, F coef);
 // 0x34ECF0: 1 plus the stages' boosts at rpm n0 / n1, at most 1 + the cap.
 F boost_capped(const EngineBlock& e, gt3r::s16 n0, gt3r::s16 n1);
 // 0x350DA0: the speed of the axles the engine drives (by the driveline's layout: 0, 4 .. 7 the rear, 1,
 // 2 and 9 the front, 3 and 10 their mean, 8 the rear's plus the split times the difference).
 F driven_axle_speed(const ex::Car& c, const DrivelineBlock& d);
 // 0x350E28: the clutch's wheel side: the driven axles' speed times the gear's ratio (a stepless box of
-// kind 2: its second gear's from the second on), not below 0.
+// kind 2: its first gear's from the second on), not below 0.
 F wheel_side_speed(const ex::Car& c, const DrivelineBlock& d);
 // 0x3554A0: the engine's torque at throttle x: the turbo's lag and boost, the blow-off, the rev
 // limiter (0x355410), the power cap (0x34EA68); the turbo's spool level.
@@ -160,6 +165,11 @@ F engine_output_torque(ex::Car& c, const DriveExtra& x, F throttle);
 void engine_torques(ex::Car& c, const DriveExtra& x, const std::array<F, 9>& limits, bool japan = false);
 // 0x350868: the condition's factor of the torque (`japan`: SCPS-17001 v1.05's 0x34AFD0, no loss for old oil).
 F condition_factor(const ex::Car& c, const std::array<F, 9>& limits, bool japan = false);
+// The same of the condition block's engine and oil words (+4 and +8), for a block whose byte +0x14 (no wear) is clear.
+F condition_factor(F engine, F oil, std::span<const F, 9> limits, bool japan);
+// 0x34EA68: the torque t at engine speed w (rad/s) under the power cap `cap`, soft above (1 - soft) x cap (the cap's
+// switch, the engine block's +0xDB, the caller's).
+F power_capped(F t, F w, F cap, F soft);
 // Ours: the driver's clutch pedal (PadFrame::clutch, Car::pedal) works the clutch, by GT3 Revisited's rules (its sim/exact
 // pedal_clutch): a pad-driven car in the manual gearbox (style 1) whose clutch it works (clutch_pedal_works).
 // Otherwise Gran Turismo 4's clutch, worked for the driver; none of it is left under the pedal.

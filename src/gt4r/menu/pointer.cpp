@@ -16,20 +16,12 @@ using W = std::shared_ptr<LiveWidget>;
 
 bool inside(const Rect& r, float x, float y) { return r.w > 0 && r.h > 0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
 
-// The rows of a box that chooses (a select box's, an option menu's list's): its children that are windows.
-std::vector<W> rows_of(const LiveWidget& box) {
-    std::vector<W> out;
-    for (const auto& c : box.children)
-        if (c->is_composite()) out.push_back(c);
-    return out;
-}
 int row_in(const LiveWidget& box, const LiveWidget& w) {
     const std::vector<W> rows = rows_of(box);
     for (size_t i = 0; i < rows.size(); ++i)
         if (rows[i].get() == &w) return int(i);
     return -1;
 }
-bool popup_open(const LiveWidget& w) { return w.data.number("is_popuped") != 0; }
 // The option menu whose open list `w` is a row of (popup::vbox's child).
 LiveWidget* open_option_menu_of(const LiveWidget& w) {
     const LiveWidget* vbox = w.parent_widget();
@@ -169,8 +161,6 @@ bool choose_row(Runtime& rt, const PointerHit& h) {
         return true;
     }
     if (h.kind == PointerHit::Kind::ListRow) {
-        const int was = box.data.has("focus_index") ? int(box.data.number("focus_index")) : -1;
-        if (was == h.row && page->focus.lock() == h.box) return false;
         list_set_focus(box, h.row);
         if (page->focus.lock() != h.box) rt.set_focus(*page, h.box);
         rt.navigate_sound(*page);
@@ -410,7 +400,6 @@ bool pointer_drag(Runtime& rt, const std::vector<DrawnBox>& drawn, PointerDrag& 
         }
         if (taking(rt) && !drag.on_bar) drag.box = list_at(rt, drawn, x0, y0, false);
         if (taking(rt) && !drag.on_bar && !drag.box.lock()) drag.pan = scroll_window_at(rt, drawn, x0, y0);
-        drag.left = 0;
         drag.x = x0, drag.y = y0;
     }
     if (drag.on_bar) {

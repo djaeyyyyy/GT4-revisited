@@ -2,6 +2,7 @@
 
 The general steps are in the [README](../README.md#building): CMake 3.21+, a C++20 compiler, SDL 3.4+
 (found on the system, else fetched and built from source), the `engine/gt3r` submodule checked out.
+On Linux, install the libcurl development package. CMake fetches rcheevos.
 This page has the platform details. See [desktop build measurements](BUILD_PERFORMANCE.md) for ccache, worktree reuse and build timings.
 
 | Platform | Compiler | State |
@@ -25,8 +26,33 @@ git clone --recurse-submodules https://github.com/matt-pulsipher/GT4-revisited.g
 ```
 
 In an existing checkout, run `git submodule sync --recursive` followed by
-`git submodule update --init --recursive` after switching branches. GT4 0.4 needs the
-pinned engine for protocol 8, including course downloads and wheel offers.
+`git submodule update --init --recursive` after switching branches. Use the pinned
+engine for [online play](specs/net.md#the-cars-state), including course downloads and wheel offers.
+
+## Cached desktop builds
+
+For a fresh worktree, the optional `dev` preset builds the Release app, `gt4tool`
+and `gt4r_tests`. Install Ninja and a recent ccache (tested with 4.14.4) on
+your PATH, and initialize the engine submodule.
+If you reached the checkout through a symbolic link such as `/tmp` on macOS,
+run `cd -P .` first. This keeps CMake and ccache on the same physical path.
+
+```sh
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev
+```
+
+Configure once per worktree. For subsequent edits, build only the target you
+need, for example `cmake --build build --target gt4r_tests`. If `build/`
+already uses a different generator or build type, keep using its existing
+configuration. Give each worktree its own build directory.
+
+The preset sets ccache's base directory to this checkout in the compiler
+commands, so later builds can reuse matching objects across worktrees even
+in a new shell. Keep the same compiler, flags and ccache directory. The first
+build fills the cache. Fetching dependencies and linking still take time.
+See the [build measurements](BUILD_PERFORMANCE.md) for details.
 
 ## Build information
 
@@ -88,6 +114,23 @@ bool engine_ok = b.has_engine && b.engine_attribution.project == "GT3R"
 
 The [engine API](../engine/gt3r/docs/dev/PLATFORMS.md#verifying-attribution) describes the fields and checks.
 
+## Sharing a machine
+
+After configuring a checkout, use the engine's Python 3 helper on macOS or
+Linux to coordinate concurrent builds and tests across worktrees.
+
+```sh
+python3 engine/gt3r/tools/with_jobs.py cmake --build build --target gt4r_tests -j @jobs
+GT4R_DISC="<gt4 iso>;<prologue iso>" python3 engine/gt3r/tools/with_jobs.py build/gt4r_tests -j @jobs
+```
+
+The helper replaces `@jobs` with the available worker count and waits when
+all slots are in use. A serial command without the placeholder takes one
+slot. Only wrapped commands participate. Use the same `REVISITED_JOBS` in
+all shells to override the CPU and RAM estimate, or put `--max-jobs 4`
+before a command to limit just that run. Each checkout keeps its own build
+directory. See the [worker pool details](../engine/gt3r/docs/dev/TESTING.md#sharing-a-machine).
+
 ## Tests
 
 `gt4r_tests` runs the unit tests; with `GT4R_DISC` (disc images separated by `;`) also the ones that read a disc:
@@ -114,6 +157,13 @@ and in the touch layout, run the app test with three disc images. It uses tempor
 python3 tests/spec_ii_notice.py "<Spec II 1.10 iso>" "<US online public test iso>" "<US retail iso>"
 ```
 
+To compare starting grid moves and cancellation using directional controls, clicks and drags in the
+desktop and touch layouts, run the local lobby test with a US retail disc and a built `gt4r`.
+
+```bash
+python3 engine/gt3r/tools/with_jobs.py python3 tests/online_grid.py "<US retail iso>"
+```
+
 ## Linux
 
 ### What runs where
@@ -134,7 +184,7 @@ sudo apt-get install build-essential git cmake ninja-build pkg-config \
   libasound2-dev libpulse-dev libpipewire-0.3-dev \
   libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
   libwayland-dev libdecor-0-dev libxkbcommon-dev libegl1-mesa-dev libdrm-dev libgbm-dev \
-  libudev-dev libdbus-1-dev zlib1g-dev
+  libudev-dev libdbus-1-dev zlib1g-dev libcurl4-openssl-dev
 ```
 
 Without the X11, Wayland or sound packages SDL leaves those backends out without saying so (the

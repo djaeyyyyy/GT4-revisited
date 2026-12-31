@@ -4,6 +4,8 @@
 // (docs/formats/save.md; the natives' addresses there and in docs/formats/menu.md).
 
 #include "gt4r/menu/game_internal.h"
+#include "gt4r/formats/db/event_paints.h"
+#include "gt4r/menu/campaign_menus.h"
 #include "gt4r/menu/spec_ii.h"
 
 #include <algorithm>
@@ -20,19 +22,11 @@ using script::Vm;
 
 namespace {
 
-u32 get32(const Bytes& b, size_t o) { return u32(b[o]) | u32(b[o + 1]) << 8 | u32(b[o + 2]) << 16 | u32(b[o + 3]) << 24; }
-void put32(Bytes& b, size_t o, u32 v) { b[o] = u8(v), b[o + 1] = u8(v >> 8), b[o + 2] = u8(v >> 16), b[o + 3] = u8(v >> 24); }
-u64 get64(const Bytes& b, size_t o) { return u64(get32(b, o)) | u64(get32(b, o + 4)) << 32; }
 void put64(Bytes& b, size_t o, u64 v) { put32(b, o, u32(v)), put32(b, o + 4, u32(v >> 32)); }
 
-// The result names (0x6A55C8), shared by a race unit's three results and a ranking's entries.
-const char* const kResults[16] = {"1", "2", "3", "4", "5", "6", "7", "8", "abandon", "gold", "silver", "bronze", "red", "failed", "view", "NONE"};
 int result_number(const Value& v) {
     if (v.kind == Kind::Int) return v.i & 15;
-    const std::string s = v.is_nil() ? std::string() : v.to_string();
-    for (int i = 0; i < 16; ++i)
-        if (s == kResults[i]) return i;
-    return 15;
+    return menu::result_number(v.is_nil() ? std::string() : v.to_string());
 }
 // A unit's kinds (0x622D80).
 const char* const kUnitTypes[4] = {"none", "license", "event", "mission"};
@@ -79,6 +73,8 @@ std::string date_text(const Bytes& b, size_t o, bool day_first) {
     return t;
 }
 
+} // namespace
+
 // The license tests' units (0x4323D0): "us" dropped; l + category + number: 0b, 0a, ib, ia,
 // 0s by 16, then the coffee breaks (0c) and the missions (0m).
 int license_unit(std::string label) {
@@ -93,6 +89,8 @@ int license_unit(std::string label) {
     const int unit = cat < 5 ? cat * 16 + n - 1 : cat == 5 ? 79 + n : 84 + n;
     return unit >= 0 && unit < int(kLicenseUnits) ? unit : -1;
 }
+
+namespace {
 
 // Every test 1 .. `last` of a license's category ("l0b", ...) by a rule on its unit's type and result (0x430B58 on).
 template <class Rule> bool all_tests(Database& d, const GameState& s, const std::string& cat, int last, Rule rule) {
@@ -153,6 +151,13 @@ int course_record_unit(Database& d, GameState& s, const std::string& label, bool
     return code == kNoCode ? -1 : s.course_unit(code, make);
 }
 
+void ranking_delete(Bytes& b, size_t base, bool by_speed, size_t i) {
+    std::memmove(b.data() + base + 8 + i * 0x30, b.data() + base + 8 + (i + 1) * 0x30, (9 - i) * 0x30);
+    const size_t o = base + 8 + 9 * 0x30;
+    std::memset(b.data() + o, 0, 0x30);
+    put32(b, o, by_speed ? 0 : kNoTime), put64(b, o + 8, kNoCode), std::memset(b.data() + o + 0x10, '-', 8);
+}
+
 // A ranking's insert (0x433260 by time: before the first entry empty or slower; 0x433348 by top speed: before the first
 // slower): the entries after it moved down, the tenth dropped; the entry: the value, the real clock's date, the car's code,
 // the pass code (32 bytes).
@@ -208,10 +213,17 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
         s->put_day(DayEvent{});
         return Value{};
     });
-    auto put_car = [s, db](u8 kind) {
-        return [s, db, kind](Vm&, const Value&, Args a) {
+    // Diary entries are part of the original save. A temporary livery number
+    // could point at a different car color after the next change of mods.
+    auto diary_paint = [](Args a) {
+        const int paint = arg_int(a, 1);
+        const auto ref = db::installed_event_paint(arg_text(a, 0), paint);
+        return u8(ref ? ref->finish : paint);
+    };
+    auto put_car = [s, db, diary_paint](u8 kind) {
+        return [s, db, kind, diary_paint](Vm&, const Value&, Args a) {
             DayEvent e;
-            e.type = 1, e.b1 = u8(arg_int(a, 1)), e.b2 = kind, e.code = db().code(kCarTable, arg_text(a, 0));
+            e.type = 1, e.b1 = diary_paint(a), e.b2 = kind, e.code = db().code(kCarTable, arg_text(a, 0));
             s->put_day(e);
             return Value{};
         };
@@ -221,10 +233,10 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     calendar->method("putBuyUsedCarEvent", put_car(2));
     calendar->method("putBuyTradeCarEvent", put_car(3));
     calendar->method("putPresentCarEvent", put_car(4));
-    calendar->method("putSellCarEvent", [s, db](Vm&, const Value&, Args a) {
+    calendar->method("putSellCarEvent", [s, db, diary_paint](Vm&, const Value&, Args a) {
         DayEvent e;
         const u32 price = u32(std::clamp<s32>(arg_int(a, 2), 0, 0xFFFF));
-        e.type = 2, e.b1 = u8(arg_int(a, 1)), e.b2 = u8(price), e.b3 = u8(price >> 8), e.code = db().code(kCarTable, arg_text(a, 0));
+        e.type = 2, e.b1 = diary_paint(a), e.b2 = u8(price), e.b3 = u8(price >> 8), e.code = db().code(kCarTable, arg_text(a, 0));
         s->put_day(e);
         return Value{};
     });
@@ -309,7 +321,7 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     }
 
     // ---- The race record: a word a race (save.md "Records").
-    auto race_unit = [s](u32* w) {
+    auto race_unit = [](u32* w) {
         auto u = std::make_shared<Object>("MRaceRecordUnit");
         auto bits = [w](int at) {
             return std::make_pair([w, at] { return text(kResults[(*w >> at) & 15]); },
@@ -353,6 +365,10 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     auto race_record = std::make_shared<Object>("MRaceRecord");
     race_record->method("getUnit", [s, db, race_unit](Vm&, const Value&, Args a) {
         const std::string label = arg_text(a, 0);
+        if (auto* database = db().db.get(); database && database->campaign()) {
+            const auto key = database->campaign()->record(label);
+            if (key != label) return race_unit(&s->mod_race_units.emplace(key, 0xFFF0u).first->second);
+        }
         const int unit = db().race_unit(label);
         if (unit >= 0) return race_unit(&s->race_units[size_t(unit)]);
         if (!db().row("RACE", label).empty()) return race_unit(&s->mod_race_units.emplace(label, 0xFFF0u).first->second);
@@ -366,7 +382,18 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     race_record->method("isLicenseAllSilver", [all](Vm&, const Value&, Args a) {
         return number(all(arg_text(a, 0), 16, [](u32 t, u32 r) { return r != 15 && (t == 1 ? r < 11 : (t == 2 || t == 3) && r < 2); }));
     });
-    race_record->method("isLicensePassed", [s, db](Vm&, const Value&, Args a) { return number(license_passed(db(), *s, arg_text(a, 0))); });
+    race_record->method("isLicensePassed", [s, db, np](Vm&, const Value&, Args a) {
+        // Only the category selection may replace the preceding test
+        // requirement. Do not grant a license to a race or a reward check.
+        if (const auto& c = np->config.campaign; c && np->rt.current_page() && np->rt.current_page()->name == "LicenseRoot") {
+            if (const auto* focus = np->rt.focused()) {
+                const auto id = campaign::license_id(focus->name);
+                if (c->rules.licenses.count(id) && id != campaign::license_id(arg_text(a, 0)) &&
+                    (!c->rules.disc || c->rules.settings.find("license:" + id))) return number(1);
+            }
+        }
+        return number(license_passed(db(), *s, arg_text(a, 0)));
+    });
     race_record->method("isLicenseAllBronze", [s, db](Vm&, const Value&, Args a) { return number(license_all_bronze(db(), *s, arg_text(a, 0))); });
     race_record->method("canTryLastLicense", [all](Vm&, const Value&, Args a) { return number(all(arg_text(a, 0), 15, [](u32, u32 r) { return r != 15 && r <= 11; })); });
     // isMissionClear("from,to", result): every mission of the range at least that result.
@@ -495,10 +522,7 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
             return [b, base, by_speed](Vm&, const Value&, Args a) {
                 const s32 i = arg_int(a, 0, -1);
                 if (i < 0 || i >= 10) return Value{};
-                std::memmove(b->data() + base + 8 + size_t(i) * 0x30, b->data() + base + 8 + size_t(i + 1) * 0x30, size_t(9 - i) * 0x30);
-                const size_t o = base + 8 + 9 * 0x30;
-                std::memset(b->data() + o, 0, 0x30);
-                put32(*b, o, by_speed ? 0 : kNoTime), put64(*b, o + 8, kNoCode), std::memset(b->data() + o + 0x10, '-', 8);
+                ranking_delete(*b, base, by_speed, size_t(i));
                 return Value{};
             };
         };
@@ -538,6 +562,9 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     auto mod_present = [np](size_t i) -> const std::string* {
         return i >= np->disc_presents && i - np->disc_presents < np->mod_presents.size() ? &np->mod_presents[i - np->disc_presents] : nullptr;
     };
+    auto mod_time_present = [np](size_t i) -> const std::string* { // (a mod course's week)
+        return i >= np->disc_time_presents && i - np->disc_time_presents < np->mod_time_presents.size() ? &np->mod_time_presents[i - np->disc_time_presents] : nullptr;
+    };
     present->method("getByRace", [bit, mod_present, s](Vm&, const Value&, Args a) {
         const size_t i = size_t(std::max(arg_int(a, 0), 0));
         if (const std::string* key = mod_present(i)) return number(s->mod_race_units.count(*key) != 0);
@@ -551,11 +578,13 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
         *w |= m;
         return Value{};
     });
-    present->method("getByTime", [bit](Vm&, const Value&, Args a) {
+    present->method("getByTime", [bit, mod_time_present, s](Vm&, const Value&, Args a) {
+        if (const std::string* key = mod_time_present(size_t(std::max(arg_int(a, 0), 0)))) return number(s->mod_race_units.count(*key) != 0);
         auto [w, m] = bit(size_t(std::max(arg_int(a, 0), 0)) + 868);
         return number((*w & m) != 0);
     });
-    present->method("setByTime", [bit](Vm&, const Value&, Args a) {
+    present->method("setByTime", [bit, mod_time_present, s](Vm&, const Value&, Args a) {
+        if (const std::string* key = mod_time_present(size_t(std::max(arg_int(a, 0), 0)))) return (s->mod_race_units[*key] = 1, Value{});
         auto [w, m] = bit(size_t(std::max(arg_int(a, 0), 0)) + 868);
         *w |= m;
         return Value{};
@@ -568,14 +597,17 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     auto week = [s](s32 w) {
         if (u32(w) != s->used_week) s->used_sold = {}, s->used_week = u32(w);
     };
-    used->method("get", [s, week](Vm&, const Value&, Args a) {
+    auto sold_slot = [np, week](Args a) {
         week(arg_int(a, 0));
-        const s32 id = std::clamp(arg_int(a, 1), 0, 255);
+        const int id = std::clamp(arg_int(a, 1), 0, 255);
+        return np->config.campaign ? campaign_used_slot(*np, id) : id;
+    };
+    used->method("get", [s, sold_slot](Vm&, const Value&, Args a) {
+        const s32 id = sold_slot(a);
         return number((s->used_sold[size_t(id) >> 5] >> (id & 31)) & 1);
     });
-    used->method("set", [s, week](Vm&, const Value&, Args a) {
-        week(arg_int(a, 0));
-        const s32 id = std::clamp(arg_int(a, 1), 0, 255);
+    used->method("set", [s, sold_slot](Vm&, const Value&, Args a) {
+        const s32 id = sold_slot(a);
         s->used_sold[size_t(id) >> 5] |= 1u << (id & 31);
         return Value{};
     });

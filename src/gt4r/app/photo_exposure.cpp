@@ -17,7 +17,6 @@ void PhotoExposure::begin(int w, int h, const std::optional<photo::Correction>& 
         for (int x = 0; x < w; ++x)
             for (size_t k = 0; k < rings_; ++k)
                 dark_[(size_t(y) * size_t(w) + size_t(x)) * rings_ + k] = u8(rings[k].alpha((float(x) + 0.5f) / float(w) * 2 - 1, (float(y) + 0.5f) / float(h) * 2 - 1) * 128);
-    corrected_ = correction.has_value();
     saturation_ = correction ? correction->saturation : 1.0f;
     for (int i = 0; i < 256; ++i) {
         if (!correction) {
@@ -68,7 +67,7 @@ void PhotoExposure::add(const SDL_Surface& rgba) {
         const u8* dark = rings_ ? &dark_[size_t(y) * size_t(width_) * rings_] : nullptr;
         for (int x = 0; x < w; ++x, p += 4, out += 3) {
             int c[3] = {lut_[0][p[0]], lut_[1][p[1]], lut_[2][p[2]]};
-            if (corrected_ && saturation_ != 1) {
+            if (saturation_ != 1) {
                 const float gray = 0.3f * float(c[0]) + 0.59f * float(c[1]) + 0.11f * float(c[2]);
                 for (int& v : c) v = std::clamp(int(saturation_ * float(v) + (1 - saturation_) * gray), 0, 255);
             }

@@ -240,6 +240,8 @@ std::string SpecDb::names_of(const std::string& language) const {
     if (prologue_ || has(language)) return language;
     for (const char* other : {"japanese", "american"})
         if (has(other)) return other;
+    for (const std::string& n : names_)
+        if (n.rfind("CAR_NAME_", 0) == 0 && n.size() > 9) return n.substr(9);
     return language;
 }
 
@@ -267,9 +269,9 @@ const ModMakers& SpecDb::mod_makers() {
 
 std::optional<ModPicture> SpecDb::mod_picture(std::string_view path) {
     if (mods_state_ == 1) return std::nullopt; // (the mods being worked out read the disc's pictures: has_file)
-    if (const std::optional<ModPicture> p = mod_events().picture(path)) return p;
-    if (const std::optional<ModCars::Picture> p = mod_cars().picture(path)) return ModPicture{p->disc, p->png};
-    if (const std::optional<ModCars::Picture> p = mod_makers().picture(path)) return ModPicture{p->disc, p->png};
+    if (std::optional<ModPicture> p = mod_events().picture(path)) return p;
+    if (std::optional<ModPicture> p = mod_cars().picture(path)) return p;
+    if (std::optional<ModPicture> p = mod_makers().picture(path)) return p;
     return mod_wheels().picture(path);
 }
 
@@ -323,7 +325,11 @@ void SpecDb::prepare_mods() {
         if (s) mods_->extend(name, *s);
     // The mods' events, worked out on the tables as they stand now (mod cars in), then added to every table read and to come.
     ModEvents ev;
-    if (!prologue_)
+    if (campaign_ && !prologue_) {
+        ev = ModEvents::build(*this, {});
+        for (const auto& s : ev.statuses())
+            if (!s.loaded()) throw FormatError(s.file + " " + s.error);
+    } else if (!prologue_)
         if (const std::optional<Bytes> list = read_("mods/.cars"); list && !list->empty()) try {
                 ev = ModEvents::build(*this, std::string_view(reinterpret_cast<const char*>(list->data()), list->size()));
                 for (const ModEventStatus& s : ev.statuses())
@@ -469,7 +475,7 @@ std::optional<Bytes> SpecDb::car_file(u64 code) {
 
 std::optional<Bytes> SpecDb::race_file(u32 race_row) {
     prepare_mods();
-    if (mods_)
+    if (mods_ && !campaign_)
         if (std::optional<Bytes> f = mods_->race_file(race_row)) return f;
     if (events_)
         if (std::optional<Bytes> f = events_->race_file(race_row)) return f;
@@ -509,6 +515,12 @@ const Labels* SpecDb::labels(const std::string& name) {
         it = labels_.emplace(name, std::move(l)).first;
     }
     return it->second ? &*it->second : nullptr;
+}
+
+std::string SpecDb::label_of(const std::string& table, u32 id) {
+    const Labels* l = labels(table);
+    const std::string* s = l ? l->label(id) : nullptr;
+    return s ? *s : std::string();
 }
 
 const Strings* SpecDb::strings(const std::string& name) {
@@ -671,6 +683,7 @@ void SpecDb::read_mod_courses(std::string_view list) {
             if (disc_labels->id(c.label)) throw FormatError("the disc has a course " + c.label);
             if (!taken.insert(c.label).second) throw FormatError("a mod of higher priority has a course " + c.label);
             c.weather = gt3r::course::course_weather(*ini);
+            c.menu = read_mod_course_menu(*ini, c.file);
             // The row: its base's (a disc course by its label), else Tsukuba's: a paved circuit with a rolling start, fuel and B-spec.
             const std::optional<u32> circuit = disc_labels->id("tsukuba");
             ByteSpan row = circuit ? disc_rows->row(*circuit) : disc_rows->row_at(0);
@@ -692,6 +705,7 @@ void SpecDb::read_mod_courses(std::string_view list) {
                     r[0x11] = u8(cars);
                 } else if (!has_base) r[0x11] = 6;
             }
+            c.no_lap = r.size() > 0x12 && r[0x12] != 0;
             // (from the label, as a mod car's: a recording keeps its course by this number, whatever mods come and go)
             c.id = mod_row_id(c.label, "COURSE", 0);
             while (!ids.insert(c.id).second) c.id = 0x40000000u | ((c.id + 1) & 0x3FFFFFFFu);
@@ -717,6 +731,28 @@ void SpecDb::extend_courses(const std::string& name, Labels& l) const {
 const std::vector<SpecDb::ModCourse>& SpecDb::mod_courses() {
     prepare_mods();
     return mod_courses_;
+}
+
+const SpecDb::ModCourse* SpecDb::mod_course(const std::string& label) {
+    for (const ModCourse& c : mod_courses())
+        if (c.id && c.label == label) return &c;
+    return nullptr;
+}
+
+const gt3r::Tex1::Image* SpecDb::mod_course_image(const std::string& path) {
+    const std::optional<CoursePicture> what = course_picture_of(path);
+    return what ? mod_course_image(*what) : nullptr;
+}
+
+const gt3r::Tex1::Image* SpecDb::mod_course_screen(const std::string& label) { return mod_course_image(CoursePicture{CoursePicture::Kind::Screen, label}); }
+
+const gt3r::Tex1::Image* SpecDb::mod_course_image(const CoursePicture& what) {
+    const ModCourse* c = mod_course(what.label);
+    if (!c) return nullptr;
+    const auto [at, made] = mod_course_images_.try_emplace({int(what.kind), what.label});
+    if (made)
+        if (std::optional<gt3r::Tex1::Image> i = mod_course_picture(c->menu, c->no_lap, what, read_)) at->second = std::make_unique<gt3r::Tex1::Image>(std::move(*i));
+    return at->second.get();
 }
 
 gt3r::course::CourseWeather SpecDb::course_weather(const std::string& label) {

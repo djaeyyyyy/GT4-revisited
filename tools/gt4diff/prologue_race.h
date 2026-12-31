@@ -39,7 +39,6 @@ struct Pad {
 
 struct Race {
     u32 cond = 0, info = 0, course = 0, container = 0;
-    std::vector<u32> entries;
     int cars = 0;
     u32 car(int i) const { return cond + kCar0 + kCarSize * u32(i); }
     u32 params(int i) const { return cond + kParams0 + kParamsSize * u32(i); }
@@ -64,6 +63,9 @@ struct Lesson {
 };
 bool setup_race(Ee& ee, Disc& disc, db::SpecDb& sdb, const std::string& course, const std::vector<std::string>& labels, int human, Race& r,
                 std::string& err, bool aids = true, const Lesson* lesson = nullptr);
+// Row `id` of the plain table `name` as it is on the disc (docs/formats/prologue.md "The car database"; empty when there
+// is none).
+std::vector<u8> table_row(Disc& disc, const std::string& name, u32 id);
 // A lesson's demonstration (prologue_demo.cpp) through the program's own step beside ours: the first step that differs.
 int run_demo(Disc& disc, const std::string& label, int steps);
 // The switches gt4r_diff's runs give the entries: on, GT4R_AIDS=0 off.

@@ -56,6 +56,7 @@ private:
         std::optional<std::vector<int>> tires;
     };
     const std::pair<int, int>& figures(int i) const;
+    std::shared_ptr<CarCatalog> catalog_;
     std::vector<gt3r::PickerCar> list_;
     std::vector<menu::GarageChoice> garage_;
     std::vector<std::string> favorites_;

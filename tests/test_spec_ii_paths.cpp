@@ -86,14 +86,6 @@ bool to_map(Flow& f) {
     return f.page() == "TopRoot";
 }
 
-// The stand-ins a flow reached that are not on the known list (menu/stand_ins.h).
-int unknown_stand_ins(Flow& f, const std::string& where) {
-    int n = 0;
-    for (const auto& [what, uses] : f.rt->vm().stub_uses)
-        if (!menu::known_stand_in(what)) ++n, std::printf("  %s: stand-in %s (%u)\n", where.c_str(), what.c_str(), uses);
-    return n;
-}
-
 std::string pages(Flow& f) {
     std::string out;
     for (const auto& p : f.rt->open_pages()) out += (out.empty() ? "" : " > ") + p->name;

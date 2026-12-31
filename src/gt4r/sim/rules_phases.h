@@ -10,7 +10,7 @@
 // GENERIC_CAR +0x13) is 1, a car with moods; no car of the disc has that category (2: the MTR GMV, 3: the Nike One,
 // 4: the two motor carriages of 1886, 5: the Honda Insight, 0 every other), so they run for none. Such a car's record
 // keeps its state in the eight bytes at car + 0x788 (PhaseExtra::special): [0] the steps it has stood still with the
-// handbrake pulled (its "sit", up to 34), [1] its mood (low four bits) and the mood before (high four), [2] the steps the
+// handbrake pulled (its "sit", up to sit_steps()), [1] its mood (low four bits) and the mood before (high four), [2] the steps the
 // mood has left (0xFF: for good, 0: none), [3] the steps of the lamps' fade, [4] the nod's phase (0 .. 47), [5] the lean
 // (-30 .. 30), [6] the mood set this step (0: none). A car of driveline layout 7 keeps [5] cleared.
 
@@ -46,8 +46,8 @@ struct PhaseExtra {
     u8 hit_part = 0;              // F + 0x60D: its part of the body (0 .. 7 a corner, 8 .. 15 a side + 8; 9 a pylon)
     u8 penalty_marked = 0;        // F + 0x62E: the race's "mark" penalty given (the rule block's +0x4A = 0xFF)
     u8 incidents = 0;             // F + 0x62F: hits and courses left (a car with driver kind 0), up to 100
-    u8 incident_flags = 0;        // F + 0x630: bit 0 off the course (0x369888), bit 1 a hit in the last 60 steps
-    u8 hit_steps = 0;             // F + 0x631: the steps bit 1 of F + 0x630 stays (60 from a hit)
+    u8 incident_flags = 0;        // F + 0x630: bit 0 off the course (0x369888), bit 1 a hit in the last 60 steps (50 at 50 a second)
+    u8 hit_steps = 0;             // F + 0x631: the steps bit 1 of F + 0x630 stays (60 from a hit; 50 at 50 a second)
     u8 soft_wheels = 0;           // F + 0x62C: the wheels on a soft material (0x369888)
     u8 pit_wheels = 0;            // F + 0x62D: the wheels on the pit lane (0x369888)
     s16 pit_wait = 0;             // F + 0x64C: the steps the pit's wait has left (flag 0x10, the counter at 721)
@@ -141,8 +141,8 @@ struct PassBy {
     std::array<std::array<F, kCars>, kCars> gap{};
 };
 constexpr u32 kPassBy = 0xCD7C, kPassByStates = kPassBy + 0x4C, kGapLaps = 0xCCC8, kGaps = 0xCCEC;
-// 0x366018: car i's laps ahead of car j with the gap folded into half a lap (`lap`: the lap's length); `gap` the gap so folded.
-s32 laps_apart(const PassBy& p, int i, int j, F lap, F& gap);
+// 0x366018: car i's laps ahead of car j, one more or one fewer where the gap is past half a lap (`lap`: the lap's length).
+s32 laps_apart(const PassBy& p, int i, int j, F lap);
 // 0x4149D8: how close car i's nearest rival is, 0 .. 5 (5: one passing it or it passing one, on the same lap; 4 / 3 one
 // it passes or passing it; 2 / 1 a lap apart), of the race's `count` cars; `who` the rival (-1 none).
 s32 rival_level(const PassBy& p, int i, int count, F lap, s32* who = nullptr);
@@ -150,32 +150,32 @@ s32 rival_level(const PassBy& p, int i, int count, F lap, s32* who = nullptr);
 // 0x35CA60 (phase 3, a pod): the mood the race asks for, in order: a finished race (a win happy, else sad), the "wrong
 // way" message, the pit lane, a rival alongside (`rival`: rival_level, 5), a full slipstream, all wheels on a soft
 // material, else rest once no mood's time runs; the mood's time counted down (rest after it); the lamps' fade counted
-// down (to its end at once into a class-0 mood); the lean moved one step toward the mood's (or back toward 0) while the
+// down (into a class-0 mood, ended once under 25 steps); the lean moved one step toward the mood's (or back toward 0) while the
 // nod is level, at most 30 either way; the nod moved on while the lean is 0 in a nodding mood or until it is level.
 void moods(const ex::Car& c, Extra& x, const MoodTables& t, const WheelLayout& l, const std::array<u32, 32>& soft, s32 rival);
 // 0x35D158: a pod standing still (|velocity| along and across the body not above 1 km/h) with the handbrake fully pulled.
 bool standing(const ex::Car& c, const Extra& x);
-// The steps the pod takes to sit down.
+// The steps the pod takes to sit down (34; 29 at 50 a second).
 inline int sit_steps() { return StepRate::current().steps(0x22, 0x1D); }
-// 0x35D1D0 (phase 6, after the driver's input): special[0] up by one to 34 while standing, down to 0 otherwise.
+// 0x35D1D0 (phase 6, after the driver's input): special[0] up by one to sit_steps() while standing, down to 0 otherwise.
 void stop_count(const ex::Car& c, Extra& x);
-// 0x35D230: the pod sits (special[0] at 34).
+// 0x35D230: the pod sits (special[0] at sit_steps()).
 inline bool sitting(const PhaseExtra& x) { return x.special[0] == sit_steps(); }
 
 // ---- phase 4 ------------------------------------------------------------------------------------------------------
 
 // 0x35ACB0: the message's countdown (F + 0x5FB) down by one, unless 0 or 0xFF.
 void message_timer(PhaseExtra& x);
-// 0x3658A0: the step length (F + 0x448) the time scale / 60 (0x3C888888: 1/60 a unit low) and its inverse 60 / the
-// time scale.
+// 0x3658A0: the step length (F + 0x448) the time scale / the steps a second (60: 0x3C888888, 1/60 a unit low; or 50)
+// and its inverse the steps a second / the time scale.
 void step_length(ex::Car& c);
 // 0x354AC0: the masses with the fuel: F + 0x4D4 = P + 0x48 + 0.74 (0x3F3D70A3) x the fuel F + 0x4D0, F + 0x4D8 = P + 0x4C
 // + the same.
 void masses(const ex::Car& c, Extra& x);
-// 0x362E58: wheel w's tires new: the wear grip 1, the tread wear, the HUD level, the second wear, the brake heat and the
-// byte +0xB0 cleared; with the tread wear on (the race's wear rules), the tread wear at the rules' least value, its grip
-// 1 - the loss there, the level -0x3F below 0 (with the second wear off); with the second wear on, likewise its least value
-// and grip (times the first), the level by it. A car of category 4: all as new.
+// 0x362E58: wheel w's tires new (rules::new_tire on the record's wear): the wear grip 1, the tread wear, the HUD level, the
+// second wear, the brake heat and the byte +0xB0 cleared; with the tread wear on (the race's wear rules), the tread wear at
+// the rules' least value, its grip 1 - the loss there, the level -0x3F below 0 (with the second wear off); with the second
+// wear on, likewise its least value and grip (times the first), the level by it. A car of category 4: all as new.
 void fresh_tires(ex::Car& c, Extra& x, int w, const WearRules& r);
 // What a pit stop asks of the race outside the car's record (the pit's choices, the equipment, the converter).
 struct PitHooks {
@@ -208,7 +208,7 @@ void prep(ex::Car& c, Extra& x, const WheelLayout& l, const Tables& t, const std
 
 // The rule block's bytes (conductor + 0xF818 ..) the hit records read.
 struct HitRules {
-    u8 pylons = 0;     // +0x46 (0x35DF00): the pylons a license test lets a car hit (0: none; the pad feels none either)
+    u8 pylons = 0;     // +0x46 (0x35DF00): the pylons a license test has the car knock down (0: a hit fails; the pad feels none)
     u8 car_limit = 0;  // +0x48: the car hit's strength x 100 a test or a race lets pass (0: none, 0xFF: any)
     u8 wall_limit = 0; // +0x49: the wall hit's change of speed (m/s) it lets pass
     u8 penalty = 0;    // +0x4A: a race's penalty for a hit past the limits: the seconds of the speed cap (0: none; 0xFF:
@@ -239,11 +239,11 @@ bool past_limit(u8 limit, F value);
 // 0x35FCC8 (the penalty): for a player's car (control source and driver kind 0) whose race runs, with the rule block's
 // +0x4A set: a car hit at the front (class 1 or 2) whose strength x 100 is past +0x48, or a wall hit whose change of speed
 // (the impulse over the mass P + 0x48) is past +0x49 (also at the front only), gives the penalty: +0x4A seconds of the
-// speed cap (F + 0x60E = 60 x seconds, 0x35FC48) unless one runs, or with 0xFF the mark F + 0x62E once.
+// speed cap (F + 0x60E = the steps a second x seconds, 0x35FC48) unless one runs, or with 0xFF the mark F + 0x62E once.
 void penalty(const ex::Car& c, Extra& x, const HitRules& r, s32 kind, s32 part, F strength);
 // 0x35FE80 (a license test): for a player's car whose test runs: a wall hit whose change of speed is past +0x49, a car hit at
-// the front whose strength x 100 is past +0x48, or a pylon past the pylons let (`pylons_hit`, conductor + 0x1003C: counted
-// up to +0x46, 0x35DF28) fails the test (F + 0x4B3 bit 0).
+// the front whose strength x 100 is past +0x48, or a pylon with +0x46 0 fails the test (F + 0x4B3 bit 0); else a pylon is
+// counted (`pylons_hit`, conductor + 0x1003C: up to +0x46, 0x35DF28).
 void license_judge(const ex::Car& c, Extra& x, const HitRules& r, s16& pylons_hit, s32 kind, s32 part, F strength);
 // 0x350530: a hit of the collision step (or a pylon's, 0x3E3C48) on a car: a pod's mood; for driver kind 0 the incident
 // (F + 0x62F up by one unless the last 60 steps had one, to 100; F + 0x630 bit 1; F + 0x631 = 60); the conductor's judge;

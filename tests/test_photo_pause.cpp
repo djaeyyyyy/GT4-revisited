@@ -98,9 +98,9 @@ TEST(photo_pause_camera_steps) {
     // The closest view: a stretch of 0.7 m at the car's distance; the zoom stops there with the "disable" sound once.
     Pad p;
     p.right_y = -1;
-    bool refused = false;
-    for (int i = 0; i < 400; ++i) refused = cam.step(p, w).refused || refused;
-    CHECK(refused && near(cam.fov(), std::max(2 * std::atan(0.35f / shots[0].distance) * 57.2958f, 2.0f), 1e-3f));
+    int refused = 0;
+    for (int i = 0; i < 400; ++i) refused += cam.step(p, w).refused;
+    CHECK(refused == 1 && near(cam.fov(), std::max(2 * std::atan(0.35f / shots[0].distance) * 57.2958f, 2.0f), 1e-3f));
     CHECK(!cam.step(p, w).refused); // (held against it: said once)
     // The widest: 83.2 degrees.
     p.right_y = 1;

@@ -18,7 +18,6 @@
 #include <cmath>
 #include <set>
 #include <cstdlib>
-#include <cstring>
 
 namespace gt4r::course {
 
@@ -26,12 +25,7 @@ using gt3r::course::RoadMesh;
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    const u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 
 struct Rnw4Tables {
     u32 vertices = 0, vertex_at = 0, triangles = 0, triangle_at = 0;
@@ -162,7 +156,7 @@ static gt3r::course::RoadMesh without_the_old_road(const gt3r::course::RoadMesh&
     return out;
 }
 
-Bytes road_from_glb(ByteSpan glb, ByteSpan road) {
+static Bytes road_from_glb(const gt3r::GlbDocument& glb, ByteSpan road) {
     const gt3r::course::RoadSurfaceNames& names = gt4_road_surfaces();
     if (Runway::is_runway(road)) {
         const gt3r::course::RoadMesh original = rnw4_road_mesh(road);
@@ -176,30 +170,37 @@ Bytes road_from_glb(ByteSpan glb, ByteSpan road) {
     return Bytes(road.begin(), road.end());
 }
 
+Bytes road_from_glb(ByteSpan glb, ByteSpan road) {
+    if (!Runway::is_runway(road) && !is_gtrw(road)) return Bytes(road.begin(), road.end());
+    return road_from_glb(gt3r::GlbDocument(glb), road);
+}
+
 Bytes write_course_file(const std::vector<std::pair<int, Bytes>>& sections, int slots) {
     if (slots != kSlotCount && slots != 48) throw FormatError("course: a table has 64 or 48 slots");
     Bytes out(size_t(slots) * 4, 0);
+    // Lay out the table first so appending a large section never copies the earlier ones.
+    size_t size = out.size();
     for (const auto& [slot, bytes] : sections) {
         if (slot <= 0 || slot >= slots) throw FormatError("course: no slot " + std::to_string(slot) + " in the table");
         if (rd32(out, size_t(slot) * 4)) throw FormatError("course: slot " + std::to_string(slot) + " twice");
         if (bytes.empty()) continue;
-        if (out.size() > 0xFFFFFFFFu - bytes.size()) throw FormatError("course: too large");
-        gt3r::wr32(out, size_t(slot) * 4, u32(out.size()));
-        out.insert(out.end(), bytes.begin(), bytes.end());
+        if (bytes.size() > 0xFFFFFFFFu - size) throw FormatError("course: too large");
+        gt3r::wr32(out, size_t(slot) * 4, u32(size));
+        size += bytes.size();
     }
+    out.reserve(size);
+    for (const auto& section : sections) out.insert(out.end(), section.second.begin(), section.second.end());
     return out;
 }
 
 Bytes export_course_glb(ByteSpan course, const std::string& name, const CourseGlbOptions& opt) {
     const CourseFile file = CourseFile::parse(course);
-    const u32 table = file.sections().empty() ? 0 : std::min_element(file.sections().begin(), file.sections().end(), [](const Section& a, const Section& b) {
-                                                       return a.offset < b.offset;
-                                                   })->offset;
 
     // Every section as it is, in the file's order, behind the table ("table": the bytes before the first section).
     std::vector<const Section*> order;
     for (const Section& s : file.sections()) order.push_back(&s);
     std::stable_sort(order.begin(), order.end(), [](const Section* a, const Section* b) { return a->offset < b->offset; });
+    const u32 table = order.empty() ? 0 : order.front()->offset;
     std::vector<gt3r::GlbBlob> blobs;
     blobs.push_back({"table", course.subspan(0, table)});
     for (const Section* s : order) blobs.push_back({"slot " + std::to_string(s->slot), course.subspan(s->offset, s->size)});
@@ -207,7 +208,7 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, const CourseGl
 
     // The model sets to look at.
     std::vector<gt3r::scene::Model> models;
-    std::vector<const char*> names;
+    std::vector<const ModelLayer*> kinds;
     if (opt.models) {
         const float color_scale = scenery_color_scale(file.section(course, kSlotEnv));
         for (const ModelLayer& l : kModelLayers) {
@@ -222,17 +223,16 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, const CourseGl
                 mdls::Scene scene;
                 scene.color_scale = color_scale;
                 models.push_back(mdls::build_model(s, o, scene, name + "/" + l.name));
-                names.push_back(l.name);
+                kinds.push_back(&l);
             }
         }
     }
     std::vector<gt3r::GlbLayer> layers;
     for (size_t i = 0; i < models.size(); ++i) {
         gt3r::GlbLayer l;
-        l.model = &models[i], l.name = names[i];
+        l.model = &models[i], l.name = kinds[i]->name;
         // (The layer's root names the section its model set is carried in: the import takes the set from there.)
-        for (const ModelLayer& m : kModelLayers)
-            if (std::string(m.name) == names[i]) l.native_layer = "{\"mdls\":\"slot " + std::to_string(m.slot) + "\"}";
+        l.native_layer = "{\"mdls\":\"slot " + std::to_string(kinds[i]->slot) + "\"}";
         layers.push_back(std::move(l));
     }
     gt3r::GlbExportOptions eo;
@@ -272,11 +272,12 @@ Bytes plain_scenery(const gt3r::scene::Model& model, ByteSpan like, ByteSpan env
     return mdls::from_gtm1(gt3r::gtm1::write_gtm1(gt3r::course::plain_source(m, settings)));
 }
 
-static std::optional<Bytes> plain_scenery_from_glb(ByteSpan glb, const std::vector<std::pair<int, Bytes>>& sections, int slots) {
-    const std::vector<std::string> layers = gt3r::glb_layers(glb);
+static std::optional<Bytes> plain_scenery_from_glb(const gt3r::GlbDocument& glb,
+                                                   const std::vector<std::pair<int, Bytes>>& sections, int slots) {
+    const std::vector<std::string> layers = glb.layers();
     if (std::find(layers.begin(), layers.end(), "scenery") == layers.end()) return std::nullopt;
     gt3r::GlbNative native;
-    const gt3r::scene::Model m = gt3r::load_glb_model(glb, "scenery", 8192, nullptr, nullptr, nullptr, &native);
+    const gt3r::scene::Model m = glb.model("scenery", 8192, nullptr, nullptr, nullptr, &native);
     if (native.layer.is_object()) return std::nullopt; // (the set its section carries)
     if (slots != kSlotCount) throw FormatError("layer \"scenery\": a Prologue course takes no scenery of its own");
     ByteSpan like, env;
@@ -293,8 +294,9 @@ static std::optional<Bytes> plain_scenery_from_glb(ByteSpan glb, const std::vect
 
 Bytes import_course_glb(ByteSpan glb) { return import_course_glb_files(glb).course; }
 
-CourseGlbFiles import_course_glb_files(ByteSpan glb, std::optional<ByteSpan> drivers) {
-    const std::vector<std::pair<std::string, Bytes>> blobs = gt3r::glb_blobs(glb);
+CourseGlbFiles import_course_glb_files(ByteSpan file, std::optional<ByteSpan> drivers) {
+    const gt3r::GlbDocument glb(file);
+    auto blobs = glb.blobs();
     if (blobs.empty() || blobs[0].first != "table") throw FormatError("course .glb: it holds no course's sections");
     const Bytes& table = blobs[0].second;
     const int slots = int(table.size() / 4);
@@ -304,12 +306,12 @@ CourseGlbFiles import_course_glb_files(ByteSpan glb, std::optional<ByteSpan> dri
     if (drivers) ad = Bytes(drivers->begin(), drivers->end());
     for (size_t i = 1; i < blobs.size(); ++i) {
         if (blobs[i].first == "drivers") {
-            ad = blobs[i].second;
+            ad = std::move(blobs[i].second);
             continue;
         }
         const int slot = slot_of_blob(blobs[i].first);
         if (slot < 0) throw FormatError("course .glb: an unknown section \"" + blobs[i].first + "\"");
-        sections.emplace_back(slot, blobs[i].second);
+        sections.emplace_back(slot, std::move(blobs[i].second));
     }
     // The road (RNW4 in slot 55, or GTRW in slot 28 on Prologue's courses): its layer, then its layout.
     bool rnw4 = false;

@@ -65,8 +65,19 @@ int received_colour(db::SpecDb& db, const std::string& label, u32 rgb, int finis
 // A mod car's body of its own (mod_car_body.h) in the choice's colour: its paint materials take it.
 void colour_mod_body(std::optional<ModCarBody>& body, const CarPaint& paint);
 
+// Explicit swatch on a livery, independent of the underlying paint and any body recoloring.
+std::optional<std::array<u32, 4>> livery_chip(const gt3r::race::CustomPaint& paint);
+
 // A car's installed liveries, in the order its color lists show them after its own paints (paint choice own count + k).
 std::vector<const gt3r::race::CustomPaint*> listed_liveries(db::SpecDb& db, const std::string& label);
+
+// The livery of a paint choice (null: one of the car's own paints, or past the liveries).
+const gt3r::race::CustomPaint* livery_of_pick(db::SpecDb& db, const std::string& label, int pick);
+// A paint choice by name, in any case: one of the car's own paints (`own`, their names in order), an installed livery's name,
+// or its folder's; -1 without one. And the name an event's file keeps a livery's choice by, which stays its own when other
+// liveries come and go ("": no livery, or none that a list of `car:paint` can hold).
+int pick_named(const std::string& label, const std::vector<std::string>& own, const std::string& name);
+std::string livery_pick_name(const std::string& label, const std::vector<std::string>& own, int pick);
 
 // Arcade's color page leaves a car's last paint out when the car table says so (GENERIC_CAR +0x12 bit 2) and lists the car's
 // liveries right after the paints it shows. The paint choice of a place on that page, and the place of a paint choice (both

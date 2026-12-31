@@ -30,7 +30,7 @@ constexpr float kBraking = 11.0f;
 constexpr float kMaxRoom = 7.0f;    // the most room used to either side of the line
 constexpr float kTravel = 0.09f;    // a spring's travel either way, metres
 
-// A critically underdamped spring toward `target`.
+// A damped spring toward `target` (`damping`: its damping ratio).
 void spring(float& x, float& rate, float target, float omega, float damping, float dt) {
     rate += (omega * omega * (target - x) - 2 * damping * omega * rate) * dt;
     x += rate * dt;
@@ -266,7 +266,7 @@ void RailSimulation::step(std::span<const CarInput> inputs, float dt) {
         const float before = c.speed;
         c.speed += accel * dt;
         // Cars do not drive through each other: one closing on a car just ahead in its lane slows to
-        // its speed and eases to the side with more room.
+        // its speed and eases away from its side.
         for (size_t k = 0; k < cars_.size(); ++k) {
             if (k == i) continue;
             const Car& other = cars_[k];
@@ -279,8 +279,7 @@ void RailSimulation::step(std::span<const CarInput> inputs, float dt) {
             else if (c.speed > other.speed) c.speed = std::max(other.speed, c.speed - kBraking * dt);
             c.lateral_speed += (side > 0 ? -1.0f : 1.0f) * 3.0f * dt;
         }
-        if (moving != 0 && before * c.speed < 0 && throttle < 0.01f) c.speed = 0; // braking stops at rest
-        if (moving == 0 && throttle < 0.01f) c.speed = 0;
+        if (throttle < 0.01f && (moving == 0 || before * c.speed < 0)) c.speed = 0; // braking stops at rest
         const float long_accel = (c.speed - before) / dt;
 
         // Across the road.
@@ -292,7 +291,7 @@ void RailSimulation::step(std::span<const CarInput> inputs, float dt) {
         if (c.offset < lo) c.offset = lo, c.lateral_speed = std::max(c.lateral_speed, 0.0f);
         if (c.offset > hi) c.offset = hi, c.lateral_speed = std::min(c.lateral_speed, 0.0f);
 
-        // A car to the inside of a bend covers less of the line per metre driven.
+        // A car to the inside of a bend covers more of the line per metre driven.
         c.v += c.speed * dt / std::max(0.3f, 1 - s.curvature * c.offset);
         if (c.v >= line_.length) c.v -= line_.length, ++st.lap;
         if (c.v < 0) c.v += line_.length, --st.lap;

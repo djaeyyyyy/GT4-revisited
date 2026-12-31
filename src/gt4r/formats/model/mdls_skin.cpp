@@ -79,6 +79,17 @@ SkinBlock read_unpacked_block(ByteSpan d, size_t at) {
     return b;
 }
 
+// A vertex no bone moves: by its mesh's transform `own`, its normal made unit length again.
+void place_fixed(const gt3r::render::Mat4& own, gt3r::scene::Vertex& v) {
+    float p[3], n[3];
+    for (int r = 0; r < 3; ++r) {
+        p[r] = own.at(r, 0) * v.pos[0] + own.at(r, 1) * v.pos[1] + own.at(r, 2) * v.pos[2] + own.at(r, 3);
+        n[r] = own.at(r, 0) * v.normal[0] + own.at(r, 1) * v.normal[1] + own.at(r, 2) * v.normal[2];
+    }
+    const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    for (int r = 0; r < 3; ++r) v.pos[r] = p[r], v.normal[r] = len > 1e-6f ? n[r] / len : v.normal[r];
+}
+
 } // namespace
 
 std::vector<Bone> read_bones(ByteSpan d) {
@@ -283,13 +294,7 @@ size_t pose(const std::vector<gt3r::scene::Mesh>& bind, const SkinTable& table, 
                 ++moved;
                 continue;
             }
-            float p[3], n[3];
-            for (int r = 0; r < 3; ++r) {
-                p[r] = own.at(r, 0) * v.pos[0] + own.at(r, 1) * v.pos[1] + own.at(r, 2) * v.pos[2] + own.at(r, 3);
-                n[r] = own.at(r, 0) * v.normal[0] + own.at(r, 1) * v.normal[1] + own.at(r, 2) * v.normal[2];
-            }
-            const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-            for (int r = 0; r < 3; ++r) v.pos[r] = p[r], v.normal[r] = len > 1e-6f ? n[r] / len : v.normal[r];
+            place_fixed(own, v);
         }
         m.transform = Mat4::identity().m;
     }
@@ -300,18 +305,30 @@ BoundSkin::BoundSkin(const std::vector<gt3r::scene::Mesh>& bind, const SkinTable
     using gt3r::ee::F;
     using gt3r::render::Mat4;
     meshes_ = bind;
+    size_t total_verts = 0;
+    for (const gt3r::scene::Mesh& m : meshes_) total_verts += m.vertices.size();
+    flat_vertices_.reserve(total_verts);
+    mesh_ranges_.reserve(meshes_.size());
     for (size_t mi = 0; mi < meshes_.size(); ++mi) {
         gt3r::scene::Mesh& m = meshes_[mi];
+        const u32 mesh_base = u32(flat_vertices_.size());
         const Mat4 own = Mat4::from(m.transform);
         for (size_t vi = 0; vi < m.vertices.size(); ++vi) {
             gt3r::scene::Vertex& v = m.vertices[vi];
             if (const SkinVertex* s = table.find(v.pos, v.normal)) {
-                // blend()'s inputs, converted as it converts them.
+                // blend()'s inputs, converted as it converts them. Pack active (non-zero weight)
+                // bones at the front so 1-bone and 2-bone vertices skip zero-weight multiplies.
                 Skinned k;
+                u8 act = 0;
                 for (int j = 0; j < 4; ++j) {
-                    k.bones[size_t(j)] = s->bones[size_t(j)];
-                    k.w[j] = (s->packed ? gt3r::ee::int_to_f(s->iweight[j]) * F::raw(s->weight_unit) : F(s->weights[size_t(j)])).host();
+                    const float w = (s->packed ? gt3r::ee::int_to_f(s->iweight[j]) * F::raw(s->weight_unit) : F(s->weights[size_t(j)])).host();
+                    if (w != 0.0f) {
+                        k.bones[act] = s->bones[size_t(j)];
+                        k.w[act] = w;
+                        ++act;
+                    }
                 }
+                k.active = act;
                 const F scale = s->packed ? F(s->scale) : F::raw(0x3F800000u);
                 for (int i = 0; i < 3; ++i) {
                     k.p[i] = ((s->packed ? gt3r::ee::int_to_f(s->ipos[i]) : F(s->pos[i])) * scale).host();
@@ -320,47 +337,119 @@ BoundSkin::BoundSkin(const std::vector<gt3r::scene::Mesh>& bind, const SkinTable
                 }
                 skinned_.push_back(k);
                 where_.emplace_back(u32(mi), u32(vi));
+                flat_index_.push_back(mesh_base + u32(vi));
+                flat_vertices_.push_back(v);
                 continue;
             }
             // pose()'s fixed vertex: by its mesh's transform, which no palette changes.
-            float p[3], n[3];
-            for (int r = 0; r < 3; ++r) {
-                p[r] = own.at(r, 0) * v.pos[0] + own.at(r, 1) * v.pos[1] + own.at(r, 2) * v.pos[2] + own.at(r, 3);
-                n[r] = own.at(r, 0) * v.normal[0] + own.at(r, 1) * v.normal[1] + own.at(r, 2) * v.normal[2];
-            }
-            const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-            for (int r = 0; r < 3; ++r) v.pos[r] = p[r], v.normal[r] = len > 1e-6f ? n[r] / len : v.normal[r];
+            place_fixed(own, v);
+            flat_vertices_.push_back(v);
         }
         m.transform = Mat4::identity().m;
+        mesh_ranges_.emplace_back(mesh_base, u32(m.vertices.size()));
     }
 }
+
+namespace {
+
+inline void skin_vertex_fast(const std::array<u32, 4>& bones, const float w[4], const float p[3], const float n[3],
+                             const float bind_normal[3], u8 active, const gt3r::render::Mat4* pal, size_t pal_size,
+                             const gt3r::render::Mat4& ident, gt3r::scene::Vertex& v) {
+    float P0 = 0.0f, P1 = 0.0f, P2 = 0.0f;
+    float N0 = 0.0f, N1 = 0.0f, N2 = 0.0f;
+    if (active == 1) {
+        const float wb = w[0];
+        const float* e = (bones[0] < pal_size ? pal[bones[0]].m : ident.m).data();
+        const float px = p[0] * wb, py = p[1] * wb, pz = p[2] * wb;
+        const float nx = n[0] * wb, ny = n[1] * wb, nz = n[2] * wb;
+        P0 = e[0] * px + e[4] * py + e[8] * pz + e[12] * wb;
+        P1 = e[1] * px + e[5] * py + e[9] * pz + e[13] * wb;
+        P2 = e[2] * px + e[6] * py + e[10] * pz + e[14] * wb;
+        N0 = e[0] * nx + e[4] * ny + e[8] * nz;
+        N1 = e[1] * nx + e[5] * ny + e[9] * nz;
+        N2 = e[2] * nx + e[6] * ny + e[10] * nz;
+    } else {
+        for (u8 b = 0; b < active; ++b) {
+            const float wb = w[b];
+            const float* e = (bones[b] < pal_size ? pal[bones[b]].m : ident.m).data();
+            const float px = p[0] * wb, py = p[1] * wb, pz = p[2] * wb;
+            const float nx = n[0] * wb, ny = n[1] * wb, nz = n[2] * wb;
+            P0 += e[0] * px + e[4] * py + e[8] * pz + e[12] * wb;
+            P1 += e[1] * px + e[5] * py + e[9] * pz + e[13] * wb;
+            P2 += e[2] * px + e[6] * py + e[10] * pz + e[14] * wb;
+            N0 += e[0] * nx + e[4] * ny + e[8] * nz;
+            N1 += e[1] * nx + e[5] * ny + e[9] * nz;
+            N2 += e[2] * nx + e[6] * ny + e[10] * nz;
+        }
+    }
+    v.pos[0] = P0;
+    v.pos[1] = P1;
+    v.pos[2] = P2;
+    const float l2 = (N0 * N0 + N1 * N1) + N2 * N2;
+    if (l2 >= std::numeric_limits<float>::min()) { // (blend(): a normal exponent)
+        const float q = 1.0f / std::sqrt(l2);
+        v.normal[0] = N0 * q;
+        v.normal[1] = N1 * q;
+        v.normal[2] = N2 * q;
+    } else {
+        v.normal[0] = bind_normal[0];
+        v.normal[1] = bind_normal[1];
+        v.normal[2] = bind_normal[2];
+    }
+}
+
+} // namespace
 
 void BoundSkin::pose(const Palette& palette, std::vector<gt3r::scene::Mesh>& out) const {
     static const gt3r::render::Mat4 kIdentity = gt3r::render::Mat4::identity();
     if (out.size() != meshes_.size()) out = meshes_;
+    const gt3r::render::Mat4* pal = palette.data();
+    const size_t pal_size = palette.size();
     for (size_t j = 0; j < skinned_.size(); ++j) {
         const Skinned& k = skinned_[j];
-        const gt3r::render::Mat4* m[4];
-        for (int b = 0; b < 4; ++b) m[b] = k.bones[size_t(b)] < palette.size() ? &palette[k.bones[size_t(b)]] : &kIdentity;
-        // blend()'s order: each input times its weight, then one chain over the bones (rows x, y, z, the translation x the weight).
-        float N[3], P[3];
-        for (int r = 0; r < 3; ++r) {
-            float acc = 0, accp = 0;
-            for (int b = 0; b < 4; ++b) {
-                const gt3r::render::Mat4& e = *m[b];
-                for (int i = 0; i < 3; ++i) acc += e.at(r, i) * (k.n[i] * k.w[b]), accp += e.at(r, i) * (k.p[i] * k.w[b]);
-                accp += e.at(r, 3) * k.w[b];
-            }
-            N[r] = acc, P[r] = accp;
-        }
         gt3r::scene::Vertex& v = out[where_[j].first].vertices[where_[j].second];
-        const float l2 = (N[0] * N[0] + N[1] * N[1]) + N[2] * N[2];
-        for (int r = 0; r < 3; ++r) v.pos[r] = P[r];
-        if (l2 >= std::numeric_limits<float>::min()) { // (blend(): a normal exponent)
-            const float q = 1.0f / std::sqrt(l2);
-            for (int r = 0; r < 3; ++r) v.normal[r] = N[r] * q;
-        } else {
-            for (int r = 0; r < 3; ++r) v.normal[r] = k.bind_normal[r];
+        skin_vertex_fast(k.bones, k.w, k.p, k.n, k.bind_normal, k.active, pal, pal_size, kIdentity, v);
+    }
+}
+
+void BoundSkin::pose_flat(const Palette& palette, std::vector<gt3r::scene::Vertex>& out,
+                          std::vector<Bounds>* mesh_bounds) const {
+    static const gt3r::render::Mat4 kIdentity = gt3r::render::Mat4::identity();
+    if (out.size() != flat_vertices_.size()) out = flat_vertices_;
+    const gt3r::render::Mat4* pal = palette.data();
+    const size_t pal_size = palette.size();
+    gt3r::scene::Vertex* verts = out.data();
+    const u32* idx = flat_index_.data();
+    const Skinned* sk = skinned_.data();
+    const size_t n = skinned_.size();
+    for (size_t j = 0; j < n; ++j) {
+        const Skinned& k = sk[j];
+        skin_vertex_fast(k.bones, k.w, k.p, k.n, k.bind_normal, k.active, pal, pal_size, kIdentity, verts[idx[j]]);
+    }
+    if (mesh_bounds) {
+        mesh_bounds->resize(mesh_ranges_.size());
+        for (size_t mi = 0; mi < mesh_ranges_.size(); ++mi) {
+            const u32 first = mesh_ranges_[mi].first, count = mesh_ranges_[mi].second;
+            if (count == 0) {
+                (*mesh_bounds)[mi] = {{0, 0, 0}, 0};
+                continue;
+            }
+            const gt3r::scene::Vertex* mv = verts + first;
+            float minx = mv[0].pos[0], maxx = minx;
+            float miny = mv[0].pos[1], maxy = miny;
+            float minz = mv[0].pos[2], maxz = minz;
+            for (u32 vi = 1; vi < count; ++vi) {
+                const float x = mv[vi].pos[0], y = mv[vi].pos[1], z = mv[vi].pos[2];
+                if (x < minx) minx = x;
+                if (x > maxx) maxx = x;
+                if (y < miny) miny = y;
+                if (y > maxy) maxy = y;
+                if (z < minz) minz = z;
+                if (z > maxz) maxz = z;
+            }
+            const float cx = 0.5f * (minx + maxx), cy = 0.5f * (miny + maxy), cz = 0.5f * (minz + maxz);
+            const float dx = maxx - cx, dy = maxy - cy, dz = maxz - cz;
+            (*mesh_bounds)[mi] = {{cx, cy, cz}, std::sqrt(dx * dx + dy * dy + dz * dz)};
         }
     }
 }

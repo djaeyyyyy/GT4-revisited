@@ -36,7 +36,7 @@ struct ShiftInputs {
 };
 // The three wants: an up-shift near (the rpm within 1,000 of the up-shift in first gear with the throttle over 0.2, within 300
 // in the others over 0.7), a down-shift near (the rpm under the down-shift: by 1,000 in the suggested gear, by none on the
-// throttle, by 500 more off both pedals, by 1,000 more on the brake), a down-shift of more than one (on the brake, the suggested
+// throttle, by 500 more off both pedals, by 1,000 more on the brake), a far down-shift (on the brake off the throttle, the suggested
 // gear lower).
 struct ShiftReach {
     bool up = false, down = false, far = false;

@@ -630,7 +630,9 @@ Its drivers are v1.01's, their data moved, but for these (`Tables::online_test`;
 - **The road under a line's point** (0x395760's lift there): sought from 2 m above, v1.01's 5 m.
 - **A place along a line** (0x2DE718): the span's fraction as v1.01's, then corrected once (0x2DE5F0): the course's distance
   at that place (0x3955E8 at (x, height, −y), the road under it), the wanted distance less it within half a lap, over the
-  span, added, clamped to [0, 1]; the place again at that fraction.
+  span, added, clamped to [0, 1]; the place again at that fraction. During a driver's decision the aim,
+  sideways offset and heading can ask for the same road distance. The driver reuses that distance only
+  when all three coordinates match bit for bit on the same road. Each call still computes its own correction.
 - **An arc's speed** (0x2DA3D0) and **the braking** (0x2D6BA0): each axle's share x its grip, P +0xFD0 / +0xFD4.
 - **The targets** (0x2D7560): with no look ahead the line's place at the car's own distance only (v1.01's steps on a meter
   at a time to 5 m). With the course set's byte 0x1E on (the block +0xC0, set at 0x2D9A90 beside +0xC1 from byte 0x2A) the
@@ -757,6 +759,11 @@ change done), +0x4BA the hold counter, +0x5C2 a tire past its wear, +0x5C3 the p
 - **On the pit lane** (F +0x4B1 bit 4, phase 18 0x369888): any wheel on the ground whose road triangle has its flags
   bit 0 set, in a race with pit stops (the conductor's virtual +0x180).
 - **The box** (0x363B10 by 0x46BDA0): the stop line's (line 4) point 8 less the car's grid place (0 without lines).
+  Every course's road with a stop line has six pit stops and its line 12 or 13 points (US disc), the middle ones from point 3
+  on the stops: points 8 .. 3 are the six cars' boxes, and a seventh car's point 2 is none (it drives through without
+  stopping and is asked in again each lap). Ours: places past six share points 7 .. 3 in turn, point 8 the first car's alone.
+  Each car keeps its assigned box and follows its own service clock, even when cars stop there together.
+  The [pit scene](../formats/pit_scene.md) hides overlapping cars in a shared box.
 - **The request** (0x353218, the wear phase, every step, with the race's pit stops on, the car not asked yet, F +0x4B2
   0 and racing, 0x343C20 = 0): fuel counted and over 500 m since the last fill, before the stop line's point 1: the fuel
   to reach it a lap later ((point 1 − d) + lap) / (metres per unit since the fill) x 1.05 more than the fuel left; or the

@@ -56,7 +56,7 @@ struct StreakQuad {
     u32 gs_color = 0;
 };
 // `eye_pos`, `eye_up`, `eye_into`: the lamp's place, the car's y axis and the lamp's third axis in eye space (mirrored);
-// `height`: the lamp's own y.
+// the near end from the lamp's own y (lamp.pos.y).
 std::optional<StreakQuad> streak_quad(const StreakParams& p, const StreakLamp& lamp, const gt3r::render::Vec3& eye_pos,
                                       const gt3r::render::Vec3& eye_up, const gt3r::render::Vec3& eye_into);
 

@@ -172,7 +172,6 @@ TEST(disc_database_short_names) {
         const std::vector<db::CarEntry> all = sdb.cars();
         for (const db::CarEntry& c : all) {
             ++cars;
-            const ByteSpan row = american->row(c.id);
             if (c.label == "corvette_gs_96") corvette = &c;
             CHECK(!blank(sdb.short_car_name(c.id, c.name, "american")) && !blank(sdb.short_car_name(c.id, c.name, "japanese")));
         }
@@ -213,4 +212,15 @@ TEST(disc_database_names_in_every_language) {
         }
     }
     if (!tried) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
+}
+
+TEST(specdb_names_of_falls_back_to_any_present_table) {
+    auto read = [](const std::string&) -> std::optional<Bytes> { return std::nullopt; };
+    auto list = [](const std::string& dir) -> std::vector<std::string> {
+        if (dir == "specdb") return {"gt4m/"};
+        if (dir == "specdb/gt4m/") return {"CAR_NAME_french.dbt"};
+        return {};
+    };
+    const db::SpecDb sdb(read, list, "german");
+    CHECK(sdb.language() == "french");
 }

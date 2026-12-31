@@ -27,7 +27,7 @@ struct ReplayRecord {
     ReplayCurve lens;                  // degrees, or with kind 0x100 the picture's width at the target (metres)
     std::array<ReplayCurve, 2> offset; // where the target sits in the picture, in half fields of view
     ReplayCurve roll;                  // degrees
-    std::array<ReplayCurve, 2> follow; // +0x64 / +0x68: how closely the aim follows the car, pitch / yaw (over 1: exactly)
+    std::array<ReplayCurve, 2> follow; // +0x64 / +0x68: how closely the aim follows the car, pitch / yaw (over 1: no random hand)
     float fov_min = 1, fov_max = 100;
     float dissolve = 0; // +0x18: seconds of the dissolve when the shot ends
     bool haze = false, depth_of_field = false; // +0x0C, +0x10 over 0: the camera's flags 0x2000, 0x4000
@@ -49,7 +49,7 @@ struct ReplayPoint {
 
 struct ReplayScript {
     float lap_length = 0;
-    float end = 0;       // the largest record end
+    float end = 0;       // the header's end or the largest record end, whichever is larger
     u32 variants = 0;    // as the header states them
     std::vector<ReplayRecord> records; // by start
     std::vector<ReplayPoint> points;
@@ -79,7 +79,8 @@ struct ReplayScript {
 float least_focus(float degrees);
 
 // A camera spring (0x385098): the wanted value moves at most `slew` a second (0: free);
-// v += (k (want - x) - c v) / 60, v kept within [vmin, vmax], x += v / 60.
+// v += (k (want - x) - c v) / hz, v kept within [vmin, vmax], x += v / hz (hz: the race's steps a
+// second).
 struct CameraSpring {
     float k = 50, c = 20, slew = 0, vmin = -1e9f, vmax = 1e9f;
     float x = 0, v = 0, want = 0;
@@ -89,7 +90,7 @@ struct CameraSpring {
 
 // The replay camera's aim damper on an angle (degrees; 0x384E58 reset, 0x384EE8 step): it leads
 // the target by five frames of its motion, follows it by the shot's follow gain, with a slow
-// random hand (the noise) when the gain is under 1.
+// random hand (the noise) when the gain is 1 or under.
 class AimDamper {
 public:
     void reset(float target, u32 seed);
@@ -112,17 +113,23 @@ private:
 class ReplayCamera {
 public:
     void reset() { record_ = nullptr; }
+    // The next pose still verifies the record covers the followed car and otherwise
+    // uses the ordinary course picker. Records belong to the camera's immutable script.
+    void request(const ReplayRecord& record) { record_ = &record; cut_ = true; }
     // The shot for the car this step (call once a step). False when the script has no shot there
     // (`out` untouched). `nearest`: the depth of the car's nearest point before a view, metres (its focus); none: the
     // car's origin.
     bool pose(const ReplayScript& script, const CarState& car, const gt3r::render::Mat4& body, ViewPose& out, const std::function<float(const gt3r::render::Mat4& view)>& nearest = {});
     // The replay's zoom (held Triangle: 1 to 4), for the shots to come.
     void set_zoom(float zoom) { zoom_ = zoom; }
+    float zoom() const { return zoom_; }
     const ReplayRecord* record() const { return record_; }
     // The step's shot is its first (after another shot, or after reset()): the pose does not go on from the last step's.
     bool cut() const { return first_; }
     // The step was a cut from one record to another: the ended record's dissolve, seconds (0 none).
     float cut_dissolve() const { return cut_dissolve_; }
+    // Whether the shot ends with a dissolve and the car is within `ahead` meters of its end or `back` of its start.
+    bool near_dissolve(const ReplayScript& script, const CarState& car, float ahead, float back) const;
 
 private:
     const ReplayRecord* record_ = nullptr;

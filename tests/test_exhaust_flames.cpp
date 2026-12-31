@@ -104,21 +104,21 @@ TEST(exhaust_flames_disc) {
     for (int model = 0; model < 2; ++model) {
         for (int k = 0; k < 6; ++k) {
             float zmin[2] = {1e9f, 1e9f}, zmax[2] = {-1e9f, -1e9f}, ymax[2] = {-1e9f, -1e9f};
-            size_t tris = 0;
-            for (int w = 0; w < 2; ++w) {
+            for (int w = 0; w < 2; ++w) { // (each key drawn)
                 mdls::Options o;
                 o.model = model;
                 o.scene.resolve_callbacks = true;
                 o.scene.callback_values[0] = k;
                 o.scene.morph_weight = float(w);
                 const gt3r::scene::Model m = mdls::build_model(set, o, "after_fire");
+                size_t tris = 0;
                 for (const gt3r::scene::Mesh& mesh : m.meshes) {
-                    if (w == 0) tris += mesh.indices.size() / 3;
+                    tris += mesh.indices.size() / 3;
                     for (const gt3r::scene::Vertex& v : mesh.vertices)
                         zmin[w] = std::min(zmin[w], v.pos[2]), zmax[w] = std::max(zmax[w], v.pos[2]), ymax[w] = std::max(ymax[w], std::fabs(v.pos[1]));
                 }
+                CHECK(tris > 0 && ymax[w] >= 0);
             }
-            CHECK(tris > 0);
             if (model == 0) CHECK(zmin[0] > -0.05f && zmax[1] < 1.05f && zmax[1] > zmin[1]);
             else CHECK(ymax[0] < 1e-3f && ymax[1] < 1e-3f && zmin[0] > -0.25f && zmax[0] < 1.0f);
             longest = std::max(longest, model == 0 ? zmax[1] : 0.0f);

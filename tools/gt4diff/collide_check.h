@@ -48,7 +48,6 @@ private:
     struct Pending {
         u32 manager = 0, sp = 0;
         std::vector<sim::collide::Body> bodies;
-        std::vector<sim::collide::CarIn> cars;
         std::vector<gt3r::ee::F> rumble;
         std::vector<u32> car_addr;
     };
@@ -62,8 +61,7 @@ private:
     void leave_step(u32 ra);
     void enter_query();
     void leave_query(u32 ra);
-    void note(const std::string& name, double theirs, double ours, const char* where);
-    void qnote(const std::string& name, double theirs, double ours, const char* where);
+    static void note(Stat& s, double theirs, double ours, const char* where);
 
     Ee& ee_;
     const OrigRace& race_;

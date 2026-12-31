@@ -44,7 +44,7 @@ struct CarIconSize {
     float yaw_degrees() const;
 };
 
-// The Pat0 paint of each of a car's paint rows, in the rows' order (VARIATION +0x04, less 1).
+// The Pat0 paint of each of a car's paint rows (VARIATION +0x04, less 1), in the paints' order (not the rows').
 std::vector<u32> car_paints(db::SpecDb& db, const std::string& car_label);
 // A paint's chip words (its row's +0x24 .. +0x33, 0x445B28): its colors and their flags, as the menus' color chips take them.
 std::array<u32, 4> paint_chip(db::SpecDb& db, const std::string& car_label, u32 paint);

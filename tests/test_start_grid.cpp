@@ -9,13 +9,24 @@
 #include "gt4r/sim/ground.h"
 #include "gt4r/sim/session.h"
 #include "gt4r/sim/start_grid.h"
+#include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <memory>
+#include <optional>
 using namespace gt4r;
 
 namespace {
 bool paved(float m) { return m == 0 || m == 1 || (m >= 7 && m <= 12); }
 bool same_surface(int m, int start) { return paved(float(start)) ? paved(float(m)) : m == start; }
+// The material under the first of the road's start places that has ground beneath it (none: no place has).
+std::optional<int> start_surface(const sim::RoadGround& ground, const course::Runway& road) {
+    sim::GroundHit hit;
+    for (const auto& p : road.grid)
+        if (ground.at_place(p.pos, hit)) return hit.material;
+    return std::nullopt;
+}
 }
 
 TEST(start_grid_layout_all_courses_disc) {
@@ -36,12 +47,9 @@ TEST(start_grid_layout_all_courses_disc) {
         const std::optional<course::Runway> road = course::course_road(file, data);
         if (!road || road->grid.empty()) continue;
         sim::RoadGround ground(*road);
-        sim::GroundHit start_hit;
-        int start_material = 0;
-        bool have_start = false;
-        for (const auto& p : road->grid)
-            if (ground.at_place(p.pos, start_hit)) { start_material = start_hit.material; have_start = true; break; }
-        if (!have_start) continue;
+        const std::optional<int> start = start_surface(ground, *road);
+        if (!start) continue;
+        const int start_material = *start;
         const sim::StartGridResult grid = sim::build_start_grid(
             {&ground, &*road, start_material, cs.way, 32, 1.05f, 4.80f});
         CHECK(grid.places.size() >= road->grid.size() && grid.places.size() <= 32);
@@ -66,13 +74,11 @@ TEST(start_grid_layout_all_courses_disc) {
             CHECK(ground.road_middle(v, start_material, p.pos, mid, &width));
             CHECK(width >= 2.0f * (1.05f + sim::kGridWallMargin));
             float prev_v = 0;
-            if (i > 0 && ground.distance_along(grid.places[i - 1].pos, prev_v) && cs.way == 1)
-                CHECK(v <= prev_v + 1e-3f); // no wrap on a no-lap course
-            if (i >= road->grid.size())
-                for (size_t j = 0; j < i; ++j) {
-                    const course::Vec3 q = grid.places[j].pos;
-                    CHECK(std::hypot(p.pos.x - q.x, p.pos.z - q.z) >= 2.1f + sim::kGridLaneMargin - 0.05f);
-                }
+            if (ground.distance_along(grid.places[i - 1].pos, prev_v) && cs.way == 1) CHECK(v <= prev_v + 1e-3f); // no wrap on a no-lap course
+            for (size_t j = 0; j < i; ++j) {
+                const course::Vec3 q = grid.places[j].pos;
+                CHECK(std::hypot(p.pos.x - q.x, p.pos.z - q.z) >= 2.1f + sim::kGridLaneMargin - 0.05f);
+            }
         }
     }
 }
@@ -90,12 +96,10 @@ TEST(start_grid_capacity_limited_course_disc) {
     CHECK(road.has_value());
     if (!road) return;
     sim::RoadGround ground(*road);
-    sim::GroundHit start_hit;
-    int material = 0;
-    bool have = false;
-    for (const auto& p : road->grid) if (ground.at_place(p.pos, start_hit)) { material = start_hit.material; have = true; break; }
-    CHECK(have);
-    if (!have) return;
+    const std::optional<int> start = start_surface(ground, *road);
+    CHECK(start);
+    if (!start) return;
+    const int material = *start;
     const sim::StartGridResult grid = sim::build_start_grid(
         {&ground, &*road, material, 0, 32, sim::kGridCapacityCarHalfWidth, sim::kGridCapacityCarLength});
     CHECK(grid.places.size() >= road->grid.size());
@@ -118,12 +122,10 @@ TEST(start_grid_extension_heading_disc) {
         CHECK(road.has_value());
         if (!road) continue;
         sim::RoadGround ground(*road);
-        sim::GroundHit start_hit;
-        int material = 0;
-        bool have = false;
-        for (const auto& p : road->grid) if (ground.at_place(p.pos, start_hit)) { material = start_hit.material; have = true; break; }
-        CHECK(have);
-        if (!have) continue;
+        const std::optional<int> start = start_surface(ground, *road);
+        CHECK(start);
+        if (!start) continue;
+        const int material = *start;
         const sim::StartGridResult grid = sim::build_start_grid({&ground, &*road, material, 0, 32, 1.05f, 4.80f});
         CHECK(grid.places.size() == 32);
         const bool straight = std::string(name) == "suzuka" || std::string(name) == "fisco_slalom";
@@ -165,12 +167,10 @@ TEST(start_grid_extension_heading_pit_entry_disc) {
         CHECK(road.has_value());
         if (!road) continue;
         sim::RoadGround ground(*road);
-        sim::GroundHit start_hit;
-        int material = 0;
-        bool have = false;
-        for (const auto& p : road->grid) if (ground.at_place(p.pos, start_hit)) { material = start_hit.material; have = true; break; }
-        CHECK(have);
-        if (!have) continue;
+        const std::optional<int> start = start_surface(ground, *road);
+        CHECK(start);
+        if (!start) continue;
+        const int material = *start;
         const sim::StartGridResult grid = sim::build_start_grid({&ground, &*road, material, 0, 32, 1.05f, 4.80f});
         CHECK(grid.places.size() == 32);
         if (grid.places.size() != 32) continue;
@@ -232,17 +232,10 @@ TEST(start_grid_capacity_uses_car_size_disc) {
     CHECK(road.has_value());
     if (!road) return;
     sim::RoadGround ground(*road);
-    sim::GroundHit hit;
-    int material = 0;
-    bool have = false;
-    for (const auto& p : road->grid)
-        if (ground.at_place(p.pos, hit)) {
-            material = hit.material;
-            have = true;
-            break;
-        }
-    CHECK(have);
-    if (!have) return;
+    const std::optional<int> start = start_surface(ground, *road);
+    CHECK(start);
+    if (!start) return;
+    const int material = *start;
     db::SpecDb db = sim::ai::open_specdb(*disc);
     const sim::Program program = sim::Program::load(*disc);
     sim::Equipment tank;
@@ -282,4 +275,135 @@ TEST(start_grid_capacity_uses_car_size_disc) {
         threw = true;
     }
     CHECK(threw);
+}
+
+namespace {
+
+struct KeptRoad {
+    std::shared_ptr<const course::Runway> road;
+    std::unique_ptr<sim::RoadGround> ground; // a session's own: made anew each time
+    int material = 0;
+};
+
+KeptRoad kept_road(Disc& disc, const std::string& name) {
+    KeptRoad r;
+    const gt3r::Volume::Entry* file = disc.volume().find("crs/" + name);
+    if (!file) return r;
+    const Bytes data = disc.volume().read(*file);
+    std::optional<course::Runway> road = course::course_road(course::CourseFile::parse(data), data);
+    if (!road) return r;
+    r.road = std::make_shared<const course::Runway>(std::move(*road));
+    r.ground = std::make_unique<sim::RoadGround>(*r.road);
+    sim::GroundHit hit;
+    for (const auto& p : r.road->grid)
+        if (r.ground->at_place(p.pos, hit)) {
+            r.material = hit.material;
+            break;
+        }
+    return r;
+}
+
+bool same_places(const std::vector<course::Runway::Place>& a, const std::vector<course::Runway::Place>& b) {
+    static_assert(sizeof(course::Runway::Place) == 4 * sizeof(float));
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof a[0]) == 0;
+}
+
+} // namespace
+
+// A grid kept between a race's restarts is the one worked out afresh, bit for bit, whatever changes between two of them, and
+// the same race's grid is worked out once. (Paris is tight: there every one of these changes moves places.)
+TEST(start_grid_kept_matches_fresh_disc) {
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs()) if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d;
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    const KeptRoad forward = kept_road(*disc, "r_paris_tarmac"), reverse = kept_road(*disc, "paris_tarmac"), again = kept_road(*disc, "r_paris_tarmac");
+    CHECK(forward.road && reverse.road && again.road);
+    if (!forward.road || !reverse.road || !again.road) return;
+    const auto fresh = [](const KeptRoad& on, sim::StartGridRequest q) {
+        q.road = on.road.get(), q.ground = on.ground.get();
+        return sim::build_start_grid(q).places;
+    };
+    sim::KeptStartGrid kept;
+    int builds = 0;
+    const auto check = [&](const KeptRoad& on, sim::StartGridRequest q) {
+        const std::vector<course::Runway::Place> want = fresh(on, q);
+        for (int restart = 0; restart < 3; ++restart) {
+            const sim::RoadGround ground(*on.road);
+            q.road = on.road.get(), q.ground = &ground;
+            CHECK(same_places(kept.places(on.road, q), want));
+        }
+        CHECK(kept.builds() == ++builds);
+    };
+    sim::StartGridRequest first;
+    first.material = forward.material, first.needed = 12, first.car_half_width = 0.85f, first.car_length = 4.2f;
+    // A change and the first field again; the change moves places or changes their number, so the grid kept before it is wrong.
+    const auto change = [&](const char* what, const KeptRoad& on, const sim::StartGridRequest& q) {
+        const bool moved = !same_places(fresh(on, q), fresh(forward, first));
+        if (!moved) std::printf("  %s: the same places\n", what);
+        CHECK(moved);
+        check(on, q), check(forward, first);
+    };
+    const auto with = [&](auto&& set) {
+        sim::StartGridRequest q = first;
+        set(q);
+        return q;
+    };
+    check(forward, first);
+    change("more cars", forward, with([](auto& q) { q.needed = 32; }));
+    change("fewer cars", forward, with([](auto& q) { q.needed = 8; }));
+    change("a wider car", forward, with([](auto& q) { q.car_half_width = 1.6f; }));
+    change("a longer car", forward, with([](auto& q) { q.car_length = 12.0f; }));
+    change("a course without a distance", forward, with([](auto& q) { q.way = 2; }));
+    change("another start surface", forward, with([](auto& q) { q.material = 4; }));
+    change("the course the other way round", reverse, with([&](auto& q) { q.material = reverse.material; }));
+    check(again, first); // (the same course loaded again: its road is another)
+}
+
+// Races built one after another with one kept grid begin and run as races that each work their own out: the same race again,
+// then with a car changed for a larger one, with fewer cars, with places exchanged and with the first field again.
+TEST(session_kept_start_grid_disc) {
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs()) if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d;
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    const KeptRoad on = kept_road(*disc, "r_hongkong");
+    CHECK(on.road != nullptr);
+    if (!on.road) return;
+    db::SpecDb db = sim::ai::open_specdb(*disc);
+    const sim::Program program = sim::Program::load(*disc);
+    const std::optional<sim::CourseRow> row = sim::course_row(db, "r_hongkong");
+    sim::KeptStartGrid kept;
+    const auto check = [&](const std::vector<sim::Entry>& entries, int builds) { // (gives the last car's start)
+        sim::Session::Options options;
+        options.hold_steps = 30;
+        sim::Session fresh(db, program, std::make_shared<const course::Runway>(*on.road), entries, row, &options);
+        options.start_grid = &kept;
+        sim::Session s(db, program, on.road, entries, row, &options);
+        CHECK(kept.builds() == builds);
+        const std::array<u32, 2> start{fresh.record(entries.size() - 1).pos.x.bits, fresh.record(entries.size() - 1).pos.y.bits};
+        std::vector<race::CarInput> inputs(entries.size());
+        for (size_t i = 0; i < inputs.size(); ++i) inputs[i].throttle = 1.0f;
+        for (int step = 0; step <= 60; ++step) {
+            for (size_t i = 0; i < entries.size(); ++i) {
+                const auto &a = fresh.record(i), &b = s.record(i);
+                CHECK(a.pos.x.bits == b.pos.x.bits && a.pos.y.bits == b.pos.y.bits && a.pos.z.bits == b.pos.z.bits);
+                CHECK(a.vel.x.bits == b.vel.x.bits && a.vel.y.bits == b.vel.y.bits && a.vel.z.bits == b.vel.z.bits);
+            }
+            fresh.step_once(inputs), s.step_once(inputs);
+        }
+        return start;
+    };
+    std::vector<sim::Entry> entries(10);
+    for (size_t i = 0; i < entries.size(); ++i) {
+        CHECK(sim::stock_car(db, program, "ka_01", entries[i].equipment));
+        entries[i].grid_place = int(i);
+    }
+    const std::vector<sim::Entry> first = entries;
+    const std::array<u32, 2> start = check(first, 1);
+    check(first, 1);
+    CHECK(sim::stock_car(db, program, "tank_car_03", entries[3].equipment));
+    CHECK(check(entries, 2) != start); // (the larger car moves the last place, another car's)
+    entries.pop_back(), check(entries, 3);
+    std::swap(entries[0].grid_place, entries[8].grid_place), check(entries, 3); // (the same places, other cars on them)
+    check(first, 4);
+    entries.assign(first.begin(), first.begin() + 6), check(entries, 4); // (the road's own grid holds them)
 }

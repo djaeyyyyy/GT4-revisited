@@ -17,12 +17,14 @@
 #include "gt4r/race/car_liveries.h"
 #include "gt4r/race/car_spec.h"
 #include "gt4r/settings/texture_files.h"
+#include "gt4r/sim/ai/entrant.h"
 #include "race/custom_paints.h"
 #include "base/config.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -32,19 +34,37 @@
 
 using namespace gt4r;
 
-TEST(car_livery_on_disc_car) {
+namespace {
+
+// The first Gran Turismo 4 disc with showroom models; the test skipped without one.
+Disc* livery_disc() {
     if (test::discs().empty()) SKIP("set GT4R_DISC");
-    Disc* disc = nullptr;
     for (const auto& d : test::discs())
-        if (d->info().game == Game::GT4 && !d->volume().list_dir("car/menu").empty() && !disc) disc = d.get();
-    if (!disc) SKIP("no Gran Turismo 4 disc");
-    gt3r::Volume* vol = &disc->volume();
+        if (d->info().game == Game::GT4 && !d->volume().list_dir("car/menu").empty()) return d.get();
+    SKIP("no Gran Turismo 4 disc");
+}
+
+// The disc's files and its American car database.
+struct DiscCars {
+    settings::FileReader read;
+    db::SpecDb db;
+};
+DiscCars disc_cars(Disc& disc) {
+    gt3r::Volume* vol = &disc.volume();
     const settings::FileReader read = [vol](const std::string& path) -> std::optional<Bytes> {
         const gt3r::Volume::Entry* e = vol->find(path);
         return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
     };
     db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
     if (db.prologue()) SKIP("no Gran Turismo 4 disc"); // (Prologue's cars: Gran Turismo 3's layout)
+    return {read, std::move(db)};
+}
+
+} // namespace
+
+TEST(car_livery_on_disc_car) {
+    Disc* disc = livery_disc();
+    auto [read, db] = disc_cars(*disc);
 
     // A car with a race model, a showroom model and two paints or more.
     std::string label, model;
@@ -93,7 +113,7 @@ TEST(car_livery_on_disc_car) {
     const std::string alone = "[livery]\nmodel = " + label + "\ncolor = #102030\n"; // (a colour: after the livery, by name)
     CHECK(gt3r::write_host_file((mods / "team" / "liveries" / "x_colour.ini").string(), Bytes(alone.begin(), alone.end())));
 
-    gt3r::Vfs vfs(vol);
+    gt3r::Vfs vfs(&disc->volume());
     vfs.scan_mods(mods.string(), nullptr);
     std::shared_ptr<gt3r::race::CustomPaints> liveries = race::load_car_liveries(db, vfs);
     CHECK(liveries->size() == 2 && liveries->errors().empty());
@@ -109,6 +129,34 @@ TEST(car_livery_on_disc_car) {
     CHECK(!colour.livery && colour.computed && colour.computed->rgb == 0x302010u && colour.computed->finish == colour.index);
     const race::CarPaint past = race::car_paint(db, label, u32(paints.size() + 2));
     CHECK(!past.livery && !past.computed && past.index == int((paints.size() + 2) % paints.size()));
+
+    // By name: a paint, a livery by its name or folder; and the name a file keeps a livery's choice by.
+    {
+        std::vector<std::string> own;
+        for (size_t i = 0; i < paints.size(); ++i) own.push_back("Paint " + std::to_string(i));
+        const int first = int(own.size());
+        CHECK(race::pick_named(label, own, "paint 1") == 1 && race::pick_named(label, own, "STRIPES") == first);
+        CHECK(race::pick_named(label, own, "no such") == -1 && race::pick_named(label, own, "") == -1);
+        CHECK(race::livery_pick_name(label, own, first) == "Stripes" && race::livery_pick_name(label, own, 1).empty());
+        CHECK(race::livery_pick_name(label, own, first + 2).empty());
+    }
+
+    // A grid of the same car, its paints left to the race: each wears another of its paints and liveries, and the car over
+    // them all any of those.
+    {
+        const sim::Program program = sim::Program::load(*disc);
+        sim::Equipment stock;
+        CHECK(sim::stock_car(db, program, label, stock));
+        stock.set_b(0x18, 0xFF);
+        const int own = sim::ai::paint_count(db, stock), all = sim::ai::choice_count(db, stock) + int(race::listed_liveries(db, label).size());
+        std::vector<sim::Equipment> grid(size_t(all) + 1, stock);
+        float turn = 0;
+        sim::ai::choose_paints(db, grid, [&turn]() { return turn = std::fmod(turn + 0.37f, 1.0f); });
+        std::set<int> wears;
+        for (size_t i = 0; i < size_t(all); ++i) wears.insert(grid[i].b(0x18));
+        CHECK(int(wears.size()) == all && wears.count(own) && wears.count(own + 1) && !wears.count(0xFF));
+        CHECK(wears.count(grid.back().b(0x18)));
+    }
 
     // Each body decoded in that paint with the livery: the picture covers the texture it is keyed by.
     for (const std::string& path : files) {
@@ -138,18 +186,8 @@ TEST(car_livery_on_disc_car) {
 // A livery travels online as a package of what was painted (the engine's game/livery_package.h), built and checked against this
 // disc's textures of the car, and installed with the mods' liveries, where its hash finds it.
 TEST(car_livery_package_disc) {
-    if (test::discs().empty()) SKIP("set GT4R_DISC");
-    Disc* disc = nullptr;
-    for (const auto& d : test::discs())
-        if (d->info().game == Game::GT4 && !d->volume().list_dir("car/menu").empty() && !disc) disc = d.get();
-    if (!disc) SKIP("no Gran Turismo 4 disc");
-    gt3r::Volume* vol = &disc->volume();
-    const settings::FileReader read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-    db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
-    if (db.prologue()) SKIP("no Gran Turismo 4 disc");
+    Disc* disc = livery_disc();
+    auto [read, db] = disc_cars(*disc);
     std::string label;
     std::vector<u32> paints;
     for (const db::CarEntry& c : db.cars()) {
@@ -187,7 +225,7 @@ TEST(car_livery_package_disc) {
         for (u32 x = 0; x < t.width / 4; ++x) pic[size_t(y) * t.width + x] = 0xFFFF00FFu;
     CHECK(gt3r::write_host_file((folder / ("side-" + gt3r::texture_pack::key_name(biggest->first) + ".png")).string(),
                                 gt3r::encode_png(t.width, t.height, pic)));
-    gt3r::Vfs vfs(vol);
+    gt3r::Vfs vfs(&disc->volume());
     vfs.scan_mods((root / "mods").string(), nullptr);
     gt3r::race::set_custom_paints(race::load_car_liveries(db, vfs));
     const gt3r::race::CustomPaint* lp = gt3r::race::custom_paints()->at(gt3r::to_lower(label), int(paints.size()));
@@ -208,7 +246,7 @@ TEST(car_livery_package_disc) {
     const std::string hash = gt3r::sha256_hex(*blob);
     const std::filesystem::path mods = root / "received";
     CHECK(gt3r::game::install_livery_package(*pkg, hash, mods.string(), "Pat", &err).has_value());
-    gt3r::Vfs there(vol);
+    gt3r::Vfs there(&disc->volume());
     there.scan_mods(mods.string(), nullptr);
     gt3r::race::set_custom_paints(race::load_car_liveries(db, there));
     const int k = gt3r::race::custom_paints()->index_of_livery(gt3r::to_lower(label), gt3r::game::downloaded_livery_id(hash));
@@ -220,18 +258,8 @@ TEST(car_livery_package_disc) {
 
 // A colour of a mod's: the paint it takes the finish of, its majority colour made the new one in the paint file.
 TEST(car_colour_computed_disc) {
-    if (test::discs().empty()) SKIP("set GT4R_DISC");
-    Disc* disc = nullptr;
-    for (const auto& d : test::discs())
-        if (d->info().game == Game::GT4 && !d->volume().list_dir("car/menu").empty() && !disc) disc = d.get();
-    if (!disc) SKIP("no Gran Turismo 4 disc");
-    gt3r::Volume* vol = &disc->volume();
-    const settings::FileReader read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-    db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
-    if (db.prologue()) SKIP("no Gran Turismo 4 disc");
+    Disc* disc = livery_disc();
+    auto [read, db] = disc_cars(*disc);
     const auto pat_of = [&](const std::string& path, std::optional<Bytes>& file, std::optional<Bytes>& side) -> ByteSpan {
         file = read(path);
         if (!file || !car::CarFile::is_car(*file)) return {};
@@ -263,7 +291,7 @@ TEST(car_colour_computed_disc) {
     const std::string two = "[livery]\nname = Green top\nmodel = " + multi + "\ncolor = #10C020\nfinish = " + std::to_string(multi_paint) + "\n";
     CHECK(gt3r::write_host_file((mods / "team" / "liveries" / "green.ini").string(), Bytes(green.begin(), green.end())));
     CHECK(gt3r::write_host_file((mods / "team" / "liveries" / "two.ini").string(), Bytes(two.begin(), two.end())));
-    gt3r::Vfs vfs(vol);
+    gt3r::Vfs vfs(&disc->volume());
     vfs.scan_mods(mods.string(), nullptr);
     gt3r::race::set_custom_paints(race::load_car_liveries(db, vfs));
 
@@ -389,11 +417,7 @@ bool write_text(const std::filesystem::path& p, const std::string& t) {
 // Mod cars' liveries: one with a body of its own is keyed by its .glb's images, in its [paints]; one on its body car's model
 // by that model's textures. Both build packages others can check.
 TEST(car_livery_mod_cars_disc) {
-    if (test::discs().empty()) SKIP("set GT4R_DISC");
-    Disc* disc = nullptr;
-    for (const auto& d : test::discs())
-        if (d->info().game == Game::GT4 && !d->volume().list_dir("car/menu").empty() && !disc) disc = d.get();
-    if (!disc) SKIP("no Gran Turismo 4 disc");
+    Disc* disc = livery_disc();
     const std::filesystem::path root = std::filesystem::temp_directory_path() / "gt4r_test_car_livery_mod_cars";
     std::filesystem::remove_all(root);
     const std::filesystem::path mods = root / "mods";
@@ -432,7 +456,7 @@ TEST(car_livery_mod_cars_disc) {
     std::vector<u32> painted = grey;
     for (size_t i = 0; i < 8; ++i) painted[i] = 0xFF0000FFu;
     const std::filesystem::path folder = mods / "team" / "liveries" / "red_top";
-    CHECK(write_text(folder / "livery.ini", "[livery]\nname = Red top\nmodel = gt4r_livery_own_26\npaint = 1\n"));
+    CHECK(write_text(folder / "livery.ini", "[livery]\nname = Red top\nmodel = gt4r_livery_own_26\npaint = 1\nchip = #C00102, #FFFFFF\n"));
     CHECK(gt3r::write_host_file((folder / ("skin-" + gt3r::texture_pack::key_name(own.begin()->first) + ".png")).string(),
                                 gt3r::encode_png(4, 4, painted)));
     vfs.scan_mods(mods.string(), nullptr);
@@ -441,6 +465,7 @@ TEST(car_livery_mod_cars_disc) {
     CHECK(worn.livery && worn.index == 1);
     const gt3r::race::CustomPaint* lp = gt3r::race::custom_paints()->at("gt4r_livery_own_26", 2);
     CHECK(lp && lp->pictures);
+    CHECK(lp && race::livery_chip(*lp) == (std::array<u32, 4>{0x010201C0, 0x01FFFFFF, 0, 0}));
     if (lp) {
         std::string err;
         const std::optional<Bytes> blob = gt3r::game::build_livery_package(*lp, textures, &err);
@@ -462,18 +487,8 @@ TEST(car_livery_mod_cars_disc) {
 // Arcade's color page lists a car's liveries after the paints it shows; a car whose last paint the car table hides
 // (GENERIC_CAR +0x12 bit 2) has its liveries one place sooner there than in its paint choices.
 TEST(car_livery_arcade_places_disc) {
-    if (test::discs().empty()) SKIP("set GT4R_DISC");
-    Disc* disc = nullptr;
-    for (const auto& d : test::discs())
-        if (d->info().game == Game::GT4 && !d->volume().list_dir("car/menu").empty() && !disc) disc = d.get();
-    if (!disc) SKIP("no Gran Turismo 4 disc");
-    gt3r::Volume* vol = &disc->volume();
-    const settings::FileReader read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-    db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
-    if (db.prologue()) SKIP("no Gran Turismo 4 disc");
+    Disc* disc = livery_disc();
+    auto [read, db] = disc_cars(*disc);
 
     // A car that hides a paint, with a race model in its first paint.
     std::string label, path;
@@ -505,7 +520,7 @@ TEST(car_livery_arcade_places_disc) {
     CHECK(gt3r::write_host_file((folder / "livery.ini").string(), Bytes(ini.begin(), ini.end())));
     CHECK(gt3r::write_host_file((folder / ("body-" + gt3r::texture_pack::key_name(key) + ".png")).string(),
                                 gt3r::encode_png(8, 8, std::vector<u32>(64, 0xFFFF00FFu))));
-    gt3r::Vfs vfs(vol);
+    gt3r::Vfs vfs(&disc->volume());
     vfs.scan_mods(mods.string(), nullptr);
     gt3r::race::set_custom_paints(race::load_car_liveries(db, vfs));
 

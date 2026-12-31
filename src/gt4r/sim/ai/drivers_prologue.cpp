@@ -45,7 +45,6 @@ DriverTables driver_tables(const Program& p) {
     for (u32 s = 0; s < 3; ++s)
         for (u32 k = 0; k < 0x20; ++k) t.builtin[s][k] = p.b(0x5065B0 + 0x20 * s + k);
     t.steer_mode = p.b(0x5066B8 + 2);
-    t.own_saturation = p.b(PrologueProgram::kStatic + 0xDB);
     t.bonus_angle = p.b(PrologueProgram::kStatic + 0xDC), t.bonus_speed = p.b(PrologueProgram::kStatic + 0xDD);
     return t;
 }
@@ -353,11 +352,9 @@ void stop(ex::Car& c, F steer) {
     ex::Driver& d = c.ai;
     begin(c);
     prologue::steer(c, steer);
-    d.throttle = kZero;
     const F v = gt3r::ee::sqrt(c.vel.x * c.vel.x + c.vel.y * c.vel.y + c.vel.z * c.vel.z);
     const F w = gt3r::ee::sqrt(c.yaw_rate * c.yaw_rate + c.roll_rate * c.roll_rate + c.pitch_rate * c.pitch_rate);
     if (v < F::raw(0x3D8E38E3) && w < F::raw(0x3D56774E)) {
-        d.brake = kZero;
         c.driver_kind = 8;
         return;
     }
@@ -367,7 +364,6 @@ void stop(ex::Car& c, F steer) {
 void park(ex::Car& c) {
     begin(c);
     steer(c, kZero);
-    c.ai.throttle = c.ai.brake = kZero;
 }
 
 // ---- traffic -----------------------------------------------------------------------------------------------------
@@ -508,7 +504,6 @@ void decide(ex::Car& c, const Step& in) {
                     ns = -gt3r::ee::sin(a), cs = gt3r::ee::cos(a);
                 }
                 F rd = ((vxy * F::raw(0xC0000000)) * (cs * x - ns * y)) / p2;
-                if (c.speed < kZero) rd = -rd;
                 const F r = c.yaw_rate;
                 F ky = d.yaw_gain;
                 if (t.steer_mode != 0) { // by the mean slip angle's share of the peak

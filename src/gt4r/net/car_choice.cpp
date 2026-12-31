@@ -9,7 +9,7 @@
 #include "vfs/mod_wheels.h"
 
 #include <algorithm>
-#include <cstring>
+#include <array>
 #include <utility>
 
 namespace gt4r::net {
@@ -28,50 +28,21 @@ u64 fnv(ByteSpan b, u64 h = 0xCBF29CE484222325ull) {
     return h;
 }
 
-// The equipment's part slots and the parts table each takes (sim/equipment.h).
-struct SlotTable {
-    u32 slot;
-    db::PartTable table;
-};
-constexpr SlotTable kSlots[] = {
-    {sim::Equipment::Brake, db::PartTable::Brake},
-    {sim::Equipment::BrakeController, db::PartTable::BrakeController},
-    {sim::Equipment::Chassis, db::PartTable::Chassis},
-    {sim::Equipment::Engine, db::PartTable::Engine},
-    {sim::Equipment::Drivetrain, db::PartTable::Drivetrain},
-    {sim::Equipment::Gear, db::PartTable::Gear},
-    {sim::Equipment::Suspension, db::PartTable::Suspension},
-    {sim::Equipment::Lsd, db::PartTable::Lsd},
-    {sim::Equipment::FrontTire, db::PartTable::FrontTire},
-    {sim::Equipment::RearTire, db::PartTable::RearTire},
-    {sim::Equipment::Steer, db::PartTable::Steer},
-    {sim::Equipment::Lightweight, db::PartTable::Lightweight},
-    {sim::Equipment::RacingModify, db::PartTable::RacingModify},
-    {sim::Equipment::PortPolish, db::PartTable::PortPolish},
-    {sim::Equipment::EngineBalance, db::PartTable::EngineBalance},
-    {sim::Equipment::Displacement, db::PartTable::Displacement},
-    {sim::Equipment::Computer, db::PartTable::Computer},
-    {sim::Equipment::NaTune, db::PartTable::NaTune},
-    {sim::Equipment::TurbineKit, db::PartTable::TurbineKit},
-    {sim::Equipment::Flywheel, db::PartTable::Flywheel},
-    {sim::Equipment::Clutch, db::PartTable::Clutch},
-    {sim::Equipment::PropellerShaft, db::PartTable::PropellerShaft},
-    {sim::Equipment::Muffler, db::PartTable::Muffler},
-    {sim::Equipment::Intercooler, db::PartTable::Intercooler},
-    {sim::Equipment::Ascc, db::PartTable::Ascc},
-    {sim::Equipment::Tcsc, db::PartTable::Tcsc},
-    {sim::Equipment::Wheel, db::PartTable::Wheel},
-    {sim::Equipment::Nos, db::PartTable::Nos},
-    {sim::Equipment::Wing, db::PartTable::Wing},
-    {sim::Equipment::Supercharger, db::PartTable::Supercharger},
-};
+// The equipment's part slots and the parts table each takes: the default parts' (sim/equipment.h), then the wheels, nitrous,
+// wing and supercharger.
+constexpr std::array<sim::PartSlot, 30> kSlots = [] {
+    std::array<sim::PartSlot, 30> a{};
+    std::copy(std::begin(sim::kPartSlots), std::end(sim::kPartSlots), a.begin());
+    a[26] = {sim::Equipment::Wheel, db::PartTable::Wheel}, a[27] = {sim::Equipment::Nos, db::PartTable::Nos};
+    a[28] = {sim::Equipment::Wing, db::PartTable::Wing}, a[29] = {sim::Equipment::Supercharger, db::PartTable::Supercharger};
+    return a;
+}();
 
 // The equipment of the fitted parts' own settings: those of `eq`.
 bool default_settings(db::SpecDb& db, const sim::Program& program, const sim::Equipment& eq, sim::Equipment& def) {
     db::CarParts parts;
     parts.car_id = db::part_row_id(eq.part(sim::Equipment::Car));
-    for (const SlotTable& s : kSlots)
-        if (u32(s.table) >= 1 && u32(s.table) <= 26) parts.parts[u32(s.table) - 1] = eq.part(s.slot);
+    for (const sim::PartSlot& s : sim::kPartSlots) parts.parts[u32(s.table) - 1] = eq.part(s.slot);
     if (!sim::parts_equipment(db, parts, def)) return false;
     sim::computed_gears(db, program, def);
     return true;
@@ -279,13 +250,12 @@ u64 CarBuilder::digest(const CarChoice& c) const {
 }
 
 std::string CarBuilder::problem(const CarChoice& c) const {
-    std::string why;
     sim::Equipment stock;
     if (!sim::stock_car(db_, program_, c.label, stock)) return "this disc has no car " + c.label;
     if (c.garage) {
         if (c.equipment.part(sim::Equipment::Car) != stock.part(sim::Equipment::Car)) return "the car's parts are another car's";
         const std::vector<sim::FittingPart>& fit = fitting(stock.part(sim::Equipment::Car));
-        for (const SlotTable& s : kSlots) {
+        for (const sim::PartSlot& s : kSlots) {
             const db::PartId id = c.equipment.part(s.slot);
             if (id == db::kNoPart || id == stock.part(s.slot)) continue;
             if (db::part_table(id) != u32(s.table)) return std::string("a part of the wrong kind (") + db::part_table_name(u32(s.table)) + ")";
@@ -411,7 +381,7 @@ CarFacts CarBuilder::facts(const CarChoice& c) const {
     const ByteSpan turbine = db::part_row(db_, eq->part(E::TurbineKit)), kit = db::part_row(db_, eq->part(E::Supercharger));
     const bool turbo = turbine.size() > 9 && turbine[9], charger = (car.size() > 0x17 && car[0x17]) || (kit.size() > 6 && kit[6] == 1);
     f.aspiration = turbo ? 2 : charger ? 3 : 1;
-    for (const SlotTable& s : kSlots) {
+    for (const sim::PartSlot& s : kSlots) {
         if (s.slot == E::FrontTire || s.slot == E::RearTire || s.slot == E::Wheel) continue;
         f.tuned = f.tuned || (c.garage && eq->part(s.slot) != stock.part(s.slot));
     }

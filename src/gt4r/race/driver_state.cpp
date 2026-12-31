@@ -73,26 +73,23 @@ F beyond(F a) {
     return f(0) < a ? a - f(3) : a + f(3);
 }
 // A push no greater than `cap`, the rest kept for the next steps (at most `keep`).
-F shared(F push, F& left, F cap, F keep, bool& over) {
+F shared(F push, F& left, F cap, F keep) {
     const F sum = push + left;
     if (cap < sum) {
         left = min(keep, sum - cap);
-        over = true;
         return cap;
     }
     if (sum < -cap) {
         left = max(-keep, sum + cap);
-        over = true;
         return -cap;
     }
     left = f(0);
     return sum;
 }
 
-F clamped(F v, F least, F most) { return min(max(v, least), most); }
 // 0x40F7C8: up and down again over the way.
 F hump(F t) {
-    const F u = clamped(t, f(0), f(1)) - f(0.5f), v = u + u;
+    const F u = clamp(t, f(0), f(1)) - f(0.5f), v = u + u;
     return (f(1) - (v * v)) * f(0.099999994f);
 }
 // 0x4145C8: the table between its eleven places, times the pace.
@@ -110,12 +107,12 @@ F table_speed(F t, F pace, const HandSpeeds& table) {
 }
 // A hand's pace on the rim (0x40F670): 1.1 of the wheel's rate, 14.05 .. 28.1 rad/s.
 F hand_speed(F t, F rate, const HandSpeeds& table) {
-    return table_speed(t, clamped(abs(rate) * f(1.0999999f), f(14.0499001f), f(28.0998001f)), table);
+    return table_speed(t, clamp(abs(rate) * f(1.0999999f), f(14.0499001f), f(28.0998001f)), table);
 }
 // 0x40F5C0: where a hand goes beside the other.
 F beside(int h, F other) {
     F a = h == 0 ? other + f(-1.88495529f) : other + f(1.88495529f);
-    a = clamped(a, f(-2.51327372f), f(2.51327372f));
+    a = clamp(a, f(-2.51327372f), f(2.51327372f));
     if (h == 0 && f(-1.17809713f) < a) a = f(-1.17809713f);
     if (h == 1 && a < f(1.17809713f)) a = f(1.17809713f);
     return a;
@@ -276,8 +273,7 @@ void DriverState::body_step(const Cockpit& c, const DriverMotion& m, F dt) {
     // The nod.
     {
         const F most = torso || c.kind == 1 || c.kind == 2 ? F::raw(0x3DB2B8C1) : F::raw(0x3E860A90), rest = torso || c.kind == 1 || c.kind == 2 ? F::raw(0x3CB2B8C1) : F::raw(0x3D32B8C1);
-        bool over = false;
-        const F push = shared(a.z, nod_left, dt * f(4000), f(2000), over);
+        const F push = shared(a.z, nod_left, dt * f(4000), f(2000));
         F &nod = after.at(0x0C), &neck = after.at(0x04);
         spring(beyond(zero + push), nod_rate, nod, rest + zero, stiff, damp, fast, fast2, dt);
         if (most < nod) nod_rate = zero, nod = most;
@@ -299,8 +295,7 @@ void DriverState::body_step(const Cockpit& c, const DriverMotion& m, F dt) {
         const F slow = f(0.314159214f), slow2 = f(0.0986960083f);
         spring(zero, tilt_rate, tilt, min(max(down, -most), most), f(100), damp, slow, slow2, dt);
         spring(zero, head_rate, after.at(0x68), min(max(down + roll, f(-0.34906581f)), f(0.34906581f)), f(100), damp, slow, slow2, dt);
-        bool over = false;
-        const F push = shared(-a.x, lean_left, dt * f(1000), f(500), over);
+        const F push = shared(-a.x, lean_left, dt * f(1000), f(500));
         F &lean = after.at(0x08), &neck = after.at(0x00);
         spring(beyond(zero + push), lean_rate, lean, tilt, stiff, damp, fast, fast2, dt);
         if (most < lean) lean_rate = zero, lean = most;
@@ -343,8 +338,7 @@ void DriverState::step(const Cockpit& c, F follow, F dt, const HandSpeeds& speed
     const F rate_of = f(1) / dt;
     // The wheel (0x403F90): 0.4 of the follower, 480 degrees each way (90 in a car with a yoke).
     const bool yoke = c.lever_kind == 1;
-    F most = f(8.37757969f), least = -most;
-    if (yoke) most = min(f(1.57079625f), most), least = max(f(-1.57079625f), least);
+    const F most = yoke ? f(1.57079625f) : f(8.37757969f), least = -most;
     const F angle = min(max((-follow) * f(0.399999976f), least), most);
     const F rate = (angle - after.at(0x34)) * rate_of;
     after.at(0x34) = angle;
@@ -360,10 +354,7 @@ void DriverState::step(const Cockpit& c, F follow, F dt, const HandSpeeds& speed
         DriverGaze::Inputs g;
         g.dt = dt, g.wheel_angle = after.at(0x34), g.front_wheels = motion->front_wheels;
         g.first = was_first, g.co_driver = motion->co_driver;
-        if (motion->aim) {
-            const V3 at = rotate(motion->turn, c.seat) + motion->pos;
-            g.aim = rotate(conjugate(motion->turn), *motion->aim - at);
-        }
+        if (motion->aim) g.aim = rotate(conjugate(motion->turn), *motion->aim - seat); // (body_step's seat, just placed)
         gaze.step(c, g, after);
     }
     // The gear change (0x411FB0: the driver's, not a co-driver's).

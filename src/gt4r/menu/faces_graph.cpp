@@ -1,6 +1,8 @@
 #include "gt4r/menu/faces_graph.h"
 
-#include <algorithm>
+#include "base/config.h"
+
+#include <charconv>
 #include <cstdlib>
 
 namespace gt4r::menu {
@@ -29,42 +31,18 @@ std::vector<std::pair<GraphPoint, GraphPoint>> graph_segments(const GraphFaceSet
     return out;
 }
 
-EngineCurve engine_curve(const sim::Spec& s) {
-    // The engine's points as the spec has them (spec_figures: speeds +0xC0, torques +0xD8 and the
-    // output factors); each curve over its own peak (the scripts call the builder without ranges).
-    EngineCurve c;
-    const int n = s.b(0xBF) <= 24 ? s.b(0xBF) : 24;
-    if (n < 2) return c;
-    const float out = (s.h(0x108) ? float(s.h(0x108)) : 1000.0f) * 0.001f * (s.b(0x07) ? float(s.b(0x07)) * 0.01f : 1.0f);
-    const float lo = s.low_factor() ? float(s.low_factor()) * 0.01f : 1.0f, hi = s.h(0x10A) ? float(s.h(0x10A)) * 0.001f : 1.0f;
-    const float w0 = float(s.b(0xC0)), w1 = float(s.b(0xC0 + u32(n) - 1));
-    std::vector<float> rpm, ps, kgfm;
-    for (int i = 0; i < n; ++i) {
-        const float w = float(s.b(0xC0 + u32(i)));
-        const float t = w1 > w0 ? (w - w0) / (w1 - w0) : 0;
-        const float k = float(s.h(0xD8 + 2 * u32(i))) * 0.01f * out * (lo + (hi - lo) * t);
-        rpm.push_back(w * 100.0f), kgfm.push_back(k), ps.push_back(k * w * 100.0f / 716.2f);
-    }
-    c.max_ps = *std::max_element(ps.begin(), ps.end());
-    c.max_kgfm = *std::max_element(kgfm.begin(), kgfm.end());
-    c.min_rpm = int(rpm.front()), c.max_rpm = int(rpm.back());
-    const float span = std::max(rpm.back() - rpm.front(), 1.0f);
-    for (int i = 0; i < n; ++i) {
-        const float x = (rpm[size_t(i)] - rpm.front()) / span;
-        c.power.push_back({x, c.max_ps > 0 ? ps[size_t(i)] / c.max_ps : 0});
-        c.torque.push_back({x, c.max_kgfm > 0 ? kgfm[size_t(i)] / c.max_kgfm : 0});
-    }
-    return c;
-}
-
-script::Value engine_curve_value(const EngineCurve& c) {
-    auto points = [](const std::vector<GraphPoint>& ps) {
-        std::vector<script::Value> out;
-        for (const GraphPoint& p : ps) out.push_back(script::Value::array({script::Value::number(p.x), script::Value::number(p.y)}));
-        return out.empty() ? script::Value{} : script::Value::array(std::move(out));
+std::optional<std::pair<int, int>> graph_rpm_range(std::string_view low, std::string_view high) {
+    auto rpm = [](std::string_view label) {
+        label = gt3r::trim(label);
+        if (label.empty()) return -1;
+        const auto end = label.data() + label.size();
+        int n;
+        const auto [p, ec] = std::from_chars(label.data(), end, n);
+        return ec == std::errc{} && p == end ? n : -1;
     };
-    return script::Value::array({points(c.power), points(c.torque), script::Value::number(c.max_ps), script::Value::number(c.max_kgfm),
-                                 script::Value::number(float(c.min_rpm)), script::Value::number(float(c.max_rpm))});
+    const int a = rpm(low), b = rpm(high);
+    if (a < 0 || b <= a) return std::nullopt;
+    return std::pair{a, b};
 }
 
 } // namespace gt4r::menu

@@ -114,15 +114,13 @@ TEST(disc_stock_place_number) {
 // The online public test's program: its own release by its code, its values read from its program at their places (the
 // physics block's tail rearranged), every address word v1.01's.
 TEST(disc_program_tables_online_test) {
-    size_t ran = 0;
-    for (const std::unique_ptr<Disc>& d : test::discs()) {
-        if (!test::online_test(*d)) continue;
+    test::each_online_test_disc([](Disc* d) {
         const sim::Program p = sim::Program::load(*d);
         CHECK(p.release_known() && p.release() == sim::Release::OnlineTest);
         const std::shared_ptr<const gt3r::CoreImage> core = d->program_image();
         const auto v = sim::release_values(sim::Release::OnlineTest, core->program, core->load_address);
         CHECK(v != nullptr);
-        if (!v) continue;
+        if (!v) return;
         std::printf("  %zu bytes read from its program, %zu unlike v1.01's\n", v->read, v->own);
         CHECK(v->read == 4123 && v->own == 6);
         const u32 S = sim::Program::kStatic;
@@ -151,9 +149,7 @@ TEST(disc_program_tables_online_test) {
         const auto feel = sim::rules::feel_tables(q);
         CHECK(feel.online_test && feel.view_gain[0].host() == 83.0f && feel.view_gain[1].host() == 120.0f);
         CHECK(feel.view_mode[1] == 0 && feel.view_damp[3].host() == 15.0f);
-        ++ran;
-    }
-    if (!ran) SKIP("needs the online public test's disc (GT4R_DISC)");
+    });
 }
 
 // The disc's program against ours: SCUS-97328 v1.01's every table bit for bit; a program changed in memory still races on

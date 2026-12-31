@@ -66,8 +66,9 @@ TEST(disc_menu_car_descriptions) {
     for (const std::unique_ptr<Disc>& d : test::discs()) {
         if (d->info().game != Game::GT4 || !d->volume().find("description/JP/JP_description.gpb")) continue;
         Flow f(*d);
-        if (!f.boot_to_title()) continue; // (the European disc's boot asks for a language first)
         ++discs;
+        CHECK(f.boot_to_title(true));
+        if (f.page() != "TopRoot") continue;
         script::Vm& vm = f.rt->vm();
         const Value id = vm.lookup("main::menu::MCarData::GetDescriptionID");
         auto number = [&](const char* car) { return call(vm, id, {Value::string(car)}).as_float(); };

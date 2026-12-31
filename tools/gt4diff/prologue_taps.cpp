@@ -1,5 +1,6 @@
 // Prologue's record in Gran Turismo 3's layout and the taps of its race step (prologue_taps.h).
 
+#include "orig.h"
 #include "prologue_taps.h"
 
 #include "gt4r/sim/aids_prologue.h"
@@ -33,11 +34,9 @@
 #include <memory>
 #include <set>
 #include <type_traits>
+#include <utility>
 
 namespace gt4r::diff::prologue {
-
-Disc* g_disc = nullptr; // (the disc the taps run on: set_disc)
-void set_disc(Disc& d) { g_disc = &d; }
 
 namespace {
 
@@ -54,7 +53,6 @@ u32 params_offset(u32 q) {
 // Each field of the mirror: its name, its offset in ex::Car and its size, in the field table's order.
 struct Field {
     std::string name;
-    u32 engine;
     size_t member, size;
     bool real;
 };
@@ -63,15 +61,27 @@ const std::vector<Field>& fields() {
         std::vector<Field> v;
         static const ex::Car probe{};
         const u8* base = reinterpret_cast<const u8*>(&probe);
-        ex::fields(probe, [&](const char* n, int i, u32 off, const auto& m) {
+        ex::fields(probe, [&](const char* n, int i, u32, const auto& m) {
             using T = std::remove_cvref_t<decltype(m)>;
             const bool real = std::is_same_v<T, gt3r::ee::F>;
-            v.push_back({i < 0 ? std::string(n) : std::string(n) + "[" + std::to_string(i) + "]", off,
+            v.push_back({i < 0 ? std::string(n) : std::string(n) + "[" + std::to_string(i) + "]",
                          size_t(reinterpret_cast<const u8*>(&m) - base), real ? 4 : sizeof(T), real});
         });
         return v;
     }();
     return table;
+}
+
+// A field's values in two records (at `a` and at `m`) as numbers.
+std::pair<double, double> values(const Field& f, const u8* a, const u8* m) {
+    if (f.real) {
+        gt3r::ee::F u, v;
+        std::memcpy(&u, a + f.member, 4), std::memcpy(&v, m + f.member, 4);
+        return {double(u.host()), double(v.host())};
+    }
+    u32 u = 0, v = 0;
+    std::memcpy(&u, a + f.member, f.size), std::memcpy(&v, m + f.member, f.size);
+    return {double(u), double(v)};
 }
 
 } // namespace
@@ -101,16 +111,7 @@ void compare(const ex::Car& after, const ex::Car& mine, PTapStat& st) {
     for (const Field& f : fields()) {
         if (std::memcmp(a + f.member, m + f.member, f.size) == 0) continue;
         clean = false;
-        double x = 0, y = 0;
-        if (f.real) {
-            gt3r::ee::F u, v;
-            std::memcpy(&u, a + f.member, 4), std::memcpy(&v, m + f.member, 4);
-            x = double(u.host()), y = double(v.host());
-        } else {
-            u32 u = 0, v = 0;
-            std::memcpy(&u, a + f.member, f.size), std::memcpy(&v, m + f.member, f.size);
-            x = double(u), y = double(v);
-        }
+        const auto [x, y] = values(f, a, m);
         PFieldStat& fs = st.fields[f.name];
         if (fs.off == 0) {
             char text[160];
@@ -174,12 +175,10 @@ void PTaps::leave(u32 ra) {
     const u8* b = reinterpret_cast<const u8*>(&p.before);
     const u8* m = reinterpret_cast<const u8*>(&p.mine);
     bool clean = true;
-    if (const u32 ratio = ee_.r32(p.car + 0xD8 + 0x3A4); ratio != p.before.later.ratio.bits || p.mine.later.ratio.bits != ratio) {
-        if (p.mine.later.ratio.bits != ratio && !taps_[p.tap].at_exit) {
-            clean = false;
-            PFieldStat& fs = st.fields["ratio (F +0x3A4)"];
-            ++fs.off;
-        }
+    if (const u32 ratio = ee_.r32(p.car + 0xD8 + 0x3A4); p.mine.later.ratio.bits != ratio && !taps_[p.tap].at_exit) {
+        clean = false;
+        PFieldStat& fs = st.fields["ratio (F +0x3A4)"];
+        ++fs.off;
     }
     for (const Field& f : fields()) {
         if (std::memcmp(a + f.member, b + f.member, f.size) != 0) ++st.written[f.name];
@@ -188,16 +187,7 @@ void PTaps::leave(u32 ra) {
         for (const std::string& k : taps_[p.tap].skip) skipped = skipped || f.name.compare(0, k.size(), k) == 0;
         if (skipped) continue;
         clean = false;
-        double x = 0, y = 0;
-        if (f.real) {
-            gt3r::ee::F u, v;
-            std::memcpy(&u, a + f.member, 4), std::memcpy(&v, m + f.member, 4);
-            x = double(u.host()), y = double(v.host());
-        } else {
-            u32 u = 0, v = 0;
-            std::memcpy(&u, a + f.member, f.size), std::memcpy(&v, m + f.member, f.size);
-            x = double(u), y = double(v);
-        }
+        const auto [x, y] = values(f, a, m);
         PFieldStat& fs = st.fields[f.name];
         ++fs.off;
         const double d = std::fabs(x - y), rel = f.real ? d / std::max(std::fabs(x), 1e-6) : d;
@@ -264,12 +254,7 @@ void add_engine_taps(PTaps& taps) {
     taps.add({0x3CF740, "wheel speeds", [](PTapCall& t) { ex::wheel_speeds(t.car); }});
     taps.add({0x3BA6C0, "engine speed", [](PTapCall& t) { ex::engine_speed(t.car, t.inputs.statics.hybrid); }});
     taps.add({0x3BAAD8, "gear", [](PTapCall& t) { ex::gear_step(t.car, t.inputs.gears); }});
-    taps.add({0x3B3810, "brake heat, Prologue's constants", [](PTapCall& t) {
-                  static const sim::prologue::Tables k = sim::prologue::tables(sim::Program::load(*g_disc));
-                  ex::RaceInputs in = t.inputs;
-                  sim::prologue::race_inputs(in, k);
-                  ex::brake_heat(t.car, in.brake_heat);
-              }});
+    taps.add({0x3B3810, "brake heat, Prologue's constants", [](PTapCall& t) { ex::brake_heat(t.car, t.inputs.brake_heat); }});
     taps.add({0x3B5A20, "wheel steer", [](PTapCall& t) { ex::wheel_steer(t.car); }});
     taps.add({0x375F58, "suspension", [](PTapCall& t) { ex::suspension(t.car, nullptr); }});
     taps.add({0x3765F8, "attitude", [](PTapCall& t) { ex::attitude(t.car, gt3r::ee::F()); }});
@@ -312,9 +297,9 @@ sim::prologue::TireKinds kinds_of(Ee& ee, u32 car) {
 
 } // namespace
 
-void add_prologue_taps(PTaps& taps, const Disc& disc, const std::string& course) {
+void add_prologue_taps(PTaps& taps, const Disc& disc, const sim::Program& program, const std::string& course) {
     static sim::prologue::Tables t;
-    t = sim::prologue::tables(sim::Program::load(const_cast<Disc&>(disc)));
+    t = sim::prologue::tables(program);
     auto layout = [](PTapCall& c) { return sim::prologue::wheel_layout(t, c.ee.r8(c.ee.r32(c.car_addr + 0x10) + 0x30)); };
     // The record's Gran Turismo 4 part as Prologue keeps it at the call: the tire records with their kinds, each wheel's
     // steering offset (the drive block's +0x1C), its camber force (car +0x4B0 + 4 w), its tire's x1da, the mean slip angle
@@ -400,7 +385,6 @@ void add_prologue_taps(PTaps& taps, const Disc& disc, const std::string& course)
     taps.add({0x3BAAD8, "GT4's gear step", [=](PTapCall& c) { drive(c, [&](sim::rules::DriveExtra& x) { sim::rules::gear_step(c.car, x, layout(c), extra(c), t.drive); }); }});
     taps.add({0x3B3810, "Prologue's brake heat", [=](PTapCall& c) { sim::prologue::brake_heat(c.car, layout(c), t.brake_heat); }});
     taps.add({0x3B25F0, "GT4's wheel spin", [=](PTapCall& c) {
-                  static const sim::Program program = sim::Program::load(*g_disc);
                   const sim::rules::SpeedTables k = sim::prologue::speed_tables(program, c.ee.r8(c.ee.r32(c.car_addr + 0x10) + 0x33));
                   std::array<gt3r::ee::F, 4> anim{};
                   sim::rules::wheel_spin(c.car, anim, layout(c), k.special_x10, c.car.p.special, gt3r::ee::F(), k.throttle_share, k.brake_share);
@@ -418,7 +402,7 @@ void add_prologue_taps(PTaps& taps, const Disc& disc, const std::string& course)
                   sim::prologue::AidRace r;
                   r.speed_cap = {c.ee.r8(rules + 0x42), c.ee.r8(rules + 0x43)}, r.penalty_cap = c.ee.r8(rules + 0x4B);
                   r.penalty = c.ee.r8(c.car_addr + 0xD8 + 0x51E) != 0 || c.ee.r8(c.car_addr + 0xD8 + 0x51F) != 0;
-                  sim::prologue::aids(c.car, part, g, r, c.inputs.aids);
+                  sim::prologue::aids(c.car, part, g, r);
               }});
     taps.add({0x3C4D80, "engine's ground frame, GT4's axes", [=](PTapCall& c) {
                   ex::ground_frame(c.car);
@@ -484,7 +468,6 @@ void add_prologue_taps(PTaps& taps, const Disc& disc, const std::string& course)
     // Phase 19's bookkeeping (feel_prologue.h): the speedometer at car + 0xC60, outside the mirror.
     {
         static std::map<int, gt3r::ee::F> speedo;
-        static const sim::Program program = sim::Program::load(const_cast<Disc&>(disc));
         taps.add({0x3C5740, "Prologue's speeds", [=](PTapCall& c) {
                       sim::prologue::FeelPart x;
                       x.speedo = gt3r::ee::F::raw(c.ee.r32(c.car_addr + 0xC60));
@@ -518,10 +501,11 @@ void add_prologue_taps(PTaps& taps, const Disc& disc, const std::string& course)
                       ee.w8(P + 0xE84, 0), ee.w32(P + 0xE88, 0), ee.w32(P + 0xE8C, 0), ee.w32(P + 0xE90, 0);
                   }});
     }
+    // A car's pad block, cond + 0xDAC8 + 0x10 k (k the record's F + 0x3EC).
+    auto pad_at = [](Ee& ee, u32 car) { return ee.r32(car + 4) + sim::prologue::kPadBlock + sim::prologue::kPadSize * ee.r8(car + 0xD8 + 0x3EC); };
     { // The steering wheel's force (the pad block's +0x02 .. +0x0F).
         static std::map<int, sim::prologue::ForcePart> force;
         static const sim::prologue::ForceTables ft = sim::prologue::force_tables(sim::Program::load(const_cast<Disc&>(disc)), t.controls);
-        auto at = [](Ee& ee, u32 car) { return ee.r32(car + 4) + sim::prologue::kPadBlock + sim::prologue::kPadSize * ee.r8(car + 0xD8 + 0x3EC); };
         taps.add({0x3BC7F0, "Prologue's steering force", [=](PTapCall& c) {
                       sim::prologue::CarPart x;
                       x.tires = extra(c);
@@ -530,15 +514,14 @@ void add_prologue_taps(PTaps& taps, const Disc& disc, const std::string& course)
                       x.special_row = c.ee.r8(c.ee.r32(c.car_addr + 0x10) + 0x33);
                       for (size_t w = 0; w < 4; ++w) x.offset_rate[w] = c.car.t[w].steer_sin;
                       sim::prologue::ForcePart& o = force[c.car_index];
-                      const u32 b = at(c.ee, c.car_addr);
-                      o.out = c.ee.r8(b + 2), o.count = c.ee.r8(b + 3), o.last = gt3r::ee::F::raw(c.ee.r32(b + 4));
-                      for (u32 k = 0; k < 3; ++k) o.wheel[k] = c.ee.r8(b + 0xD + k);
+                      const u32 b = pad_at(c.ee, c.car_addr);
+                      o.count = c.ee.r8(b + 3), o.last = gt3r::ee::F::raw(c.ee.r32(b + 4));
                       sim::rules::SteerTables g = t.steer;
                       g.mode = u8(c.ee.r32(0x714880));
                       sim::prologue::steer_force(c.car, o, x, ft, g, c.ee.r8(c.ee.r32(c.car_addr + 4) + 0xDBED));
                   },
                   {}, {}, [=](Ee& ee, u32 car, int index, const std::function<void(const char*, u32, u32)>& field) {
-                      const u32 b = at(ee, car);
+                      const u32 b = pad_at(ee, car);
                       const sim::prologue::ForcePart& o = force[index];
                       field("force (+0x02)", ee.r8(b + 2), o.out), field("count (+0x03)", ee.r8(b + 3), o.count);
                       field("last (+0x04)", ee.r32(b + 4), o.last.bits);
@@ -580,9 +563,8 @@ void add_prologue_taps(PTaps& taps, const Disc& disc, const std::string& course)
                       static const sim::rules::SlideTables st = sim::prologue::slide_tables(feel_program);
                       sim::prologue::tire_effects(c.car, layout(c), st, c.inputs.aids.course_category);
                   }});
-        { // the pad block, cond + 0xDAC8 + 0x10 k (k the record's F + 0x3EC)
+        { // the pad block's +0x00 .. +0x01
             static std::map<int, std::array<u8, 2>> pads;
-            auto pad_at = [](Ee& ee, u32 car) { return ee.r32(car + 4) + sim::prologue::kPadBlock + sim::prologue::kPadSize * ee.r8(car + 0xD8 + 0x3EC); };
             taps.add({0x3CE1A8, "Prologue's pad rumble", [=](PTapCall& c) {
                           std::array<u8, 2> p{c.ee.r8(pad_at(c.ee, c.car_addr)), c.ee.r8(pad_at(c.ee, c.car_addr) + 1)};
                           sim::prologue::pad_rumble(c.car, layout(c), p);
@@ -664,8 +646,7 @@ void add_prologue_taps(PTaps& taps, const Disc& disc, const std::string& course)
             static std::map<int, gt3r::ee::F> lean;
             taps.add({0x375F58, "Prologue's suspension", [=](PTapCall& c) {
                           sim::prologue::CarPart x = part(c);
-                          static const sim::prologue::Tables k = sim::prologue::tables(sim::Program::load(*g_disc));
-                          sim::prologue::suspension(c.car, x, k);
+                          sim::prologue::suspension(c.car, x, t);
                           lean[c.car_index] = x.in_line_lean;
                       },
                       {}, {}, [](Ee& ee, u32 car, int index, const std::function<void(const char*, u32, u32)>& field) {
@@ -729,31 +710,29 @@ void check_controls(Ee& ee, const sim::prologue::Controls& k) {
 
 } // namespace
 
+ex::PadFrame pad_frame(const Pad& p) {
+    auto axis = [](float v) { return s32(std::lround(std::clamp(v, -1.0f, 1.0f) * 4096.0f)); };
+    ex::PadFrame f;
+    f.flags = 1 | 2 | 4, f.kind = p.kind, f.shift = gt3r::s8(p.shift);
+    f.steer = gt3r::s16(-axis(p.steer)), f.throttle = u16(axis(p.throttle)), f.brake = u16(axis(p.brake));
+    return f;
+}
+
 void add_input_taps(PTaps& taps, const Race& race) {
     const Race* r = &race;
     taps.add({0x3DEDE0, "engine's driver input", [r](PTapCall& c) {
-                  const Pad& p = r->pad[c.car_index];
-                  auto axis = [](float v) { return s32(std::lround(std::clamp(v, -1.0f, 1.0f) * 4096.0f)); };
-                  ex::PadFrame f;
-                  f.flags = 1 | 2 | 4, f.kind = p.kind, f.shift = gt3r::s8(p.shift);
-                  f.steer = gt3r::s16(-axis(p.steer)), f.throttle = u16(axis(p.throttle)), f.brake = u16(axis(p.brake));
+                  const ex::PadFrame f = pad_frame(r->pad[c.car_index]);
                   ex::driver_input_pad(c.car, c.inputs.pad, f, 0);
               }});
     taps.add({0x3DEDE0, "Prologue's driver input", [r](PTapCall& c) {
                   static sim::prologue::Tables t;
-                  const Pad& p = r->pad[c.car_index];
-                  auto axis = [](float v) { return s32(std::lround(std::clamp(v, -1.0f, 1.0f) * 4096.0f)); };
-                  ex::PadFrame f;
-                  f.flags = 1 | 2 | 4, f.kind = p.kind, f.shift = gt3r::s8(p.shift);
-                  f.steer = gt3r::s16(-axis(p.steer)), f.throttle = u16(axis(p.throttle)), f.brake = u16(axis(p.brake));
+                  const ex::PadFrame f = pad_frame(r->pad[c.car_index]);
                   // The controls' set-up on the controller settings' bytes as the harness has them (the program's set-up has
                   // run: its own results are compared once, below).
                   std::array<u8, sim::prologue::kControlBytes> bytes{};
                   for (u32 k = 0; k < bytes.size(); ++k) bytes[k] = c.ee.r8(0x504950 + k);
                   t.controls = sim::prologue::controls(bytes.data());
                   t.pedal_ramps = bytes[0x11] != 0;
-                  t.throttle_up = t.controls.throttle_up, t.throttle_down = t.controls.throttle_down;
-                  t.brake_up = t.controls.brake_up, t.brake_down = t.controls.brake_down;
                   static bool checked = false;
                   if (!checked) {
                       checked = true;
@@ -782,13 +761,7 @@ Pad test_drive(int i) {
 
 std::vector<PTapStat> check(Disc& disc, const std::string& course, const std::string& car, int steps, const std::string& which, std::string& err, u8 kind) {
     if (!is_prologue(disc)) return err = "not Prologue's program", std::vector<PTapStat>{};
-    g_disc = &disc;
-    db::SpecDb sdb(
-        [&disc](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = disc.volume().find(path);
-            return e ? std::optional<Bytes>(disc.volume().read(*e)) : std::nullopt;
-        },
-        [&disc](const std::string& dir) { return disc.volume().list_dir(dir); }, "american");
+    db::SpecDb sdb = open_db(disc);
     Ee ee;
     boot(ee, disc);
     Race r;
@@ -798,7 +771,7 @@ std::vector<PTapStat> check(Disc& disc, const std::string& course, const std::st
     ex::RaceInputs inputs = ex::race_inputs(data, ex::Conductor::SinglePlayer, ex::RaceConfig{}, false, 0);
     sim::prologue::race_inputs(inputs, sim::prologue::tables(program));
     PTaps taps(ee, r, inputs);
-    if (which == "prologue") add_prologue_taps(taps, disc, course);
+    if (which == "prologue") add_prologue_taps(taps, disc, program, course);
     else if (which == "input") add_input_taps(taps, r);
     else add_engine_taps(taps);
     try {

@@ -15,7 +15,8 @@
 
 namespace gt4r::save {
 
-// The game's folder on a card: "BA" and the product code ("BASCUS-97328"), then "GAMEDATA".
+// The game's folder on a card: the product's prefix and code, then "GAMEDATA" ("BASCUS-97328GAMEDATA"; Prologue's
+// "BISCPS-15055GAMEDATA").
 std::string game_folder_name(const std::string& product = "BASCUS-97328");
 
 struct CardImageResult {

@@ -1,7 +1,7 @@
 // Mod wheels (formats/db/mod_wheels.*, menu/mod_wheel_lists.cpp): a car's stock wheels written by the Car database's button
 // (the engine's game/data/wheel_export.h) are served where the disc keeps its rims, get a WHEEL row, and join the wheel shop's
 // page of their maker (Acura: a maker of their own on the wheel makers' page, as GT3 Revisited's shop has it); a wheel this game
-// cannot draw, or with a disc wheel's label, does not load.
+// cannot draw, or with a disc wheel's label, does not load, and telling so reads the first bytes of its rims alone.
 
 #include "test_framework.h"
 #include "title_page.h"
@@ -20,7 +20,11 @@
 #include "game/wheel_package.h"
 #include "vfs/vfs.h"
 
+#include <SDL3/SDL_stdinc.h>
+
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <set>
@@ -69,6 +73,89 @@ menu::Runtime::Config menus_config(Disc& d) {
 
 } // namespace
 
+// What each kind of rim file gets, from the wheels' list alone: the format is told by the file's first bytes and its size.
+TEST(mod_wheel_rim_files) {
+    const std::string root = fresh_dir("rim_files");
+    std::string list;
+    const auto add = [&](const std::string& label, const std::string& shape = {}) {
+        const std::string ini = root + "/wheels/" + label + ".ini";
+        write_text(ini, "[wheel]\nbrand = BBS\nmodel = " + label + ".rim\n" + shape);
+        list += "pack\t" + ini + "\t" + root + "\t\n";
+    };
+    const auto rim = [&](const std::string& label, const std::string& magic, size_t size, const std::string& shape = {}) {
+        std::string data = magic;
+        data.resize(size, '.');
+        write_text(root + "/" + label + ".rim", data);
+        add(label, shape);
+    };
+    const std::string shape = "[shape]\ndepth = 1.5\n";
+    rim("empty", "", 0), rim("one_byte", "g", 1), rim("glb_cut", "glTF", 11), rim("glb_least", "glTF", 12), rim("glb_big", "glTF", 100000);
+    rim("glb_shaped", "glTF", 4096, shape), rim("mdls_cut", "MDLS", 127), rim("mdls_least", "MDLS", 128), rim("mdls_big", "MDLS", 100000);
+    rim("mdls_shaped", "MDLS", 4096, shape), rim("other", "PNG", 4096);
+    add("missing");
+    std::filesystem::create_directories(root + "/folder.rim"), add("folder");
+
+    const auto wheels = db::ModWheels::build(
+        [&](const std::string& path) -> std::optional<Bytes> {
+            if (path != gt3r::Vfs::kModWheelsList) return std::nullopt;
+            return Bytes(list.begin(), list.end());
+        },
+        nullptr, 1);
+    CHECK(wheels.statuses().size() == 13);
+    for (const db::ModWheelStatus& s : wheels.statuses()) {
+        const std::string file = root + "/" + s.label + ".rim";
+        std::string want = file + " is neither a binary glTF rim nor a Gran Turismo 4 wheel model (MDLS)";
+        for (const char* loads : {"glb_least", "glb_big", "glb_shaped", "mdls_least", "mdls_big"})
+            if (s.label == loads) want.clear();
+        if (s.label == "mdls_shaped") want = "an MDLS rim cannot be reshaped ([shape]); only a glTF rim";
+        if (s.label == "missing") want = "missing missing.rim";
+        if (s.label == "folder") want = "cannot read " + file;
+        if (s.error != want) std::printf("  %s: \"%s\", not \"%s\"\n", s.label.c_str(), s.error.c_str(), want.c_str());
+        CHECK(s.error == want);
+    }
+}
+
+namespace {
+
+std::atomic<size_t> largest_block{0}; // of SDL's, whose SDL_LoadFile holds a whole file
+SDL_malloc_func sdl_malloc;
+SDL_calloc_func sdl_calloc;
+SDL_realloc_func sdl_realloc;
+SDL_free_func sdl_free;
+
+void count_block(size_t size) {
+    size_t was = largest_block;
+    while (size > was && !largest_block.compare_exchange_weak(was, size)) {}
+}
+
+} // namespace
+
+// Listing the wheels does not load their rims.
+TEST(mod_wheel_rims_not_loaded) {
+    constexpr size_t kRim = 1 << 20;
+    const std::string root = fresh_dir("rims_not_loaded"), ini = root + "/wheels/big.ini";
+    write_text(ini, "[wheel]\nbrand = BBS\nmenu = menu.glb\nrace = race.mdls\n");
+    for (const auto& [name, magic] : {std::pair{"/menu.glb", "glTF"}, std::pair{"/race.mdls", "MDLS"}}) {
+        std::string data = magic;
+        data.resize(kRim, '.');
+        write_text(root + name, data);
+    }
+    const std::string list = "pack\t" + ini + "\t" + root + "\t\n";
+    SDL_GetMemoryFunctions(&sdl_malloc, &sdl_calloc, &sdl_realloc, &sdl_free);
+    CHECK(SDL_SetMemoryFunctions([](size_t n) { return count_block(n), sdl_malloc(n); }, [](size_t n, size_t m) { return count_block(n * m), sdl_calloc(n, m); },
+                                 [](void* p, size_t n) { return count_block(n), sdl_realloc(p, n); }, sdl_free));
+    largest_block = 0;
+    const auto wheels = db::ModWheels::build([&](const std::string&) { return std::optional<Bytes>(Bytes(list.begin(), list.end())); }, nullptr, 1);
+    const size_t listed = largest_block;
+    largest_block = 0;
+    CHECK(gt3r::read_host_file(root + "/menu.glb").has_value());
+    const size_t whole = largest_block;
+    SDL_SetMemoryFunctions(sdl_malloc, sdl_calloc, sdl_realloc, sdl_free);
+    CHECK(wheels.find("big") != nullptr);
+    CHECK(whole >= kRim); // (the count sees a whole file)
+    CHECK(listed < kRim / 4);
+}
+
 TEST(disc_mod_wheels_online) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("no Gran Turismo 4 disc");
@@ -106,7 +193,7 @@ TEST(disc_mod_wheels_stock) {
     }
     std::string error;
     CHECK(gt3r::data::export_stock_wheel(mods + "/" + mod, key, "test disc", "acra0001", "Acura", "Acura CL 3.2 Type-S '01", &error));
-    // Two wheels this game cannot load: a glTF rim, and one with a disc wheel's label.
+    // Two wheels this game cannot load: a glTF rim cut short (under a header's 12 bytes), and one with a disc wheel's label.
     write_text(mods + "/other/wheels/gltf_rim.ini", "[wheel]\nbrand = BBS\nmodel = rim.glb\n");
     write_text(mods + "/other/rim.glb", "glTF....");
     write_text(mods + "/other/wheels/taken.ini", "[wheel]\nlabel = bbs_001w\nbrand = BBS\nmodel = disc:acra0002\n");
@@ -120,16 +207,8 @@ TEST(disc_mod_wheels_stock) {
     menu::Runtime rt([v = vfs.get()](const std::string& path) { return v->read(path); }, menus_config(*disc));
     menu::GameState& game = rt.game();
     game.card.has_game_data = true, game.username = "Player", game.money = 500000;
-    rt.boot();
-    rt.start_project(rt.first_project());
-    rt.settle();
-    if (rt.current_page() && rt.current_page()->name == "MovieRoot") rt.key(menu::Key::Start), rt.settle();
-    CHECK(rt.finished() && rt.advance());
-    rt.settle();
-    CHECK(test::title_item(rt, "GTmode"));
-    rt.key(menu::Key::Accept), rt.settle();
-    CHECK(rt.finished() && rt.wanted_project() == "gtmode" && rt.advance());
-    rt.settle();
+    saved_game_to_title(rt);
+    title_to_gt_mode(rt);
     menu::Database& d = menu::natives_of(rt)->db();
     CHECK(d.db != nullptr);
     if (!d.db) return;

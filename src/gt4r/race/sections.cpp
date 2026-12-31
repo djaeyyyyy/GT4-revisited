@@ -1,7 +1,5 @@
 #include "gt4r/race/sections.h"
 
-#include <cstring>
-
 namespace gt4r::race {
 
 std::vector<float> road_list(ByteSpan d, size_t list) {
@@ -11,9 +9,7 @@ std::vector<float> road_list(ByteSpan d, size_t list) {
         if (u64(at) + 8 * u64(n) > d.size()) return out;
         for (u32 i = 0; i < n; ++i) {
             if (rd16(d, at + 8 * i) != 2 || rd16(d, at + 8 * i + 2) != list) continue;
-            float f;
-            std::memcpy(&f, d.data() + at + 8 * i + 4, 4);
-            out.push_back(f);
+            out.push_back(gt3r::read_le<float>(d, at + 8 * i + 4));
         }
         return out;
     }
@@ -22,11 +18,7 @@ std::vector<float> road_list(ByteSpan d, size_t list) {
     if (list >= lists || u64(at) + 8 * u64(lists) > d.size()) return out;
     const u32 n = rd32(d, at + 8 * u32(list)), p = rd32(d, at + 8 * u32(list) + 4);
     if (n > 256 || u64(p) + 4 * u64(n) > d.size()) return out;
-    for (u32 i = 0; i < n; ++i) {
-        float f;
-        std::memcpy(&f, d.data() + p + 4 * i, 4);
-        out.push_back(f);
-    }
+    for (u32 i = 0; i < n; ++i) out.push_back(gt3r::read_le<float>(d, p + 4 * i));
     return out;
 }
 
@@ -37,26 +29,18 @@ std::vector<RoadSection> road_sections(ByteSpan d) {
     if (n > 64 || u64(at) + 0x20 * u64(n) > d.size()) return out;
     for (u32 i = 0; i < n; ++i) {
         RoadSection r;
-        std::memcpy(&r.start, d.data() + at + 0x20 * i, 4);
-        std::memcpy(&r.goal, d.data() + at + 0x20 * i + 4, 4);
         const size_t rec = at + 0x20 * size_t(i);
+        r.start = gt3r::read_le<float>(d, rec), r.goal = gt3r::read_le<float>(d, rec + 4);
         const auto read_places = [&](u32 count, u32 from, std::vector<course::Runway::Place>& to) {
             for (u32 j = 0; j < count && j < 16 && u64(from) + 16 * (u64(j) + 1) <= d.size(); ++j) {
                 const size_t o = from + 16 * size_t(j);
-                course::Runway::Place place;
-                std::memcpy(&place.pos.x, d.data() + o, 4), std::memcpy(&place.pos.y, d.data() + o + 4, 4), std::memcpy(&place.pos.z, d.data() + o + 8, 4);
-                std::memcpy(&place.heading, d.data() + o + 12, 4);
-                to.push_back(place);
+                to.push_back({{gt3r::read_le<float>(d, o), gt3r::read_le<float>(d, o + 4), gt3r::read_le<float>(d, o + 8)}, gt3r::read_le<float>(d, o + 12)});
             }
         };
         for (u32 l = 0, lists = rd16(d, rec + 0x08), at_lists = rd32(d, rec + 0x14); l < lists && l < 16 && u64(at_lists) + 8 * (u64(l) + 1) <= d.size(); ++l) {
             const u32 n_points = rd32(d, at_lists + 8 * l), p = rd32(d, at_lists + 8 * l + 4);
             std::vector<float>& list = r.splits.emplace_back();
-            for (u32 k = 0; k < n_points && k < 256 && u64(p) + 4 * (u64(k) + 1) <= d.size(); ++k) {
-                float f;
-                std::memcpy(&f, d.data() + p + 4 * k, 4);
-                list.push_back(f);
-            }
+            for (u32 k = 0; k < n_points && k < 256 && u64(p) + 4 * (u64(k) + 1) <= d.size(); ++k) list.push_back(gt3r::read_le<float>(d, p + 4 * k));
         }
         read_places(rd16(d, rec + 0x0A), rd32(d, rec + 0x18), r.grid);
         read_places(rd16(d, rec + 0x0E), rd32(d, rec + 0x10), r.staff);

@@ -18,7 +18,6 @@ using gt3r::ee::to_int;
 
 constexpr F kOne = F::raw(0x3F800000), kZero = F::raw(0), kLn2 = F::raw(0x3F317217), kInvLn2 = F::raw(0x3FB8AA3B);
 
-F of(float v) { return F(v); }
 float host(F v) {
     float f;
     std::memcpy(&f, &v.bits, 4);
@@ -53,10 +52,10 @@ F levels_log(F x) {
     return e * kLn2 + q;
 }
 
-// 2^k for a whole k (0 under the smallest scale; the largest scale is not reached from the levels' and the gains' arguments).
+// 2^k for a whole k from -127 (the callers give 0 under that; the largest scale is not reached from the levels' and the gains'
+// arguments).
 F scale(s32 k) {
     const s32 v = k + 127;
-    if (v < 0) return kZero;
     return F::raw(u32(std::min(v, 255)) << 23);
 }
 
@@ -134,11 +133,11 @@ PictureSettings::Correction screen_correction(float b, float k, float saturation
     // (0x3EFC10, the photo mode's corrections too: the black level 0, the white 1 - k / 10, a gain of 2^b (1 at 0), red and blue
     // moved by -/+ (kelvin - 5500) x 0.2 / 2000.)
     PictureSettings::Correction c;
-    const F fb = of(b);
+    const F fb = F(b);
     const F gain = fb == kZero ? kOne : gain_exp(fb * gain_log(F::raw(0x40000000)));
-    const F shift = (of(kelvin) - F::raw(0x45ABE000)) * F::raw(0x3E4CCCCC) / F::raw(0x44FA0000);
+    const F shift = (F(kelvin) - F::raw(0x45ABE000)) * F::raw(0x3E4CCCCC) / F::raw(0x44FA0000);
     c.gamma[0] = host(gain * (kOne - shift)), c.gamma[1] = host(gain), c.gamma[2] = host(gain * (shift + kOne));
-    c.contrast = host(kOne - of(k) * F::raw(0x3DCCCCCC));
+    c.contrast = host(kOne - F(k) * F::raw(0x3DCCCCCC));
     c.saturation = saturation;
     return c;
 }
@@ -152,9 +151,9 @@ PictureSettings::Correction photo_filter(PictureSettings::Correction c, int filt
     // (0x3EFCE8's record, then 0x3EFD80: r *= r', g *= g', b *= b', black += 0, white += white' - 1, saturation *= saturation')
     const F gains[2][3] = {{kOne, kOne, kOne}, {F::raw(0x3FC00000), F::raw(0x3F733333), F::raw(0x3F199999)}};
     const F* g = gains[filter == 4 ? 1 : 0];
-    for (int i = 0; i < 3; ++i) c.gamma[i] = host(of(c.gamma[i]) * g[i]);
-    c.contrast = host(of(c.contrast) + (kOne - kOne));
-    c.saturation = host(of(c.saturation) * (filter == 4 ? F::raw(0x3E999999) : F::raw(0x3F199999)));
+    for (int i = 0; i < 3; ++i) c.gamma[i] = host(F(c.gamma[i]) * g[i]);
+    c.contrast = host(F(c.contrast) + (kOne - kOne));
+    c.saturation = host(F(c.saturation) * (filter == 4 ? F::raw(0x3E999999) : F::raw(0x3F199999)));
     return c;
 }
 
@@ -193,11 +192,11 @@ std::array<std::array<u8, 3>, 256> correction_levels(const float gamma[3], float
             if (kept[i].key == key) return kept[i].levels;
     }
     std::array<std::array<u8, 3>, 256> out{};
-    const F fblack = of(black), fwhite = of(white);
+    const F fblack = F(black), fwhite = F(white);
     const F inv = fblack == fwhite ? kZero : kOne / (fwhite - fblack);
     F e[3];
-    for (int c = 0; c < 3; ++c) e[c] = kOne / gt3r::ee::max(of(gamma[c]), kZero);
-    const F fmost = gt3r::ee::min(gt3r::ee::max(of(most), kZero), F::raw(0x437F0000));
+    for (int c = 0; c < 3; ++c) e[c] = kOne / gt3r::ee::max(F(gamma[c]), kZero);
+    const F fmost = gt3r::ee::min(gt3r::ee::max(F(most), kZero), F::raw(0x437F0000));
     for (int i = 0; i < 256; ++i) {
         const F x = int_to_f(i) * F::raw(0x3B808080); // (i x 1/255, the program's constant)
         if (!(fblack < x)) continue;                   // (0, 0, 0)
@@ -225,9 +224,7 @@ gt3r::render::DrawOptions::PostGrade correction_grade(const float gamma[3], floa
     g.white = white;
     // The grade's own tables (DrawOptions::PostGrade::own_table): GT4's levels, in place of the engine's curve.
     g.own_table = true;
-    const std::array<std::array<u8, 3>, 256> levels = correction_levels(gamma, black, white, most);
-    for (size_t i = 0; i < 256; ++i)
-        for (size_t c = 0; c < 3; ++c) g.table[i][c] = levels[i][c];
+    g.table = correction_levels(gamma, black, white, most);
     return g;
 }
 

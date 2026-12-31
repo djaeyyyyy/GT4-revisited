@@ -20,7 +20,6 @@ struct Huffman {
     bool set = false;
 
     void build(ByteSpan d) {
-        if (d.size() < 16) fail("Huffman table cut short");
         size_t n = 0;
         for (int i = 0; i < 16; ++i) n += d[size_t(i)];
         if (d.size() < 16 + n || n > 256) fail("Huffman table cut short");
@@ -102,10 +101,6 @@ struct Bits {
     }
 };
 
-constexpr u8 kZigzag[64] = {0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,  12, 19, 26, 33, 40, 48,
-                            41, 34, 27, 20, 13, 6,  7,  14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23,
-                            30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
-
 // The inverse transform, rows then columns.
 void idct(const float in[64], u8* out, size_t stride) {
     static const auto c = [] {
@@ -140,11 +135,7 @@ struct Component {
 };
 
 u32 be16(ByteSpan d, size_t o) { return u32(d[o]) << 8 | d[o + 1]; }
-float lef(ByteSpan d, size_t o) {
-    float f;
-    std::memcpy(&f, d.data() + o, 4);
-    return f;
-}
+float lef(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 
 } // namespace
 

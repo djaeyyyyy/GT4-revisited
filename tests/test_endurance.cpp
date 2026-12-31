@@ -2,6 +2,7 @@
 // events that carry one (the RACE row's +0x18).
 
 #include "test_framework.h"
+#include "race_field.h"
 
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/db/race_events.h"
@@ -26,10 +27,7 @@ TEST(endurance_time_limited_events) {
         if (d->info().game == Game::GT4) disc = d;
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     gt3r::Volume* vol = &disc->volume();
-    const auto read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
+    const auto read = test::reader(*disc);
     db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
     const db::RaceEvents events(db, read);
     std::map<std::string, std::pair<int, int>> timed; // label: minutes, laps
@@ -40,31 +38,6 @@ TEST(endurance_time_limited_events) {
         }
     CHECK(timed.size() == 8);
 }
-
-namespace {
-
-constexpr float kLap = 1000;
-
-// Cars moving along a lap at fixed speeds (metres a step), from `behind` metres before the line.
-struct Field {
-    std::vector<race::CarState> cars;
-    std::vector<float> speed, at;
-    Field(std::vector<float> speeds, float behind) : speed(std::move(speeds)) {
-        cars.resize(speed.size());
-        at.assign(speed.size(), -behind);
-        for (size_t i = 0; i < cars.size(); ++i) publish(i);
-    }
-    void publish(size_t i) {
-        const float d = at[i];
-        cars[i].course_v = std::fmod(std::fmod(d, kLap) + kLap, kLap);
-        cars[i].lap = int(std::floor(d / kLap));
-    }
-    void step() {
-        for (size_t i = 0; i < cars.size(); ++i) at[i] += speed[i], publish(i);
-    }
-};
-
-} // namespace
 
 TEST(endurance_time_limit_finish) {
     // No laps, a limit of 1 minute (3,600 steps): car 1 leads at 2 m a step (a lap every 500 steps), car 0 at 1.6, car 2 at 1.
@@ -148,9 +121,7 @@ TEST(endurance_qualify_places) {
 // The arcade's "Passing pit lane" penalty: F +0x62E is one byte for the hits' penalty and the pit flow; the session's mark is
 // the pit flow's pad visit (0x35FE18 sets it, 0x35B060 drives it), kept the same both ways.
 TEST(endurance_pit_lane_penalty_mark) {
-    Disc* disc = nullptr;
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d;
+    Disc* disc = test::last_known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const std::vector<std::string> labels{"s500_63", "ka_01"};
     auto session = sim::Session::open(*disc, "tsukuba", labels);
@@ -242,7 +213,7 @@ TEST(endurance_machine_test) {
     race::RaceFlow flow(s, f.cars);
     int steps = 0;
     for (; steps < 1000 && !flow.player_finished(); ++steps) f.step(), flow.step(f.cars);
-    // 410 m at 2 m a step: 205 steps, the goal 5 steps after the line's crossing (3,416.7 ms).
+    // 410 m at 2 m a step: 205 steps, the line crossed on the 5th and the goal 200 steps after it (3,416.7 ms).
     CHECK(flow.player_finished() && steps == 205);
     CHECK(flow.car(0).best_lap_ms == flow.run_ms(0) && std::llabs(flow.run_ms(0) - 3417) <= 1);
     CHECK(flow.car(0).laps_done == 0);
@@ -328,10 +299,7 @@ TEST(endurance_long_events_laps) {
         if (d->info().game == Game::GT4 && d->info().region == "us") disc = d;
     if (!disc) SKIP("needs the Gran Turismo 4 US disc (GT4R_DISC)");
     gt3r::Volume* vol = &disc->volume();
-    const auto read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
+    const auto read = test::reader(*disc);
     db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
     const db::RaceEvents events(db, read);
     const std::optional<db::RaceEvent> suzuka = db::find_event(events, "en_suzuka1000_0001", disc->info().region);

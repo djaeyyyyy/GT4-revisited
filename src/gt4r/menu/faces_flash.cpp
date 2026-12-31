@@ -2,17 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace gt4r::menu {
 
 namespace {
 
-float f32_at(ByteSpan d, size_t o) {
-    float f;
-    std::memcpy(&f, d.data() + o, 4);
-    return f;
-}
+float f32_at(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 void need(ByteSpan d, u64 at, u64 n) {
     if (at + n > d.size()) throw FormatError("STRB: a table is outside the file");
 }

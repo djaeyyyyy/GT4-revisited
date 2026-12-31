@@ -51,7 +51,6 @@ TEST(menu_face_follows_size_set) {
 TEST(disc_menu_license_info_scrolls) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
-    if (disc->info().game != Game::GT4) SKIP("a Gran Turismo 4 disc");
     // The text 344 high (the runtime has no font; the app measures with its own): the page makes
     // its box 1.5 times that, so it scrolls 344 x 1.5 less the window's 172.
     const auto before = menu::text_measure().measure;

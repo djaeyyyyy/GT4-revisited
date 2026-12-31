@@ -25,6 +25,17 @@ inline void mark(SDL_Texture* t, float squeeze) {
     if (t) SDL_SetFloatProperty(SDL_GetTextureProperties(t), kSqueezeProperty, squeeze);
 }
 inline void mark(SDL_Texture* t, const gt3r::Tex1::Image& img) { mark(t, squeeze_of(img)); }
+// The picture as a texture of `r`, marked with its squeeze, blended and filtered linearly; null for an empty picture.
+inline SDL_Texture* make_texture(SDL_Renderer* r, const gt3r::Tex1::Image& img) {
+    if (!img.width || !img.height) return nullptr;
+    SDL_Texture* t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
+    if (!t) return nullptr;
+    SDL_UpdateTexture(t, nullptr, img.rgba.data(), int(img.width * 4));
+    mark(t, img);
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+    return t;
+}
 inline float squeeze(SDL_Texture* t) { return t ? SDL_GetFloatProperty(SDL_GetTextureProperties(t), kSqueezeProperty, 1.0f) : 1.0f; }
 
 // Whether squeezed pictures are widened (App::layout_ui sets it each frame), and the page's width in render units (the game's

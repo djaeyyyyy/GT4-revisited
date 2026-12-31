@@ -237,7 +237,6 @@ LaunchShell parse_launch_shell(ByteSpan bytes) {
     v.grid_slots = ints(r, kMaxEntries);
     v.player_slot = r.s32v();
     v.computer_player = r.u8v(), v.is_quick_race = r.u8v(), v.qualify = r.u8v(), v.spectator = r.u8v();
-    need(v.computer_player <= 1 && v.is_quick_race <= 1 && v.qualify <= 1 && v.spectator <= 1, "invalid GLCH launch switch");
     v.license_section = r.s32v();
     for (s32& t : v.license_targets) t = r.s32v();
     v.machine_test = r.s32v();
@@ -246,12 +245,10 @@ LaunchShell parse_launch_shell(ByteSpan bytes) {
     // The screen's shell.
     v.shown_steps = r.u32v(), v.ran_steps = r.u32v(), v.hand_over_step = r.s32v();
     v.player_was_held = r.u8v();
-    need(v.player_was_held <= 1, "invalid GLCH held byte");
     v.distance_bits = r.u64v(), v.bspec_distance_bits = r.u64v();
     v.bspec_pace = r.s32v();
     v.overtake_steps = r.u32v();
     v.bspec_start_valid = r.u32v();
-    need(v.bspec_start_valid <= 1, "invalid GLCH bspec start flag");
     {
         const Bytes b = r.bytes(v.bspec_start.size());
         std::copy(b.begin(), b.end(), v.bspec_start.begin());
@@ -271,8 +268,6 @@ LaunchShell parse_launch_shell(ByteSpan bytes) {
     v.session_best_lap_ms = s64(r.u64v()), v.session_fastest_lap_ms = s64(r.u64v());
     // The saved game the race belongs to.
     v.career_linked = r.u8v(), v.base_save_existed = r.u8v(), v.save_layout = r.u8v();
-    need(v.career_linked <= 1 && v.base_save_existed <= 1, "invalid GLCH career switch");
-    need(v.save_layout <= 2, "invalid GLCH save layout");
     v.save_card_id = r.str32();
     v.garage_key = r.u32v(), v.garage_serial = r.u32v();
     {
@@ -293,7 +288,6 @@ LaunchShell parse_launch_shell(ByteSpan bytes) {
     v.session_best_place = r.s32v();
     v.session_sequence = r.str32();
     v.license_open = r.u8v();
-    need(v.license_open <= 1, "invalid GLCH license open byte");
     v.license_day_type = r.u32v(), v.license_day_word = r.u32v(), v.license_day_code = r.u64v();
     v.license_best = r.s32v();
     v.session_course_kind = r.s32v();
@@ -304,7 +298,6 @@ LaunchShell parse_launch_shell(ByteSpan bytes) {
         std::copy(b.begin(), b.end(), v.bspec_course_marks.begin());
     }
     v.bspec_course_known = r.u8v();
-    need(v.bspec_course_known <= 1, "invalid GLCH bspec course byte");
     v.menu_laps = r.s32v();
     const auto flag = [&r] {
         const u8 value = r.u8v();

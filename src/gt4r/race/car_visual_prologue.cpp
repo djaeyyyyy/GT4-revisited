@@ -146,17 +146,11 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
                 continue;
             }
             if (brake || m.name.find("_band") != std::string::npos) continue; // (the arch's shade does not turn)
-            // Back to the hub's frame: the engine put the hub at (+-track / 2, R, -+wheelbase / 2)
+            // Back to the hub's frame (gt3_hub_to_wheel below): the engine put the hub at (+-track / 2, R, -+wheelbase / 2)
             // and turned a right wheel half round about y.
             const int axle = w / 2;
-            const bool right = (w & 1) != 0;
-            const float cx = (right ? 0.5f : -0.5f) * ws.track[axle], cy = ws.radius[axle], cz = (axle == 0 ? -0.5f : 0.5f) * ws.wheelbase;
-            const float r = spec_.rim_radius[axle], half = 0.5f * ws.width[axle];
-            for (scene::Vertex& v : m.vertices) {
-                float x = v.pos[0] - cx, y = v.pos[1] - cy, z = v.pos[2] - cz;
-                if (right) x = -x, z = -z, v.normal[0] = -v.normal[0], v.normal[2] = -v.normal[2];
-                v.pos[0] = (x + half) / r, v.pos[1] = y / r, v.pos[2] = z / r;
-            }
+            const float cx = ((w & 1) ? 0.5f : -0.5f) * ws.track[axle], cy = ws.radius[axle], cz = (axle == 0 ? -0.5f : 0.5f) * ws.wheelbase;
+            for (scene::Vertex& v : m.vertices) v.pos[0] -= cx, v.pos[1] -= cy, v.pos[2] -= cz;
             wheels[size_t(w)].meshes.push_back(std::move(m));
         }
         if (body.meshes.empty()) throw FormatError("The car's body has nothing to draw.");
@@ -172,6 +166,7 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
             if (opt.hood_profile) hood_ = hood_camera_profile(body, spec_.wheelbase);
             for (int w = 0; w < 4; ++w) {
                 if (wheels[size_t(w)].meshes.empty()) continue;
+                gt3_hub_to_wheel(wheels[size_t(w)], (w & 1) != 0, ws.width[w / 2], spec_.rim_radius[w / 2]);
                 wheels[size_t(w)].name = name + "/wheel";
                 wheels[size_t(w)].textures = all.textures;
                 scale_wheel_normals(wheels[size_t(w)], spec_.rim_radius[w / 2]);

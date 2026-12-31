@@ -2,18 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace gt4r::course {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    const u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 Vec3 vec(ByteSpan d, size_t o) { return {rdf(d, o), rdf(d, o + 4), rdf(d, o + 8)}; }
 
 } // namespace
@@ -98,6 +92,7 @@ Runway Runway::parse(ByteSpan d) {
     }
     for (u32 i = 0; i < wall_indices; ++i) r.wall_indices.push_back(s16(rd16(d, wall_index_at + 2 * size_t(i))));
     r.index_triangles();
+    r.index_walls();
     return r;
 }
 
@@ -148,6 +143,73 @@ void Runway::index_triangles() {
     });
     c.triangles = triangles.size();
     cells = std::move(c);
+}
+
+int Runway::WallGrid::cell(float v, float origin, int count) const {
+    const float at = (v - origin) / size;
+    if (!(at > 0)) return 0;
+    return at >= float(count) ? count - 1 : int(at);
+}
+
+void Runway::index_walls() {
+    wall_grid = {};
+    if (wall_vertices.empty()) return;
+    WallGrid g;
+    g.segments = wall_segments();
+    if (g.segments.empty()) return;
+    float x = wall_vertices.front().pos.x, z = wall_vertices.front().pos.z, xmax = x, zmax = z;
+    for (const WallVertex& w : wall_vertices) {
+        if (!std::isfinite(w.pos.x) || !std::isfinite(w.pos.z)) return;
+        x = std::min(x, w.pos.x), z = std::min(z, w.pos.z);
+        xmax = std::max(xmax, w.pos.x), zmax = std::max(zmax, w.pos.z);
+    }
+    g.x = x, g.z = z;
+    g.size = std::max({16.0f, (xmax - x) / 256, (zmax - z) / 256});
+    if (!std::isfinite(g.size)) return;
+    g.nx = int((xmax - x) / g.size) + 1;
+    g.nz = int((zmax - z) / g.size) + 1;
+    // Index exactly the closed boxes the original wall loop tests. An oversized grid
+    // just takes the original path, so a valid course never needs this optimization.
+    const auto each = [&](auto&& put) {
+        size_t entries = 0;
+        for (size_t i = 0; i < g.segments.size(); ++i) {
+            const auto [ia, ib] = g.segments[i];
+            const Vec3 &a = wall_vertices[ia].pos, &b = wall_vertices[ib].pos;
+            const int x0 = g.cell(std::min(a.x, b.x), x, g.nx), x1 = g.cell(std::max(a.x, b.x), x, g.nx);
+            const int z0 = g.cell(std::min(a.z, b.z), z, g.nz), z1 = g.cell(std::max(a.z, b.z), z, g.nz);
+            entries += size_t(x1 - x0 + 1) * size_t(z1 - z0 + 1);
+            if (entries > 16u << 20) return false;
+            for (int cz = z0; cz <= z1; ++cz)
+                for (int cx = x0; cx <= x1; ++cx) put(size_t(cz * g.nx + cx), u32(i));
+        }
+        return true;
+    };
+    g.start.assign(size_t(g.nx * g.nz) + 1, 0);
+    if (!each([&](size_t cell, u32) { ++g.start[cell + 1]; })) return;
+    for (size_t i = 1; i < g.start.size(); ++i) g.start[i] += g.start[i - 1];
+    g.list.resize(g.start.back());
+    auto fill = g.start;
+    each([&](size_t cell, u32 i) { g.list[fill[cell]++] = i; });
+    g.wall_vertices = wall_vertices.size();
+    wall_grid = std::move(g);
+}
+
+std::span<const u32> Runway::WallGrid::candidates(float x0, float z0, float x1, float z1, std::vector<u32>& scratch) const {
+    if (start.empty() || x0 > x1 || z0 > z1) return {};
+    const int ax = cell(x0, x, nx), bx = cell(x1, x, nx), az = cell(z0, z, nz), bz = cell(z1, z, nz);
+    if (ax == bx && az == bz) {
+        const size_t i = size_t(az * nx + ax);
+        return std::span<const u32>(list).subspan(start[i], start[i + 1] - start[i]);
+    }
+    scratch.clear();
+    for (int cz = az; cz <= bz; ++cz) {
+        const size_t row = size_t(cz * nx);
+        scratch.insert(scratch.end(), list.begin() + start[row + ax], list.begin() + start[row + bx + 1]);
+    }
+    // A body responds to the first wall it meets, even when several are in reach.
+    std::sort(scratch.begin(), scratch.end());
+    scratch.erase(std::unique(scratch.begin(), scratch.end()), scratch.end());
+    return scratch;
 }
 
 int Runway::cluster_at(float x, float z, std::optional<float> y) const {

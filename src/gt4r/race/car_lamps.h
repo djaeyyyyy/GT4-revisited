@@ -9,8 +9,8 @@
 
 namespace gt4r::race {
 
-// The head (lit with the lights), tail and brake lists, at most 32 each; a record's power uncapped
-// (its exponent), its flashing pattern and phase, and whether it is on the stock spoiler.
+// The head (lit with the lights), tail and brake lists, at most 32 each; a record's power (its
+// exponent, at most 2^20), its flashing pattern and phase, and whether it is on the stock spoiler.
 gt3r::race::LampDefs read_car_lamps(gt3r::ByteSpan file, size_t info);
 
 } // namespace gt4r::race

@@ -3,6 +3,7 @@
 // 0x714904 .., the tire wear's rules at the conductor + 0x84, the rule block's class grips at the conductor + 0x10798)
 // against ours (rules_prologue.h tables / race_rules).
 
+#include "orig.h"
 #include "prologue_race.h"
 
 #include "gt4r/formats/db/race_events.h"
@@ -14,36 +15,14 @@
 
 namespace gt4r::diff::prologue {
 
-namespace {
-
-std::vector<u8> raw_row(Disc& disc, const std::string& name, u32 id) {
-    const gt3r::Volume::Entry* e = disc.volume().find("specdb/GT4_PROLOGUE1000/" + name + ".dbt");
-    if (!e) return {};
-    const Bytes b = disc.volume().read(*e);
-    const u32 rows = rd32(b, 8), size = rd32(b, 12);
-    const size_t base = 16 + size_t(rows) * 8;
-    for (u32 k = 0; k < rows; ++k)
-        if (rd32(b, 16 + 8 * k) == id) {
-            const size_t at = base + rd32(b, 20 + 8 * k);
-            return {b.begin() + std::ptrdiff_t(at), b.begin() + std::ptrdiff_t(at + size)};
-        }
-    return {};
-}
-
-} // namespace
-
 StartTablesStats start_tables_check(Disc& disc, bool print) {
     namespace ex = gt3r::sim::exact;
     StartTablesStats st;
     const sim::Program program = sim::Program::load(disc);
     const sim::prologue::Tables t = sim::prologue::tables(program);
     if (!t.found) return st.err = "not Prologue's program", st;
-    gt3r::Volume* vol = &disc.volume();
-    const auto read = [vol](const std::string& p) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* f = vol->find(p);
-        return f ? std::optional<Bytes>(vol->read(*f)) : std::nullopt;
-    };
-    db::SpecDb sdb(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const auto read = disc_reader(disc);
+    db::SpecDb sdb = open_db(disc);
     const db::RaceEvents events(sdb, read);
     // The rows: a single race's (its class grips 20), a lesson's (0), each also with made-up tire wear rules (+0x51 .. +0x57;
     // every row of the disc has none) so that the wear's arithmetic is compared.
@@ -60,7 +39,7 @@ StartTablesStats start_tables_check(Disc& disc, bool print) {
         if (!ev) return st.err = std::string("no RACE row ") + k.label, st;
         Lesson lesson;
         lesson.conductor = k.conductor;
-        lesson.row = raw_row(disc, "RACE", ev->id);
+        lesson.row = table_row(disc, "RACE", ev->id);
         if (lesson.row.size() < 0x58) return st.err = "a short RACE row", st;
         std::vector<u8> mapped(ev->bytes.begin(), ev->bytes.end());
         if (k.wear)

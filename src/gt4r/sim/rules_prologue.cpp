@@ -16,6 +16,7 @@
 #include "gt4r/sim/rules_hybrid.h"
 #include "gt4r/sim/ground.h"
 #include "gt4r/sim/rules_input.h"
+#include "gt4r/sim/rules_near.h"
 
 namespace gt4r::sim::prologue {
 
@@ -26,26 +27,22 @@ const F kHalfPi = F::raw(0x3FC90FD9);
 
 F speed_of(u8 kmh) { return gt3r::ee::int_to_f(kmh ? kmh : 50) * kKmh; }
 F f_of(u32 v) { return gt3r::ee::int_to_f(s32(v)); }
+// 0x3DDC40: the steering command's percentage of 15 degrees, within +-100 (truncated).
+s32 steer_pct_of(F cmd) {
+    F x = cmd * F::raw(0x43BEFC68);
+    if (F::raw(0x42C80000) < x) x = F::raw(0x42C80000);
+    else if (x < F::raw(0xC2C80000)) x = F::raw(0xC2C80000);
+    return gt3r::ee::to_int(x);
+}
 } // namespace
 
 void pad_hud(ex::Car& c, const ex::PadFrame& f) {
-    if (!(f.flags & 1)) c.steer_pct = gt3r::s8(f.steer == 0 ? 0 : f.steer > 0 ? 100 : -100);
-    else {
-        const s32 p = s32(f.steer) * 100;
-        c.steer_pct = gt3r::s8((p < 0 ? p + 0xFFF : p) >> 12);
-    }
-    if (f.flags & 2) {
-        if (f.throttle != 0x1000) c.full_throttle = 0;
-    } else if (f.throttle == 0)
-        c.full_throttle = 0;
+    rules::PadFrame g;
+    g.flags = f.flags, g.steer = f.steer, g.throttle = f.throttle;
+    rules::pad_hud(c, g);
 }
 
-void ai_steer_pct(ex::Car& c) {
-    F x = c.steer_cmd * F::raw(0x43BEFC68); // (100 % at 15 degrees, 0x3DDC40)
-    if (F::raw(0x42C80000) < x) x = F::raw(0x42C80000);
-    else if (x < F::raw(0xC2C80000)) x = F::raw(0xC2C80000);
-    c.steer_pct = gt3r::s8((s32(c.steer_pct) + 2 * gt3r::ee::to_int(x)) / 3);
-}
+void ai_steer_pct(ex::Car& c) { c.steer_pct = gt3r::s8((s32(c.steer_pct) + 2 * steer_pct_of(c.steer_cmd)) / 3); }
 
 void clear_hit(ex::Car& c) {
     if (gt3r::s8(c.hit_kind) != 2) c.feedback = 0;
@@ -120,6 +117,8 @@ Tables tables(const Program& program) {
         std::array<u8, kControlBytes> c{};
         for (u32 k = 0; k < kControlBytes; ++k) c[k] = program.b(PrologueProgram::kController + k);
         t.controls = controls(c.data());
+        t.pedal_ramps = c[0x11] != 0;
+        t.gears = {c[8], c[9], c[0xA], c[0xB]};
     }
     { // 0x3B14A8
         const auto b = [&](u32 k) { return gt3r::ee::int_to_f(s32(program.b(PrologueProgram::kKind7Tire + k))); };
@@ -132,8 +131,6 @@ Tables tables(const Program& program) {
     for (u32 r = 0; r < 3; ++r) t.lean_gain[r] = F::raw(program.w(PrologueProgram::kSpecialBodies + 0x78 * r + 0x30));
     t.hybrid = rules::hybrid_tables(program, 0x504560, 0x5045B0, 0x504638, 0x504648);
     t.pedal_ramps = program.b(PrologueProgram::kController + 0x11) != 0;
-    t.throttle_up = t.controls.throttle_up, t.throttle_down = t.controls.throttle_down;
-    t.brake_up = t.controls.brake_up, t.brake_down = t.controls.brake_down;
     t.pitch_radius = program.b(s + 0xD9), t.normal_mode = program.b(s + 0xE0);
     {
         const u8 heat = program.b(s + 0x7C) ? program.b(s + 0x7C) : 1, cool = program.b(s + 0x7D) ? program.b(s + 0x7D) : 1;
@@ -148,11 +145,6 @@ Tables tables(const Program& program) {
         const auto rate = [&](u32 o) { return f_of(program.b(PrologueProgram::kStepless + o)) * F::raw(0x3C23D70A); };
         t.stepless.full = rate(0), t.stepless.none = rate(1), t.stepless.down = rate(0xC), t.stepless.up = rate(0xD);
     }
-    t.rolling_n = program.b(s + 0x0B);
-    for (u32 k = 0; k < 8 && k < t.rolling_n; ++k) {
-        t.rolling_x[k] = f_of(u32(program.b(s + 0x0C + k)) << 1) * F::raw(0x3E8E38E3);
-        t.rolling_y[k] = f_of(program.b(s + 0x14 + k)) * F::raw(0x3A83126E);
-    }
     for (u32 k = 0; k < 16; ++k) {
         t.bumps.amp[k] = f_of(program.b(s + 0x1C + k)) * F::raw(0x3A83126E);
         t.bumps.freq[k] = F::raw(0x40C90FDA) / (f_of(program.b(s + 0x4C + k)) * F::raw(0x3DCCCCCC));
@@ -164,8 +156,6 @@ Tables tables(const Program& program) {
         for (u32 k = 0; k < rules::kWheelLayoutSize; ++k) t.wheel_layouts[r][k] = program.b(PrologueProgram::kWheelLayouts + rules::kWheelLayoutSize * r + k);
     t.convert = convert_data(program);
     t.asm_keep = program.b(PrologueProgram::kAsmKeep);
-    t.gears = {program.b(PrologueProgram::kController + 8), program.b(PrologueProgram::kController + 9),
-               program.b(PrologueProgram::kController + 0xA), program.b(PrologueProgram::kController + 0xB)};
     { // 0x3B8720
         const u32 e = PrologueProgram::kEffects + 0x1E0;
         const F hundred = F::raw(0x42C80000), ten = F::raw(0x41200000);
@@ -174,9 +164,13 @@ Tables tables(const Program& program) {
     }
     t.wear_slip_cap = program.b(s + 0x8E);
     t.drive.awd = t.awd3, t.drive.stepless = t.stepless, t.drive.gears = t.gears, t.drive.hybrid = t.hybrid;
-    { // 0x3C5BC0
-        t.road.rolling_curve.n = gt3r::s16(t.rolling_n);
-        for (u32 k = 0; k < 8 && k < t.rolling_n; ++k) t.road.rolling_curve.x[k] = t.rolling_x[k], t.road.rolling_curve.y[k] = t.rolling_y[k];
+    { // 0x504428 with 0x5043E8 / 0x504408, then 0x3C5BC0
+        ex::Table<8>& r = t.road.rolling_curve;
+        r.n = gt3r::s16(program.b(s + 0x0B));
+        for (u32 k = 0; k < 8 && k < u32(r.n); ++k) {
+            r.x[k] = f_of(u32(program.b(s + 0x0C + k)) << 1) * F::raw(0x3E8E38E3);
+            r.y[k] = f_of(program.b(s + 0x14 + k)) * F::raw(0x3A83126E);
+        }
         for (u32 k = 0; k < 16; ++k)
             t.road.rolling_mu[k] = gt3r::ee::int_to_f(s32(gt3r::s16(program.h(s + 0x2C + 2 * k)))) * F::raw(0x3C23D70A);
     }
@@ -270,7 +264,8 @@ void race_rules(ex::RaceInputs& r, const Tables& t, const u8* c, bool wear_on) {
 void statics(ex::Statics& s, const Tables& t) {
     if (!t.found) return;
     s.awd3 = t.awd3, s.stepless = t.stepless;
-    for (u32 k = 0; k < 8 && k < t.rolling_n; ++k) s.rolling_curve.x[k] = t.rolling_x[k], s.rolling_curve.y[k] = t.rolling_y[k];
+    const ex::Table<8>& r = t.road.rolling_curve;
+    for (u32 k = 0; k < 8 && k < u32(r.n); ++k) s.rolling_curve.x[k] = r.x[k], s.rolling_curve.y[k] = r.y[k];
 }
 
 void race_inputs(ex::RaceInputs& r, const Tables& t) {
@@ -490,38 +485,20 @@ void hybrid_start(const ex::Car& c, CarPart& x) {
 
 namespace {
 
-ex::Vec3 sub3(const ex::Vec3& b, const ex::Vec3& a) { return {b.x - a.x, b.y - a.y, b.z - a.z}; }
-F dot3(const ex::Vec3& a, const ex::Vec3& d) { return (a.x * d.x + a.y * d.y) + a.z * d.z; }
-
 // 0x3DBD10: the pair's view of each other (neither a ghost, F +0x3EE; both on or both off a pit lane, F +0x539 bit 4): within
-// 100 m and the other's height + 5 m, each one's distance ahead and to the right of the other.
+// 100 m and the other's height + 5 m, each one's distance ahead and to the right of the other. Gran Turismo 4's
+// (rules::pair_view), no driver's line leaving a car out.
 bool view(const ex::Car& a, const ex::Car& b, ex::PairView& out) {
-    if (a.ghost || b.ghost) return false;
-    if ((a.x535 & 0x10) != (b.x535 & 0x10)) return false;
-    const F d[3] = {b.pos.x - a.pos.x, b.pos.y - a.pos.y, b.pos.z - a.pos.z};
-    out.dist = gt3r::ee::sqrt((d[0] * d[0] + d[1] * d[1]) + d[2] * d[2]);
-    if (F::raw(0x42C80000) < out.dist) return false;
-    const F five = F::raw(0x40A00000);
-    if (d[2] < -(b.p.body_height + five)) return false;
-    if (a.p.body_height + five < d[2]) return false;
-    const F* af = &a.fwd.x;
-    const F* al = &a.lat.x;
-    const F* bf = &b.fwd.x;
-    const F* bl = &b.lat.x;
-    out.ua = out.va = out.ub = out.vb = F();
-    for (int k = 0; k < 3; ++k) {
-        out.ua = out.ua + af[k] * d[k];
-        out.va = out.va + al[k] * d[k];
-        out.ub = out.ub - bf[k] * d[k];
-        out.vb = out.vb - bl[k] * d[k];
-    }
+    static const rules::NearExtra kNone;
+    rules::PairView v;
+    if (!rules::pair_view(a, kNone, b, kNone, v)) return false;
+    out.dist = v.dist, out.ua = v.u_a, out.va = v.v_a, out.ub = v.u_b, out.vb = v.v_b;
     return true;
 }
 
 // 0x3DBEE8: for a car a computer drives (control source or driver kind set), the gap to a car ahead within the pair's half
 // width and how fast it closes (the time-scaled velocities along a's heading); false otherwise.
 bool closing(const ex::Car& a, const ex::Car& b, F u, F v, F& gap, F& rate) {
-    gap = rate = F();
     if (a.control == 0 && a.driver_kind == 0) return false;
     const F p = (u - b.p.body_rear) - a.p.body_front;
     if (p <= F()) return false;
@@ -533,28 +510,6 @@ bool closing(const ex::Car& a, const ex::Car& b, F u, F v, F& gap, F& rate) {
     for (int k = 0; k < 3; ++k) q = q + af[k] * (b.time_scale * bv[k] - a.time_scale * av[k]);
     gap = p, rate = -q;
     return true;
-}
-
-// 0x3DC0B0: where the other car is (the low nibble: 1 far behind .. 6 far ahead; the high one: 1 far left .. 7 far right),
-// 0 past 50 m.
-u8 position_code(F dist, F u, F v, F ahead, F behind, F w) {
-    if (F::raw(0x42480000) < dist) return 0;
-    const F four = F::raw(0x40800000), half = F::raw(0x3F000000);
-    u8 c;
-    if (ahead * four < u) c = 6;
-    else if (ahead < u) c = 5;
-    else if (F() < u) c = 4;
-    else if (-behind <= u) c = 3;
-    else if (-behind * four <= u) c = 2;
-    else c = 1;
-    const F nw = -w;
-    if (v < nw * four) return c | 0x10;
-    if (v < nw) return c | 0x20;
-    if (v < nw * half) return c | 0x30;
-    if (v <= w * half) return c | 0x40;
-    if (v <= w) return c | 0x50;
-    if (v <= w * four) return c | 0x60;
-    return c | 0x70;
 }
 
 // 0x3DC038: the slipstream behind `leader` at (x ahead, y right) of it: over 100 km/h, behind it by less than its speed and
@@ -570,38 +525,13 @@ F slip_factor(const ex::Car& leader, F x, F y) {
 void proximity(std::span<ex::Car> cars, ex::Proximity& k) {
     const F kHalf = F::raw(0x3F000000), five = F::raw(0x40A00000), twenty = F::raw(0x41A00000);
     for (ex::Car& c : cars) c.ai.contact = F(), c.ai.zone = {}; // (0x4281B0)
-    // 0x4281E8: the cells (front, front left, front right, left, right, rear left, rear right, rear) from a car at (u ahead, v right).
-    const auto zones = [&](std::array<u8, 8>& z, F dist, F u, F v, F ahead, F behind, F w) {
-        enum { kFront, kFrontLeft, kFrontRight, kLeft, kRight, kRearLeft, kRearRight, kRear };
-        const auto least = [&](int cell, gt3r::s8 n) {
-            if (gt3r::s8(z[size_t(cell)]) < n) z[size_t(cell)] = u8(n);
-        };
-        if (twenty < dist) return;
-        const F lim = w + F::raw(0x40400000);
-        if (v < -lim || lim < v) return;
-        const F nine = F::raw(0x3F666666);
-        if (ahead * nine < u) {
-            const F w75 = w * F::raw(0x3F400000), gap = u - ahead;
-            const auto side = [&](int cell) {
-                if (gap < five) least(cell, 2);
-                else if (gap < twenty) least(cell, 1);
-            };
-            if (v < -w75) return side(kFrontLeft);
-            if (w75 < v) return side(kFrontRight);
-            if (gap < twenty) least(kFront, 2);
-            if (v < -(w * kHalf)) side(kFrontLeft);
-            if (w * kHalf < v) side(kFrontRight);
-        } else if (u < -(behind * nine)) {
-            if (v < -w) return least(kRearLeft, 2);
-            if (w < v) return least(kRearRight, 2);
-            least(kRear, 2);
-            least(F() < v ? kRearRight : kRearLeft, 1);
-        } else {
-            const bool left = v < F();
-            least(left ? kLeft : kRight, 2);
-            if (ahead * kHalf < u) least(left ? kFrontLeft : kFrontRight, 1);
-            else if (u < -(behind * kHalf)) least(left ? kRearLeft : kRearRight, 1);
-        }
+    // 0x4281E8: the cells (front, front left, front right, left, right, rear left, rear right, rear) from a car at (u ahead, v right),
+    // as Gran Turismo 4's (rules::zones; its gaps beside are not kept here).
+    const auto zones = [](std::array<u8, 8>& z, F dist, F u, F v, F ahead, F behind, F w) {
+        rules::NearExtra x;
+        x.zone = z;
+        rules::zones(x, dist, u, v, ahead, behind, w);
+        z = x.zone;
     };
     // 0x428530: the contact with a car closed on.
     const auto meet = [&](ex::Car& a, const ex::Car& b, F u, F v) {
@@ -630,8 +560,9 @@ void proximity(std::span<ex::Car> cars, ex::Proximity& k) {
             const F ab = a.p.body_front + b.p.body_rear, ba = a.p.body_rear + b.p.body_front;
             zones(a.ai.zone, pv.dist, pv.ua, pv.va, ab, ba, w);
             zones(b.ai.zone, pv.dist, pv.ub, pv.vb, ba, ab, w);
-            k.code[i][j] = position_code(pv.dist, pv.ua, pv.va, ab, ba, w);
-            k.code[j][i] = position_code(pv.dist, pv.ub, pv.vb, ba, ab, w);
+            // 0x3DC0B0: Gran Turismo 4's codes (0x3F4520).
+            k.code[i][j] = rules::position_code(pv.dist, pv.ua, pv.va, ab, ba, w);
+            k.code[j][i] = rules::position_code(pv.dist, pv.ub, pv.vb, ba, ab, w);
             if (pv.dist < twenty) meet(a, b, pv.ua, pv.va), meet(b, a, pv.ub, pv.vb);
             k.slip[i][j] = slip_factor(b, pv.ub, pv.vb);
             k.slip[j][i] = slip_factor(a, pv.ua, pv.va);
@@ -788,17 +719,7 @@ F wheel_angle(const ex::Car& c, const CarPart& x, const Tables& t, int w) {
         const F lean = gt3r::ee::cos(c.roll - c.ground_roll);
         return c.steer_cmd * (gain * (F::raw(0x40400000) - (lean + lean)));
     }
-    const F delta = c.steer_cmd;
-    F a = F();
-    const u8 side = l.side[i];
-    if (steered) {
-        a = delta;
-        if (side < 2) a = a * c.p.steer_ratio[F() <= delta ? side : 1u - side];
-    }
-    const F toe = c.p.toe[w < l.count ? l.axle[i] & 1u : 0];
-    if (side == 0) a = a - toe;
-    else if (side == 1) a = a + toe;
-    return a;
+    return wheel_angle_by(c, x, w, c.steer_cmd);
 }
 
 void wheel_steer(ex::Car& c, CarPart& x, const Tables& t) {
@@ -867,16 +788,15 @@ void pad_steering(ex::Car& c, const ex::PadFrame& f, u8 course_kind, const rules
     // The steered wheels' (ahead of the center of gravity) mean slip direction and least surface class.
     F mean = F();
     int steered = 0;
-    for (int w = 0; w < n; ++w)
-        if (gt3r::s8(l.fore_aft[size_t(w)]) > 0) mean = mean + c.w[size_t(w)].slip_dir, ++steered;
-    mean = mean / gt3r::ee::int_to_f(steered);
     u8 cls = 2;
     for (int w = 0; w < n; ++w)
         if (gt3r::s8(l.fore_aft[size_t(w)]) > 0) {
+            mean = mean + c.w[size_t(w)].slip_dir, ++steered;
             const u8 s = c.w[size_t(w)].surface;
             const u8 v = s < k.surface_class.size() ? k.surface_class[s] : 0;
             if (v < cls) cls = v;
         }
+    mean = mean / gt3r::ee::int_to_f(steered);
     if (cls >= 2) cls = 0;
     const bool dirt = course_kind == 2;
     int rate = dirt ? 1 : 0;
@@ -938,13 +858,8 @@ void pad_steering(ex::Car& c, const ex::PadFrame& f, u8 course_kind, const rules
         if (f.steer != 0) c.steer_class = f.kind == 3 ? 1 : 2;
         steer_follow(c, k.follow, rate, c.steer_class == 1 ? 0 : 1, target, mean);
     }
-    // The HUD's steering percentage for the followed kinds (0x3DDC40: of 15 degrees, within +-100).
-    if (c.steer_class == 1 || c.steer_class == 2) {
-        F x = c.steer_cmd * F::raw(0x43BEFC68);
-        if (F::raw(0x42C80000) < x) x = F::raw(0x42C80000);
-        else if (x < F::raw(0xC2C80000)) x = F::raw(0xC2C80000);
-        c.steer_pct = gt3r::s8(gt3r::ee::to_int(x));
-    }
+    // The HUD's steering percentage for the followed kinds.
+    if (c.steer_class == 1 || c.steer_class == 2) c.steer_pct = gt3r::s8(steer_pct_of(c.steer_cmd));
 }
 
 ex::PadFrame prefilter(ex::Car& c, const ex::PadFrame& in, const Controls& k, u8 special_row) {
@@ -983,35 +898,13 @@ F down_to_zero(F v, F step) {
     return v < F() ? F() : v;
 }
 
-bool stepless(const ex::Driveline& d) { return u8(d.kind - 1) < 2; } // 0x3DB658
+using ex::stepless; // 0x3DB658
 
-// 0x3DD608: the clutch request by the pedal style.
-void clutch_by_style(ex::Car& c, const ex::PadFrame& f, u8 style) {
-    const F held = F::raw(0x3F4CCCCC), walk = F::raw(0x3E8E38E3); // (0.8; 1 km/h)
-    c.clutch_req = F();
-    if (c.race_hold != 0 || c.hold != 0 || c.driver_kind == 8) return;
-    if (style == 3) { // (the brake axis is the clutch pedal)
-        const F b = kOne - c.brake_pedal;
-        c.brake_pedal = F();
-        c.clutch_req = b;
-        if (b == F()) return;
-        c.reverse_req = 0, c.shift_req = 0;
-        return;
-    }
-    if (style == 6 && (f.shift != 0 || s16(f.back) != 0)) return;
-    if (c.p.d.driven_axle == 1 && held < c.handbrake) return;
-    if (stepless(c.p.d) && held < c.handbrake && gt3r::ee::sqrt(c.speed * c.speed + c.lat_speed * c.lat_speed) < walk) return;
-    if (c.clutch == 0) {
-        if (c.brake_pedal < F::raw(0x3E800000)) c.clutch_req = kOne;
-        return;
-    }
-    if (!(s32(c.rpm) < s32(c.p.e.idle))) c.clutch_req = kOne;
-}
 } // namespace
 
 void pad_pedals(ex::Car& c, const ex::PadFrame& f, const Tables& t) {
     const Controls& k = t.controls;
-    const F kStick = F::raw(0x39800000), walk = F::raw(0x3E8E38E3); // (1 / 4096; 1 km/h)
+    const F kStick = F::raw(0x39800000); // (1 / 4096)
     const bool wheel = f.kind == 4 || f.kind == 6, hybrid = c.p.d.kind == 3;
     const u8 style = c.control != 1 && c.driver_kind == 0 ? c.pedal_style : 0;
 
@@ -1025,28 +918,26 @@ void pad_pedals(ex::Car& c, const ex::PadFrame& f, const Tables& t) {
     } else if (style == 5) back = 0;
     c.reverse_req = back != 0;
     F p = F();
-    u8 state = 0;
     if (!th_analog) {
         p = c.throttle_pedal;
         if (th != 0) {
             p = up_to_one(p, k.throttle_up);
-            c.throttle_state = state = back != 0 ? 2 : 1;
+            c.throttle_state = back != 0 ? 2 : 1;
         } else {
             p = p - k.throttle_down;
             if (p < F()) c.throttle_state = 0, p = F();
-            state = c.throttle_state;
-            if (state == 2) c.reverse_req = 1;
+            if (c.throttle_state == 2) c.reverse_req = 1;
         }
     } else if (th != 0) {
         p = analog_pedal(k, gt3r::ee::int_to_f(s32(th)) * kStick);
         if (!wheel && t.pedal_ramps) p = ease(c.throttle_pedal, p, k.throttle_up, k.throttle_down);
         c.throttle_state = 0;
-    } else if ((state = c.throttle_state) != 0) {
+    } else if (c.throttle_state != 0) {
         p = c.throttle_pedal - k.throttle_down;
-        if (p <= F()) c.throttle_state = state = 0, p = F();
-        if (state == 2) c.reverse_req = 1;
+        if (p <= F()) c.throttle_state = 0, p = F();
+        if (c.throttle_state == 2) c.reverse_req = 1;
     }
-    if (state == 0 && wheel && !hybrid) p = rules::pedal_curve(k.wheel_throttle, p);
+    if (c.throttle_state == 0 && wheel && !hybrid) p = rules::pedal_curve(k.wheel_throttle, p);
     c.throttle_pedal = p;
 
     // The brake and the third axis.
@@ -1074,15 +965,9 @@ void pad_pedals(ex::Car& c, const ex::PadFrame& f, const Tables& t) {
     const bool released = s16(f.throttle) == 0 && s16(f.back) == 0;
     if (hybrid) {
         rules::hybrid_clutch_request(c);
-        if (c.clutch_req == F()) return;
-        const F v = c.gear != 0 ? c.speed : -c.speed, walk_top = F::raw(0x40855554); // (15 km/h)
-        if (-walk <= v) { // (0x3CC368)
-            F share = (walk_top - v) / walk_top;
-            if (share < F()) share = F();
-            share = share * F::raw(0x3E999999);
-            c.throttle_pedal = share + (kOne - share) * c.throttle_pedal;
-        }
-        if (released && c.speed < -walk) c.reverse_req = 1;
+        rules::PadFrame g; // (0x3CC368: Gran Turismo 4's creep)
+        g.throttle = f.throttle, g.back = f.back;
+        rules::one_speed_creep(c, g);
         return;
     }
     // (a bound clutch pedal only where it works the clutch: not a gearbox without steps nor layout 7's motors; rules_drive.h)
@@ -1090,14 +975,7 @@ void pad_pedals(ex::Car& c, const ex::PadFrame& f, const Tables& t) {
     if (u8(c.p.d.kind - 1) < 4 || c.p.d.layout == 7) pf.flags = u8(pf.flags & ~gt3r::sim::exact::kPadClutch);
     pad_clutch(c, pf, style);
     if (!stepless(c.p.d)) return;
-    if (!(c.handbrake < F::raw(0x3F4CCCCC)) && !(walk <= gt3r::ee::sqrt(c.speed * c.speed + c.lat_speed * c.lat_speed))) return;
-    // (the throttle at least what holds the engine 500 rpm above its idle)
-    const F q = c.torque_friction / (c.torque_wot + c.torque_friction);
-    F floor = ((gt3r::ee::int_to_f(c.p.e.idle) + F::raw(0x43FA0000)) - gt3r::ee::int_to_f(s16(c.rpm))) * F::raw(0x3A03126E) + q;
-    if (floor < F()) floor = F();
-    else if (kOne < floor) floor = kOne;
-    if (c.throttle_pedal < floor) c.throttle_pedal = floor;
-    if (released && c.gear == 0) c.reverse_req = 1;
+    rules::stepless_creep(c, released);
 }
 
 void driver_input_pad(ex::Car& c, const ex::PadConstants&, const ex::PadFrame& in, u8 course_kind, const rules::WheelLayout& l,
@@ -1270,24 +1148,6 @@ F rest_drop(const ex::Car& c, const CarPart& x, int w) {
     return (-s.x_static - (c.p.tire_radius[a] - x.tire_drop[a])) + s.offset;
 }
 
-// 0x3B4390: the hubs' heights from the body's axes, by the wheel layout.
-void hub_heights(ex::Car& c, const rules::WheelLayout& l) {
-    const int n = l.count < 4 ? l.count : 4;
-    for (int w = 0; w < n; ++w) {
-        ex::Wheel& wh = c.w[size_t(w)];
-        const size_t g = l.geometry[size_t(w)] & 1u;
-        const u8 side = l.side[size_t(w)];
-        const F h = c.lat.z * c.p.half_track[g];
-        if (side == 0) wh.hub.z = -h;
-        else if (side == 1) wh.hub.z = h;
-        else wh.hub.z = F();
-        const F d = c.fwd.z * (g ? c.p.dist_rear : c.p.dist_front);
-        const gt3r::s8 fa = gt3r::s8(l.fore_aft[size_t(w)]);
-        if (fa > 0) wh.hub.z = wh.hub.z + d;
-        else if (fa < 0) wh.hub.z = wh.hub.z - d;
-    }
-}
-
 } // namespace
 
 void query_points(ex::Car& c, const CarPart& x) {
@@ -1376,7 +1236,7 @@ void bump_nudge(ex::Car& c, const CarPart& x) {
     const rules::WheelLayout& l = x.layout;
     const F kHalf = F::raw(0x3F000000);
     if (c.bump_mask == 0) return;
-    hub_heights(c, l);
+    rules::hub_heights(c, l, 1); // (0x3B4390)
     susp_coords(c, x);
     const u32 mask = rules::bump_mask(c, l, u32(c.bump_mask) << 4);
     c.bump_mask = u8(mask);

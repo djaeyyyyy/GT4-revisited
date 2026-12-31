@@ -5,8 +5,8 @@
 // docs/specs/physics.md "What runs where" lists which rules that leaves as Gran Turismo 3's.
 //
 //  - the spec: ours (car_spec.h, 0x600 bytes) into the core's (0x3E2 bytes), field by field;
-//  - the program's tables: the static physics block from the disc's CORE.GT4, its 24 surfaces folded
-//    into the core's 16 rows; the tables not yet mapped in Gran Turismo 4's program are the core's own;
+//  - the program's tables: the static physics block and the soft materials from the disc's CORE.GT4, its
+//    24 surfaces folded into the core's 16 rows; the core's other tables 0 (Prologue's: its own tables);
 //  - the surfaces: a Gran Turismo 4 surface index as a row of the core's per-surface tables.
 
 #include "gt4r/sim/car_spec.h"
@@ -22,9 +22,10 @@ namespace gt4r::sim {
 int core_surface(int surface);
 int surface_of_core_row(int row);
 
-// The core's program data: its own tables, with the static physics block taken from `program`
-// when it is a known build; for Prologue's program only Prologue's tables (program_prologue.h), the
-// rest 0 (no Gran Turismo 3 value: its step reads none of them).
+// The core's program data: tables of 0, with the static physics block (but its slip ratio bytes) and
+// the soft materials taken from `program` when it is a known build; for Prologue's program only
+// Prologue's tables (program_prologue.h), the rest 0 (no Gran Turismo 3 value: its step reads none
+// of them).
 gt3r::sim::exact::ProgramData core_program(const Program& program);
 
 // Our spec as the core's. An engine curve of more than 16 points is thinned to 16 (the points whose

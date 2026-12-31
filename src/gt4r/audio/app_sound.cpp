@@ -10,15 +10,6 @@
 
 namespace gt4r::audio {
 
-namespace {
-
-bool ends_with(const std::string& s, const char* tail) {
-    const size_t n = std::char_traits<char>::length(tail);
-    return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
-}
-
-} // namespace
-
 StreamPlayer stream_player(gt3r::AudioEngine& audio, gt3r::Vfs& vfs, StreamVoices* voices, std::shared_ptr<bool> recording, bool menus) {
     if (!recording) recording = std::make_shared<bool>(false);
     // (the menus' streams leave a recording of their music on the engine's stream)
@@ -26,7 +17,6 @@ StreamPlayer stream_player(gt3r::AudioEngine& audio, gt3r::Vfs& vfs, StreamVoice
     StreamPlayer p;
     p.play = [&audio, &vfs, voices, recording, engine_is_ours](const std::string& path, bool repeat, float level) {
         if (voices) {
-            voices->stop();
             if (voices->play(path, repeat, level)) {
                 if (engine_is_ours()) audio.stop_music(), *recording = false;
                 if (sound_log()) LOG_INFO("Sound: stream %s%s at %.4f on two voices", path.c_str(), repeat ? ", repeating" : "", double(level));
@@ -142,7 +132,7 @@ void AppSound::stop() {
 }
 
 std::string AppSound::preview(const std::string& path) {
-    const bool sqt = ends_with(path, ".sqt"), ins = ends_with(path, ".ins");
+    const bool sqt = path.ends_with(".sqt"), ins = path.ends_with(".ins");
     if (!sqt && !ins) return {};
     if (path != preview_path_) {
         preview_path_ = path;

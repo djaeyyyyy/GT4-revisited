@@ -17,14 +17,6 @@ using namespace gt4r;
 
 namespace {
 
-db::SpecDb::Reader reader(Disc& disc) {
-    gt3r::Volume* vol = &disc.volume();
-    return [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-}
-
 size_t grid_places(const db::SpecDb::Reader& read, const std::string& course) {
     const std::optional<Bytes> file = read("crs/" + course);
     if (!file) return 0;
@@ -41,7 +33,7 @@ TEST(disc_every_event_can_be_raced) {
         const sim::Program program = sim::Program::load(*d);
         if (!program.known()) continue;
         any = true;
-        const db::SpecDb::Reader read = reader(*d);
+        const db::SpecDb::Reader read = test::reader(*d);
         db::SpecDb sdb = sim::ai::open_specdb(*d);
         const db::RaceEvents events(sdb, read);
         const db::Table* allow = sdb.table("ALLOW_ENTRY");
@@ -95,7 +87,9 @@ TEST(disc_every_event_can_be_raced) {
             if (!allowed) problem(label, "no car in its entry list");
         }
         std::printf("  %s: %zu events, %zu with opponents (%zu cars), %zu entry lists (%zu places for cars not on the disc), %zu with gold, silver and bronze times, %zu problems\n", d->info().serial.c_str(), races, pools, cars, lists, unknown, timed, bad);
-        CHECK(races > 600 && pools > 500 && bad == 0);
+        // (the US disc's events: entry lists, and licenses with all three times)
+        const bool us = d->info().serial.rfind("SCUS_973.28", 0) == 0;
+        CHECK(races > 600 && pools > 500 && bad == 0 && (!us || (lists > 0 && timed > 0)));
     }
     if (!any) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
 }

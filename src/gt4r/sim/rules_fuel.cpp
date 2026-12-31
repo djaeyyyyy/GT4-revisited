@@ -31,6 +31,11 @@ void fuel_start(ex::Car& c, FuelState& f, u8 fuel_rule, u8 less, F& mass, F& spr
     f.nitrous_steps = 0, f.nitrous_power = kZero;
 }
 
+void scale_fuel_usage(FuelState& f, float factor) {
+    if (!(factor > 0.0f) || factor == 1.0f) return;
+    f.rate = f.rate * F(factor);
+}
+
 void fuel_use(ex::Car& c, FuelState& f, u8 gearbox_kind, F torque) {
     if (gearbox_kind == 3) return;
     bool nitrous = false;

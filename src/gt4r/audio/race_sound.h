@@ -247,6 +247,7 @@ private:
     gt3r::VoiceMixer& mixer_;
     SoundDriver& driver_;
     std::shared_ptr<SoundLibrary> library_;
+    std::shared_ptr<EffectCache> effect_cache_ = std::make_shared<EffectCache>();
     std::shared_ptr<EngineBanks> banks_ = std::make_shared<EngineBanks>(); // the cars' banks, each read once
     StreamPlayer music_;
     std::shared_ptr<RaceMix> mix_;

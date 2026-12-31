@@ -15,16 +15,6 @@
 
 using namespace gt4r;
 
-namespace {
-
-Disc* gt4_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
-} // namespace
-
 TEST(ai_race_random_steps) {
     // From its start word: 17 x + 0x11 each step, the value x ^ (x turned by 16 bits), as a number in [0, 1).
     sim::ai::RaceRandom r;
@@ -63,14 +53,11 @@ static void on_ai_disc_online_test_random_numbers(Disc* disc) {
 TEST(ai_disc_online_test_random_numbers) { test::each_online_test_disc(on_ai_disc_online_test_random_numbers); }
 
 TEST(ai_disc_grid_drawn_as_the_original) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb db = sim::ai::open_specdb(*disc);
     const sim::Program program = sim::Program::load(*disc);
-    const db::RaceEvents events(db, [disc](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc->volume().find(path);
-        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
-    });
+    const db::RaceEvents events(db, test::reader(*disc));
     // The Sunday Cup's first race (am_sunday_0001, a pool of 25) as the first race after the program's start, the player's
     // Fiat Panda in its paint 2: the original's grid on its pre-race page (the reference's saved state): Punto HGT Abarth in
     // paint 3, 106 S16 in 4, xB in 2, Polo GTI in 0, 147 Twinspark in 5, the generator's word then 0x9FD59BA6 (30 draws on).
@@ -102,10 +89,7 @@ TEST(ai_disc_preview_grid) {
         if (disc->info().game != Game::GT4 || !sim::Program::load(*disc).known()) continue;
         any = true;
         db::SpecDb db = sim::ai::open_specdb(*disc);
-        const db::RaceEvents events(db, [disc](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = disc->volume().find(path);
-            return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
-        });
+        const db::RaceEvents events(db, test::reader(*disc));
         for (const char* race : {"am_sunday_0001", "am_sunday_0002", "rh_yosemite_dirt_e_0001", "pr_tuning_0501", "en_nur24h_0001"}) {
             const std::optional<db::RaceEvent> e = events.event(race);
             if (!e) continue;
@@ -141,13 +125,10 @@ TEST(ai_disc_preview_grid) {
 // past them keeping the pool's cars: an Arcade race of six with two chosen runs four, then two of the Sunday Cup's pool; the
 // draw spends a number a place whatever the scripts chose.
 TEST(ai_disc_scripted_opponents_over_the_pool) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb db = sim::ai::open_specdb(*disc);
-    const db::RaceEvents events(db, [disc](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc->volume().find(path);
-        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
-    });
+    const db::RaceEvents events(db, test::reader(*disc));
     menu::RaceRequest q;
     q.sequence = "single_race", q.race = "am_sunday_0001", q.car = "panda_super_ie_90", q.max_entry = 6;
     q.entries = {"panda_super_ie_90", "s2000_01", "rs200_84"};
@@ -176,10 +157,7 @@ TEST(ai_disc_spec_ii_grid_drawn_as_the_original) {
     if (!disc) SKIP("needs Gran Turismo 4 Spec II (GT4R_DISC)");
     db::SpecDb db = sim::ai::open_specdb(*disc);
     const sim::Program program = sim::Program::load(*disc);
-    const db::RaceEvents events(db, [disc](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc->volume().find(path);
-        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
-    });
+    const db::RaceEvents events(db, test::reader(*disc));
     std::vector<sim::Equipment> built;
     const auto run = [&](const menu::RaceRequest& q, u32 word, std::vector<sim::ai::GridEntry>& grid) {
         sim::ai::RaceRandom r(word, true);
@@ -246,13 +224,10 @@ TEST(ai_scripted_entries) {
 }
 
 TEST(ai_disc_single_race_max_entry_over_six) {
-    Disc* disc = gt4_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb db = sim::ai::open_specdb(*disc);
-    const db::RaceEvents events(db, [disc](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc->volume().find(path);
-        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
-    });
+    const db::RaceEvents events(db, test::reader(*disc));
     const std::optional<db::RaceEvent> e = events.event("sample_entry_6");
     CHECK(e.has_value());
     if (!e) return;

@@ -26,7 +26,7 @@ std::optional<ReplayParticulars> decode_particulars(ByteSpan file) {
     const std::optional<Bytes> b = unscramble(file, 0, FileKind::Info);
     if (!b || b->size() < kPayload) return std::nullopt;
     ReplayParticulars p;
-    p.car = u64(rd32(*b, 0)) | u64(rd32(*b, 4)) << 32, p.course = u64(rd32(*b, 8)) | u64(rd32(*b, 12)) << 32;
+    p.car = gt3r::rd64(*b, 0), p.course = gt3r::rd64(*b, 8);
     p.title = text_at(*b, 0x10), p.course_label = text_at(*b, 0x50), p.car_name = text_at(*b, 0x90);
     p.time_ms = rd32(*b, 0xD0);
     p.mode = static_cast<signed char>((*b)[0xD8]), p.submode = static_cast<signed char>((*b)[0xD9]);
@@ -37,15 +37,12 @@ std::optional<ReplayParticulars> decode_particulars(ByteSpan file) {
 
 Bytes encode_particulars(const ReplayParticulars& p, u32 random, Coding coding) {
     Bytes b(kPayload, 0);
-    auto w32 = [&](size_t at, u32 v) {
-        for (int k = 0; k < 4; ++k) b[at + size_t(k)] = u8(v >> (8 * k));
-    };
     auto put = [&](size_t at, const std::string& t) { std::memcpy(b.data() + at, t.data(), std::min(t.size(), kText - 1)); };
-    w32(0, u32(p.car)), w32(4, u32(p.car >> 32)), w32(8, u32(p.course)), w32(12, u32(p.course >> 32));
+    gt3r::wr64(b, 0, p.car), gt3r::wr64(b, 8, p.course);
     put(0x10, p.title), put(0x50, p.course_label), put(0x90, p.car_name);
-    w32(0xD0, p.time_ms);
+    gt3r::wr32(b, 0xD0, p.time_ms);
     b[0xD8] = u8(p.mode), b[0xD9] = u8(p.submode);
-    w32(0xE0, p.spectator ? 1 : 0), w32(0xE4, p.license ? 1 : 0);
+    gt3r::wr32(b, 0xE0, p.spectator ? 1 : 0), gt3r::wr32(b, 0xE4, p.license ? 1 : 0);
     return scramble(b, 0, random, FileKind::Info, coding);
 }
 

@@ -22,10 +22,7 @@ using menu_face3d::kDeg;
 
 bool MenuModels::PictureKey::operator==(const PictureKey& o) const {
     static_assert(std::is_trivially_copyable_v<render::Mat4> && std::is_trivially_copyable_v<render::Vec3>);
-    return model == o.model && env == o.env && width == o.width && height == o.height && msaa == o.msaa &&
-           !std::memcmp(&placed, &o.placed, sizeof placed) && !std::memcmp(&view, &o.view, sizeof view) &&
-           !std::memcmp(&proj, &o.proj, sizeof proj) && !std::memcmp(&eye, &o.eye, sizeof eye) &&
-           !std::memcmp(light, o.light, sizeof light);
+    return same_scene(o) && width == o.width && height == o.height && !std::memcmp(&proj, &o.proj, sizeof proj);
 }
 
 bool MenuModels::PictureKey::same_scene(const PictureKey& o) const {
@@ -77,12 +74,8 @@ void MenuModels::flush_batch() {
 }
 
 MenuModels::~MenuModels() {
-    flush_batch();
-    for (auto& [w, f] : faces_) release(f.picture);
-    for (Spare& s : spare_) release(s.picture);
+    release_pictures();
     models_.clear();
-    views_.clear(), spare_views_.clear();
-    picture_views_.clear();
     view_.reset();
     if (app_.gpu())
         for (auto& [k, t] : env_)

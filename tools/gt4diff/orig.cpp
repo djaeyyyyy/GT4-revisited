@@ -7,6 +7,7 @@
 #include "disc/core_image.h"
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/db/car_parts.h"
+#include "gt4r/sim/ai/run.h"
 #include "gt4r/sim/ground.h"
 
 #include <algorithm>
@@ -64,14 +65,14 @@ void pad_frame(const Pad& p, u8* b) {
     for (u32 k = 0; k < 16; ++k) b[0x10 + k] = p.buttons[k];
 }
 
-db::SpecDb open_db(Disc& disc) {
+db::SpecDb open_db(Disc& disc) { return sim::ai::open_specdb(disc); }
+
+db::SpecDb::Reader disc_reader(Disc& disc) {
     gt3r::Volume* vol = &disc.volume();
-    return db::SpecDb(
-        [vol](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = vol->find(path);
-            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-        },
-        [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    return [vol](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = vol->find(path);
+        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+    };
 }
 
 void boot(Ee& ee, Disc& disc, db::SpecDb& sdb) {

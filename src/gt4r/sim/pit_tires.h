@@ -59,9 +59,7 @@ PitTires pit_tires(db::SpecDb& db, const Program& program, const Equipment& eq, 
 u8 fit_chosen_tires(Equipment& eq, PitTires& t, u8 front, u8 rear);
 
 // 0x35C0B8 at 645, the rest: the equipment's spec (0x3F3B68, the course's kind as 0x34C968 reads it) and the converter's
-// tire part on it (0x361570) for `axles` (the axles served, F +0x4B8: 1 the front 0x40, 2 the rear 0x80, 3 both). The spec
-// built is left in `spec` when given.
-void change_tire_records(db::SpecDb& db, const Program& program, const Equipment& eq, int course_kind, ParamBlock& p, u32 axles,
-                         Spec* spec = nullptr);
+// tire part on it (0x361570) for `axles` (the axles served, F +0x4B8: 1 the front 0x40, 2 the rear 0x80, 3 both).
+void change_tire_records(db::SpecDb& db, const Program& program, const Equipment& eq, int course_kind, ParamBlock& p, u32 axles);
 
 } // namespace gt4r::sim

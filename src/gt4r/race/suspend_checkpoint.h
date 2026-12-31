@@ -4,7 +4,7 @@
 // (docs/formats/suspend.md). This is the format layer: it assembles and strictly parses the container and its chunks,
 // checks their consistency (the identity, the context's race hash against the snapshot's, the canonical record's frame
 // count against the tick), and hands the caller the decoded parts. Building a live race from them — the canonical
-// reconstruction, the snapshot's install, the hash verification — is the race layer's (app/race_world.cpp, C2).
+// reconstruction, the snapshot's install, the hash verification — is the race layer's (app/race_world.cpp).
 //
 // The container mechanics (compression, CRCs, directory, caps) are the shared engine's; the probe is Gran Turismo 4's
 // own because the fast summary sits in GT4's GLCH.
@@ -54,13 +54,17 @@ struct Checkpoint {
 };
 
 // Assembles the container from the parts. Validates what must agree before the write is worth anything: the
-// snapshot's tick is the prefix's step count, the race hash pinned in the context and the snapshot are the same, the
-// launch shell is filled. `compression_level` by the caller (manual zstd-3, background zlib-1: docs/formats/suspend.md).
+// record is not empty, the snapshot's tick is the prefix's step count, the creation reason, run id and tick rate,
+// GBRN and GGHO against the launch shell (GLCH), the feature flags known. The context and the snapshot carry one race
+// hash. `compression_level` by the caller (manual zstd-3, background zlib-1: docs/formats/suspend.md).
 Bytes write_checkpoint(const sim::suspend::RaceSnapshot& snapshot_state, u64 checkpoint_tick, ByteSpan record,
+                       const WriteMetadata& meta, int compression_level, xs::Compression compression);
+// An encoded record passed by value can go straight into GRCP.
+Bytes write_checkpoint(const sim::suspend::RaceSnapshot& snapshot_state, u64 checkpoint_tick, Bytes record,
                        const WriteMetadata& meta, int compression_level, xs::Compression compression);
 
 // Strictly parses and validates a checkpoint file. Throws FormatError on any corruption or inconsistency. Does not
-// build a race; that is the restore path's (C2), which verifies the snapshot against the canonical prefix's hash.
+// build a race; that is the restore path's (app/race_world.cpp), which verifies the snapshot against the canonical prefix's hash.
 Checkpoint parse_checkpoint(ByteSpan file);
 
 // The probe for the slot store (race/suspend_saves.cpp): the summary a directory scan needs without decompressing the

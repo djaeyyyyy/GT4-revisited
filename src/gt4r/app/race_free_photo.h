@@ -18,7 +18,7 @@
 // (DrawOptions::accumulate). The car the focus hit, or none, decides what the camera does meanwhile (race::photo_follow_mode).
 // Every car is drawn at its nearest detail; the course's animations (flags, people, signs and lights) run on from the
 // moment by each render's time past the shutter's opening, and the moment's are put back after. Cross saves the 3D picture
-// alone as screenshots/GT4R photo <date> <time>.png in the save folder.
+// alone as screenshots/GT4R photo <date> <time>.png in the data folder.
 
 #include "gt4r/app/app.h"
 #include "gt4r/app/race_world.h"
@@ -98,7 +98,7 @@ private:
     gt3r::race::PhotoAspect aspect_ = gt3r::race::PhotoAspect::Wide;
     gt3r::race::PhotoOrientation orientation_ = gt3r::race::PhotoOrientation::Landscape;
     gt3r::race::PhotoGrid grid_ = gt3r::race::PhotoGrid::Off;
-    bool menu_ = false, legend_ = true, fast_ = false, save_ = false, closed_ = false, triangle_rolled_ = true, video_asked_ = false;
+    bool menu_ = false, fast_ = false, save_ = false, closed_ = false, triangle_rolled_ = true, video_asked_ = false;
     int menu_row_ = 0;
     u16 buttons_ = 0;
     double focus_hold_ = 0, focus_flash_ = 0, input_idle_ = 0, message_time_ = 0;

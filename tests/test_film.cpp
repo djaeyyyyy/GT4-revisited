@@ -176,7 +176,7 @@ TEST(film_driver_figure) {
     CHECK(near(f32(8), -0.45f, 1e-6f) && near(f32(10), 0.0885f, 1e-6f) && near(f32(13), -0.0885f, 1e-6f));
     // The thigh after it (16 floats on): a stick bone's 10.
     CHECK(near(f32(16), 40 - 0.05f, 1e-5f) && near(f32(17), 0.21f + 14.5f, 1e-5f) && near(f32(18), -180 + 0.01f, 1e-5f));
-    const std::optional<rp::Skeleton> back = figure_of(b, at, r, u, fw, s);
+    const std::optional<rp::Skeleton> back = figure_of(b, at, r, u, fw, rp::Skeleton{}); // (the places and turns from the payload, not the base)
     CHECK(back.has_value());
     for (int n = 0; back && n < rp::kNodes; ++n) {
         const rp::Bone &x = (*back)[n], &y = s[n];

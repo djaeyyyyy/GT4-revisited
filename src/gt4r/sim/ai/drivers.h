@@ -4,15 +4,17 @@
 // step. They follow the course's driving lines at the speeds the car's tires allow, brake for the arcs, keep
 // apart from and pass the cars around them, and turn round or back out after a spin or a wall.
 //
-//   ai::Field field = ai::Field::open(disc, "tsukuba", session, {1, 2, 3, 4, 5});  // cars 1.. are the computer's
+//   const std::vector<size_t> computer{1, 2, 3, 4, 5};  // cars 1.. are the computer's
+//   std::unique_ptr<ai::Field> field = ai::Field::open(disc, "tsukuba", session, computer);
 //   std::vector<race::CarInput> in(session.cars().size());
-//   while (countdown) { field.hold(in); session.hold_once(in); }
-//   for (;;) { /* in[0] = the player's pad */ field.drive(in); field.apply_time_scales(session); session.step_once(in); }
+//   for (int k = 0; k < Session::kHoldSteps; ++k) { field->hold(in); session.hold_once(in); }
+//   for (;;) { /* in[0] = the player's pad */ field->drive(in); field->apply_time_scales(session); session.step_once(in); }
 //
 // The drivers read the cars through Session's public interface; they write only the entries of the cars
 // they drive.
 
 #include "gt4r/base/value_ptr.h"
+#include "game/data/driver_profile.h"
 #include "gt4r/formats/course/ai_line.h"
 #include "gt4r/race/simulation.h"
 #include "gt4r/sim/ai/course_lines.h"
@@ -120,7 +122,7 @@ struct Pace {
 struct Incidents {
     int wall_hits = 0;     // steps that began a wall contact
     int car_hits = 0;      // steps that began a contact with another car
-    int spins = 0;         // times the heading turned more than 80 degrees off the line (recovery state 2)
+    int spins = 0;         // times the driver went into recovery state 2 (turning round: off the line, hit behind, backing out)
     int off_road = 0;      // times all four wheels left the road's paved or the course's own surface
     int lane_changes = 0;
     float stuck_seconds = 0; // time spent slower than 5 km/h after the start
@@ -246,8 +248,7 @@ public:
     void step(Session& session, std::span<race::CarInput> inputs, int keep = -1, u32 count = 0);
     // drive() in its parts: the step's common part (the order, the rubber band, the pairs pass), then each driven car's
     // decision, then the step's end.
-    void begin_step(bool near_pass = true); // `near_pass` off: the proximity pass runs within the session's step (near_pass())
-    void near_pass() { proximity(); }
+    void begin_step(bool near_pass = true); // `near_pass` off: the proximity pass runs within the session's step (step()'s callback)
     void decide_car(size_t car, race::CarInput& input);
     void end_step();
 
@@ -255,6 +256,7 @@ public:
     // its decision 0x465078 each step and the pad's input after it): drive() leaves its input as the caller set it while its
     // kind is 0. Call before the first step for a car in `computer`. (Field::finish(car, mode, true) hands it to the driver.)
     void set_shadow(size_t car);
+    void set_event_profile(size_t car, const gt3r::rules::Driving& profile, const std::array<u32, 32>& soft);
     // The suggested gear's speed (0x469E58, each step after the decision, for every driven car): the driver's target speed
     // (D +0x28; mode 4 the lesser of it and D +0x24) when the car is at or above it, else none (D +0x40 = -1). The gear is
     // the gearbox's lowest whose up-shift rpm less 500 (2,000 in first) reaches that speed (0x36BF68, the session's).
@@ -356,7 +358,6 @@ public:
     const Params& params(size_t car) const;
     const Incidents& incidents(size_t car) const;
     int line(size_t car) const;        // the line driven
-    int recovery(size_t car) const;    // 0 racing, 1 backing out, 2 turning round
     // A driver's plan and outputs this step, for checks and tools.
     struct Snapshot {
         int line = -1, next = 0, mode = 0, status = 0, state = 0, follow = -1;
@@ -440,7 +441,7 @@ public:
     // 0x3F4638: the proximity pass on the cars as they are (each car's follow set first by probe_set).
     void probe_proximity();
     // 0x46B480: line k's place at course distance s from point `hint`.
-    bool probe_place(int k, int hint, gt3r::ee::F s, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h) const { return place(k, hint, s, x, y, h); }
+    bool probe_place(int k, int hint, gt3r::ee::F s, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h) const { return lines_.place(k, hint, s, x, y, h); }
 
 private:
     void proximity();
@@ -459,17 +460,15 @@ private:
     void set_kind(Driver& d, int kind);
     void blip(Driver& d, u32 count);
     gt3r::ee::F pedal(const Driver& d) const;
+    void clear(Driver& d, const gt3r::sim::exact::Car& c);
     void idle(Driver& d);
     void stop(Driver& d, gt3r::ee::F steer);
     void stop_over(Driver& d);
     gt3r::ee::F hold_speed(const Driver& d, gt3r::ee::F target) const;
     void traffic(Driver& d);
     bool request_line(Driver& d, int line, bool at_once);
-    // 0x46B480: line k's place at course distance s (any lap), from the span around point `hint`; false (the outputs
-    // kept) where the line has none.
-    bool place(int k, int hint, gt3r::ee::F s, gt3r::ee::F& x, gt3r::ee::F& y, gt3r::ee::F& h) const;
     // 0x464868: the aim on a line `look` metres on, at least 5 m from the car, relative to it; the look ahead used.
-    gt3r::ee::F target(const Driver& d, int line, gt3r::ee::F look, gt3r::ee::F& dx, gt3r::ee::F& dy) const;
+    gt3r::ee::F target(Driver& d, int line, gt3r::ee::F look, gt3r::ee::F& dx, gt3r::ee::F& dy) const;
     // 0x4649F0: the line's heading at course distance s.
     gt3r::ee::F line_heading(const Driver& d, int line, gt3r::ee::F s) const;
     gt3r::ee::F course_s(size_t car) const; // the car's course distance as the race has it (F +0x4A4)

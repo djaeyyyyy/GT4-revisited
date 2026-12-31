@@ -15,10 +15,10 @@ struct Box {
     float lo[3], hi[3];
 };
 
-// The tree over the triangles: x and z split by turns at the place nearest the middle of the
-// triangles' centres, a leaf listing every triangle whose box meets its cell (in x and z).
+// The tree over the triangles: each node splits its cell's longer side, x or z (x on a tie), at the
+// place nearest the upper median of its triangles' box midpoints (the cell's middle when it has
+// none), a leaf listing every triangle whose box meets its cell (in x and z).
 struct TreeBuilder {
-    const Runway& r;
     std::vector<Box> boxes; // per triangle
     std::vector<float> centre[3];
     Bytes nodes;
@@ -80,7 +80,7 @@ Runway runway_from_gtrw(ByteSpan section) {
         for (size_t i = 0; i < s.vertices.size(); ++i) {
             Runway::Vertex v;
             v.pos = {s.vertices[i].x, s.vertices[i].y, s.vertices[i].z};
-            const u32 attrs = i < s.vertex_attrs.size() ? s.vertex_attrs[i] : 0xFFFFFFFFu;
+            const u32 attrs = s.vertex_attrs[i];
             const u32 a = attrs & 0xFFFF, b = attrs >> 16;
             v.a = s16(u16(a));
             v.b = u8((a * 255 + 32767) / 65535);
@@ -88,7 +88,6 @@ Runway runway_from_gtrw(ByteSpan section) {
             r.vertices.push_back(v);
         }
         for (const gt3r::course::RoadTriangle& t : s.triangles) {
-            if (t.a >= s.vertices.size() || t.b >= s.vertices.size() || t.c >= s.vertices.size()) throw FormatError("GTRW: triangle vertex out of range");
             Runway::Triangle o;
             o.v = {u16(base + t.a), u16(base + t.b), u16(base + t.c)};
             o.bits = u8(t.material & 0x1F);
@@ -108,7 +107,7 @@ Runway runway_from_gtrw(ByteSpan section) {
     }
     // The lookup tree: about 32 triangles a leaf.
     if (!r.triangles.empty()) {
-        TreeBuilder tb{r, {}, {}, {}, {}};
+        TreeBuilder tb{};
         tb.boxes.resize(r.triangles.size());
         for (auto& c : tb.centre) c.resize(r.triangles.size());
         std::vector<u16> all(r.triangles.size());

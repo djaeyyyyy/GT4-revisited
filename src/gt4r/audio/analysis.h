@@ -50,7 +50,7 @@ struct LogSpectrum {
     double frequency(double band) const;
     // The band holding the most power between two frequencies.
     double peak(double from_hz, double to_hz) const;
-    // The power-weighted mean frequency (Hz).
+    // The power-weighted mean of the bands' log frequencies, as a frequency (Hz): a geometric mean.
     double centroid() const;
 };
 LogSpectrum log_spectrum(const Signal& s, int per_octave = 48, double lo = 40, double hi = 12000, int window = 8192);
@@ -66,8 +66,8 @@ double spectrum_match(const LogSpectrum& a, const LogSpectrum& b);
 // first `harmonics` multiples hold the most (log) power. 0 where the stretch is silent.
 std::vector<double> pitch_track(const Signal& s, double lo, double hi, double hop = 0.05, int harmonics = 6, int window = 8192);
 
-// Sudden rises of the power between lo and hi Hz: their times (seconds) and how many dB they
-// rose over the 50 ms before. Two onsets are at least `gap` seconds apart.
+// Sudden rises of the power between lo and hi Hz: their times (seconds) and how many dB the 30 ms
+// from them rose over the 100 ms that end 10 ms before. Two onsets are at least `gap` seconds apart.
 struct Onset {
     double time = 0, rise_db = 0;
 };

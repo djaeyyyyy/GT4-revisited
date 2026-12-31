@@ -1,7 +1,5 @@
 #include "gt4r/formats/sound/sound_index.h"
 
-#include <cstring>
-
 namespace gt4r::sound {
 
 namespace {
@@ -15,13 +13,6 @@ std::string text_at(ByteSpan d, u32 offset) {
 
 void need(ByteSpan d, size_t offset, size_t size, const char* what) {
     if (offset > d.size() || d.size() - offset < size) throw FormatError(std::string(what) + ": truncated");
-}
-
-float rdf(ByteSpan d, size_t o) {
-    const u32 bits = rd32(d, o);
-    float f;
-    std::memcpy(&f, &bits, 4);
-    return f;
 }
 
 // A marker block: u32 0, rate, length, count[32], offset[32]; the offsets from `base`.
@@ -114,7 +105,6 @@ MusicIndex MusicIndex::parse(ByteSpan d) {
                     try {
                         rec.markers = read_markers(d, rec.value, rec.value);
                     } catch (const FormatError&) { // (an index the game does not read points every piece at its end)
-                        rec.markers = {};
                     }
                 }
             }
@@ -149,7 +139,7 @@ VolumeTable VolumeTable::parse(ByteSpan d) {
     const u32 modes = rd32(d, 0x0C);
     t.per_mode = rd32(d, 0x10);
     need(d, 0x14, size_t(modes) * t.per_mode * 4, "SDVL");
-    for (size_t i = 0; i < size_t(modes) * t.per_mode; ++i) t.values.push_back(rdf(d, 0x14 + i * 4));
+    for (size_t i = 0; i < size_t(modes) * t.per_mode; ++i) t.values.push_back(gt3r::read_le<float>(d, 0x14 + i * 4));
     return t;
 }
 

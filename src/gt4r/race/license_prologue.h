@@ -24,8 +24,8 @@ int end_mode(const LicenseRules& r, bool others);
 // drives on; anything else brakes to a stop. The computer's cars drive on (mode 3) whenever other cars are in the test.
 int fail_mode(const LicenseRules& r, bool others, LicenseFail fail);
 
-// The grade (0x3C1050): 0 gold, 1 silver, 2 bronze, 3 none. With fewer than three other cars the first target time that is not
-// beaten (`targets` gold, silver, bronze; <= 0 none: any time), but none with another car ahead; with three or more the place
+// The grade (0x3C1050): 0 gold, 1 silver, 2 bronze, 3 none. With fewer than three other cars the first target time the time
+// meets or beats (`targets` gold, silver, bronze; <= 0 none: any time), but none with another car ahead; with three or more the place
 // (1 gold, 2 silver, 3 bronze). A test of a mileage (the rules' +0x45, tenths of a kilometer per liter) gives none under it.
 int grade(const std::array<s64, 3>& targets, s64 time_ms, const LicenseRules& r, int place, int mileage, int mileage_wanted);
 

@@ -31,8 +31,8 @@ def main():
         listing = mod / "pcsx2-pictures.txt"
 
         def settings(keys):
-            run = subprocess.run([app, disc, "--screen", "settings", "--fast", "--keys", keys,
-                                  "--shot-frame", "120", "--shot", data / "settings.png"],
+            run = subprocess.run([app, disc, "--screen", "settings", "--fast", "--keys", keys + ",wait90,quit",
+                                  "--shot-frame", "99999", "--shot", data / "unused.png"],
                                  cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
             if run.returncode:
                 raise RuntimeError(run.stdout.decode(errors="replace")[-2000:])
@@ -48,7 +48,9 @@ def main():
         (pictures / "3c4d-00000014.png").touch()
         settings("wait10,l1")
         assert "3c4d-00000014.png" not in listing.read_text(), "disabled pack refreshed before enable"
-        settings("wait10,l1,wait10,down,down,down,down,down,right")
+        # Down stops at the last row (our only mod), regardless of the controls above it.
+        settings("wait10,l1,wait10," + "down," * 16 + "right")
+        assert "check = on" in (data / "config.ini").read_text().splitlines(), "did not enable the pack"
         assert "3c4d-00000014.png" in listing.read_text(), "enabling the pack left its saved list stale"
 
     print("Passed disabled pack startup, Mods page and refresh on enable")

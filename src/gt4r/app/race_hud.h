@@ -80,7 +80,7 @@ struct HudState {
     bool shift_lamp = false;          // the engine past the gearbox's up-shift revolutions: the shift lamp blinks
     float trip_m = 0;                 // meters the car ran this race: the odometer's figure without one
     std::optional<u32> odometer_m;    // the car's odometer (meters, its condition block's)
-    float fuel = 1, tire_wear = 1;    // 0..1 left
+    float fuel = 1;                   // 0..1 left
     std::optional<float> nitrous;    // fraction left when the car has a kit
     // The boost gauge of the driver's panel: the car has a turbocharger (P +0x230, the boost's cap, not 0), and its intake
     // pressure (F +0x508: 1 at full throttle without boost, 1 + the boost under it).
@@ -94,16 +94,12 @@ struct HudState {
     float hybrid_store = 0, hybrid_mileage = 0, hybrid_fuel = 0;
     bool hybrid_brake = false;
     // The tire diagram, drawn only in a race that wears its tires (RaceTireWearDisplay's flag):
-    // each wheel's color by its wear level (front left, front right, rear left, rear right), and
-    // B-spec's pit command waiting ("P" lit, the box saying "Pit Stop").
+    // each wheel's color by its wear level (front left, front right, rear left, rear right).
     bool tires_on = false;
     u32 tire_rgb[4] = {0, 0, 0, 0}; // 0xBBGGRR
-    bool pit_command = false;
     // B-spec (the player directs, the computer drives his car): display mode 1's places (the total
     // time in place of the best and last laps), the commands' bar and the help strip.
     bool bspec = false;
-    int pace = 3;                     // 1 .. 5 (the words key_pace1 .. 5)
-    bool overtake = false;            // the overtake command is on
     s64 total_ms = -1;                // the race's time
     // The single race's display with the total time (race::total_time_display: 10 laps or more, a time limit): "Total Time" and
     // the race's time, "Best Lap" and the best lap in place of the best and the last laps.
@@ -143,6 +139,7 @@ public:
     // False when the disc's program is not the one the places were read from, or a file is
     // missing: nothing is drawn.
     bool ready() const;
+    SDL_Texture* tire_diagram() const; // borrowed for the overlay renderer
     void draw(Ui& ui, const HudState& s);
     // Only a license test's three target times with their trophies (over its results page).
     void draw_license_targets(Ui& ui, const HudState& s);
@@ -175,6 +172,13 @@ public:
     // last external's place in the draw list: what the movie draws after it (its fade-out) is drawn over them.
     void draw_movie(const race::StrobeMovie& movie, const race::StrobePlayer& player, std::vector<MovieExternal>* externals = nullptr,
                     const std::function<void(std::span<const MovieExternal>)>& on_externals = {});
+    // Numbers in place of pictures of the movies' (ours: the results' places past the sixth, whose pictures are 1 to 6): asked
+    // with a picture's row ("R1.BAR.RANK"), the number to draw there (0: the picture) and whether it is lit as the player's.
+    struct MovieNumber {
+        int number = 0;
+        bool lit = false;
+    };
+    void number_movie(std::function<MovieNumber(const std::string&)> ask) { movie_number_ = std::move(ask); }
     // A movie's text field whose words are cut to its box's width with "..." (the Race Monitor's car names: 0x3DA668
     // fits them with 0x48F790 to the field's width).
     void fit_field(const race::StrobeMovie::TextField* field) { fitted_fields_.insert(field); }
@@ -219,8 +223,12 @@ public:
 
 private:
     std::set<const race::StrobeMovie::TextField*> fitted_fields_;
+    std::function<MovieNumber(const std::string&)> movie_number_;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// A text color: the GS color's RGB as it is, its alpha with 0x80 as opaque.
+race::Rgba8 text_color(u32 c, float opacity);
 
 } // namespace gt4r

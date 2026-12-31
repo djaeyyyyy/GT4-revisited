@@ -22,6 +22,23 @@
 
 namespace gt4r {
 
+// Reads a disc Tex1 file's first picture; nullopt when the file is missing, is no Tex1 or does not decode.
+inline auto tex1_picture_reader(App& app) {
+    return [&app](const std::string& file) -> std::optional<gt3r::Tex1::Image> {
+        try {
+            const std::optional<Bytes> data = app.vfs()->read(file);
+            if (!data || !gt3r::Tex1::is_tex1(*data)) return std::nullopt;
+            const gt3r::Tex1 set = gt3r::Tex1::parse(*data);
+            if (set.textures.empty()) return std::nullopt;
+            gt3r::GsMemory gs;
+            set.upload(*data, gs);
+            return set.decode(gs, 0);
+        } catch (const std::exception&) {
+            return std::nullopt; // (no picture)
+        }
+    };
+}
+
 class DiscPicture {
 public:
     // Many course maps and logos use only a corner of a transparent canvas.
@@ -58,19 +75,7 @@ protected:
         if (texture_) SDL_DestroyTexture(texture_);
         texture_ = nullptr;
         if (path.empty()) return;
-        auto decode = [&app](const std::string& file) -> std::optional<gt3r::Tex1::Image> {
-            try {
-                const std::optional<Bytes> data = app.vfs()->read(file);
-                if (!data || !gt3r::Tex1::is_tex1(*data)) return std::nullopt;
-                const gt3r::Tex1 set = gt3r::Tex1::parse(*data);
-                if (set.textures.empty()) return std::nullopt;
-                gt3r::GsMemory gs;
-                set.upload(*data, gs);
-                return set.decode(gs, 0);
-            } catch (const std::exception&) {
-                return std::nullopt; // (no picture)
-            }
-        };
+        const auto decode = tex1_picture_reader(app);
         std::optional<gt3r::Tex1::Image> img = decode(path);
         if (!img) img = mod_car_picture(app, path, decode); // a mod car's: its thumbnail, else its body car's icon
         if (!img || !img->width || !img->height) return;

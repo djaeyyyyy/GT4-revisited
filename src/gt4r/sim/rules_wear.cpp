@@ -36,6 +36,15 @@ WearRules wear_rules(const u8* b) {
     return k;
 }
 
+void scale_wear_thresholds(WearRules& k, float factor) {
+    if (!(factor > 0.0f) || factor == 1.0f) return;
+    const F f(factor);
+    k.tread_neg = k.tread_neg / f;
+    k.tread_knee1 = k.tread_knee1 / f;
+    k.tread_knee2 = k.tread_knee2 / f;
+    k.tread_max = k.tread_max / f;
+}
+
 bool wear_grip(ex::Car& c, WearExtra& x, const TireExtra& t, const WheelLayout& l, const WearRules& k) {
     using gt3r::ee::to_int;
     if (!k.tread_on && !k.second_on) return false;

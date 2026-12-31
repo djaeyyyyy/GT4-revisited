@@ -10,26 +10,22 @@
 #include "gt4r/race/car_spec.h"
 #include "gt4r/race/car_visual.h"
 #include "gt4r/race/rail_simulation.h"
+#include "gt4r/sim/ai/run.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/session.h"
 #include "render/cinema_pass.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 
 using namespace gt4r;
 
 TEST(drawn_car_rides_its_suspension) {
-    Disc* disc = nullptr;
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d;
+    Disc* disc = test::last_known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    gt3r::Volume* vol = &disc->volume();
-    db::SpecDb sdb([vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    }, [vol](const std::string& dir) { return vol->list_dir(dir); });
+    db::SpecDb sdb = sim::ai::open_specdb(*disc);
     // The Impreza WRC on Grand Canyon's dirt (bumps of 14 .. 20 mm: its tires leave and meet the road every step or two) and
     // on Tsukuba's tarmac, 15 s each after 10 s.
     for (const char* course : {"grandcanyon", "tsukuba"}) {
@@ -79,9 +75,7 @@ TEST(drawn_car_rides_its_suspension) {
 // body's four wheel slots via RaceCarParamSponsor::vf2 (0x3D6C18: {0, 0, 1, 2}), so visual slots 0, 2 and 3
 // sit at front center, rear left and rear right respectively.
 TEST(drawn_car_three_wheeler_wheel_slots) {
-    Disc* disc = nullptr;
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d;
+    Disc* disc = test::last_known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     for (const char* label : {"patent_motor_wagen_886", "midget_mp5_63"}) {
         const std::string car = label;
@@ -188,6 +182,35 @@ TEST(drawn_car_rim_hidden_behind_its_body) {
     CHECK(!race::rim_hidden(whole, empty, rim, behind));   // no rim measured
 }
 
+// The wheels that hide a lamp's glow (race::tire_middle, gt3r::race::CarOccluder) stand on their drawn hubs, across the
+// tires' width on both sides, steered or not.
+TEST(drawn_car_wheels_hide_the_glows) {
+    race::CarSpec spec{};
+    spec.tire_radius[0] = spec.tire_radius[1] = 0.33f, spec.tire_width[0] = 0.25f, spec.tire_width[1] = 0.35f;
+    race::CarState s{};
+    s.right = {1, 0, 0}, s.up = {0, 1, 0}, s.forward = {0, 0, -1};
+    const float x[4] = {-0.8f, 0.8f, -0.7f, 0.7f}, z[4] = {-1.5f, -1.5f, 1.5f, 1.5f};
+    for (int w = 0; w < 4; ++w) s.wheels[w].center = {x[w], 0.33f, z[w]};
+    for (float steer : {0.0f, 0.3f}) {
+        s.wheels[0].steer = s.wheels[1].steer = steer;
+        gt3r::race::Occluder none;
+        gt3r::race::CarOccluder car(none, gt3r::render::Mat4{});
+        for (int w = 0; w < 4; ++w) {
+            const gt3r::render::Mat4 m = race::tire_middle(s, spec, w);
+            const gt3r::render::Vec3 hub = race::drawn_hub(s, spec, w);
+            CHECK(std::fabs(m.m[12] - hub.x) < 1e-5f && std::fabs(m.m[13] - hub.y) < 1e-5f && std::fabs(m.m[14] - hub.z) < 1e-5f);
+            car.add_wheel(m, spec.tire_radius[w / 2], spec.tire_width[w / 2]);
+        }
+        for (int w = 2; w < 4; ++w) // a rear tire seen from behind: hidden up to both its faces, not past them
+            for (float side : {-1.0f, 1.0f}) {
+                const float in = x[w] + side * 0.17f, out = x[w] + side * (steer != 0 ? 0.5f : 0.18f);
+                CHECK(car.segment_blocked({in, 0.33f, 10}, {in, 0.33f, 0}));
+                CHECK(!car.segment_blocked({out, 0.33f, 10}, {out, 0.33f, 0}));
+            }
+        for (int w = 0; w < 2; ++w) CHECK(car.segment_blocked({x[w], 0.33f, -10}, {x[w], 0.33f, 0}));
+    }
+}
+
 // What of a body may hide a rim (race::body_cover): not the panels whose picture is cut out over the wheel (the Audi R8's rear,
 // the Bentley Speed 8's four), nor glass; a cut-out picture's solid part does.
 TEST(drawn_car_rim_seen_through_a_cut_out_panel) {
@@ -230,15 +253,10 @@ TEST(drawn_car_rim_seen_through_a_cut_out_panel) {
 // frame (race::drawn_hub; docs/formats/model.md "Wheels as the game places them"). The AC Cobra's rear squats under power
 // until its tires would rise past their arches.
 TEST(drawn_car_keeps_its_tires_under_the_arches) {
-    Disc* disc = nullptr;
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d;
+    Disc* disc = test::last_known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     gt3r::Volume* vol = &disc->volume();
-    db::SpecDb sdb([vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    }, [vol](const std::string& dir) { return vol->list_dir(dir); });
+    db::SpecDb sdb = sim::ai::open_specdb(*disc);
     const std::string car = "ac_427_sc_66";
     const Bytes file = vol->read(*vol->find("car/lod/ac__0014"));
     const car::TireTops tops = car::tire_tops(file, car::CarFile::parse(file));
@@ -362,4 +380,50 @@ TEST(drawn_car_brake_caliper_over_glow) {
     race::add_brake_items(items, brake, glow, 0.0f, frame, 1);
     CHECK(items.size() == 1);
     if (items.size() == 1) CHECK(items[0].model == brake && items[0].in_order && !items[0].in_order_join && items[0].lod == 1);
+}
+
+// The menus make a car's shadow models anew only when the shadow's look changes: two equal looks are the same whatever the
+// bytes between their fields hold, and a change of any field is another look.
+TEST(drawn_car_shadow_look_compared_by_its_fields) {
+    using Shadow = race::CarVisual::Shadow;
+    static_assert(offsetof(Shadow, depth_pass) + 1 < offsetof(Shadow, rgb) && offsetof(Shadow, lamps) + 1 < offsetof(Shadow, lamp_rgb));
+    auto fill_between = [](Shadow& s, unsigned char with) {
+        auto* bytes = reinterpret_cast<unsigned char*>(&s);
+        for (size_t i = offsetof(Shadow, depth_pass) + 1; i < offsetof(Shadow, rgb); ++i) bytes[i] = with;
+        for (size_t i = offsetof(Shadow, lamps) + 1; i < offsetof(Shadow, lamp_rgb); ++i) bytes[i] = with;
+    };
+    Shadow a, b;
+    fill_between(a, 0x00), fill_between(b, 0xA5);
+    CHECK(a == b);
+    CHECK(!(a != b));
+
+    // Every field in turn, each part of the ones with several.
+    int changed = 0;
+    auto differs = [&](auto change) {
+        Shadow c;
+        change(c);
+        CHECK(c != a);
+        CHECK(a != c);
+        ++changed;
+    };
+    {
+        // (All the fields by name: a new one does not compile until it is added here and changed below.)
+        auto& [on, depth_pass, rgb, alpha, light_factor, lamps, lamp_rgb, headlamps, shear, height_drop, lift] = b;
+        (void)on, (void)depth_pass, (void)rgb, (void)alpha, (void)light_factor, (void)lamps, (void)lamp_rgb, (void)headlamps, (void)shear, (void)height_drop, (void)lift;
+    }
+    differs([](Shadow& s) { s.on = true; });
+    differs([](Shadow& s) { s.depth_pass = true; });
+    for (size_t i = 0; i < 3; ++i) differs([i](Shadow& s) { s.rgb[i] += 0.25f; });
+    differs([](Shadow& s) { s.alpha += 0.25f; });
+    differs([](Shadow& s) { s.light_factor += 0.25f; });
+    differs([](Shadow& s) { s.lamps = true; });
+    for (size_t k = 0; k < 4; ++k)
+        for (size_t i = 0; i < 3; ++i) differs([k, i](Shadow& s) { s.lamp_rgb[k][i] += 0.25f; });
+    differs([](Shadow& s) { s.headlamps += 0.25f; });
+    differs([](Shadow& s) { s.shear.x += 0.25f; });
+    differs([](Shadow& s) { s.shear.y += 0.25f; });
+    differs([](Shadow& s) { s.shear.z += 0.25f; });
+    differs([](Shadow& s) { s.height_drop += 0.25f; });
+    differs([](Shadow& s) { s.lift += 0.25f; });
+    CHECK(changed == 26);
 }

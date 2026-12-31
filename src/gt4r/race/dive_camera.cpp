@@ -646,9 +646,7 @@ render::DrawOptions::PostGrade DiveDirector::grade(const render::DrawOptions::Po
     if (!color_on_) return plain;
     // The camera manager's own record, at most 220 a level (0x33F6D4).
     const float gamma[3] = {color_now_[0], color_now_[1], color_now_[2]};
-    render::DrawOptions::PostGrade g = correction_grade(gamma, color_now_[3], color_now_[4], color_now_[5], 220);
-    g.on = true;
-    return g;
+    return correction_grade(gamma, color_now_[3], color_now_[4], color_now_[5], 220);
 }
 
 } // namespace gt4r::race

@@ -47,8 +47,6 @@ std::vector<u16> small_picture(const PhotoPicture& p) {
     return photo::icon_pixels(rgb, p.width, p.height);
 }
 
-Value file_value(GameNatives& n, const save::PhotoEntry& e, int slot);
-
 std::shared_ptr<PhotoFileObject> make_file(GameNatives& n, const save::PhotoEntry& e, int slot) {
     auto f = std::make_shared<PhotoFileObject>();
     f->photo = e, f->slot = slot;
@@ -112,8 +110,6 @@ std::shared_ptr<PhotoFileObject> make_file(GameNatives& n, const save::PhotoEntr
     f->method("dump", [](Vm&, const Value&, Args) { return Value{}; });
     return f;
 }
-
-Value file_value(GameNatives& n, const save::PhotoEntry& e, int slot) { return object_value(make_file(n, e, slot)); }
 
 } // namespace
 

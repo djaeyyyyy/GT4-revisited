@@ -4,7 +4,7 @@
 // conductor + 0xF818, 0x35E108; Prologue's conductor + 0x10780, 0x3C5978): the hit limits and the penalty (+0x46 ← row +0x75,
 // +0x48 ← +0x8B, +0x49 ← +0x8A, +0x4A ← +0x88 in Gran Turismo 4's columns), the penalty's cap (+0x4B, a constant of the copy's
 // code) and, in Prologue, a license test's own changes (0x3E1C20, a switch on the test's number row +0x72: lesson 1 caps the
-// cars' speed, +0x42; tests 26 .. 35 start the other cars on the move). The constants are read from the program's code.
+// cars' speed, +0x42; tests 26 .. 35 start the other cars on the move). The constants are the program's code's, held here.
 
 #include "gt4r/sim/rules_phases.h"
 
@@ -26,7 +26,7 @@ struct RaceRules {
     std::array<s16, 6> start_distance{};
 };
 
-// `row`: the RACE row in Gran Turismo 4's columns (151 bytes; shorter: no rules).
+// `row`: the RACE row in Gran Turismo 4's columns (151 bytes; shorter than 0x8C: no rules).
 RaceRules race_rules(ByteSpan row, const Program& program);
 
 } // namespace gt4r::sim

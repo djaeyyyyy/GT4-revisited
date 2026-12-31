@@ -7,6 +7,7 @@
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/course/runway_gtrw.h"
 #include "gt4r/input/player_controls.h"
+#include "gt4r/sim/ai/run.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/session.h"
 #include "sim/exact/tick.h"
@@ -40,12 +41,7 @@ struct Spot {
 // second at rest first (R2).
 Launch launch(Disc& disc, const std::string& car, bool automatic, bool second, const Spot& at, int steps) {
     gt3r::Volume* vol = &disc.volume();
-    db::SpecDb db(
-        [vol](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = vol->find(path);
-            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-        },
-        [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    db::SpecDb db = sim::ai::open_specdb(disc);
     const Bytes data = vol->read(*vol->find("crs/tsukuba"));
     std::optional<course::Runway> road = course::course_road(course::CourseFile::parse(data), data);
     const sim::Program program = sim::Program::load(disc);

@@ -57,14 +57,14 @@ void MenuSound::update() {
 }
 
 void MenuSound::play_piece(const MusicBank& bank, int number) {
-    driver_.set_volume(SoundDriver::Kind::Music, music_volume_ * music_option_ * library_->levels().level(kStereo, sound::VolumeTable::Sequence));
+    driver_.set_volume(SoundDriver::Kind::Music, music_option_ * library_->levels().level(kStereo, sound::VolumeTable::Sequence));
     driver_.play_music(bank.bank, bank.sequences, number);
 }
 
 void MenuSound::unload() { stop_music(); }
 
-void MenuSound::stop(bool remember) {
-    if (remember && group_ >= 0 && active()) {
+void MenuSound::stop_music() {
+    if (group_ >= 0 && active()) {
         if (size_t(group_) >= next_.size()) next_.resize(size_t(group_) + 1, 0);
         next_[size_t(group_)] = number() + 1;
     }
@@ -76,34 +76,32 @@ void MenuSound::stop(bool remember) {
     }
 }
 
-float MenuSound::recording_level() const { return music_volume_ * music_option_ * library_->levels().level(kStereo, sound::VolumeTable::Stream); }
+float MenuSound::recording_level() const { return music_option_ * library_->levels().level(kStereo, sound::VolumeTable::Stream); }
 
 bool MenuSound::start(int group, int number, bool restart) {
     if (group < 0) return false;
     // The same group still playing plays on.
     if (!restart && group == group_ && active()) return true;
-    if (active()) stop(true);
+    if (active()) stop_music();
     const std::vector<MusicPiece> pieces = library_->music_pieces(group);
+    if (pieces.empty()) return false;
     MusicBank bank;
     if (async_banks_) { // (a bank not read yet: read on the library's thread, below)
-        if (pieces.empty()) return false;
         if (const std::optional<MusicBank> b = library_->loaded_music_bank(pieces.front().file)) bank = *b;
     } else {
-        bank = library_->music_bank(group);
+        bank = library_->music_bank(pieces.front().file);
         if (!bank) return false;
     }
     group_ = group;
     if (number < 0) number = size_t(group) < next_.size() ? next_[size_t(group)] : 0;
-    if (!pieces.empty()) {
-        const MusicPiece& piece = pieces[size_t(number) % pieces.size()];
-        number = piece.number;
-        // Ours: a mod's recording of the piece plays in its place.
-        if (recordings_.find && recordings_.play) {
-            const std::string stem = piece.title.substr(0, piece.title.rfind('.'));
-            if (const std::string file = stem.empty() ? std::string() : recordings_.find(stem); !file.empty() && recordings_.play(file, recording_level())) {
-                recording_ = file, recording_number_ = number;
-                return true;
-            }
+    const MusicPiece& piece = pieces[size_t(number) % pieces.size()];
+    number = piece.number;
+    // Ours: a mod's recording of the piece plays in its place.
+    if (recordings_.find && recordings_.play) {
+        const std::string stem = piece.title.substr(0, piece.title.rfind('.'));
+        if (const std::string file = stem.empty() ? std::string() : recordings_.find(stem); !file.empty() && recordings_.play(file, recording_level())) {
+            recording_ = file, recording_number_ = number;
+            return true;
         }
     }
     if (!bank) {
@@ -126,13 +124,11 @@ bool MenuSound::keep_music(const std::string& group) {
     if (group == "keep") return true;
     // An empty name stops sequenced music (remembering the next piece) without stopping a stream (0x461928 -> 0x4616A0).
     if (group.empty()) {
-        stop(true);
+        stop_music();
         return false;
     }
     return start(library_->music_group(group), -1, false);
 }
-
-void MenuSound::stop_music() { stop(true); }
 
 void MenuSound::fade_out_music(float seconds) {
     if (!active()) return;
@@ -155,7 +151,7 @@ void MenuSound::fade_out_music(float seconds) {
 bool MenuSound::fade_in_music(const std::string& group, float seconds) {
     if (group == "keep") return true;
     if (group.empty()) {
-        stop(true);
+        stop_music();
         return false;
     }
     const int g = library_->music_group(group);
@@ -206,7 +202,7 @@ bool MenuSound::start_stream(const std::string& kind, const std::string& code, i
     // The sequenced music and the streams are one player (the sound object's music, 0x2C3B60 -> 0x2C3BA0 -> 0x2C3DB8 ->
     // 0x460A28; Prologue's 0x23FAC0 -> 0x2D1C00 -> 0x2D1C90): a stream's start stops the sequence that plays, which moves
     // its group on to the next piece, whether or not the stream is found.
-    if (active()) stop(true);
+    if (active()) stop_music();
     const std::string path = stream_file(kind, code, number);
     if (number == -1 && kind == "pcm") draw(1); // (the draw stream_file() looked at is taken)
     if (path.empty() || !streams_.play) return false;
@@ -231,7 +227,7 @@ bool MenuSound::is_playing_stream() const { return streams_.playing && streams_.
 
 void MenuSound::set_music_option(float v) {
     music_option_ = std::clamp(v, 0.0f, 1.0f);
-    driver_.set_volume(SoundDriver::Kind::Music, music_volume_ * music_option_ * library_->levels().level(kStereo, sound::VolumeTable::Sequence));
+    driver_.set_volume(SoundDriver::Kind::Music, music_option_ * library_->levels().level(kStereo, sound::VolumeTable::Sequence));
     if (!recording_.empty() && recordings_.set_level) recordings_.set_level(recording_level());
 }
 

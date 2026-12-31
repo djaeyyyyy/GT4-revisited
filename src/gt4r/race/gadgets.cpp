@@ -1,16 +1,11 @@
 #include "gt4r/race/gadgets.h"
 
 #include <cmath>
-#include <cstring>
 
 namespace gt4r::race {
 
 namespace {
-float f32_at(ByteSpan d, size_t o) {
-    float f;
-    std::memcpy(&f, d.data() + o, 4);
-    return f;
-}
+float f32_at(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 } // namespace
 
 Gadgets Gadgets::parse(ByteSpan gdgt, ByteSpan road, int section) {

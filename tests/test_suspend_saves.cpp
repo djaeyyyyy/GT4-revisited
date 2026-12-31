@@ -29,13 +29,7 @@ using gt3r::race::suspend::CheckpointFileState;
 
 namespace {
 
-std::string fresh_dir(const char* name) {
-    const fs::path dir = fs::temp_directory_path() / name;
-    std::error_code ec;
-    fs::remove_all(dir, ec);
-    fs::create_directories(dir, ec);
-    return dir.string();
-}
+using test::fresh_dir;
 
 sim::suspend::RaceSnapshot synthetic_snapshot(u64 steps = 120) {
     sim::suspend::RaceSnapshot s;

@@ -55,10 +55,18 @@ TEST(disc_road_heights_by_cells) {
             } catch (const std::exception&) {
             }
             if (!road || road->triangles.empty()) continue;
-            if (++roads % 8 != 1) continue; // (one in eight)
+            if (++roads % 8 != 1 && f.path != "crs/ss_rialt") continue;
             CHECK(road->cells.triangles == road->triangles.size());
             course::Runway plain = *road;
             plain.cells = {};
+            if (f.path == "crs/ss_rialt") {
+                // The US disc's triangle 2302 passes the original test outside its projected bounds.
+                constexpr float x = 22.5076752f, z = 11.3599854f;
+                float y1 = 0, y2 = 0;
+                int t1 = -1, t2 = -1;
+                const bool f1 = road->height_at(x, z, 1.e6f, y1, &t1), f2 = plain.height_at(x, z, 1.e6f, y2, &t2);
+                CHECK(f1 == f2 && t1 == t2 && std::bit_cast<u32>(y1) == std::bit_cast<u32>(y2));
+            }
             u32 seed = 12345 + u32(roads);
             const auto draw = [&seed] { return float((seed = seed * 1664525u + 1013904223u) >> 8) / float(1 << 24); };
             for (int i = 0; i < 1500; ++i) {

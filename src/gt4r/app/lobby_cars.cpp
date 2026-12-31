@@ -18,6 +18,7 @@ void LobbyCars::read(App& app, std::shared_ptr<CarCatalog> catalog, std::vector<
     list_.clear(), known_.clear();
     warmed_ = 0;
     garage_ = std::move(garage), favorites_ = std::move(favorites), builder_ = builder;
+    catalog_ = catalog;
     if (!catalog) return;
     db::SpecDb* db = app.db();
     auto entry = [&](const CarCatalog::Car& c) {
@@ -66,7 +67,7 @@ net::CarChoice LobbyCars::choice(int i, int paint) const {
     if (!has(i)) return c;
     const gt3r::PickerCar& e = list_[size_t(i)];
     if (e.garage >= 0) return garage_[size_t(e.garage)].choice;
-    c.label = e.label, c.paint = u8(std::clamp(paint, 0, 127));
+    c.label = e.label, c.paint = u8(std::clamp(catalog_->pick(e.label, paint), 0, 127));
     return c;
 }
 

@@ -29,6 +29,7 @@
 #include "render/view3d.h"
 #include "formats/texture_pack.h"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <string>
@@ -158,6 +159,8 @@ public:
         // The driver: a character file's set for a car without its own (driver_figure.h
         // character_driver_file). Empty: the car's own set alone / no figure.
         ByteSpan driver_set;
+        // A mod body's driver from another car (ModCarBody::cockpit): that car's file; empty: the car's own.
+        ByteSpan cockpit;
         // The reflection passes' weight from the draw's own factors (DrawOptions::reflection_strength and _fresnel: the
         // program's globals [0x6238A0] and [0x62389C], op 0x56), not the constant 1 the shapes get without them.
         bool reflection_by_draw = false;
@@ -173,6 +176,8 @@ public:
         ByteSpan brake_parts;
         // A mod car's body (mod_car_body.h): the model's stretched, or one of its own in its place. Null: the file's.
         std::shared_ptr<const ModCarBody> mod_body;
+        // Spec II's numbers for the mod body's camera places (formats/db/mod_car_cameras.h).
+        bool spec_ii_places = false;
         // Generate automatic LOD 1/2 for single-LOD high-poly glTF mod bodies ([video] generate_mod_lods).
         bool generate_mod_lods = false;
         // Work out the bonnet camera's seats from the body (hood_profile): a race's cars, which a custom camera may ride.
@@ -228,6 +233,12 @@ public:
         // the race's sponsor's virtual 16 0x3D7448); a menu's car face and the car-selection stage lay theirs at the
         // wheels' contact points (0: the showroom's sponsor's virtual 16 0x459D60, the stage's floor plane 0x6956D8).
         float lift = 0.02f;
+        // The same look: every field (the bytes between them say nothing).
+        bool operator==(const Shadow& o) const {
+            return on == o.on && depth_pass == o.depth_pass && std::equal(rgb, rgb + 3, o.rgb) && alpha == o.alpha && light_factor == o.light_factor &&
+                   lamps == o.lamps && lamp_rgb == o.lamp_rgb && headlamps == o.headlamps && shear.x == o.shear.x && shear.y == o.shear.y &&
+                   shear.z == o.shear.z && height_drop == o.height_drop && lift == o.lift;
+        }
     };
     void set_shadow(const Shadow& s);
     // Where the light throws the shadow (Shadow::shear), without making the shadows anew (a light
@@ -391,9 +402,11 @@ public:
     void restart_animation();
     // The lamp level it was built with (0 off, 1 on: the course's night, or a car the race lights; RaceBase::vf38).
     int lamp_level() const { return lamp_level_; }
-    // The body's opaque triangles at its nearest level, in the model's frame (body_matrix): what hides the lamps' glows
-    // behind this car.
+    // The body's opaque triangles at its nearest level (an own body of more than 20,000 there with a level 1: level 1), in
+    // the model's frame (body_matrix): what hides the lamps' glows behind this car.
     const gt3r::race::Occluder& occluder() const { return occluder_; }
+    // The car as the glows' ray tests see it for a state: that body and the wheels it draws, where they stand.
+    gt3r::race::CarOccluder occluder(const CarState& s) const;
     const CarSpec& spec() const { return spec_; }
     bool gt3_file() const { return gt3_file_; } // a Gran Turismo 3 car file (Prologue's)
     int lods() const { return lods_; }
@@ -476,13 +489,16 @@ private:
     // Per wheel: whether the body's program draws it (calls 11 + wheel), and the program's matrix there (body frame).
     std::array<bool, 4> wheel_drawn_{true, true, true, true};
     std::array<render::Mat4, 4> wheel_program_{};
+    // `m` (wheel `w`'s, in the course) moved by that matrix, which is in the body's frame.
+    render::Mat4 by_wheel_program(int w, const render::Mat4& body, const render::Mat4& m) const;
     bool far_wheel_face_ = true; // the body's far level draws its wheels as its own shapes (callback 46)
     // The driver's models, and the figures (a co-driver's too) of a car whose driver sits still.
     std::unique_ptr<DriverModels> driver_models_;
     std::vector<std::unique_ptr<DriverFigure>> still_;
+    std::optional<render::Vec3> own_interior_eye_; // a mod body's own interior view's place ([model] camera_interior)
     std::vector<posture::Cockpit> cockpits_; // the driver's, a co-driver's
     bool moving_driver_ = false;
-    void build_driver(ByteSpan file, const Options& opt, const std::string& name);
+    void build_driver(ByteSpan file, const Options& opt, const std::string& name, float ground);
     std::unique_ptr<render::GpuModel> wing_; // a fitted wing, at the parts block's place and scale
     render::Vec3 wing_place_{0, 0, 0};
     float wing_scale_ = 1;
@@ -524,8 +540,9 @@ private:
     bool gt3_brakes_shown(const CarState& s, int w, const render::Vec3& eye, const LodView* view, bool& parts) const;
 };
 
-// The ground under each wheel (course space): the road under the tire's lowest point (the highest surface at or below the
-// wheel's center), or that point where no road lies under it or `road` is null. `tire_radius`: front, rear.
+// The ground under each wheel (course space): the simulation's ground height where it gives one; else the road under the
+// tire's lowest point (the highest surface at or below the wheel's center), or that point where no road lies under it or
+// `road` is null. `tire_radius`: front, rear.
 void wheel_ground(const CarState& s, const float (&tire_radius)[2], const course::Runway* road, render::Vec3 (&out)[4]);
 
 // Whether primitive `p` of a fitted (.glb) rim's `mesh` (the wheel's frame, the axle along +x) is a face the camera's car

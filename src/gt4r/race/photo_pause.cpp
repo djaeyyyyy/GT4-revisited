@@ -1,5 +1,7 @@
 #include "gt4r/race/photo_pause.h"
 
+#include "gt4r/race/dive_camera.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -26,15 +28,6 @@ float lowest_pitch(float pitch) {
     const float low = difference(0, wrap360(pitch)) - 90;
     return kWidest <= low ? -kWidest * 0.5f : low;
 }
-
-// The program's random numbers (0x578598) are not read: a generator of ours, 0 .. 1. 🔎
-struct Random {
-    u32 s;
-    float next() {
-        s = s * 1664525u + 1013904223u;
-        return float(s >> 8) / float(1u << 24);
-    }
-};
 
 Shot aimed_at(const Vec3& eye, const Vec3& car, float fov) {
     Shot s;
@@ -102,7 +95,7 @@ std::vector<Shot> make_shots(const ShotScene& scene) {
     }
     // The rest round the car, each at its own turn about it, a few metres off and 0.8 m up, out of what stands there (0x3FFA48).
     const int rest = kMostShots - int(shots.size());
-    Random rnd{scene.seed ? scene.seed : 1};
+    Draws rnd(scene.seed); // (the program's random numbers, 0x578598, are not read: ours stand in) 🔎
     const float start = rnd.next() * 360, step = rest > 0 ? 360.0f / float(rest) : 0;
     const float corner = std::max({std::hypot(scene.front, scene.half_width), std::hypot(scene.rear, scene.half_width), scene.half_width});
     for (int k = 0; k < rest; ++k) {
@@ -164,14 +157,13 @@ int blinking(const PadButtons& b) {
     return n < 2 ? v : -1;
 }
 
-float ShotCamera::Ramp::step(bool on, float most, int sign) {
+float ShotCamera::Ramp::step(bool on, float most) {
     if (!on) {
         count = 0;
         return 0;
     }
     if (count < limit) ++count;
-    const float v = most * float(count) / float(limit);
-    return sign < 0 ? -v : v;
+    return most * float(count) / float(limit);
 }
 
 void ShotCamera::begin(Shot& shot, float aspect) {

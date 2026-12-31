@@ -86,14 +86,6 @@ struct TouchShiftScope { // (the moves are the race display's only: the pages dr
     ~TouchShiftScope() { race::set_touch_shift(0, 0); }
 };
 
-// A text color: the GS color's RGB as it is, its alpha with 0x80 as opaque.
-Rgba8 text_color(u32 c, float opacity) {
-    Rgba8 o;
-    o.r = u8(c), o.g = u8(c >> 8), o.b = u8(c >> 16);
-    o.a = u8(std::clamp(float(std::min(255u, (c >> 24) * 255u / 128u)) * opacity, 0.0f, 255.0f));
-    return o;
-}
-
 // Pen flags of the game's text draw.
 constexpr int kEndsAtPen = 2, kCentered = 3, kMiddleOfLine = 12;
 // The element aligns the line itself and draws it from its left edge (race_hud's draw_text).
@@ -108,6 +100,13 @@ struct TextFrameScope {
 };
 
 } // namespace
+
+race::Rgba8 text_color(u32 c, float opacity) {
+    race::Rgba8 o;
+    o.r = u8(c), o.g = u8(c >> 8), o.b = u8(c >> 16);
+    o.a = u8(std::clamp(float(std::min(255u, (c >> 24) * 255u / 128u)) * opacity, 0.0f, 255.0f));
+    return o;
+}
 
 // A glyph's place in a font's disc picture (`src`) moved to the picture drawn (menu::shown_atlas).
 static void scale_to_atlas(SDL_FRect& src, const gt3r::text::LatinFont& font, int variant) {
@@ -184,14 +183,7 @@ struct RaceHud::Impl {
     Shrink lower_shrink[2]; // (0 left, 1 right)
 
     SDL_Texture* make_texture(const gt3r::Tex1::Image& img) {
-        if (!img.width || !img.height) return nullptr;
-        SDL_Texture* t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
-        if (!t) return nullptr;
-        SDL_UpdateTexture(t, nullptr, img.rgba.data(), int(img.width * 4));
-        shape::mark(t, img);
-        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
-        return t;
+        return shape::make_texture(r, img);
     }
 
     // A picture of the pack by its short name ("JP/lap"): the pack's entry image/<name>.png.
@@ -457,12 +449,7 @@ RaceHud::RaceHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>()) {
         m.total = race::read_total_race_layout(core.program, core.load_address);
         for (int k = 0; k < 2; ++k) m.split[k] = race::read_split_layout(core.program, core.load_address, k == 1);
         if (const auto colors = menu::find_button_colors(core.program)) m.button_colors = *colors;
-        {
-            static constexpr char kBest[] = "\0JP/best"; // (with its ending zero: the name alone, not "JP/best_time")
-            const std::string_view name(kBest, sizeof kBest);
-            const std::string_view text(reinterpret_cast<const char*>(core.program.data()), core.program.size());
-            m.license_best_word = text.find(name) != std::string_view::npos ? "JP/best" : "JP/best_time";
-        }
+        m.license_best_word = race::license_best_word(core.program);
         m.rev_faces = race::read_rev_faces(core.program, core.load_address);
         for (int k = 0; k < 2; ++k) m.speed_faces_by[k] = race::read_speed_faces(core.program, core.load_address, k == 1);
         m.speed_faces = m.speed_faces_by[m.mph ? 1 : 0];
@@ -628,24 +615,20 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             tex.upload(set, gs);
             auto replacement = gt3r::texture_pack::pcsx2_ui_picture(tex, gs, 0);
             gt3r::Tex1::Image img = replacement ? std::move(*replacement) : tex.decode(gs, 0);
-            const float squeeze = shape::squeeze_of(img); // (before the padding below)
             // The fill matrices map the movie's size of the picture (a power of two: 128 x 64); the set's
             // texture is the picture's own size (99 x 34) at its top left. (A texture pack's picture: both
             // at its scale.)
-            if (i < movie.textures.size()) {
-                const double kx = double(img.width) / img.layout_width(), ky = double(img.height) / img.layout_height();
-                const u32 w = u32(std::lround(movie.textures[i].width * kx)), h = u32(std::lround(movie.textures[i].height * ky));
-                if (w > 0 && h > 0 && w <= 8192 && h <= 8192 && (w != img.width || h != img.height)) {
-                    gt3r::Tex1::Image out;
-                    out.width = w, out.height = h;
-                    out.rgba.assign(size_t(w) * h, 0);
-                    for (u32 y = 0; y < std::min(h, img.height); ++y)
-                        std::copy_n(img.rgba.begin() + ptrdiff_t(size_t(y) * img.width), std::min(w, img.width), out.rgba.begin() + ptrdiff_t(size_t(y) * w));
-                    img = std::move(out);
-                }
+            const double kx = double(img.width) / img.layout_width(), ky = double(img.height) / img.layout_height();
+            const u32 w = u32(std::lround(movie.textures[i].width * kx)), h = u32(std::lround(movie.textures[i].height * ky));
+            if (w > 0 && h > 0 && w <= 8192 && h <= 8192 && (w != img.width || h != img.height)) {
+                gt3r::Tex1::Image out;
+                out.width = w, out.height = h;
+                out.rgba.assign(size_t(w) * h, 0);
+                for (u32 y = 0; y < std::min(h, img.height); ++y)
+                    std::copy_n(img.rgba.begin() + ptrdiff_t(size_t(y) * img.width), std::min(w, img.width), out.rgba.begin() + ptrdiff_t(size_t(y) * w));
+                img = std::move(out);
             }
             t = m.make_texture(img);
-            shape::mark(t, squeeze);
         } catch (const std::exception& e) {
             LOG_WARN("Race movie: picture %zu: %s", i, e.what());
         }
@@ -687,6 +670,17 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
         } clip_scope(m.r, d, [](float x, float y) { return to_ui(x, y); });
         if (d.group && !d.group->triangles.empty() && d.group->fill < movie.fills.size()) {
             const race::StrobeMovie::Fill& fill = movie.fills[d.group->fill];
+            if (movie_number_ && !d.owner.empty() && fill.kind == 4)
+                if (const MovieNumber n = movie_number_(d.owner); n.number > 0) {
+                    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+                    for (const race::StrobeMovie::Point& p : d.group->triangles) {
+                        const float x = d.m[0] * p.x + d.m[2] * p.y + d.m[4], y = d.m[1] * p.x + d.m[3] * p.y + d.m[5];
+                        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+                    }
+                    m.draw_text(m.font("FC_26", n.number > 9 ? 66 : 82), (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, kCentered | kMiddleOfLine, n.lit ? 0x801FA8D7u : kTextGray, // (the gold of the movie's own)
+                                std::clamp(d.mul[3], 0.0f, 1.0f), std::to_string(n.number));
+                    continue;
+                }
             const std::array<float, 16>* mat = fill.value < movie.matrices.size() ? &movie.matrices[fill.value] : nullptr;
             SDL_Texture* tex = fill.kind == 4 ? texture(fill.index) : nullptr;
             const race::StrobeMovie::Gradient* grad = fill.kind == 1 && fill.index < movie.gradients.size() ? &movie.gradients[fill.index] : nullptr;
@@ -770,15 +764,10 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
                 // Cut to the box's width, "..." after the longest start that fits with it.
                 std::string cut = words;
                 while (!cut.empty()) {
-                    while (!cut.empty()) { // one whole UTF-8 character off the end
-                        const unsigned char c = static_cast<unsigned char>(cut.back());
-                        cut.pop_back();
-                        if ((c & 0xC0) != 0x80) break;
-                    }
+                    cut.resize(menu::utf8_before(cut, cut.size())); // one whole UTF-8 character off the end
                     lay = menu::layout_menu_text_in(cut + "...", st, bx, by, bw, bh, align);
                     if (lay.width <= bw) break;
                 }
-                words = cut + "...";
             }
             SDL_Texture*& atlas = m.atlases[{f.font, f.variant}];
             if (!atlas) atlas = m.make_texture(menu::shown_atlas(*f.font, f.variant));
@@ -786,9 +775,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             // A text field's colour is the font's (texels of 0x80) modulated by it: its RGB as it is
             // (0xFF white; the pause title's 0x79 a mid gray, as the original shows it), its alpha
             // with 0x80 opaque.
-            SDL_FColor c = colour(t.color, d);
-            float* rgb[3] = {&c.r, &c.g, &c.b};
-            for (int j = 0; j < 3; ++j) *rgb[j] = std::clamp(float((t.color >> (8 * j)) & 0xFF) / 255.0f * d.mul[j] + d.add[j], 0.0f, 1.0f);
+            const SDL_FColor c = colour(t.color, d);
             SDL_SetTextureColorMod(atlas, u8(c.r * 255), u8(c.g * 255), u8(c.b * 255));
             SDL_SetTextureAlphaMod(atlas, u8(std::clamp(c.a, 0.0f, 1.0f) * 255));
             const shape::Anchor anchor(to_ui(bx + (align == 1 ? bw * 0.5f : align == 2 ? bw : 0.0f), 0).x); // (picture_shape.h)
@@ -821,6 +808,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
     }
 }
 
+SDL_Texture* RaceHud::tire_diagram() const { return impl_->picture("tire_wear").texture; }
 bool RaceHud::ready() const { return impl_->layout.valid() && impl_->pack && !impl_->font_by_name.empty(); }
 bool RaceHud::split_ready() const { return ready() && impl_->split[0].valid() && impl_->split[1].valid(); }
 bool RaceHud::mph() const { return impl_->mph; }
@@ -862,7 +850,6 @@ void RaceHud::Impl::draw_targets(const HudState& s) {
 
 void RaceHud::draw_license_targets(Ui&, const HudState& s) {
     if (!ready()) return;
-    impl_->cur = &impl_->layout;
     impl_->draw_targets(s);
 }
 
@@ -1212,9 +1199,6 @@ void RaceHud::Impl::draw_hybrid_panel(const HudState& s) {
 // The panels' smaller parts at the places the panels give them (docs/formats/race_display.md
 // "Driver's views", "Chase views"): the warning signs, the shift lamp, the sideways G meter, and in
 // the driver's views the odometer, in the chase views the pedals, the tire wear and the fuel.
-// ❓ How each part's value moves its picture is judged (their drawing routines are not read) but for the G meter's
-// and the shift lamp's (below): a sign unlit at a third (the aids' work is not given by the simulation), the bars
-// filled by their share.
 // The tire diagram (RaceTireWearDisplay 0x3A5FD8): the car's picture and over it each wheel as a 6 x 11 box at its
 // place in the 40 x 68 picture (table 0x6A1520: (4, 8), (30, 8), (4, 50), (30, 50)), in the color of its wear level.
 void RaceHud::Impl::draw_tires(const HudState& s, const DisplayPlace& place) {
@@ -1222,7 +1206,6 @@ void RaceHud::Impl::draw_tires(const HudState& s, const DisplayPlace& place) {
     const float o = s.opacity;
     const Picture& car = picture("tire_wear");
     const DisplayRect at = race::place_rect(place, car.w, car.h, true);
-    if (at.w <= 0 || at.h <= 0) return;
     draw_picture(car, at, 0x80877B80u, o, 1, true); // (RaceTireWearDisplay's +0x1C)
     static const int kAt[4][2] = {{4, 8}, {30, 8}, {4, 50}, {30, 50}};
     const float sx = at.w / 40, sy = at.h / 68;
@@ -1263,7 +1246,7 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
     if (!form.side && s.show_g_meter && !s.steering_shown) {
         const DisplayRect base = draw_at("g_meter_base", {0, C, B, 214, 24, 2, u8(driver ? 2 : 1)}, kNeutral, o);
         const Picture& pt = picture("g_meter_point");
-        if (pt.texture && base.w > 0) {
+        if (pt.texture) {
             // (RaceSideGravityMeter::vf5 0x3AB240: the value within +-2 (+0x20) as a share of 2, the point's middle that share
             // of 0.9439 (+0x24) of the half width right of the middle, 8 below the top.)
             const float k = std::clamp(s.lateral_g, -2.0f, 2.0f) / 2.0f;
@@ -1277,7 +1260,7 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
     // throttle's at x + w - 5 in the meters' blue, from the bottom (RaceSimpleBarMeter).
     {
         const Picture& p = picture("pedals");
-        const DisplayRect at = race::place_rect({0, L + at_pedals, B, 22, 66, left, 1}, p.w > 0 ? p.w : 22, p.h > 0 ? p.h : 66, true);
+        const DisplayRect at = race::place_rect({0, L + at_pedals, B, 22, 66, left, 1}, p.w, p.h, true);
         draw_picture(p, at, kNeutral, o);
         auto bar = [&](float x, float v, u32 color) {
             const Rgba8 c = text_color(color, 1);
@@ -1628,8 +1611,7 @@ void RaceHud::Impl::draw_steering(const HudState& s) {
     constexpr float kHalf = 85;
     const Picture& p = picture("replay_sign_gtforce");
     const float from = std::exchange(steering_angle, s.steering * -90.0f);
-    if (!p.texture || s.opacity <= 0) return;
-    const EdgeScope bottom(1);
+    if (!p.texture) return;
     const SDL_FRect dst = to_ui({320 - kHalf, 450 - kHalf, 2 * kHalf, 2 * kHalf});
     const Rgba8 c = race::gs_color(kNeutral, s.opacity * 0.4375f);
     SDL_SetTextureColorMod(p.texture, c.r, c.g, c.b);

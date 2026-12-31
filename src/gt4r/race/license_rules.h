@@ -130,7 +130,6 @@ public:
 private:
     LicenseRules rules_;
     u8 bits_ = 0;
-    int off_count_ = 0;
     LicenseProgress progress_;
     int hz_ = sim::StepRate::current().hz; // (the race's steps a second)
     LicenseFail fail_ = LicenseFail::None;

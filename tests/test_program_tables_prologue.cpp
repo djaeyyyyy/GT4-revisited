@@ -3,21 +3,19 @@
 
 #include "test_framework.h"
 
+#include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/program_prologue.h"
 #include "gt4r/sim/program_tables_prologue.h"
+#include "gt4r/sim/race_rules.h"
+#include "gt4r/sim/session.h"
 
 #include <cstdio>
+#include <thread>
 
 using namespace gt4r;
 
 namespace {
-
-Disc* the_prologue_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::Prologue) return d;
-    return nullptr;
-}
 
 // The word at a program address of the disc's image.
 u32 word(const sim::Program& p, u32 a) {
@@ -54,6 +52,14 @@ std::array<u8, 0x80> run_case(const sim::Program& p, u32 at) {
     return block;
 }
 
+// What two searches found is the same.
+bool same_build(const sim::PrologueProgram& a, const sim::PrologueProgram& b) {
+    bool same = a.recognized() == b.recognized() && a.build() == b.build() && a.places().size() == b.places().size();
+    for (size_t k = 0; same && k < a.places().size(); ++k)
+        same = a.places()[k].address == b.places()[k].address && std::string(a.places()[k].how) == b.places()[k].how;
+    return same;
+}
+
 } // namespace
 
 // The areas: in order, none overlapping, every byte reached by its address, pinned by their hash (a change to a value is a
@@ -76,7 +82,7 @@ TEST(prologue_tables_values) {
 // The disc's program: every area equal to ours at its place, the program served ours, and the license tests' rules and the
 // penalty's cap as the program's code makes them.
 TEST(disc_prologue_tables_equal_the_disc) {
-    Disc* disc = the_prologue_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("no Prologue disc");
     const sim::Program p = sim::Program::load(*disc);
     CHECK(p.prologue_values());
@@ -106,4 +112,70 @@ TEST(disc_prologue_tables_equal_the_disc) {
     }
     std::printf("  %d of 36 license tests' rules as the code makes them\n", equal);
     CHECK(equal == 36);
+}
+
+// A program is searched for the Prologue build once, "not recognized" too, whichever thread asks first; a program unpacked
+// after another was let go (it may take its address) is searched itself.
+TEST(prologue_program_searched_once_made_up) {
+    const auto made_up = [] {
+        auto image = std::make_shared<gt3r::CoreImage>();
+        image->load_address = 0x100000, image->program = Bytes(0x4000);
+        return std::shared_ptr<const gt3r::CoreImage>(std::move(image));
+    };
+    std::shared_ptr<const gt3r::CoreImage> a = made_up(), b = made_up();
+    const u32 before = sim::PrologueProgram::searches();
+    std::array<std::shared_ptr<const sim::PrologueProgram>, 8> got;
+    std::vector<std::thread> threads;
+    for (size_t k = 0; k < got.size(); ++k) threads.emplace_back([&, k] { got[k] = sim::PrologueProgram::of(k % 2 ? a : b); });
+    for (std::thread& t : threads) t.join();
+    CHECK(sim::PrologueProgram::searches() == before + 2);
+    for (size_t k = 0; k < got.size(); ++k) CHECK(got[k] && got[k] == got[k % 2] && !got[k]->recognized());
+    CHECK(got[0] != got[1]);
+    for (u32 k = 1; k <= 4; ++k) {
+        a.reset(), a = made_up();
+        sim::PrologueProgram::of(a), sim::PrologueProgram::of(b);
+        CHECK(sim::PrologueProgram::searches() == before + 2 + k);
+    }
+    // A Program of bytes keeps its own answer; one without an image is no Prologue build, without a search.
+    const sim::Program p = sim::Program::from_image(Bytes(0x4000), 0x100000), q = p;
+    const u32 made = sim::PrologueProgram::searches();
+    CHECK(!sim::PrologueProgram::locate(p).recognized() && !sim::PrologueProgram::locate(q).recognized());
+    CHECK(!sim::PrologueProgram::locate(sim::Program{}).recognized());
+    CHECK(sim::PrologueProgram::searches() == made);
+}
+
+// Every disc open at once, asked in turn: each program's answer is its own search's, and no more searches are made.
+TEST(disc_prologue_program_kept_per_disc) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    std::vector<sim::PrologueProgram> searched;
+    for (const auto& d : test::discs()) {
+        const std::shared_ptr<const gt3r::CoreImage> image = d->program_image();
+        searched.push_back(sim::PrologueProgram::locate(image->program, image->load_address));
+        CHECK(searched.back().recognized() == (d->info().game == Game::Prologue));
+        sim::PrologueProgram::of(image);
+    }
+    const u32 before = sim::PrologueProgram::searches();
+    for (int turn = 0; turn < 3; ++turn)
+        for (size_t k = 0; k < searched.size(); ++k) {
+            CHECK(same_build(*sim::PrologueProgram::of(test::discs()[k]->program_image()), searched[k]));
+            CHECK(same_build(sim::PrologueProgram::locate(sim::Program::load(*test::discs()[k])), searched[k]));
+        }
+    CHECK(sim::PrologueProgram::searches() == before);
+}
+
+// What a Prologue race makes again at every restart (its session, computer drivers and rules): no search of the program.
+TEST(disc_prologue_race_made_again_without_a_search) {
+    Disc* disc = test::prologue_disc();
+    if (!disc) SKIP("no Prologue disc");
+    const sim::Program first = sim::Program::load(*disc);
+    const u32 before = sim::PrologueProgram::searches();
+    const std::vector<std::string> cars{"impreza_wrc_03", "civic_r_98"};
+    const std::vector<size_t> computer{0, 1};
+    for (int run = 0; run < 3; ++run) {
+        const std::unique_ptr<sim::Session> session = sim::Session::open(*disc, "tsukuba", cars);
+        const std::unique_ptr<sim::ai::Field> field = sim::ai::Field::open(*disc, "tsukuba", *session, computer);
+        CHECK(session->prologue_rules() && field);
+        CHECK(sim::race_rules(Bytes(0x100), sim::Program::load(*disc)).penalty_cap == sim::kProloguePenaltyCap);
+    }
+    CHECK(sim::PrologueProgram::searches() == before);
 }

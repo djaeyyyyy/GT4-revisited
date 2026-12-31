@@ -21,14 +21,17 @@ u32 crc32(ByteSpan data);
 // (tried when reading, after the console's way fails a file's check).
 enum class Product : u8 { Console, Exact };
 
+// A 32-bit draw as the program's float in [0, 1) times n, whole: the top 24 significant bits
+// of the draw over 2^32 (single precision, toward zero), times n on the EE's multiplier (the
+// chopped product or, now and then, one below it), then truncated.
+u32 draw_below(u32 draw, u32 n, Product how = Product::Console);
+
 // MT19937, 32 bit, seeded as the standard init_genrand.
 class Mt19937 {
 public:
     explicit Mt19937(u32 seed);
     u32 next();
-    // The draw as the program's float in [0, 1) times n, whole: the top 24 significant bits
-    // of the draw over 2^32 (single precision, toward zero), times n on the EE's multiplier (the
-    // chopped product or, now and then, one below it), then truncated.
+    // The next draw as a number below n (draw_below).
     u32 below(u32 n, Product how = Product::Console);
 
 private:

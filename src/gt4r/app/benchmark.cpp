@@ -32,38 +32,11 @@ Value str(std::string v) { return Value::of_string(std::move(v)); }
 Value boolean(bool v) { return Value::parse(v ? "true" : "false"); }
 Value empty_array() { return Value::parse("[]"); }
 
-const char* car_detail_name(settings::CarDetail d) {
-    switch (d) {
-    case settings::CarDetail::Original: return "original";
-    case settings::CarDetail::High: return "high";
-    case settings::CarDetail::Full: return "full";
-    }
-    return "original";
-}
-
 const char* smoke_name(settings::SmokePicture s) {
     switch (s) {
     case settings::SmokePicture::Automatic: return "auto";
     case settings::SmokePicture::Full: return "full";
     case settings::SmokePicture::Smaller: return "smaller";
-    }
-    return "auto";
-}
-
-const char* reflection_method_name(settings::CarReflections r) {
-    switch (r) {
-    case settings::CarReflections::Automatic: return "auto";
-    case settings::CarReflections::PerPixel: return "pixel";
-    case settings::CarReflections::PerTriangle: return "triangle";
-    }
-    return "auto";
-}
-
-const char* scenery_sort_name(settings::ScenerySort s) {
-    switch (s) {
-    case settings::ScenerySort::Automatic: return "auto";
-    case settings::ScenerySort::On: return "on";
-    case settings::ScenerySort::Off: return "off";
     }
     return "auto";
 }
@@ -93,14 +66,14 @@ Value video_json(const settings::Video& v) {
     o.set("texture_compression", boolean(v.texture_compression));
     o.set("render_scale", v.render_scale ? num(*v.render_scale) : str("auto"));
     o.set("dynamic_resolution", boolean(v.dynamic_resolution));
-    o.set("car_detail", v.car_detail ? str(car_detail_name(*v.car_detail)) : str("auto"));
+    o.set("car_detail", v.car_detail ? str(gt3r::render::car_detail_word(*v.car_detail)) : str("auto"));
     o.set("generate_mod_lods", boolean(v.generate_mod_lods));
     o.set("draw_distance", str(v.draw_distance == settings::DrawDistance::Unlimited ? "unlimited" : "original"));
     o.set("showroom_wheels", boolean(v.showroom_wheels));
     o.set("sharp_menu_models", boolean(v.sharp_menu_models));
     o.set("smoke_picture", str(smoke_name(v.smoke_picture)));
-    o.set("car_reflection_method", str(reflection_method_name(v.car_reflections)));
-    o.set("scenery_sort", str(scenery_sort_name(v.scenery_sort)));
+    o.set("car_reflection_method", str(gt3r::render::car_reflections_word(v.car_reflections)));
+    o.set("scenery_sort", str(gt3r::render::scenery_sort_word(v.scenery_sort)));
     o.set("gamma", num(v.gamma));
     o.set("aspect", str(v.aspect == gt3r::platform::Aspect::Wide      ? "16:9"
                         : v.aspect == gt3r::platform::Aspect::Classic ? "4:3"

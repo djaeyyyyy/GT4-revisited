@@ -48,18 +48,11 @@ struct CinemaEnvConfig {
         return cfg;
     }
 
-    void apply(gt3r::render::CinemaOptions& c, bool overwrite_tiers) const {
-        if (overwrite_tiers) {
-            c.tier1 = tier1;
-            c.tier2 = tier2;
-            c.tier3 = tier3;
-            c.tier4 = tier4;
-        } else {
-            if (tier1) c.tier1 = true;
-            if (tier2) c.tier2 = true;
-            if (tier3) c.tier3 = true;
-            if (tier4) c.tier4 = true;
-        }
+    void apply(gt3r::render::CinemaOptions& c) const {
+        c.tier1 = tier1;
+        c.tier2 = tier2;
+        c.tier3 = tier3;
+        c.tier4 = tier4;
         if (!bloom) c.bloom = false;
         if (!tonemap) c.tonemap = false;
         if (!auto_exposure) c.auto_exposure = false;
@@ -77,6 +70,11 @@ struct CinemaEnvConfig {
 };
 }
 
+CinemaEnvSwitches cinema_env_switches() {
+    const CinemaEnvConfig& c = CinemaEnvConfig::get();
+    return {c.active, c.tier2, c.tier3, c.tier4, !c.dyn_lights, !c.shadows, !c.volumetric_spray};
+}
+
 ReplayEffectSettings ReplayEffectSettings::load(const gt3r::IniDocument& config) {
     ReplayEffectSettings s;
     auto word = [&](const char* key, const char* otherwise) { return gt3r::to_lower(config.get("video", key).value_or(otherwise)); };
@@ -84,7 +82,6 @@ ReplayEffectSettings ReplayEffectSettings::load(const gt3r::IniDocument& config)
     s.vignette = word("replay_vignette", "on") != "off";
     const std::string mb = word("replay_trail", "on");
     s.motion_blur = mb == "off" ? MotionBlur::Off : mb == "trail" ? MotionBlur::Trail : MotionBlur::Shutter;
-    s.trail = s.motion_blur != MotionBlur::Off;
     const std::string dof = word("depth_of_field", "high");
     s.depth_of_field = dof == "off" ? DepthOfField::Off : dof == "standard" ? DepthOfField::Standard : DepthOfField::High;
     const std::string ls = word("lighting_shading", "original");
@@ -167,7 +164,7 @@ void ReplayEffects::apply(gt3r::render::DrawOptions& o, const ViewPose& pose, co
     // GT4R_CINEMA (for checks and measurements) sets the tiers in place of the settings: its digits 1 to 4, or "all";
     // words such as "nobloom" or "nospray" turn single passes off (CinemaEnvConfig).
     if (const auto& env = CinemaEnvConfig::get(); env.active) {
-        env.apply(o.cinema, true);
+        env.apply(o.cinema);
         if (o.cinema.tier2 && env.motion_blur) o.cinema.motion_blur = true;
         if (o.cinema.tier2 && env.bokeh_dof && view.replay) {
             o.cinema.bokeh_dof = true;

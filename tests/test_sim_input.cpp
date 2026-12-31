@@ -15,16 +15,6 @@
 
 using namespace gt4r;
 
-namespace {
-
-Disc* full_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
-} // namespace
-
 TEST(sim_input_frame_and_mail) {
     u8 b[32];
     for (u32 k = 0; k < 32; ++k) b[k] = u8(0x11 * k + 3);
@@ -48,7 +38,7 @@ TEST(sim_input_frame_and_mail) {
 }
 
 TEST(sim_input_tables_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb sdb = diff::open_db(*disc);
     diff::Ee ee;
@@ -88,7 +78,7 @@ TEST(sim_input_tables_equal) {
 }
 
 TEST(sim_input_step_routines_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The program's own race step with the phase and each of its routines run in place at every call: an ordinary box (the
     // NSX) through every variation of GT4R_INPUT_VARY (controller kinds 0, 2, 3, 4, 6, digital and analog axes, the pedal

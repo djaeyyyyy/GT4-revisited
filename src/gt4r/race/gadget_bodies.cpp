@@ -57,8 +57,8 @@ void cap_turn(GadgetBodies::Body& b) {
 
 // 0x3E3840: an impulse at hull point r (body frame) along the course-space normal n: restitution 0.25
 // (none when the point moves slower than 0.9 m/s), friction 0.5 of the impulse, at most the point's
-// sliding speed. Returns false when the point already leaves.
-bool road_impulse(GadgetBodies::Body& b, const Gadgets::Kind& k, const V& r, const V& n) {
+// sliding speed. None when the point already leaves.
+void road_impulse(GadgetBodies::Body& b, const Gadgets::Kind& k, const V& r, const V& n) {
     const float inv_m = 1.0f / k.mass;
     const V nb = to_body(b.rot, n);
     const V rn = cross(r, nb);
@@ -67,7 +67,7 @@ bool road_impulse(GadgetBodies::Body& b, const Gadgets::Kind& k, const V& r, con
     const V vp = add(to_world(b.rot, cross(vec(b.omega), r)), b.vel);
     const float e = dot(vp, vp) < 0.81f ? 0.0f : 0.25f;
     const float j = -(e + 1) * dot(n, vp) / kk;
-    if (j < 0) return false;
+    if (j < 0) return;
     const float dv = j * inv_m;
     b.hits += j;
     const V vt = sub(vp, mul(n, dot(n, vp)));
@@ -80,7 +80,6 @@ bool road_impulse(GadgetBodies::Body& b, const Gadgets::Kind& k, const V& r, con
     b.omega[0] += (j * rn.x - fm * tb.x) / k.inertia[0];
     b.omega[1] += (j * rn.y - fm * tb.y) / k.inertia[1];
     b.omega[2] += (j * rn.z - fm * tb.z) / k.inertia[2];
-    return true;
 }
 
 struct CarPlanes {
@@ -180,6 +179,7 @@ void GadgetBodies::reset(const Gadgets& g) {
         }
         bodies_.push_back(b);
     }
+    hull_cache_.assign(bodies_.size(), {});
 }
 
 void GadgetBodies::reset(const Gadgets& g, const course::Runway& road) {
@@ -196,8 +196,12 @@ unsigned GadgetBodies::step(const Gadgets& g, const course::Runway& road, std::s
     std::vector<CarPlanes> planes;
     planes.reserve(cars.size());
     for (const Car& c : cars) planes.push_back(car_planes(c));
-    const std::vector<std::pair<u32, u32>> walls = road.wall_segments();
-    for (Body& b : bodies_) {
+    const auto& grid = road.wall_grid;
+    const bool indexed = grid.wall_vertices == road.wall_vertices.size() && !grid.start.empty();
+    std::vector<std::pair<u32, u32>> fallback;
+    bool built = false;
+    for (size_t bi = 0; bi < bodies_.size(); ++bi) {
+        Body& b = bodies_[bi];
         if (b.removed) continue;
         const Gadgets::Kind& k = g.kinds[size_t(b.kind)];
         b.hits = 0;
@@ -242,16 +246,27 @@ unsigned GadgetBodies::step(const Gadgets& g, const course::Runway& road, std::s
             b.pos = add(b.pos, mul(b.vel, dt));
             b.vel.y += (-k.mass * kGravity) * (1.0f / k.mass) * dt;
         }
-        b.rot = Gadgets::rotation(b.angles);
-        // The hull's points in course space (0x3E3458).
-        std::array<V, 8> pts{};
-        for (size_t i = 0; i < n; ++i) pts[i] = add(b.pos, to_world(b.rot, k.hull[i]));
+        // The hull's points in course space (0x3E3458). Reuse only a resting pose.
+        CachedHull& hull = hull_cache_[bi];
+        auto& pts = hull.pts;
+        if (!resting || !hull.valid) {
+            b.rot = Gadgets::rotation(b.angles);
+            for (size_t i = 0; i < n; ++i) pts[i] = add(b.pos, to_world(b.rot, k.hull[i]));
+            hull.valid = resting;
+        }
         if (!resting) {
             // The walls between where it was and is (0x395A38 -> 0x3E26D0 -> 0x3E44E8): the first one met.
             const float r = k.radius;
             const float x0 = std::min(old_pos.x, b.pos.x) - r, x1 = std::max(old_pos.x, b.pos.x) + r;
             const float z0 = std::min(old_pos.z, b.pos.z) - r, z1 = std::max(old_pos.z, b.pos.z) + r;
-            for (const auto& [ia, ib] : walls) {
+            const bool use_grid = indexed && std::isfinite(x0) && std::isfinite(z0) && std::isfinite(x1) &&
+                                  std::isfinite(z1) && x0 <= x1 && z0 <= z1;
+            std::span<const u32> candidates;
+            if (use_grid) candidates = grid.candidates(x0, z0, x1, z1, wall_cand_);
+            else if (!built) fallback = road.wall_segments(), built = true;
+            const size_t count = use_grid ? candidates.size() : fallback.size();
+            for (size_t j = 0; j < count; ++j) {
+                const auto [ia, ib] = use_grid ? grid.segments[candidates[j]] : fallback[j];
                 const course::Runway::WallVertex &wa = road.wall_vertices[ia], &wb = road.wall_vertices[ib];
                 if (wa.tag & 0x20000) continue; // (+0x0E bit 1: not a wall bodies meet)
                 if (std::max(wa.pos.x, wb.pos.x) < x0 || std::min(wa.pos.x, wb.pos.x) > x1 || std::max(wa.pos.z, wb.pos.z) < z0 ||
@@ -364,6 +379,7 @@ unsigned GadgetBodies::step(const Gadgets& g, const course::Runway& road, std::s
             b.vel = add(b.vel, mul(fn, j * (1.0f / k.mass)));
             b.omega[0] += j * rn.x / I15[0], b.omega[1] += j * rn.y / I15[1], b.omega[2] += j * rn.z / I15[2];
             b.hits += j;
+            hull.valid = false;
             b.contact = {}; // (0x3E29C8: woken)
             if (c < 32) hits |= 1u << c;
             ++contacts_[c];

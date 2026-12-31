@@ -264,29 +264,56 @@ Code: `mod_cars.*` (the files: docs/PLAYING.md "Mod cars"; the menus' lists: `sr
 - The donor's rows the car names are its sets (the `DEFAULT_PARTS` row its `GENERIC_CAR` row names; `df_pt_`, `df_pt_sim_`,
   `df_pt_d_`, `df_pt_s_<donor>`) and the parts that fit it (its `CARS/` file). Of `BRAKE`, `SUSPENSION`, `CHASSIS`,
   `RACINGMODIFY`, `FRONTTIRE`, `REARTIRE` every one is cloned (the shop's parts take the car's weight, tires and treads too);
-  of `ENGINE`, `DRIVETRAIN`, `GEAR`, `LSD`, `STEER`, `BRAKECONTROLLER` the stock rows (the last three only for the file's
-  `[raw.*]`: the differential, steering lock and brake balance range as sold). `[raw.<TABLE>.all]` or
+  of `ENGINE`, `DRIVETRAIN`, `GEAR` the stock rows; of `LSD`, `STEER`, `BRAKECONTROLLER` and the tune shops' engine and
+  driveline tables (8, 13 .. 23, 27, 28) the stock rows only for the file's `[raw.*]`, and `TURBINEKIT`'s for its aspiration. `[raw.<TABLE>.all]` or
   `[raw.<TABLE>.<n>]` also clones that table's shop parts, keeping each one's values unless explicitly overridden. A stock
   part cloned is the clone in the `CARS/` file too, so fitting stock again fits the car's own. The
-  other tables' rows (the shop's parts by percent, the aids,
-  compounds and sizes) stay the donor's. Labels are the donor's with its label replaced by the car's (`ch_<car>_a`).
-- The values written: `CHASSIS` the dimensions and weight (+0x00 .. +0x0D), front weight, the yaw inertia scaled as
-  mass x (length² + width²), the center of gravity's term by the height, the widths across the tires and the wheels' tops
+  other tables' rows stay the donor's unless the car changes their prices or its tire compounds and sizes.
+  Labels are the donor's with its label replaced by the car's (`ch_<car>_a`).
+- `[parts]` resolves upgrade names to table and category pairs. The loader fills gaps from the optional parts donor
+  before cloning. `[parts.prices]` gives a changed part its own row with the price written at the same offset and width
+  the shop reads. `stock` selects the final row codes for the car's `DEFAULT_PARTS` sets before the shop filters run.
+  A car can therefore come with a part that the shop does not sell. For a part cloned only to change its price,
+  the row ID uses the category so pricing a different stage later cannot renumber it in a save.
+  The dirt and snow sets keep their own tires. When the shop omits those tires, a race can still fit the pair
+  from the corresponding set. A pit stop can replace a fitted compound even when absent from the shop.
+  The `CARS/` list stays in table order and retains each entry's trailing bytes. The format uses no extra factory slots.
+- The `[powertrain]` key `aspiration` sets the car's factory induction system. The stock `TURBINEKIT` row
+  stores the boost cap and two stages at +0x09 .. +0x0F. A car without a turbo has zero boost. A turbo donor
+  keeps its boost settings unless overridden. A new or overridden turbo uses one stage whose peak equals
+  the cap, so the conversion from raw to capped boost preserves the supplied torque curve.
+  `GENERIC_CAR` +0x17 is 1 for a factory supercharger. The 19 supercharged disc cars have no separate
+  `SUPERCHARGER` part. The menus' `isTurbo` and `getAspiration`, event entry rules, exhaust sound and
+  boost gauge use these fields.
+- `CHASSIS` +0x1D stores yaw inertia in units of 100 kg·m². The `[body]` key `yaw_inertia` defaults to `legacy`,
+  scaling the donor byte by the ratio of mass × (length² + width²). For `estimated`, the fit to European disc cars is
+  `f = max(18, 13.05 + 0.566 × mass × (length² + width²) / 1200)` in kg and metres. The new byte is
+  `max(18, donor_byte × f(new) / f(donor))`, rounded to the nearest byte and capped at 255. Both modes skip the write
+  for unchanged mass, length and width. `donor` skips it unconditionally. An explicit value in kg·m² sets the byte
+  directly (divide by 100). Raw row edits apply last.
+- `CHASSIS` also stores the dimensions and weight (+0x00 .. +0x0D), front weight, the center of gravity's term
+  scaled by the height, the widths across the tires and the wheels' tops scaled
   by the tires' change; `RACINGMODIFY` the treads (track + twice the wheel offset) and the drag coefficient; `SUSPENSION` the
   spring rates by each axle's load, the ride heights; `BRAKE` the torques by the weight; `ENGINE` the curve (the donor's
   scaled, or the file's), the catalog power and torque and their speeds' texts, the limits, idle, output factor, sound
   number and texts; `DRIVETRAIN` the layout, a four wheel drive system the disc's four wheel drive cars have most when the
-  car becomes one, the front share; `GEAR` the ratios as written (a box of steps), reverse, the final drive; the tires'
+  car becomes one, the front share; `GEAR` the ratios as written (a box of steps), reverse, the final drive (with a range
+  on a racing gearbox, +0x22 = 3, alone: the donor's moved by halves until the car's is 0.3 inside it), and on a box with a slider
+  (+0x25, the donor's or `[raw.GEAR]`'s) the slider's default at the top gear's speed at the rev limit: `sim::computed_gears` gives
+  the written ratios there and moves them elsewhere as the program's generator moves its own; the tires'
   `TIRESIZE` row (the disc's of that size, else a new one) and copies of the stock tires' compounds with the grip scaled.
 - Its own: a `GENERIC_CAR` row (the donor's with its set, price, year, maker with the maker's country and the brand
-  (+0x10) most of the maker's cars have, category, for sale),
+  (+0x10) most of the maker's cars have, category, for sale, and whether the last paint is kept back (+0x12
+  bit 1): never with `[paints]`, else as the body car's),
   new `DEFAULT_PARTS` sets, `CAR_NAME_<language>` rows (the name in each language's pool), `CAR_VARIATION_<language>` rows
   naming a new paint group, which is the body car's `VARIATION<language>` rows with the box and frontal area scaled, under
   the body car's label (so the car's model files are the body car's), the donor's `ARCADEINFO_NORMAL` row with its dirt and
-  snow `ENEMY_CARS` rows made the car's, the donor's `TUNER_LIST` row, and a `CARS/` file of the donor's parts (its clones
+  snow `ENEMY_CARS` rows made the car's, a `TUNER_LIST` row under the car's own number, as `canTune` reads it (`[car] tuners`,
+  else the donor's when both are of one brand), and a `CARS/` file of the donor's parts (its clones
   in their places).
 - `[paints]` (a body of its own's): the paint group's rows are one per paint, the body car's first row as the pattern, +0x04
-  the paint's number + 1, +0x0C its name (each language's pool), +0x24 its color (one color).
+  the paint's number + 1, +0x0C its name (each language's pool), +0x24 through +0x33 its four chip words.
+  A present word holds R, G, B and 1. Unused words are zero. An explicit `[chips]` swatch leaves the model's tint alone.
 - The body: not in the tables. The race and the menus draw the body car's model (`race/mod_car_body.*`): stretched from the
   body car's length, wheelbase, height (its stock `CHASSIS`) and width (its paints' box) to the car's, or a body of the mod's
   own (the engine's glTF loader) in its place.

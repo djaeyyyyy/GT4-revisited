@@ -3,8 +3,9 @@
 
 #include "gt4r/race/strobe.h"
 
+#include "base/config.h"
+
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -20,11 +21,6 @@ using Value = StrobePlayer::Value;
 using Movie = StrobeMovie;
 
 namespace {
-
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
 
 const std::string kKeyObject = "\x01Key";
 
@@ -110,7 +106,6 @@ struct StrobePlayer::Impl {
     int key_code = 0;
     float clock = 0;
     bool smooth = false;
-    StrobePlayer* self = nullptr;
 
     // ---- the stage
 
@@ -207,9 +202,9 @@ struct StrobePlayer::Impl {
     // ---- names
 
     Clip* child_named(Clip& c, const std::string& name) {
-        const std::string want = lower(name);
+        const std::string want = gt3r::to_lower(name);
         for (auto& [i, ch] : c.children)
-            if (lower(ch->name) == want) return ch.get();
+            if (gt3r::to_lower(ch->name) == want) return ch.get();
         return nullptr;
     }
     static Value clip_value(Clip* c) {
@@ -240,7 +235,7 @@ struct StrobePlayer::Impl {
             }
             return v;
         }
-        const std::string n = lower(name);
+        const std::string n = gt3r::to_lower(name);
         if (n == "_root") return clip_value(root.get());
         if (n == "this") return clip_value(f.target);
         if (n == "_parent") return clip_value(f.target ? f.target->parent : nullptr);
@@ -253,7 +248,7 @@ struct StrobePlayer::Impl {
         return {};
     }
     void set_variable(Frame& f, const std::string& name, const Value& v) {
-        const std::string n = lower(name);
+        const std::string n = gt3r::to_lower(name);
         if (const auto it = f.locals.find(n); it != f.locals.end()) {
             it->second = v;
             return;
@@ -276,17 +271,17 @@ struct StrobePlayer::Impl {
     Value get_member(const Value& o, const std::string& name) {
         if (o.kind == Value::String && o.s == kKeyObject) { // (the Key object's codes)
             static const std::map<std::string, int> kCodes{{"left", 0x25}, {"up", 0x26}, {"right", 0x27}, {"down", 0x28}, {"space", 0x20}, {"enter", 0x0D}, {"escape", 0x1B}, {"shift", 0x10}};
-            const auto it = kCodes.find(lower(name));
+            const auto it = kCodes.find(gt3r::to_lower(name));
             return it != kCodes.end() ? Value::number(it->second) : Value{};
         }
         if (o.kind == Value::ArrayRef && o.array) {
-            if (lower(name) == "length") return Value::number(double(o.array->size()));
+            if (gt3r::to_lower(name) == "length") return Value::number(double(o.array->size()));
             const double at = Value::string(name).to_number();
             return at >= 0 && at < double(o.array->size()) ? (*o.array)[size_t(at)] : Value{};
         }
         if (o.kind != Value::ClipRef || !o.clip) return {};
         Clip& c = *o.clip;
-        const std::string n = lower(name);
+        const std::string n = gt3r::to_lower(name);
         if (n == "_x" || n == "_y") return Value::number(place_in(c, n == "_x"));
         if (n == "_name") return Value::string(c.name);
         if (n == "_parent") return clip_value(c.parent);
@@ -308,12 +303,12 @@ struct StrobePlayer::Impl {
         }
         if (o.kind != Value::ClipRef || !o.clip) return;
         Clip& c = *o.clip;
-        if (c.kind == Clip::TextClip && lower(name) == "text") c.text = v.to_string();
-        else if (lower(name) == "_visible") c.visible = v.truthy();
-        else if (lower(name) == "_x" || lower(name) == "_y") { // (not a number: left as it was)
-            if (const double at = v.to_number(); !std::isnan(at)) (lower(name) == "_x" ? c.set_x : c.set_y) = float(at);
+        if (c.kind == Clip::TextClip && gt3r::to_lower(name) == "text") c.text = v.to_string();
+        else if (gt3r::to_lower(name) == "_visible") c.visible = v.truthy();
+        else if (gt3r::to_lower(name) == "_x" || gt3r::to_lower(name) == "_y") { // (not a number: left as it was)
+            if (const double at = v.to_number(); !std::isnan(at)) (gt3r::to_lower(name) == "_x" ? c.set_x : c.set_y) = float(at);
         }
-        else c.vars[lower(name)] = v;
+        else c.vars[gt3r::to_lower(name)] = v;
     }
 
     int frame_of(Clip& c, const Value& v) {
@@ -329,12 +324,12 @@ struct StrobePlayer::Impl {
         if (fn.kind != Value::FunctionRef || !fn.fn) return {};
         const Function& f = *fn.fn;
         std::map<std::string, Value> locals;
-        for (size_t i = 0; i < f.params.size(); ++i) locals[lower(f.params[i])] = i < args.size() ? args[i] : Value{};
+        for (size_t i = 0; i < f.params.size(); ++i) locals[gt3r::to_lower(f.params[i])] = i < args.size() ? args[i] : Value{};
         return run(*f.code, f.start, f.end, self_clip ? self_clip : f.scope, &locals, f.pool);
     }
 
-    Value call_method(Frame& fr, const Value& obj, const std::string& name, const std::vector<Value>& args) {
-        const std::string n = lower(name);
+    Value call_method(const Value& obj, const std::string& name, const std::vector<Value>& args) {
+        const std::string n = gt3r::to_lower(name);
         if (obj.kind == Value::String && obj.s == kKeyObject) return n == "getcode" ? Value::number(key_code) : Value{};
         if (obj.kind == Value::ArrayRef && obj.array) {
             if (n == "push") obj.array->insert(obj.array->end(), args.begin(), args.end());
@@ -364,7 +359,6 @@ struct StrobePlayer::Impl {
             if (n == "stop") return c.playing = false, Value{};
             if (const auto it = c.vars.find(n); it != c.vars.end() && it->second.kind == Value::FunctionRef) return call(it->second, &c, args);
         }
-        (void)fr;
         return host ? host(name, args) : Value{};
     }
 
@@ -376,8 +370,7 @@ struct StrobePlayer::Impl {
         return a.to_number() == b.to_number();
     }
     static bool strict_equal(const Value& a, const Value& b) {
-        const auto ka = a.kind == Value::Bool ? Value::Number : a.kind, kb = b.kind == Value::Bool ? Value::Number : b.kind;
-        if (a.kind != b.kind && !(ka == kb && a.kind != Value::Bool && b.kind != Value::Bool)) return false;
+        if (a.kind != b.kind) return false;
         return loose_equal(a, b);
     }
 
@@ -477,7 +470,7 @@ struct StrobePlayer::Impl {
                 const Value name = pop(), obj = pop();
                 const std::vector<Value> args = pop_args();
                 if (name.kind == Value::Undefined || name.to_string().empty()) st.push_back(call(obj, target, args));
-                else st.push_back(call_method(f, obj, name.to_string(), args));
+                else st.push_back(call_method(obj, name.to_string(), args));
                 break;
             }
             case 0x81: if (target && len >= 2) go(*target, int(code[body] | code[body + 1] << 8), false); break;
@@ -540,7 +533,7 @@ struct StrobePlayer::Impl {
                 Value v;
                 v.kind = Value::FunctionRef, v.fn = fn;
                 if (name.empty()) st.push_back(v);
-                else if (target) target->vars[lower(name)] = v;
+                else if (target) target->vars[gt3r::to_lower(name)] = v;
                 pc = fn->end;
                 continue;
             }
@@ -658,7 +651,7 @@ struct StrobePlayer::Impl {
     }
     bool under_default(const Clip* c) {
         for (; c; c = c->parent)
-            if (lower(c->name) == "default") return true;
+            if (gt3r::to_lower(c->name) == "default") return true;
         return false;
     }
     void conditions(Clip& button, u16 mask) {
@@ -746,7 +739,6 @@ struct StrobePlayer::Impl {
         d.clip[0] = clip.x0, d.clip[1] = clip.y0, d.clip[2] = clip.x1, d.clip[3] = clip.y1;
     }
 
-    void draw(const Clip& c, const float* m, const float* mul, const float* add, std::vector<Draw>& out) const { draw(c, m, mul, add, out, ClipBox{}); }
     void draw(const Clip& c, const float* m, const float* mul, const float* add, std::vector<Draw>& out, const ClipBox& outer) const {
         if (!c.visible) return;
         if (c.kind == Clip::ButtonClip) {
@@ -781,8 +773,7 @@ struct StrobePlayer::Impl {
             if (t.clip != 0) { // a mask: its shape's box, in this track's place, for the tracks above up to its depth
                 within = outer;
                 float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-                if (t.kind != Movie::kSprite && t.kind != Movie::kButton && t.kind != Movie::kText && t.kind != Movie::kExternal &&
-                    t.kind == 0 && size_t(t.index) < movie->shapes.size()) {
+                if (t.kind == 0 && size_t(t.index) < movie->shapes.size()) {
                     const Movie::Shape& sh = movie->shapes[t.index];
                     const float px[2] = {sh.x0, sh.x1}, py[2] = {sh.y0, sh.y1};
                     x0 = y0 = 1e9f, x1 = y1 = -1e9f;
@@ -818,9 +809,12 @@ struct StrobePlayer::Impl {
                 set_clip(d, clip);
                 out.push_back(std::move(d));
             } else if (t.kind == 0 && size_t(t.index) < movie->shapes.size()) { // (kind 1: a morph shape, none in these movies)
+                std::string owner;
+                for (const Clip* k = c.name.empty() ? nullptr : &c; k && k->parent; k = k->parent)
+                    if (!k->name.empty()) owner = k->name + (owner.empty() ? "" : "." + owner);
                 for (const Movie::Shape::Group& g : movie->shapes[t.index].groups) {
                     Draw d;
-                    d.group = &g;
+                    d.group = &g, d.owner = owner;
                     std::memcpy(d.m, w, sizeof w), std::memcpy(d.mul, wm, sizeof wm), std::memcpy(d.add, wa, sizeof wa);
                     set_clip(d, clip);
                     out.push_back(std::move(d));
@@ -833,7 +827,6 @@ struct StrobePlayer::Impl {
 StrobePlayer::StrobePlayer(std::shared_ptr<const StrobeMovie> movie, Host host) : impl_(std::make_unique<Impl>()) {
     impl_->movie = std::move(movie);
     impl_->host = std::move(host);
-    impl_->self = this;
     restart();
 }
 
@@ -845,7 +838,6 @@ void StrobePlayer::restart() {
     m.focus = nullptr;
     m.gone.clear();
     m.root = std::make_unique<Clip>();
-    m.root->index = 0;
     m.clock = 0, m.pressed = 0;
     m.enter(*m.root);
     m.run_queue();
@@ -937,7 +929,7 @@ bool StrobePlayer::button_box(const std::string& path, float box[4]) const {
 std::vector<StrobePlayer::Draw> StrobePlayer::draw_list() const {
     std::vector<Draw> out;
     const float m[6] = {1, 0, 0, 1, 0, 0}, mul[4] = {1, 1, 1, 1}, add[4] = {0, 0, 0, 0};
-    impl_->draw(*impl_->root, m, mul, add, out);
+    impl_->draw(*impl_->root, m, mul, add, out, Impl::ClipBox{});
     return out;
 }
 
@@ -975,10 +967,6 @@ Value StrobePlayer::variable(const std::string& path) const {
     return impl_->get_variable(f, path);
 }
 
-} // namespace gt4r::race
-
-namespace gt4r::race {
-
 bool StrobePlayer::set(const std::string& path, const std::string& member, const Value& v) {
     Impl::Frame f;
     f.target = impl_->root.get();
@@ -993,12 +981,8 @@ StrobePlayer::Value StrobePlayer::call(const std::string& path, const std::strin
     f.target = impl_->root.get();
     const Value o = path.empty() ? Impl::clip_value(impl_->root.get()) : impl_->get_variable(f, path);
     if (o.kind != Value::ClipRef || !o.clip) return {};
-    return impl_->call_method(f, o, method, args);
+    return impl_->call_method(o, method, args);
 }
-
-} // namespace gt4r::race
-
-namespace gt4r::race {
 
 std::vector<std::string> StrobePlayer::tree() const {
     std::vector<std::string> out;

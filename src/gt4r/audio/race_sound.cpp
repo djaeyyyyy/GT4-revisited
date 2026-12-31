@@ -122,7 +122,7 @@ bool RaceSound::add_car(db::SpecDb& db, const std::string& label, const sim::Equ
 bool RaceSound::add_car(const std::string& label, const CarSoundFiles& files) {
     auto s = std::make_unique<CarSound>(vfs_, mixer_, &driver_, library_);
     s->set_mix(mix_);
-    s->share_banks(banks_);
+    s->share_banks(banks_, effect_cache_);
     const bool ok = s->load(files);
     if (!ok) LOG_WARN("Race sound: no engine sound for %s", label.c_str());
     cars_.push_back(std::move(s));
@@ -133,7 +133,7 @@ bool RaceSound::add_car(const std::string& label, const CarSoundFiles& files) {
 bool RaceSound::add_car(int sound_id, int variant) {
     auto s = std::make_unique<CarSound>(vfs_, mixer_, &driver_, library_);
     s->set_mix(mix_);
-    s->share_banks(banks_);
+    s->share_banks(banks_, effect_cache_);
     const bool ok = s->load(sound_id, variant);
     cars_.push_back(std::move(s));
     contact_.push_back(0), contact_kind_.push_back(0);

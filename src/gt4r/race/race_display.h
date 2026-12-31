@@ -16,7 +16,8 @@
 namespace gt4r::race {
 
 // The tire diagram's color of a wheel by its wear level (0x3677F8): from a level under -0x3F black, -0x3F
-// .. -1 blue turning green, 0 .. 0x1F green turning yellow, 0x20 .. 0x3F yellow turning red, 0x40 on red.
+// .. -1 blue turning green, 0 .. 0x1F green turning yellow, 0x20 .. 0x3F yellow turning orange, 0x40 .. 0x7F orange
+// turning red.
 // 0xBBGGRR.
 u32 tire_color(int level);
 
@@ -107,8 +108,9 @@ struct DisplayLayout {
 };
 // The single race's layout from the game's program (the unpacked CORE.GT4, `load_address` its
 // first byte's address): the two tables the program applies for a race of the usual kind. They
-// are read at the addresses of the release this was read on (SCUS-97328 v1.01) and checked for
-// the tables' shape; empty when the program is another one.
+// are read at the addresses of the release this was read on (SCUS-97328 v1.01; Europe's the same,
+// the online test's its own, another build's found by their code) and checked for the tables'
+// shape; empty when they are not found or not tables.
 DisplayLayout read_single_race_layout(ByteSpan program, u32 load_address);
 // The single race's layout with the total time (the tables 0x6A09A8 and 0x6A08F0: "Total Time" and the race's time where the best
 // lap is, "Best Lap" and the best lap where the last is), which RaceDisplay::vf34 takes for the race's kind 2 or when the display's
@@ -121,7 +123,7 @@ inline bool total_time_display(int laps, s64 limit_ms) { return laps >= 10 || li
 DisplayLayout read_mode1_layout(ByteSpan program, u32 load_address);
 
 // A two-player half's layout (RaceSplitDisplayBase: the display's kinds 8 and 9): a view above or below (the table 0x6A0DE0, on a
-// canvas 240 high), or one of two side by side (0x6A0FD8, on a canvas 426.667 wide). Empty when the program is another one.
+// canvas 240 high), or one of two side by side (0x6A0FD8, on a canvas 426.667 wide). Empty when the table is not found.
 DisplayLayout read_split_layout(ByteSpan program, u32 load_address, bool side_by_side);
 
 // A total time as display mode 1 writes it: H:MM'SS.mmm.
@@ -135,9 +137,11 @@ struct DialFace {
     std::string picture;   // "rev_8000", "speed_240km"
 };
 // The rev counter's faces and the speedometer's (in km/h, or with `mph` the mph table's), from
-// the same program; empty when the program is another one.
+// the same program; empty when the table is not found.
 std::vector<DialFace> read_rev_faces(ByteSpan program, u32 load_address);
 std::vector<DialFace> read_speed_faces(ByteSpan program, u32 load_address, bool mph);
+// The picture of a license test's best time's word: "JP/best" where the program has that name, else "JP/best_time".
+std::string license_best_word(ByteSpan program);
 const DialFace* pick_face(const std::vector<DialFace>& faces, float value);
 // A dial face's picture set from the first of the disc's race display packs that has it (`read`: a file of the disc by its path). The
 // faces are number rings, the same in every language, but a language's pack may lack some (Japan's disc has all 13 in JP/ and TW/ alone).

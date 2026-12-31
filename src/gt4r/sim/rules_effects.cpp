@@ -21,7 +21,7 @@ void fix_row(u8* r, bool first) {
     if (first) r[8] = 0, r[0x10] = 0, r[0x18] = 0;
     if (r[0x21] >= 0x33) r[0x21] = 0x32;
 }
-// 0x3FA9C0: a pair of bytes kept in order (the first below the second).
+// 0x3FA9C0: a pair of bytes kept in order (the first below the second; but 0xFF and 0 stay).
 void fix_pair(u8& a, u8& b) {
     if (a < b) return;
     if (a == 0xFF) a = b == 0 ? 0xFF : u8(b - 1);

@@ -84,7 +84,6 @@ private:
     std::set<u32> need_probed_;
     u64 need_calls_ = 0, need_equal_ = 0, need_reported_ = 0, need_asked_ = 0;
     int marker_k_ = 0;
-    std::map<int, std::pair<u32, u32>> markers_;
     std::map<int, bool> marker_reported_;
     // (the tire change)
     const sim::Program& program_;

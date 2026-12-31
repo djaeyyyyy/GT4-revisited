@@ -26,14 +26,6 @@ Disc* e2e_disc() {
     return d && sim::Program::load(*d).known() ? d : nullptr;
 }
 
-db::SpecDb::Reader disc_reader(Disc& disc) {
-    gt3r::Volume* vol = &disc.volume();
-    return [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-}
-
 // A race the menus asked for, run for real: the grid the race screen makes (sim::ai::grid_for:
 // the scripts' opponents or the event's pool, the player last), every car with its parts and
 // settings (the player's garage car its own), the event's pace, the computer drivers driving.
@@ -48,7 +40,7 @@ RealRace run_for_real(Disc& disc, const menu::GameState& game, const menu::RaceR
     RealRace out;
     db::SpecDb sdb = sim::ai::open_specdb(disc);
     const sim::Program program = sim::Program::load(disc);
-    const db::RaceEvents events(sdb, disc_reader(disc));
+    const db::RaceEvents events(sdb, test::reader(disc));
     std::vector<sim::ai::FieldCar> cars;
     for (const sim::ai::GridEntry& g : sim::ai::grid_for(events, q, seed)) {
         sim::ai::FieldCar c;
@@ -121,6 +113,15 @@ bool leave_race_menus(Flow& f, Sequence& q) {
     return f.rt->finished() && q.work().take_command() == "COMMAND_EXIT";
 }
 
+// From the title: Arcade Mode, Single Race, World Circuits, Tsukuba, Ford, the Ka, its first paint, OK. The race the menus ask for.
+std::optional<menu::RaceRequest> arcade_ka_race(Flow& f) {
+    f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Right, menu::Key::Right, menu::Key::Accept, menu::Key::Down,
+             menu::Key::Accept});
+    CHECK(f.arcade_car("ka_01"));
+    f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
+    return f.rt->race_request();
+}
+
 } // namespace
 
 // Arcade's single race runs the Options' Race laps (race_laps), not its row's (sample_entry_6: 2): the scripts give no
@@ -132,12 +133,7 @@ TEST(disc_e2e_arcade_race_laps) {
         Flow f(*disc);
         CHECK(f.boot_to_title());
         if (laps) f.rt->game().options["race_laps"] = laps;
-        // Arcade Mode, Single Race, World Circuits, Tsukuba, Ford, the Ka, its first paint, OK.
-        f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Right, menu::Key::Right, menu::Key::Accept, menu::Key::Down,
-                 menu::Key::Accept});
-        CHECK(f.arcade_car("ka_01"));
-        f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
-        const std::optional<menu::RaceRequest> race = f.rt->race_request();
+        const std::optional<menu::RaceRequest> race = arcade_ka_race(f);
         CHECK(race && race->sequence == "single_race" && race->race == "sample_entry_6");
         if (race) CHECK(race->laps == (laps ? laps : 2));
         CHECK(f.rt->game().race.laps == 0); // (the scripts' own, untouched)
@@ -152,18 +148,13 @@ TEST(disc_e2e_arcade_single_race) {
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
     Flow f(*disc);
     CHECK(f.boot_to_title());
-    // Arcade Mode, Single Race, World Circuits, Tsukuba, Ford, the Ka, its first paint, OK.
-    f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept, menu::Key::Right, menu::Key::Right, menu::Key::Accept, menu::Key::Down,
-             menu::Key::Accept});
-    CHECK(f.arcade_car("ka_01"));
-    f.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
-    const std::optional<menu::RaceRequest> race = f.rt->race_request();
+    const std::optional<menu::RaceRequest> race = arcade_ka_race(f);
     CHECK(race && race->sequence == "single_race" && race->course == "tsukuba" && race->car == "ka_01");
     if (!race) return;
     menu::RaceRequest q = *race;
     // The race screen's grid: opponents that are cars, the player last.
     db::SpecDb sdb = sim::ai::open_specdb(*disc);
-    const db::RaceEvents events(sdb, disc_reader(*disc));
+    const db::RaceEvents events(sdb, test::reader(*disc));
     const std::vector<sim::ai::GridEntry> grid = sim::ai::grid_for(events, q, 1);
     CHECK(grid.size() == size_t(q.max_entry) && grid.back().player && grid.back().car == "ka_01");
     for (const sim::ai::GridEntry& g : grid) CHECK(!g.car.empty() && g.car != "nil");
@@ -200,7 +191,6 @@ TEST(disc_e2e_arcade_single_race) {
 TEST(disc_e2e_gt_mode_real_race) {
     Disc* disc = e2e_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string dir = (std::filesystem::temp_directory_path() / "gt4r-test-e2e").string();
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);

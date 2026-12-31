@@ -19,10 +19,7 @@ TEST(disc_arcade_difficulty_sets_no_driver) {
     CHECK(f.boot_to_title());
     script::Vm& vm = f.rt->vm();
     db::SpecDb sdb = sim::ai::open_specdb(*disc);
-    const db::RaceEvents events(sdb, [disc](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = disc->volume().find(path);
-        return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
-    });
+    const db::RaceEvents events(sdb, test::reader(*disc));
     int with = 0, total = 0, differ = 0;
     for (const db::CarEntry& c : sdb.cars()) {
         ++total;
@@ -58,11 +55,11 @@ TEST(disc_arcade_difficulty_sets_no_driver) {
     const std::optional<db::RaceEvent> e6 = events.event("sample_entry_6");
     CHECK(e6.has_value());
     if (e6) {
-        for (int k = 0; k < 4; ++k) CHECK(e6->ai_throttle[size_t(k)] % 100 == 0 && e6->ai_brake[size_t(k)] % 100 == 0 && e6->ai_corner[size_t(k)] % 100 == 0);
+        const auto neutral = [](u8 v) { return v == 0 || v == 100; }; // (0 reads as 100 %)
+        for (int k = 0; k < 4; ++k) CHECK(neutral(e6->ai_throttle[size_t(k)]) && neutral(e6->ai_brake[size_t(k)]) && neutral(e6->ai_corner[size_t(k)]));
         CHECK(e6->slow_pct == 0 && e6->fast_pct == 0); // (no rubber band)
+        std::printf("  sample_entry_6: grid %d laps %d start %d t%d b%d c%d\n", e6->grid, e6->laps, e6->bytes[0x40], e6->ai_throttle[0], e6->ai_brake[0], e6->ai_corner[0]);
     }
-    if (const std::optional<db::RaceEvent> e = events.event("sample_entry_6"))
-        std::printf("  sample_entry_6: grid %d laps %d start %d t%d b%d c%d\n", e->grid, e->laps, e->bytes[0x40], e->ai_throttle[0], e->ai_brake[0], e->ai_corner[0]);
 }
 
 // Prologue's arcade lists Quick race reads (main::prologue's ArcadeCarList, ArcadeCourseList; its dirt race and prefix).
@@ -77,9 +74,10 @@ TEST(disc_prologue_arcade_lists) {
     const Value cars = vm.attribute(vm.lookup("main::prologue::ArcadeCarList"), "car_list");
     const Value crs = vm.attribute(vm.lookup("main::prologue::ArcadeCourseList"), "crs_list");
     CHECK(cars.items() && cars.items()->size() > 10 && crs.items() && crs.items()->size() >= 3);
-    CHECK(!vm.lookup("main::prologue::DIRT_RACECODE").to_string().empty() && !vm.lookup("main::prologue::DIRT_PREFIX").to_string().empty());
+    const Value dirt = vm.lookup("main::prologue::DIRT_RACECODE"), prefix = vm.lookup("main::prologue::DIRT_PREFIX");
+    CHECK(!dirt.as_string().empty() && !prefix.as_string().empty());
     std::printf("  cars %zu courses %zu dirt %s prefix %s\n", cars.items() ? cars.items()->size() : 0, crs.items() ? crs.items()->size() : 0,
-                vm.lookup("main::prologue::DIRT_RACECODE").to_string().c_str(), vm.lookup("main::prologue::DIRT_PREFIX").to_string().c_str());
+                dirt.to_string().c_str(), prefix.to_string().c_str());
     if (cars.items() && !cars.items()->empty()) {
         const Value& c = (*cars.items())[0];
         std::printf("  car %s race %s\n", vm.attribute(c, "car_code").to_string().c_str(), vm.attribute(c, "race_code").to_string().c_str());

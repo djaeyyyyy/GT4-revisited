@@ -37,7 +37,6 @@ constexpr u32 kCounters = 0xCBFC;    // conductor +: each car's start hold count
 bool online_test() { return running_release() == sim::Release::OnlineTest; }
 
 F f(Ee& ee, int r) { return F::raw(ee.fpr[r]); }
-u32 car_a0(Ee& e) { return u32(e.a(0)); }
 
 // Our road of the race's course (the pose's query), opened once.
 struct Road {
@@ -123,8 +122,8 @@ struct SpanRun {
     std::vector<SpanPending> pending;
 };
 SpanRun& run() {
-    static auto* r = new SpanRun; // (kept for the print at exit)
-    return *r;
+    static SpanRun r;
+    return r;
 }
 
 void span_from(Ee& ee, size_t k) {
@@ -136,11 +135,7 @@ void span_from(Ee& ee, size_t k) {
         if (r.race->car(i) == car) index = i;
     if (index < 0) return;
     SpanPending p{k, ee.g32(29), car, index, sim::Record{}, read_image(ee, car), {}};
-    p.mine.car.behaviour = rules::behaviour();
-    load(p.mine, p.before);
-    u8 row[rules::kWheelLayoutSize];
-    ee.read_bytes(da(rules::kWheelLayouts) + rules::kWheelLayoutSize * p.before.params[0x30], row, sizeof row);
-    p.mine.layout = rules::wheel_layout(row);
+    seed_record(ee, p.before, p.mine);
     TapCall call{ee, *r.race, index, p.mine, p.mine.car, *r.inputs, {}};
     s.ours(call);
     p.outs = std::move(call.outs);
@@ -156,15 +151,7 @@ void span_to(Ee& ee, size_t k) {
     ++st.calls;
     const Image after = read_image(ee, p.car);
     bool clean = true;
-    auto note = [&](const std::string& name, double theirs, double ours) {
-        clean = false;
-        auto& [n, example] = st.fields[name];
-        if (n++ == 0) {
-            char text[160];
-            std::snprintf(text, sizeof text, "the program's %.9g, ours %.9g (car %d, call %llu)", theirs, ours, p.index, static_cast<unsigned long long>(st.calls));
-            example = text;
-        }
-    };
+    const auto note = first_differences(st.fields, clean, p.index, st.calls);
     for (const Out& o : p.outs) {
         u32 theirs = 0;
         ee.read_bytes(o.address, reinterpret_cast<u8*>(&theirs), o.size);

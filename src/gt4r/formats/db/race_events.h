@@ -23,7 +23,7 @@ struct RaceEvent {
     int laps = 0;               // +0x43
     int grid = 0;               // +0x3E the cars on the grid, the player's included
     u8 x44 = 0;                 // +0x44 (the race keeps it with the laps) ❓
-    int time_limit = 0;         // +0x18 u16 (getLimitTime) ❓ unit
+    int time_limit = 0;         // +0x18 u16 (getLimitTime): minutes; 0 none
     // +0x76 / +0x78 / +0x7A minutes, +0x77 / +0x79 / +0x7B seconds, +0x1A / +0x1C / +0x1E u16 milliseconds: the gold,
     // silver and bronze times (licenses and missions); 0: none.
     std::array<u32, 3> target_ms{};
@@ -69,6 +69,8 @@ public:
     std::optional<Opponent> opponent(u32 enemy_id) const;
     // An event's pool of opponents (specdb/<set>/RACES/<35, row>), in the file's order; empty without one.
     std::vector<Opponent> pool(const RaceEvent& e) const;
+    // A listed mod grid repeats the pool in file order, including duplicate models.
+    bool listed_grid(const RaceEvent& e) const;
     // The most cars a course takes, the player's included (its COURSE row's +0x11, MCourseData.GetMaxCarNum); 0 unknown.
     int course_cars(const std::string& course) const;
     // The opponents the race draws for `count` places (RaceInformation::vf15, 0x3BB5A8): each place a random

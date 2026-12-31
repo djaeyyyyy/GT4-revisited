@@ -5,22 +5,11 @@
 
 #include "diff.h"
 #include "orig.h"
-#include "gt4r/sim/program.h"
 
 using namespace gt4r;
 
-namespace {
-
-Disc* full_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
-} // namespace
-
 TEST(sim_program_spec_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // Every car's equipment as sold and its spec on paved and loose courses: byte for byte the program's.
     const diff::SpecResult r = diff::run_spec(*disc, false);
@@ -32,7 +21,7 @@ TEST(sim_program_spec_equal) {
 // Gran Turismo 4's converter (sim::convert) against the program's on every car, word by word over the whole block: as
 // sold, and with a computer's car's inputs, a power cap, a worn engine, ballast and the entry's percentages.
 TEST(sim_program_converter_block_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const diff::ParamsResult r = diff::run_params(*disc, false);
     CHECK(r.ran && r.cars > 700 && r.unfinished == 0);
@@ -92,7 +81,7 @@ static void check_garage(Disc& disc) {
 }
 
 TEST(sim_program_garage_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     check_garage(*disc);
 }
@@ -125,7 +114,7 @@ TEST(sim_program_script_ops_equal) {
 }
 
 TEST(sim_program_params_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const diff::ParamsResult r = diff::run_params(*disc, false);
     CHECK(r.ran && r.cars > 700 && r.unfinished == 0);
@@ -175,7 +164,7 @@ TEST(sim_program_params_equal) {
 }
 
 TEST(sim_program_leaves_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The C library's sinf, cosf and tanf are the engine's; atan2f is 2002 Tokyo-Geneva's (rules::behaviour()).
     const diff::LeavesResult r = diff::run_leaves(*disc, false);
@@ -185,7 +174,7 @@ TEST(sim_program_leaves_equal) {
 }
 
 TEST(sim_program_collision_and_road_query_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // Six computer drivers' cars at Grand Canyon (dirt, close walls) for a minute of the program's own race: at every call of
     // its collision step (0x45BB60) ours steps the same bodies on our walls, and at every call of its road query (0x3E5A30)
@@ -203,7 +192,7 @@ TEST(sim_program_collision_and_road_query_equal) {
 }
 
 TEST(sim_program_car_contacts_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // Car-to-car contact made on purpose: six computer drivers' cars at Laguna Seca, every 30th collision step one body pushed
     // at its nearest neighbour by 10 m/s in the program's own record (both steps meet it, and the program's race goes on from
@@ -219,7 +208,7 @@ TEST(sim_program_car_contacts_equal) {
 }
 
 TEST(sim_program_step_routines_equal) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The program's own race step on a drive (a start, the gears, turns, the brakes), with each of our
     // routines run in place at every call and compared field by field: equal at every call, for cars of

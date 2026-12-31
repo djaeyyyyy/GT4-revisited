@@ -45,6 +45,8 @@ struct ProgramTable {
     ByteSpan bytes;   // ours
     bool contains(u32 a) const { return a >= address && a - address < bytes.size(); }
 };
+// The table of `t` (by address, none overlapping the next) holding address `a` (null: none).
+const ProgramTable* table_holding(std::span<const ProgramTable> t, u32 a);
 // Online uses two controller settings for the view in place of the retail heading follower.
 // Its ten bytes are compared with the retail defaults expressed in the Online layout.
 const ProgramTable& online_view_settings();

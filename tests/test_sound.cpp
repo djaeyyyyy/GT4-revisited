@@ -51,14 +51,7 @@ size_t put_text(Bytes& b, const std::string& s) {
     b.push_back(0);
     return at;
 }
-bool throws(const std::function<void()>& f) {
-    try {
-        f();
-    } catch (const FormatError&) {
-        return true;
-    }
-    return false;
-}
+using test::throws;
 
 // A looping square wave as SPU2 sample data: a silent frame, then two frames of one cycle
 // each (28 samples: 1575 Hz at 44.1 kHz).
@@ -497,7 +490,9 @@ TEST(sound_driver_held_notes) {
     p.pan = 0x7F; // 0x7F + 0x40 + 0x40 - 0x80: hard right
     s.driver().set_note(id, p);
     s.advance_seconds(0.5);
-    CHECK(near(hz(s, 0.6, 0.3), kSquareHz / 2, 0.01) == false); // (the left side, which the helper reads, is silent)
+    const std::vector<s16> right(s.pcm.begin() + 1, s.pcm.end()); // (the helper reads every other sample: from 1, the right side)
+    const size_t rate = gt3r::VoiceMixer::kRate;
+    CHECK(near(audio::dominant_frequency(right, size_t(0.6 * rate), size_t(0.3 * rate), 300, 8000), kSquareHz / 2, 0.01));
     CHECK(peak(s.pcm, 0.7, 1.0, 0) == 0 && peak(s.pcm, 0.7, 1.0, 1) > 10000);
     s.driver().note_off(id);
     s.advance_seconds(0.2);
@@ -826,6 +821,7 @@ TEST(sound_menu_music_on_disc) {
         if (gt4) CHECK(menu.music_number() == first + 1);
         // Another group takes over; a fade out ends it.
         CHECK(menu.keep_music(other) && menu.music_group() != (gt4 ? "map" : "gtmenu01"));
+        const int fading = menu.music_number(), other_pieces = int(menu.library().music_pieces(menu.library().music_group(other)).size());
         s.advance_seconds(2.0);
         menu.fade_out_music(0.5f);
         s.advance_seconds(0.4);
@@ -836,6 +832,7 @@ TEST(sound_menu_music_on_disc) {
         CHECK(s.driver().voices() == 0);
         // The group comes back at the piece after the one that was fading (a group of one: the same).
         CHECK(menu.keep_music(other));
+        if (gt4 && other_pieces > 0) CHECK(menu.music_number() == (fading + 1) % other_pieces);
         menu.unload();
         CHECK(menu.music_group().empty());
 

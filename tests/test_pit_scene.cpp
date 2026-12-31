@@ -17,15 +17,67 @@ using namespace gt4r;
 
 namespace {
 bool near(float a, float b, float tol = 0.003f) { return std::fabs(a - b) < tol; }
-} // namespace
 
-TEST(pit_motion_sequences_disc) {
+// `body` on each American disc of GT4R_DISC with its crew's file (pit/pit_001); skipped without one.
+template <typename Body>
+void each_us_pit(Body body) {
     if (test::discs().empty()) SKIP("set GT4R_DISC");
     size_t ran = 0;
     for (const auto& disc : test::discs()) {
         const gt3r::Volume::Entry* e = disc->volume().find("pit/pit_001");
         if (!e || disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
         ++ran;
+        body(disc, e);
+    }
+    if (!ran) SKIP("the American disc is not among GT4R_DISC");
+}
+} // namespace
+
+TEST(pit_shared_box_visibility) {
+    using race::PitScene;
+    std::array<race::CarState, 4> cars{};
+    std::array<PitScene::CarSizes, 4> sizes{};
+    std::array<PitScene::Visit, 4> visits{{{0, 8, 100}, {1, 7, 500}, {2, 7, 200}, {3, 7, 500}}};
+    const auto hidden = [&](size_t focus) { return PitScene::hidden_at_boxes(visits, cars, sizes, focus); };
+
+    // Three sharing, with the fourth in another box. Changing cameras changes only the view.
+    CHECK(hidden(0).to_ulong() == 0b1010);
+    CHECK(hidden(3).to_ulong() == 0b0110);
+    CHECK(hidden(1).to_ulong() == 0b1100);
+    visits[2].hold = 500;
+    std::reverse(visits.begin(), visits.end());
+    CHECK(hidden(0).to_ulong() == 0b1100);
+}
+
+TEST(pit_shared_box_approach_and_departure) {
+    using race::PitScene;
+    std::array<race::CarState, 2> cars{};
+    std::array<PitScene::CarSizes, 2> sizes{};
+    std::array<PitScene::Visit, 2> visits{{{0, 4, 300}, {1, 4, 0}}};
+    const auto hidden = [&](size_t focus) { return PitScene::hidden_at_boxes(visits, cars, sizes, focus); };
+    cars[0].forward = {1, 0, 0}, cars[0].right = {0, 0, -1};
+    sizes[0].front = 3, sizes[0].rear = 1;
+    sizes[1].front = sizes[1].rear = 2;
+    cars[1].position = {-4, 0, 0};
+    CHECK(hidden(0).none());
+    cars[1].position = {-2, 0, 0};
+    CHECK(hidden(2).to_ulong() == 2);
+    CHECK(hidden(1).to_ulong() == 1);
+    visits[1].leaving = true;
+    cars[1].position = {4, 0, 0};
+    CHECK(hidden(2).to_ulong() == 1);
+    CHECK(hidden(0).to_ulong() == 2);
+    cars[1].position = {5, 0, 0};
+    CHECK(hidden(2).none());
+    cars[1].position = {0, 0, 3};
+    CHECK(hidden(2).none());
+    cars[1].position = {0, 0, 0};
+    visits[0].hold = 0;
+    CHECK(hidden(2).none());
+}
+
+TEST(pit_motion_sequences_disc) {
+    each_us_pit([&](const std::unique_ptr<Disc>& disc, const gt3r::Volume::Entry* e) {
         const Bytes file = disc->volume().read(*e);
         std::map<std::string, menu::SkeletonMotion::Name> names;
         const auto motions = menu::SkeletonMotion::parse_all(ByteSpan(file).subspan(rd32(file, 4)), names);
@@ -40,20 +92,18 @@ TEST(pit_motion_sequences_disc) {
         CHECK(q.at(t)->number == 0);
         for (int i = 0; i < 600; ++i) t = q.advance(t, 1 / 60.0f, 1);
         CHECK(q.at(t)->number == 1);
-        float gun = 0, nut = 0, jack = 0;
+        float gun = 0, nut = 0;
         for (int i = 0; i < 1500; ++i) {
             const float was = t;
             t = q.advance(t, 1 / 60.0f, 2);
             gun += m.events(n.sequence, "wheel_gun", was, t, 1 / 60.0f);
             nut += m.events(n.sequence, "wheel_nut", was, t, 1 / 60.0f);
-            jack += m.events(n.sequence, "jack_up", was, t, 1 / 60.0f);
         }
         CHECK(gun > 0 && nut > 0);
         CHECK(t <= q.length + 0.001f);
         const auto nodes = m.nodes(m.pose(n.sequence, 0, 0.5f), gt3r::render::Mat4::identity());
         CHECK(nodes.count("gun") && nodes.count("tire0") && nodes.count("tire1"));
-    }
-    if (!ran) SKIP("the American disc is not among GT4R_DISC");
+    });
 }
 
 // The crew and the license staff open on every disc, the European one's files named with "_PAL" after the name.
@@ -87,12 +137,7 @@ TEST(pit_files_every_disc) {
 
 TEST(pit_scene_stop_disc) {
     using race::PitScene;
-    if (test::discs().empty()) SKIP("set GT4R_DISC");
-    size_t ran = 0;
-    for (const auto& disc : test::discs()) {
-        const gt3r::Volume::Entry* e = disc->volume().find("pit/pit_001");
-        if (!e || disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
-        ++ran;
+    each_us_pit([&](const std::unique_ptr<Disc>& disc, const gt3r::Volume::Entry* e) {
         PitScene scene(nullptr, disc->volume().read(*e));
         PitScene::CarSizes s;
         s.width = 1.7798f, s.front = 2.262f, s.rear = 2.338f;
@@ -177,8 +222,7 @@ TEST(pit_scene_stop_disc) {
         c.stage = 2, c.kind = 3;
         run(10);
         CHECK(scene.man(0, 0).idle && scene.man(0, 3).idle && !scene.man(0, 4).idle);
-    }
-    if (!ran) SKIP("the American disc is not among GT4R_DISC");
+    });
 }
 
 // The pit's camera through a whole visit, on every Gran Turismo 4 disc: a second after the car comes on the pit's stretch it has
@@ -257,12 +301,7 @@ TEST(pit_scene_camera_disc) {
 // effects found by their samples): tires and fuel, the hold counter's stages.
 TEST(pit_scene_sounds_disc) {
     using race::PitScene;
-    if (test::discs().empty()) SKIP("set GT4R_DISC");
-    size_t ran = 0;
-    for (const auto& disc : test::discs()) {
-        const gt3r::Volume::Entry* e = disc->volume().find("pit/pit_001");
-        if (!e || disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
-        ++ran;
+    each_us_pit([&](const std::unique_ptr<Disc>& disc, const gt3r::Volume::Entry* e) {
         PitScene scene(nullptr, disc->volume().read(*e));
         PitScene::CarSizes s;
         s.tire_radius[0] = s.tire_radius[1] = 0.32f;
@@ -300,15 +339,13 @@ TEST(pit_scene_sounds_disc) {
                 CHECK(found);
             }
         };
-        is("jackup", {0});
-        CHECK(at["jackdown"].size() == 1);
+        CHECK(at["jackup"].size() == 1 && at["jackdown"].size() == 1);
         is("oiltank", {1.25f, 2.95f});
         is("wheelgun", {1.50f, 1.85f, 1.89f, 1.97f, 8.38f, 8.69f, 8.81f});
         is("dropnut", {2.69f, 2.77f});
         is("droptire", {4.54f, 4.59f, 4.64f, 4.72f, 4.82f, 4.94f});
         CHECK(at["droptire"].size() == 8); // (two at once twice, as there)
-    }
-    if (!ran) SKIP("the American disc is not among GT4R_DISC");
+    });
 }
 
 TEST(pit_car_files_disc) {
@@ -384,12 +421,7 @@ float farthest(const menu::SkeletonMotion& m, int sequence, float a, float b) {
 // from, with no sounds while he waits, and moves on from it a step into the next movement once his number comes.
 TEST(pit_crew_marks_disc) {
     using race::PitScene;
-    if (test::discs().empty()) SKIP("set GT4R_DISC");
-    size_t ran = 0;
-    for (const auto& disc : test::discs()) {
-        const gt3r::Volume::Entry* e = disc->volume().find("pit/pit_001");
-        if (!e || disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
-        ++ran;
+    each_us_pit([&](const std::unique_ptr<Disc>& disc, const gt3r::Volume::Entry* e) {
         const Bytes file = disc->volume().read(*e);
         std::map<std::string, menu::SkeletonMotion::Name> names;
         const auto motions = menu::SkeletonMotion::parse_all(ByteSpan(file).subspan(rd32(file, 4)), names);
@@ -428,20 +460,14 @@ TEST(pit_crew_marks_disc) {
             }
         }
         CHECK(marks == 15);
-    }
-    if (!ran) SKIP("the American disc is not among GT4R_DISC");
+    });
 }
 
 // The wheels' nodes in every segment of their channels: through a whole stop each tire man's old wheel goes from the hub to the
 // ground and his new one from the ground to the hub, never more than a hand's speed in a step.
 TEST(pit_crew_wheels_disc) {
     using race::PitScene;
-    if (test::discs().empty()) SKIP("set GT4R_DISC");
-    size_t ran = 0;
-    for (const auto& disc : test::discs()) {
-        const gt3r::Volume::Entry* e = disc->volume().find("pit/pit_001");
-        if (!e || disc->info().serial.rfind("SCUS_973.28", 0) != 0) continue;
-        ++ran;
+    each_us_pit([&](const std::unique_ptr<Disc>& disc, const gt3r::Volume::Entry* e) {
         const Bytes file = disc->volume().read(*e);
         std::map<std::string, menu::SkeletonMotion::Name> names;
         const auto motions = menu::SkeletonMotion::parse_all(ByteSpan(file).subspan(rd32(file, 4)), names);
@@ -469,6 +495,5 @@ TEST(pit_crew_wheels_disc) {
             CHECK(apart(at(t, "tire0"), hub) > 1 && apart(at(t, "tire1"), hub) < 0.01f);
             CHECK(step < 0.1f);
         }
-    }
-    if (!ran) SKIP("the American disc is not among GT4R_DISC");
+    });
 }

@@ -35,8 +35,9 @@ TEST(picture_scale_draw_options) {
     CHECK(below.picture_scale == 1.0f && below.fog_color[0] == 0.15f);
     // Scale 1, or an engine without the multiply: nothing changes.
     OptionsWithScale one;
+    one.picture_scale = 3.0f;
     race::draw_at_picture_scale(one, 1.0f);
-    CHECK(one.picture_scale == 1.0f && one.fog_color[0] == 0.3f);
+    CHECK(one.picture_scale == 3.0f && one.fog_color[0] == 0.3f);
     OptionsWithout old;
     race::draw_at_picture_scale(old, 2.0f);
     CHECK(old.fog_color[0] == 0.3f);
@@ -70,9 +71,9 @@ TEST(picture_scale_scenery_multiply) {
     items[1].late = true;
     race::scenery_multiply(items, 0, 3, 127);
     CHECK(items[0].pre_fix == 127 && items[1].pre_fix == 128 && items[2].pre_fix == 127 && items[3].pre_fix == 128);
-    std::vector<WithPreFix> same(2);
+    std::vector<WithPreFix> same(2, WithPreFix{100});
     race::scenery_multiply(same, 0, 2, 128);
-    CHECK(same[0].pre_fix == 128 && same[1].pre_fix == 128);
+    CHECK(same[0].pre_fix == 100 && same[1].pre_fix == 100);
     std::vector<Without> old(2);
     race::scenery_multiply(old, 0, 2, 127);
 }

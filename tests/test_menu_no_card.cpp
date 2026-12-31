@@ -36,6 +36,10 @@ struct NoCard : Flow {
             dialogs.push_back(text->data.text("text"));
         }
     }
+    // Keys pressed as press does, each one's page looked at for a dialog.
+    void press_seen(std::initializer_list<menu::Key> keys) {
+        for (menu::Key k : keys) press({k}), see();
+    }
     // From power on to the title page: no question on the way.
     bool title() {
         rt->boot();
@@ -62,8 +66,9 @@ struct NoCard : Flow {
         return dialogs.empty() && enter_name() && rt->game().valid_game_data;
     }
     // The same, then Gran Turismo mode's map.
-    bool first_boot_to_gt_mode() {
-        if (!first_boot()) return false;
+    bool first_boot_to_gt_mode() { return first_boot() && to_gt_mode(); }
+    // From the title: Gran Turismo mode's map.
+    bool to_gt_mode() {
         for (int i = 0; i < 6 && focus() != "GTmode"; ++i) press({menu::Key::Down});
         press({menu::Key::Accept});
         if (!rt->finished() || rt->wanted_project() != "gtmode" || !rt->advance()) return false;
@@ -87,12 +92,6 @@ struct NoCard : Flow {
     }
 };
 
-Disc* prologue_disc() {
-    for (const std::unique_ptr<Disc>& d : test::discs())
-        if (d->info().game == Game::Prologue) return d.get();
-    return nullptr;
-}
-
 } // namespace
 
 TEST(menu_card_text_templates) {
@@ -113,7 +112,9 @@ TEST(disc_menu_no_card_new_game) {
         // No way back from it, as in the original: Cancel deletes a letter, an empty name is told, No at the question stays.
         f.press({menu::Key::Cancel, menu::Key::Cancel});
         CHECK(f.page() == "EntryRoot" && !f.rt->finished());
-        for (int i = 0; i < 8 && f.focus() != "key_enter"; ++i) f.press({menu::Key::Right});
+        if (test::spec_ii(*disc)) f.focus_on("key_enter"); // (its keys are in another order)
+        else for (int i = 0; i < 8 && f.focus() != "key_enter"; ++i) f.press({menu::Key::Right});
+        CHECK(f.focus() == "key_enter");
         if (f.focus() == "key_enter") {
             f.rt->key(menu::Key::Accept);
             f.rt->settle(), f.see();
@@ -131,12 +132,7 @@ TEST(disc_menu_no_card_new_game) {
         CHECK(named && f.rt->project()->name() == "arcade" && f.rt->game().username == "P");
         CHECK(fs::exists(dir / "memorycard" / (disc->info().product + "GAMEDATA") / (disc->info().product + "GAMEDATA")) && f.rt->game().valid_game_data);
         // Gran Turismo mode: its map at once, no name asked again.
-        for (int i = 0; i < 6 && f.focus() != "GTmode"; ++i) f.press({menu::Key::Down});
-        f.press({menu::Key::Accept});
-        CHECK(f.rt->finished() && f.rt->wanted_project() == "gtmode" && f.rt->advance());
-        f.rt->settle();
-        f.past_messages();
-        CHECK(f.page() == "TopRoot" && f.rt->project()->name() == "gtmode");
+        CHECK(f.to_gt_mode() && f.rt->project()->name() == "gtmode");
         CHECK(f.clean());
     }
     {
@@ -232,15 +228,15 @@ TEST(disc_menu_no_card_games) {
     save::Codes codes;
     {
         NoCard f(*disc, dir);
-        CHECK(f.title() && f.rt->game().valid_game_data && f.rt->game().username == "P" && f.dialogs.empty());
+        CHECK(f.title() && f.rt->game().valid_game_data && f.rt->game().username == "P");
         codes = menu::natives_of(*f.rt)->codes();
         // The title's Save Game.
-        for (int i = 0; i < 6 && f.focus() != "Save"; ++i) f.press({menu::Key::Down});
+        for (int i = 0; i < 6 && f.focus() != "Save"; ++i) f.press_seen({menu::Key::Down});
         CHECK(f.focus() == "Save");
-        f.press({menu::Key::Accept});
+        f.press_seen({menu::Key::Accept});
         CHECK(f.rt->take_saves_asked() && !f.rt->take_saves_asked() && f.page() == "TopRoot");
-        for (int i = 0; i < 6 && f.focus() != "GTmode"; ++i) f.press({menu::Key::Up});
-        f.press({menu::Key::Accept});
+        for (int i = 0; i < 6 && f.focus() != "GTmode"; ++i) f.press_seen({menu::Key::Up});
+        f.press_seen({menu::Key::Accept});
         CHECK(f.rt->finished() && f.rt->wanted_project() == "gtmode" && f.rt->advance());
         f.rt->settle();
         CHECK(f.page() == "TopRoot" && f.dialogs.empty());
@@ -379,11 +375,14 @@ TEST(disc_menu_no_card_failures) {
         f.press({menu::Key::Accept});
         menu::autosave(*f.rt); // (left)
         f.rt->settle(), f.see();
-        CHECK(f.dialogs.size() == 1);
+        CHECK(f.dialogs.size() == 1 && f.dialogs[0].find("could not be saved") != std::string::npos &&
+              f.dialogs[0].find("GAMEDATA") != std::string::npos);
         if (!f.dialogs.empty()) std::printf("  shown: %s\n", f.dialogs[0].c_str());
         f.press({menu::Key::Accept});
         f.rt->game().money = 6;
         menu::autosave(*f.rt);
+        f.rt->settle(), f.see();
+        CHECK(f.dialogs.size() == 1); // (told once)
         f.press({menu::Key::Cancel});
         f.rt->settle();
         f.see();
@@ -403,7 +402,8 @@ TEST(disc_menu_no_card_failures) {
         f.rt->start_project(f.rt->first_project());
         for (int i = 0; i < 400 && f.page() != "ConfirmDialog" && f.page() != "MovieRoot"; ++i) f.rt->update();
         f.rt->settle(), f.see();
-        CHECK(f.dialogs.size() == 1);
+        CHECK(f.dialogs.size() == 1 && f.dialogs[0].find("could not be read") != std::string::npos &&
+              f.dialogs[0].find("GAMEDATA") != std::string::npos);
         if (f.dialogs.empty())
             for (const auto& line : f.rt->log()) std::printf("  %s\n", line.c_str());
         if (!f.dialogs.empty()) std::printf("  shown: %s\n", f.dialogs[0].c_str());
@@ -457,7 +457,7 @@ TEST(disc_menu_no_card_texts) {
 
 // Prologue: no question at the boot; its save and load items are the saved games' page; its first progress makes the game.
 TEST(disc_prologue_no_card) {
-    Disc* disc = prologue_disc();
+    Disc* disc = test::prologue_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 Prologue disc");
     const fs::path dir = fresh("gt4r-test-nocard5");
     const save::SaveLibrary lib(dir.string(), disc->info().product);

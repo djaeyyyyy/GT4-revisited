@@ -7,6 +7,7 @@
 #include "gt4r/sim/equipment.h"
 
 #include <cstddef>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -40,6 +41,21 @@ struct StartGridResult {
 };
 
 StartGridResult build_start_grid(const StartGridRequest& request);
+
+// A race's grid, kept from one session on its road to the next (a restart): worked out again when any of what it is made
+// from differs. The ground is not compared: it is made from the road alone, and the road kept here cannot change.
+class KeptStartGrid {
+public:
+    // build_start_grid(request).places; `road` is the request's road.
+    const std::vector<course::Runway::Place>& places(const std::shared_ptr<const course::Runway>& road, const StartGridRequest& request);
+    int builds() const { return builds_; } // how often the grid was worked out
+
+private:
+    std::shared_ptr<const course::Runway> road_;
+    StartGridRequest request_;
+    std::vector<course::Runway::Place> places_;
+    int builds_ = 0;
+};
 
 // Which entries of a standing field fit in `capacity` safe grid places, and their new places.
 struct StartGridFit {

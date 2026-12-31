@@ -7,7 +7,7 @@
 //
 // The block is Gran Turismo 3's (the shared engine's ParamImage, 0xEB0 bytes) with each tire record 4 bytes longer (0x1B8:
 // its +0x1B4 .. +0x1B6 the record's kind bytes), what follows the six records 24 bytes on, 20 bytes more after the
-// aerodynamics (+0xE84 .. +0x97: an aerodynamic device's switch, speeds, rate and downforce) and so what follows 44 bytes on.
+// aerodynamics (+0xE84 .. +0xE97: an aerodynamic device's switch, speeds, rate and downforce) and so what follows 44 bytes on.
 
 #include "gt4r/base/types.h"
 #include "gt4r/sim/car_spec.h"
@@ -45,9 +45,9 @@ struct ConvertData {
     u8 roll_n = 0;
     std::array<F, 8> roll_x{}, roll_y{};
     F roll_scale;
-    // The spec builder's (0x3B3998) defaults: the steering curves' points (0x571C78 x, 0x571C80 y), the surface classes
-    // (0x571C88), each tire block's curve B (0x503E18 x, 0x503E20 y).
-    std::array<u8, 6> steer_x{}, steer_y{}, curve_b_x{}, curve_b_y{};
+    // The spec builder's (0x3B3998) defaults: the steering curves' points (0x571C78 x, 0x571C80 y) and the surface classes
+    // (0x571C88).
+    std::array<u8, 6> steer_x{}, steer_y{};
     std::array<u8, 16> surface_class{};
 };
 ConvertData convert_data(const Program& program);

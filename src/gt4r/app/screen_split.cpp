@@ -51,7 +51,6 @@ namespace gt4r {
 namespace {
 
 namespace render = gt3r::render;
-using RVec = render::Vec3;
 
 constexpr float kStep = 1.0f / 60;
 constexpr size_t kPlayers = 2;
@@ -68,7 +67,7 @@ struct Setup {
     race::SplitRules rules;
     race::MonitorLens monitor;
     std::optional<race::SpecIISwitches> spec_ii; // (as the race screen's)
-    bool side_by_side = false, replay_split = true, hud = true, scripted = false;
+    bool side_by_side = false, replay_split = true, hud = true;
     int skip = 0, replay = 0;
     std::map<std::string, menu::OptionValue> options;
     std::shared_ptr<audio::RacePlaylist> playlist;
@@ -76,7 +75,6 @@ struct Setup {
 
 Setup setup_from_env() {
     Setup s;
-    s.scripted = true;
     const char* env = SDL_getenv("GT4R_RACE");
     for (std::string_view kv : gt3r::split(env ? env : "", ',')) {
         const size_t eq = kv.find('=');
@@ -108,10 +106,21 @@ Setup setup_from_env() {
     return s;
 }
 
+// A game option's text (empty when it has none) and switch (`otherwise` when it has none).
+std::string option_text(const std::map<std::string, menu::OptionValue>& o, const char* name) {
+    const auto it = o.find(name);
+    const std::string* v = it == o.end() ? nullptr : std::get_if<std::string>(&it->second);
+    return v ? *v : std::string();
+}
+bool option_flag(const std::map<std::string, menu::OptionValue>& o, const char* name, bool otherwise) {
+    const auto it = o.find(name);
+    const s32* v = it == o.end() ? nullptr : std::get_if<s32>(&it->second);
+    return v ? *v != 0 : otherwise;
+}
+
 // The tires of a kind on an equipment, both axles (0x330650: the car's fitting parts, 0x44A048, set by 0x4468F8; kinds without a part leave
 // the axle as it is).
 void fit_tires(App& app, sim::Equipment& eq, int kind) {
-    if (kind < 0) return;
     gt3r::Vfs* vfs = app.vfs();
     const std::vector<sim::FittingPart> parts = sim::fitting_parts([vfs](const std::string& path) { return vfs->read(path); }, *app.db(), eq.part(sim::Equipment::Car));
     const db::PartId front = sim::fitting_part(parts, u32(db::PartTable::FrontTire), u8(kind)), rear = sim::fitting_part(parts, u32(db::PartTable::RearTire), u8(kind));
@@ -139,7 +148,6 @@ public:
         db::SpecDb& sdb = *app.db();
         gt3r::Vfs* vfs = app.vfs();
         const race::CourseStart course = race::course_start(sdb, setup.course);
-        start_type_ = race::StartType::Ten;
         // The race's event (sample_entry_1: its start type, its hits' limits ...), with the battle's rules in it.
         if (const std::optional<db::RaceEvent> e = db::RaceEvents(sdb, [vfs](const std::string& path) { return vfs->read(path); }).event(setup.race)) {
             ws.event_row = e->bytes;
@@ -181,14 +189,11 @@ public:
         }
         world_ = std::make_unique<RaceWorld>(app, ws);
         for (size_t i = 0; i < kPlayers; ++i) world_->set_player(setup.choice[i], i);
-        const auto script = [this](int slot, race::ReplayScript& out) {
-            if (const ByteSpan rep = world_->course().section(slot); race::ReplayScript::is_script(rep)) try {
-                    out = race::ReplayScript::parse(rep);
-                } catch (const std::exception& e) {
-                    LOG_WARN("Split: the cameras: %s", e.what());
-                }
-        };
-        script(course::kSlotReplay, replay_script_);
+        if (const ByteSpan rep = world_->course().section(course::kSlotReplay); race::ReplayScript::is_script(rep)) try {
+                replay_script_ = race::ReplayScript::parse(rep);
+            } catch (const std::exception& e) {
+                LOG_WARN("Split: the cameras: %s", e.what());
+            }
         for (int k = 0; k < 2; ++k)
             if (const ByteSpan mot = world_->course().section(k ? race::kSlotReplayStartMotion : race::kSlotStartMotion); race::CameraMotion::is_motion(mot)) try {
                     (k ? replay_motion_ : start_motion_) = race::CameraMotion::parse(mot);
@@ -310,7 +315,6 @@ public:
         for (size_t i = 0; i < kPlayers; ++i) {
             Half& h = half_[i];
             const race::CarState& c = world_->cars()[i];
-            h.distance += hold ? 0.0f : std::fabs(c.speed) * kStep;
             const float ax = (c.velocity.x - h.last_v.x) / kStep, ay = (c.velocity.y - h.last_v.y) / kStep, az = (c.velocity.z - h.last_v.z) / kStep;
             h.lateral_g += (std::clamp(-(ax * c.right.x + ay * c.right.y + az * c.right.z) / 9.81f, -4.0f, 4.0f) - h.lateral_g) * 0.2f;
             if (float program = 0; world_->meter_g(i, program)) h.lateral_g = program; // (the program's: RaceWorld::meter_g)
@@ -333,7 +337,6 @@ public:
     }
 
     void start_replay() {
-        if (history_.empty() || replaying_) return;
         replaying_ = true, replay_done_ = false, replay_at_ = 0;
         world_->begin_animations(float(flow_.hold_total()) / 60), world_->animate_on(1, history_[0]); // (the replay's first picture: the run's first step)
         prev_cars_.clear();
@@ -420,8 +423,8 @@ public:
         else ui.fill(whole.x, whole.y + whole.h / 2 - line / 2, whole.w, line, Color{0, 0, 0, 255});
     }
 
-    // What a player's display shows.
-    void fill(HudState& h, const RaceHud& hud, size_t i) const {
+    // What a player's display shows; `called_up` the option race_display_config.
+    void fill(HudState& h, const RaceHud& hud, size_t i, bool called_up) const {
         const std::span<const race::CarState> cars = shown();
         const Half& me = half_[i];
         const race::CarState& c = cars[i];
@@ -461,7 +464,7 @@ public:
         if (!replaying_ && flow_.hold_total() > 0) h.opacity = std::clamp((float(steps_) / 60 - 6.1f) / 0.5f, 0.0f, 1.0f);
         if (!replaying_ && me.finish_steps >= 0) h.opacity = window(me.finish_steps, 1, 0.25f);
         // The place and the times, called up alone with the option race_display_config.
-        const race::CalledUp up = called_up_ && !replaying_ ? race::called_up(flow_.steps_since_start(), me.lap_steps, me.event_lap > 0 ? -1 : me.event_steps) : race::CalledUp{};
+        const race::CalledUp up = called_up && !replaying_ ? race::called_up(flow_.steps_since_start(), me.lap_steps, me.event_lap > 0 ? -1 : me.event_steps) : race::CalledUp{};
         h.position_opacity = up.place, h.times_opacity = up.times;
         h.message.clear(), h.message_opacity = 0;
         if (!replaying_ && me.finish_steps >= 0) {
@@ -497,13 +500,10 @@ public:
         }
     }
 
-    void set_called_up(bool on) { called_up_ = on; }
     void set_result_words(race::ResultBoard::Words w) { result_words_ = w, board_.set_words(std::move(w)); }
-    void set_choice(size_t i, const RaceWorld::PlayerChoice& c) { world_->set_player(c, i); }
     RaceWorld& world() { return *world_; }
     const race::RaceFlow& flow() const { return flow_; }
     race::ResultBoard& board() { return board_; }
-    const std::string& car_short_name(size_t i) const { return world_->car_short_name(i); }
 
 private:
     // What a player's half keeps.
@@ -518,7 +518,7 @@ private:
         bool tv_valid = false, tv_prev_valid = false, cut = false;
         audio::CameraVelocity heard_vel;
         int gear_shown = 1;
-        float gear_flash = 0, lateral_g = 0, distance = 0;
+        float gear_flash = 0, lateral_g = 0;
         course::Vec3 last_v;
         // The event line: a lap's time (event_lap) or a section's (event_split); a gap to the other car under it.
         int event_steps = -1, lap_steps = -1, event_lap = 0, event_split = 0, gap_steps = -1, gap_laps = 0, finish_steps = -1;
@@ -528,8 +528,6 @@ private:
         bool wrong_way = false;
         float wrong_prev = -1;
     };
-
-    bool called_up_ = false; // the option race_display_config
 
     std::span<const race::CarState> shown() const { return replaying_ ? std::span<const race::CarState>(history_[replay_at_]) : world_->cars(); }
 
@@ -678,18 +676,9 @@ public:
             setup_.playlist = playlist_from(g.bgm_playlist);
             pictures_from_options(setup_.options);
             setup_.rules = race::SplitRules::from_options(setup_.options);
-            const auto text = [&](const char* name) {
-                const auto it = setup_.options.find(name);
-                const std::string* v = it == setup_.options.end() ? nullptr : std::get_if<std::string>(&it->second);
-                return v ? *v : std::string();
-            };
-            setup_.view = {race::DriveCamera::of_option(text("view_type")), race::DriveCamera::of_option(text("view_type_2p"))};
-            const auto flag = [&](const char* name, bool otherwise) {
-                const auto it = setup_.options.find(name);
-                const s32* v = it == setup_.options.end() ? nullptr : std::get_if<s32>(&it->second);
-                return v ? *v != 0 : otherwise;
-            };
-            setup_.replay_split = flag("replay_2p_split", true);
+            setup_.view = {race::DriveCamera::of_option(option_text(setup_.options, "view_type")),
+                           race::DriveCamera::of_option(option_text(setup_.options, "view_type_2p"))};
+            setup_.replay_split = option_flag(setup_.options, "replay_2p_split", true);
             if (const char* e = SDL_getenv("GT4R_AUTODRIVE"); e && *e == '1') setup_.auto_drive = {true, true};
         } else {
             if (setup_.car[0].empty()) setup_.car[0] = "ka_01";
@@ -824,8 +813,7 @@ public:
         if (setup_.hud && hud_ && race_->halves()) {
             for (size_t i = 0; i < kPlayers; ++i) {
                 const menu::GameSettings::Display& d = settings_.display;
-                race_->set_called_up(d.config);
-                race_->fill(hud_state_[i], *hud_, i);
+                race_->fill(hud_state_[i], *hud_, i, d.config);
                 HudState& h = hud_state_[i];
                 h.show_map = d.map, h.show_time = d.time, h.show_lap = d.lap, h.show_position = d.position, h.show_meter = d.meter;
                 h.show_suggested_gear = d.suggested_gear, h.show_g_meter = d.g_meter;
@@ -863,22 +851,12 @@ private:
     RaceWorld::PlayerChoice player_choice(size_t i) {
         const menu::RaceRequest& q = menus_->game().race;
         const std::map<std::string, menu::OptionValue>& o = menus_->game().options;
-        const auto text = [&](const char* name) {
-            const auto it = o.find(name);
-            const std::string* v = it == o.end() ? nullptr : std::get_if<std::string>(&it->second);
-            return v ? *v : std::string();
-        };
-        const auto flag = [&](const char* name) {
-            const auto it = o.find(name);
-            const s32* v = it == o.end() ? nullptr : std::get_if<s32>(&it->second);
-            return v && *v != 0;
-        };
         RaceWorld::PlayerChoice c;
         c.automatic = (i ? q.manual_2p : q.manual) == 0;
         c.asm_on = (i ? q.assist_asm_2p : q.assist_asm) != 0, c.tcs_on = (i ? q.assist_tcs_2p : q.assist_tcs) != 0;
-        const std::string assist = text(i ? "steering_assist_2p" : "steering_assist_1p");
+        const std::string assist = option_text(o, i ? "steering_assist_2p" : "steering_assist_1p");
         c.wheel_lock = assist == "PROFESSIONAL" ? 1 : assist == "SIMULATION" ? 2 : 0;
-        c.wheel_aid = flag(i ? "active_steering_2p" : "active_steering_1p");
+        c.wheel_aid = option_flag(o, i ? "active_steering_2p" : "active_steering_1p", false);
         controllers_ = menu::settings_from(o).controllers;
         const input::DeviceConfig& wheel = controllers_.port[i].of(input::Device::Cheetah);
         c.wheel_strength = gt3r::s16(std::clamp(input::get_feedback(wheel, input::Device::Cheetah, "POWER"), 0, 2));
@@ -964,7 +942,7 @@ private:
     void again() {
         result_.reset(), result_tried_ = result_exit_ = false;
         if (menus_)
-            for (size_t i = 0; i < kPlayers; ++i) race_->set_choice(i, player_choice(i));
+            for (size_t i = 0; i < kPlayers; ++i) race_->world().set_player(player_choice(i), i);
         race_->begin_run();
         clock_ = 0;
     }
@@ -1012,7 +990,7 @@ private:
             if (n == "CB_ISVISIBLE") return V::boolean(row != nullptr);
             if (n == "CB_STABLE") return V::boolean(row && board.take_changed(size_t(i)));
             if (n == "CB_PLAYERRANK") return V::number(board.player_row());
-            if (n == "CB_GETNAME") return V::string(row && row->car >= 0 ? race_->car_short_name(size_t(row->car)) : std::string());
+            if (n == "CB_GETNAME") return V::string(row && row->car >= 0 ? race_->world().car_short_name(size_t(row->car)) : std::string());
             if (n == "CB_GETTIME") return V::string(row ? row->time : std::string());
             if (n == "CB_ENABLEEXIT") return V::number(1);
             if (n == "CB_RACEEXIT") result_exit_ = true;

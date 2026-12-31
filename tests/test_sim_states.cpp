@@ -13,7 +13,6 @@
 #include "test_framework.h"
 
 #include "states.h"
-#include "gt4r/sim/program.h"
 
 #include <cmath>
 #include <cstdio>
@@ -23,12 +22,6 @@
 using namespace gt4r;
 
 namespace {
-
-Disc* full_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
 
 std::string states_dir() {
     if (const char* e = std::getenv("GT4R_SIM_STATES")) return e;
@@ -45,7 +38,7 @@ bool have(const std::string& dir, std::initializer_list<const char*> states) {
 } // namespace
 
 TEST(sim_states_program_step_reproduces_the_original) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const std::string dir = states_dir();
     const char* const a = "grand_canyon_standing_start/launch_cross_08";
@@ -79,7 +72,7 @@ TEST(sim_states_program_step_reproduces_the_original) {
 }
 
 TEST(sim_states_throttle_release_at_a_pinned_step) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const std::string dir = states_dir();
     const char* const a = "tsukuba_mt_aids_off/main_straight_mt_1";

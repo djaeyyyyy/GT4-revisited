@@ -281,7 +281,8 @@ void write_body(xs::Writer& w, const collide::Body& b) {
     fw(w, b.t), w.u32v(b.sensor), fw(w, b.sensor_t);
     w.s32v(b.hit_edge), w.s32v(b.other), w.s32v(b.vertex);
     fw(w, b.cpx), fw(w, b.cpy), w.s32v(b.wk), fw(w, b.ux), fw(w, b.uy), w.s32v(b.wseg), w.s32v(b.we);
-    w.u32v(b.enabled), w.u32v(b.front), w.u32v(b.rear), w.u32v(b.wall_hit), w.u32v(b.car_hit), w.u32v(b.sensor_hit);
+    // Contact state 2 preserves the overlap check across a save at pit exit.
+    w.u32v(b.pit_ghost ? 2 : b.enabled), w.u32v(b.front), w.u32v(b.rear), w.u32v(b.wall_hit), w.u32v(b.car_hit), w.u32v(b.sensor_hit);
     fw(w, b.strength), w.s32v(b.car);
     fw(w, b.cx), fw(w, b.cy), fw(w, b.cz), fw(w, b.cvx), fw(w, b.cvy), fw(w, b.cvz);
     fw(w, b.pitch), fw(w, b.roll), fw(w, b.heading), fw(w, b.pitch_rate), fw(w, b.roll_rate), fw(w, b.yaw_rate);
@@ -306,7 +307,10 @@ collide::Body read_body(xs::Reader& r) {
     b.t = fr(r), b.sensor = r.u32v(), b.sensor_t = fr(r);
     b.hit_edge = r.s32v(), b.other = r.s32v(), b.vertex = r.s32v();
     b.cpx = fr(r), b.cpy = fr(r), b.wk = r.s32v(), b.ux = fr(r), b.uy = fr(r), b.wseg = r.s32v(), b.we = r.s32v();
-    b.enabled = r.u32v(), b.front = r.u32v(), b.rear = r.u32v(), b.wall_hit = r.u32v(), b.car_hit = r.u32v(), b.sensor_hit = r.u32v();
+    const u32 contact = r.u32v();
+    need(contact <= 2, "unknown car contact state");
+    b.pit_ghost = contact == 2, b.enabled = contact == 1;
+    b.front = r.u32v(), b.rear = r.u32v(), b.wall_hit = r.u32v(), b.car_hit = r.u32v(), b.sensor_hit = r.u32v();
     b.strength = fr(r), b.car = r.s32v();
     b.cx = fr(r), b.cy = fr(r), b.cz = fr(r), b.cvx = fr(r), b.cvy = fr(r), b.cvz = fr(r);
     b.pitch = fr(r), b.roll = fr(r), b.heading = fr(r), b.pitch_rate = fr(r), b.roll_rate = fr(r), b.yaw_rate = fr(r);
@@ -728,6 +732,15 @@ void write_flow(xs::Writer& w, const FlowSnapshot& f) {
     w.s32v(f.finishers);
     w.u8v(f.step_rate_fifty);
     w.s32v(f.player_finish_steps), w.s32v(f.started_steps);
+    if (std::any_of(f.cars.begin(), f.cars.end(), [](const auto& c) { return bool(c.steward); })) {
+        w.u32v(0x31545645); // EVT1. Absent on ordinary races.
+        for (const auto& c : f.cars) {
+            need(c.steward.has_value(), "missing event state");
+            const auto& a = *c.steward;
+            w.s32v(a.stops), w.s32v(a.penalties), w.s32v(a.contact_until_ms);
+            boolean(w, a.off), boolean(w, a.touching), boolean(w, a.finished);
+        }
+    }
 }
 FlowSnapshot read_flow(xs::Reader& r) {
     FlowSnapshot f;
@@ -756,6 +769,17 @@ FlowSnapshot read_flow(xs::Reader& r) {
     f.finishers = r.s32v();
     f.step_rate_fifty = r.u8v();
     f.player_finish_steps = r.s32v(), f.started_steps = r.s32v();
+    if (r.remaining()) {
+        need(r.u32v() == 0x31545645, "unknown event state");
+        for (auto& c : f.cars) {
+            auto& a = c.steward.emplace();
+            a.stops = r.s32v(), a.penalties = r.s32v(), a.contact_until_ms = r.s32v();
+            need(a.stops >= 0 && a.stops <= 1000000 && a.penalties >= 0 && a.penalties <= 86400 &&
+                 a.contact_until_ms >= -1, "invalid event state");
+            a.off = boolean(r), a.touching = boolean(r), a.finished = boolean(r);
+            need(a.finished == c.finished, "inconsistent event finish");
+        }
+    }
     return f;
 }
 
@@ -925,7 +949,6 @@ std::array<Bytes, 8> encode_sections(const RaceSnapshot& s) {
 
 Bytes encode_snapshot(const RaceSnapshot& state, u64 checkpoint_tick, u64 race_hash, u32 feature_flags) {
     const std::array<Bytes, 8> payloads = encode_sections(state);
-    for (size_t k : {size_t(0), size_t(1), size_t(2), size_t(3), size_t(6), size_t(7)}) need(!payloads[k].empty(), "empty mandatory snapshot section");
     xs::Writer out;
     out.bytes(ByteSpan(reinterpret_cast<const u8*>("GT4ESNAP"), 8));
     out.u32v(1), out.u32v(8), out.u64v(checkpoint_tick), out.u64v(race_hash), out.u32v(u32(state.cars.size())), out.u32v(feature_flags);
@@ -1043,8 +1066,6 @@ template <class T> const T& at_or(const std::vector<T>& v, size_t i, const T& em
 template <class T> void sized(const std::vector<T>& v, size_t n, const char* what) {
     need(v.size() == n, what);
 }
-
-gt3r::ee::F bits_to_f(u32 b) { return gt3r::ee::F::raw(b); }
 
 } // namespace
 
@@ -1224,7 +1245,7 @@ struct PitsAccess {
         for (size_t i = 0; i < in.cars.size(); ++i) {
             const PitCarSnapshot& c = in.cars[i];
             p.cars_[i] = c.car;
-            p.last_d_[i] = bits_to_f(c.last_d_bits);
+            p.last_d_[i] = F::raw(c.last_d_bits);
             p.last_lap_[i] = c.last_lap, p.stops_[i] = c.stops, p.lap_state_[i] = c.lap_state;
             p.records_[i] = c.records;
             p.default_choice_[i] = c.default_choice != 0;
@@ -1280,18 +1301,6 @@ struct FlowAccess {
 
 void capture_session(const sim::Session& session, SessionGlobalState& global, std::vector<CarSnapshot>& cars) {
     SessionAccess::capture(session, global, cars);
-}
-SessionGlobalState capture_session_global(const sim::Session& session) {
-    SessionGlobalState g;
-    std::vector<CarSnapshot> ignored;
-    SessionAccess::capture(session, g, ignored);
-    return g;
-}
-std::vector<CarSnapshot> capture_session_cars(const sim::Session& session) {
-    SessionGlobalState g;
-    std::vector<CarSnapshot> cars;
-    SessionAccess::capture(session, g, cars);
-    return cars;
 }
 FieldSnapshot capture_field(const sim::ai::Field& field) { return FieldAccess::capture(field); } // (sim/ai/drivers.cpp)
 PitSnapshot capture_pits(const sim::ai::PitStops& pits) { return PitsAccess::capture(pits); }

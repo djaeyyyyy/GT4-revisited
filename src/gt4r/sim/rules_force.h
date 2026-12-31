@@ -13,7 +13,6 @@
 
 namespace gt4r::sim {
 struct Extra;
-class Program;
 } // namespace gt4r::sim
 
 namespace gt4r::sim::rules {
@@ -87,7 +86,7 @@ template <class W, class B> ForceTables read_force_tables(W&& read, B&& byte) {
     t.offset_feel = byte(kOffsetFeel);
     return t;
 }
-// The tables' values equal, bit for bit (the slip shares only where slip_on is set); `why` names the first that is not.
+// The tables' values equal, bit for bit (the slip shares only where slip_on is set); `why` names every one that is not.
 bool same(const ForceTables& a, const ForceTables& b, std::string* why = nullptr);
 
 // The pad block's bytes the force writes (cond + 0xCA58 + 0x10 k; +0x00 / +0x01 are the vibration's, FeelExtra::pad). Every
@@ -114,7 +113,7 @@ struct ForceRace {
 // else 0): the front wheels' curve A forces (with slip_on, each x (base + (1 - |slip angle| x inv) x share + its driving and
 // braking forces / half the front axle's load x drive_share), within -1 .. 2) over the front axle's load within +-1, its curve
 // (paved or loose), the limit kind's gain and bound; with the steering mode on (and offset_feel's switch) the front wheels'
-// offsets (0x845BF0's mode 1 the offset, 2 the offset less the steer angle, over 0x845BF8's limit, its curve) x offset_gain less
+// offsets (0x845BF0's mode 1 minus the offset, 2 the steer angle less the offset, over 0x845BF8's limit, its curve) x offset_gain less
 // their rates x offset_damp, within +-1; + turn_gain x the frame's steering change a second, + steer_gain x the command within
 // +-steer_max, + align_gain x the front wheels' aligning moment (their lateral axes turned by the steer angle . the ground's
 // normal, x the load) x (P + 0x31C + 49,000) / 196,000 / the axle's load. Below 2 km/h (and not the offset's term): the

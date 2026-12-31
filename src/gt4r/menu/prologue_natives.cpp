@@ -8,6 +8,7 @@
 #include "gt4r/sim/program_prologue.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -46,18 +47,13 @@ std::map<u32, std::array<float, 4>> colors_made(ByteSpan image, u32 load, const 
         std::memcpy(&w, image.data() + (at - load), 4);
         return w;
     };
-    auto as_float = [](u32 bits) {
-        float f;
-        std::memcpy(&f, &bits, 4);
-        return f;
-    };
     auto step = [&](u32 w) {
         const u32 op = w >> 26, rs = (w >> 21) & 31, rt = (w >> 16) & 31;
         const u16 imm = u16(w);
         if (op == 0x0F) gpr[rt] = u32(imm) << 16;                                     // lui
         else if (op == 0x0D) gpr[rt] = gpr[rs] ? std::optional<u32>(*gpr[rs] | imm) : std::nullopt; // ori
         else if (op == 0x09) gpr[rt] = gpr[rs] ? std::optional<u32>(*gpr[rs] + u32(s32(s16(imm)))) : std::nullopt; // addiu
-        else if (op == 0x11 && rs == 4) fpr[(w >> 11) & 31] = gpr[rt] ? std::optional<float>(as_float(*gpr[rt])) : std::nullopt; // mtc1
+        else if (op == 0x11 && rs == 4) fpr[(w >> 11) & 31] = gpr[rt] ? std::optional<float>(std::bit_cast<float>(*gpr[rt])) : std::nullopt; // mtc1
         else if (op == 0x11 && rs == 16 && (w & 63) == 6) fpr[(w >> 6) & 31] = fpr[(w >> 11) & 31];                 // mov.s
         else if (op == 0) gpr[(w >> 11) & 31].reset();                   // (a register operation: its result unknown)
         else if ((op >= 0x18 && op <= 0x27) || op == 0x37) gpr[rt].reset(); // (loads)
@@ -83,7 +79,7 @@ std::optional<SwitchColors> prologue_switch_colors(const RuntimeConfig& config) 
     try {
         const std::shared_ptr<const gt3r::CoreImage> image = config.image();
         const gt3r::CoreImage& core = *image;
-        const sim::PrologueProgram build = sim::PrologueProgram::locate(core.program, core.load_address);
+        const sim::PrologueProgram build = *sim::PrologueProgram::of(image);
         if (!build.recognized()) return std::nullopt;
         const std::map<u32, std::array<float, 4>> made =
             colors_made(core.program, core.load_address, build.build() == sim::PrologueProgram::Build::Scaj20066 ? kColorsScaj20066 : kColors);

@@ -38,3 +38,24 @@ GT4 Revisited follows GT3 Revisited's rules and workflow
   make with ours ([specs/physics.md](specs/physics.md) §9). The routines are named by address
   and run from the disc; nothing of the program is kept.
 - Outputs go to a folder outside the repository and are never committed.
+
+## Repeated disc queries
+
+For several queries of the same kind, open the image and load the database
+once. These commands print the same standard output as the individual queries
+in argument order, including repeats.
+
+```sh
+gt4tool ls "$disc" "$dir1" "$dir2"
+gt4tool db "$disc" --batch 3 "$table1" "$table2"
+gt4tool cardb "$disc" --batch specs "$car1" "$car2"
+```
+
+The row limit applies to each table. Use `gt4tool db "$disc"` for table
+names and `gt4tool cardb "$disc" list` for car labels. Car reports accept
+`specs`, `curve`, `parts`, `events` or `all`. A missing table or car
+sets the exit status to 1 and later queries still run. Invalid batch syntax
+returns 2.
+
+Run `python3 tests/gt4tool_batch.py "$disc"` to compare batched output
+with separate commands and check error handling.

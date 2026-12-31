@@ -11,6 +11,7 @@
 // Cross confirms model and paint together. Triangle returns to Makers,
 // where Triangle cancels without changing the current vehicle.
 
+#include "app/picker_stats.h"
 #include "gt4r/base/types.h"
 #include "gt4r/menu/runtime.h"
 
@@ -40,6 +41,8 @@ public:
     struct Paint {
         std::string name;
         std::array<u8, 3> rgb{};
+        int pick = 0; // full paint index, including a hidden factory paint before the first livery
+        bool custom = false;
     };
     struct Car {
         std::string label, name, maker; // the maker as the menus name it ("Toyota"); "" when the disc names none
@@ -54,6 +57,11 @@ public:
     const Car* find(const std::string& label) const;
     std::string name(const std::string& label) const; // the label itself when the disc has no such car
     const std::vector<Paint>& paints(const std::string& label); // read when first asked; at least one
+
+    int pick(const std::string& label, int place);
+    int place(const std::string& label, int pick); // -1 if not listed
+
+    gt3r::PickerStats stock(const std::string& label) const;
 
     struct Impl;
     ~CarCatalog();
@@ -74,6 +82,8 @@ struct CarPickerOptions {
     bool colors = true; // allow paint changes (else preserve the current paint or use 0)
     // Called every frame while the picker is shown (the page under it does not run then); false closes it without a choice.
     std::function<bool(App&)> keep_open;
+    bool factory_only = false; // a garage prize or used offer must have a factory finish
+    gt3r::PickerFilter* filter = nullptr; // editor-owned, outlives the picker
 };
 
 // The menus' configuration for reading the disc's projects without running them (no data folder: nothing is written), in

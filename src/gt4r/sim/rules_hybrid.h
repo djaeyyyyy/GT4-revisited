@@ -9,18 +9,14 @@
 
 #include <functional>
 
-namespace gt4r::sim {
-class Program;
-}
-
 namespace gt4r::sim::rules {
 
 // The car's hybrid state (car + 0x788; the set-up 0x3683C8 starts it: the store full, the rest 0).
 struct HybridState {
     F engine_target;  // +0x00 the speed the engine's speed follows (rad/s)
     F store;          // +0x04 the store's charge, 0 .. 1
-    u8 flags = 0;     // +0x08 the display's flags: 1 braking, 2 the engine stopped, 4 the motor driving, 8 the engine running,
-                      // 0x10 charging, 0x20 drawing
+    u8 flags = 0;     // +0x08 the display's flags: 1 braking or the engine driving, 2 regenerating (neither, a demand below
+                      // 0), 4 braking or driving, 8 the engine running or the store not full, 0x10 charging, 0x20 drawing
     u8 mode = 0;      // +0x09 0 a full store, 1 between, 2 low (by the store's eighths: below 6.2 / 1.5, from 6.8 / 2.5)
 };
 template <class X, class V> void hybrid_fields(X& x, V&& v) {

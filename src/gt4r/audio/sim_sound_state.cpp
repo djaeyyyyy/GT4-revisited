@@ -63,10 +63,8 @@ CarSoundState sound_state(const sim::Session& session, size_t i, const RaceSound
     // layout).
     s.drive_torque = c.clutch_torque.host();
     const int gear = std::clamp(int(c.gear), 0, 9);
-    if (session.gt4_rules()) {
-        const sim::rules::DrivelineBlock& d = session.gt4_record(i).drive.d;
-        s.gear_ratio = d.ratio[size_t(gear)].host(), s.low_ratio = d.ratio[1].host();
-        s.shaft_speed = sim::rules::driven_axle_speed(c, d).host();
+    // Layout 7's motors and a one-speed box's whine, of either driveline (d.layout, d.kind, d.driven_axle).
+    const auto motor_whine = [&](const auto& d) {
         if (d.layout == 7) {
             // Layout 7's motors (0x356D88): the front wheels' mean rim speed x 0.012 + 0.4, the
             // level the motors' output (F +0x51C) / 4, its sign kept.
@@ -84,6 +82,12 @@ CarSoundState sound_state(const sim::Session& session, size_t i, const RaceSound
                 s.whine_level = (c.w[a].brake.host() + c.w[b].brake.host()) * 0.2f;
             }
         }
+    };
+    if (session.gt4_rules()) {
+        const sim::rules::DrivelineBlock& d = session.gt4_record(i).drive.d;
+        s.gear_ratio = d.ratio[size_t(gear)].host(), s.low_ratio = d.ratio[1].host();
+        s.shaft_speed = sim::rules::driven_axle_speed(c, d).host();
+        motor_whine(d);
     } else {
         // Prologue's (0x3B8E88) on its own record, the shared engine's layout four bytes on: the same rule with the
         // driven axles' speed by the layout (0x3B99B8: the cases of Gran Turismo 4's 0x350DA0 over F +0x458 / +0x45C),
@@ -98,30 +102,16 @@ CarSoundState sound_state(const sim::Session& session, size_t i, const RaceSound
         case 8: s.shaft_speed = wr + d.awd_k.host() * (wf - wr); break;
         default: s.shaft_speed = 0; break;
         }
-        if (d.layout == 7) {
-            s.whine_given = true;
-            s.whine_pitch = 0.5f * (std::fabs(c.w[0].rim_speed.host()) + std::fabs(c.w[1].rim_speed.host())) * 0.012f + 0.4f;
-            s.whine_level = c.clutch_torque.host() * 0.25f;
-        } else if (d.kind == 3) {
-            s.whine_given = true;
-            if (c.brake_pedal.host() != 0 && c.clutch_req.host() != 0) {
-                const sim::rules::WheelLayout& l = session.wheel_layout(i);
-                const size_t a = l.group_first[std::min<size_t>(d.driven_axle, 3)] & 3, b = l.partner[a] < 4 ? l.partner[a] : a;
-                s.whine_pitch = std::fabs(0.5f * (c.w[a].rim_speed.host() + c.w[b].rim_speed.host())) * 0.012f + 0.3f;
-                s.whine_level = (c.w[a].brake.host() + c.w[b].brake.host()) * 0.2f;
-            }
-        }
+        motor_whine(d);
     }
     // An afterfire's moment (0x3F3368): the shift's end at full throttle; and the car's chance.
     s.shift_flame = c.shift_lockout == 11 && c.throttle.host() > 0.9f;
     if (tables) s.afterfire_chance = tables->afterfire_chance(session.spec(i).b(0x120), c.p.e.boost_max.host() > 0, spec_figures(session.spec(i)).ps);
     // The step's strongest contact as the hit sound's recorder keeps it (0x350328 from the collision
     // step), and the landings as the seam publishes them.
-    if (i < session.cars().size()) {
-        const sim::collide::Body& b = session.body(i);
-        s.contact = b.hit_kind >= 0 ? b.hit_sound.host() : 0.0f;
-        s.contact_kind = std::max(b.hit_kind, 0);
-    }
+    const sim::collide::Body& body = session.body(i);
+    s.contact = body.hit_kind >= 0 ? body.hit_sound.host() : 0.0f;
+    s.contact_kind = std::max(body.hit_kind, 0);
     // A wheel's landing (0x3FA7B8): the step it met the ground (its contact state, wheel + 0xDC, 2),
     // the hub's speed into the ground (wheel + 0xD8, negated). Without Gran Turismo 4's routines
     // running, the seam's estimate.

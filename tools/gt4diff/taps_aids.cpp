@@ -16,26 +16,10 @@ using gt3r::ee::F;
 using gt3r::s8;
 namespace rules = sim::rules;
 
-u32 car_a0(Ee& e) { return u32(e.a(0)); }
-
 rules::AidTables aid_tables(Ee& ee) {
     rules::AidTables g = with_tables(ee, [](auto w, auto b) { return rules::aid_tables(w, b); });
     g.japan = japan(), g.online_test = running_release() == sim::Release::OnlineTest; // (the running program's rules)
     return g;
-}
-
-// An aid block in the interpreter's memory.
-ex::Aids read_aids(Ee& ee, u32 at) {
-    ex::Aids a;
-    auto f = [&](u32 o) { return F::raw(ee.r32(at + o)); };
-    a.a_gain = f(0x00), a.a_thr = f(0x04), a.d_gain = f(0x08), a.c_gain = f(0x10), a.c_thr = f(0x14), a.e_gain = f(0x18);
-    a.tcs_gain = f(0x20), a.tcs_lat_a = f(0x24), a.tcs_lat_b = f(0x28), a.tcs_scale = f(0x2C);
-    for (u32 k = 0; k < 2; ++k) {
-        a.a_wheels[k] = ee.r8(at + 0x0C + k), a.d_wheels[k] = ee.r8(at + 0x0E + k);
-        a.c_wheels[k] = ee.r8(at + 0x1C + k), a.e_wheels[k] = ee.r8(at + 0x1E + k);
-    }
-    for (u32 k = 0; k < 4; ++k) a.on[k] = ee.r8(at + 0x30 + k);
-    return a;
 }
 
 // The computer driver's aid block of the car at `car` (0x463BE0 on its driver object, car + 0x14).
@@ -59,8 +43,7 @@ rules::AidRace aid_race(Ee& ee, u32 car) {
         const u32 vf = ee.r32(ee.r32(cond + kCondVtable) + 0x30 + 4);
         r.start_speed = vf == pa_or_0(0x358248) ? ee.r8(cond + cond_off(0x10000 - 0x79A) + ee.r8(car + car_off(kF + 0x440))) : ee.r8(rule + 0x4E);
     }
-    const u32 course = ee.r32(cond + cond_off(kCondCourse));
-    r.lap_length = F::raw(ee.r32(ee.r32(ee.r32(course + 4) + 0xDC) + 0x14));
+    r.lap_length = lap_length(ee, cond);
     if (running_release() == sim::Release::OnlineTest) r.driver_speed = ee.r8(car + 0x56); // (its driver's limit, D + 0x42)
     return r;
 }

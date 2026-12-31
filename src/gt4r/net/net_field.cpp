@@ -49,7 +49,6 @@ void NetField::before_step(s64 clock) {
             race_->pose(i, *s);
             race_->set_shown(i, c.remote.shown(clock + kClockPerStep));
         }
-        race_->set_ghost(i, c.ghost);
     }
 }
 
@@ -141,6 +140,9 @@ void NetField::apply_hits(s64 clock) {
         const Hit& h = w.hit;
         const Car& t = cars_[w.target];
         if (c.ghost || c.gone || t.ghost || met(w.target, w.car) >= clock - kContactWindow) continue;
+        // A hit reported before pit entry can arrive during service.
+        const auto in_pits = [&](size_t i) { return race_->in_ghost_zone(i) || race_->body(i).pit_ghost; };
+        if (in_pits(w.target) || in_pits(w.car)) continue;
         const float j = std::hypot(h.jx, h.jz);
         if (!(j > 0) || !std::isfinite(j) || !std::isfinite(h.point_x) || !std::isfinite(h.point_z)) continue;
         const Vec3 at = race_->cars()[w.target].position;

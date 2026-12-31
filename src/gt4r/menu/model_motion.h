@@ -23,8 +23,8 @@ struct SkeletonMotion {
     };
     struct Op {
         u8 code = 0;      // 2 push, 3 pop, 4 a node, 5 translate, 6 / 7 / 8 rotate X / Y / Z, 9 scale,
-                          // 0x13 rotate X, Y, Z, 0x10 a named value (others: kept, not evaluated)
-        std::string name; // 4, 0x10
+                          // 0x13 rotate X, Y, Z, 0x10 a named value, 0x0A / 0x0B the camera's (camera()); others kept
+        std::string name; // 4, 0x10, 0x11, 0x12
         std::vector<Value> values;
     };
     struct Channel {
@@ -109,6 +109,8 @@ struct SkeletonMotion {
 
 private:
     static SkeletonMotion parse_object(ByteSpan d, size_t root);
+    // A value at t of clip `clip`; `missing` when the clip or its channel is not there.
+    float value(int clip, const Value& v, float t, float missing) const;
 };
 
 // The bones' palette for nodes (bones matched to nodes by name; palette[index] = node x inverse

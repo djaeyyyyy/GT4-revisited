@@ -18,8 +18,8 @@ using script::Value;
 
 namespace {
 
-// The parts types the pages list, in the settings page's order, with the page's keys of their names (0 the tuning shop's
-// permanent work).
+// The parts types the pages list, in the settings page's order, with the page's keys of their names (`permanent`: the
+// tuning shop's permanent work).
 struct TypeRow {
     int type;
     const char* key;
@@ -32,8 +32,6 @@ const TypeRow kTypeRows[] = {
     {11, "Gear", false}, {21, "Clutch", false}, {22, "FlyWheel", false}, {23, "PropellerShaftType", false}, {24, "LSD", false}, {10, "DriveTrain", false},
     {8, "Weight reduction", true}, {15, "PORTPOLISH", true}, {16, "ENGINEBALANCE", true}, {17, "DISPLACEMENT", true}, {31, "STIFFNESS", true},
 };
-
-s32 int_of(const Value& v) { return v.kind == Kind::Int ? v.i : v.is_number() ? s32(v.as_float()) : 0; }
 
 std::vector<s32> ints(const Value& v) {
     std::vector<s32> out;
@@ -154,6 +152,7 @@ void SaveEditor::set_car_paint(int slot, int paint) {
     GarageEntry& e = state().garage[size_t(slot)];
     const int n = std::max(1, int(paints(e.car).size()));
     paint = ((paint % n) + n) % n;
+    e.livery.clear();
     e.paint = paint;
     if (e.record)
         for (int s = 0; s < 3; ++s) e.record->sheet(s)[0x18] = u8(paint);
@@ -291,8 +290,7 @@ std::vector<SaveEditor::PartKind> SaveEditor::parts(int slot) {
                 if (row.permanent && (row.type == 15 || row.type == 16 || row.type == 17 || row.type == 31)) o.name = "Done";
                 if (o.name == "Equip") o.name = "Fitted";
             }
-            o.owned = none || (cat == 0 && !removable && !row.permanent && int_of(method(c, "isHavingParts", {type, Value::integer(cat)})) == 0 && as_sold == 0) ||
-                      method(c, "isHavingParts", {type, Value::integer(cat)}).truthy();
+            o.owned = none || (cat == 0 && !removable && !row.permanent && as_sold == 0) || method(c, "isHavingParts", {type, Value::integer(cat)}).truthy();
             o.fitted = now == cat || (none && now <= 0);
             if (o.fitted) k.fitted = int(k.options.size());
             k.options.push_back(std::move(o));
@@ -381,7 +379,6 @@ std::vector<SaveEditor::Setting> SaveEditor::settings(int slot) {
     std::vector<Setting> out;
     const std::shared_ptr<CarHandle> handle = car_from_entry(natives().db(), state(), slot, false);
     const Value c = make_car_value(natives(), handle);
-    method(c, "loadPartsInfo");
     auto fitted = [&](int type) { return int_of(method(c, "getEquipedParts", {Value::integer(type)})); };
     auto get = [&](const char* getter, int i) { return int_of(method(c, getter, {Value::integer(i)})); };
     auto label = [&](const char* page, const char* key, const char* end = "") { return setting_label(page, key) + end; };
@@ -450,8 +447,7 @@ std::vector<SaveEditor::Setting> SaveEditor::settings(int slot) {
         if (r.size() >= 12) {
             const bool ayc = fitted(24) == 5;
             add(g, label("LSDRoot", "initial torque") + front, "LSD", 0, get("getLSDSetting", 0), r[0], r[1]);
-            if (ayc) add(g, label("AYCCRoot", "AYCC"), "LSD", 3, get("getLSDSetting", 3), r[6], r[7]);
-            else add(g, label("LSDRoot", "initial torque") + rear, "LSD", 3, get("getLSDSetting", 3), r[6], r[7]);
+            add(g, ayc ? label("AYCCRoot", "AYCC") : label("LSDRoot", "initial torque") + rear, "LSD", 3, get("getLSDSetting", 3), r[6], r[7]);
             add(g, label("LSDRoot", "LSD accel") + front, "LSD", 1, get("getLSDSetting", 1), r[2], r[3]);
             add(g, label("LSDRoot", "LSD accel") + rear, "LSD", 4, get("getLSDSetting", 4), r[8], r[9]);
             add(g, label("LSDRoot", "LSD decel") + front, "LSD", 2, get("getLSDSetting", 2), r[4], r[5]);
@@ -499,7 +495,6 @@ std::vector<SaveEditor::Setting> SaveEditor::settings(int slot) {
 void SaveEditor::set_setting(int slot, const Setting& s, s32 value) {
     const Value c = car(slot);
     if (c.is_nil()) return;
-    method(c, "loadPartsInfo");
     value = std::clamp(value, s.lo, s.hi);
     auto set = [&](const std::string& setter, s32 index, s32 v) { method(c, setter, {Value::integer(index), Value::integer(v)}); };
     if (s.setter == "Dampers")

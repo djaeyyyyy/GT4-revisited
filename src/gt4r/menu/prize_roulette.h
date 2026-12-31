@@ -14,11 +14,19 @@
 #include <string>
 #include <vector>
 
+namespace gt4r::db {
+struct ModEventSeries;
+}
+
 namespace gt4r::menu {
 
 struct LiveWidget;
 class Runtime;
 struct GameNatives;
+
+// The paint choice of a mod event's prize car `i`: its number, or that of the paint or livery the file names (one the game does
+// not have: -1, as without one).
+int prize_paint(GameNatives& n, const db::ModEventSeries& s, size_t i);
 
 // Kept on the present page's car face while it runs (LiveWidget::extras): the scripts' side steps it a picture at a time, the
 // drawing (app/menu_cars.*) draws it and says when its cars are there.

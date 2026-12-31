@@ -55,13 +55,11 @@ enum PackSide { kTop = 0, kLeft = 1, kRight = 2, kBottom = 3 };
 // The share of the room left that goes before the widget (0x3D5E00, 0x3D5FB0).
 float share_before(int type) { return type == kStart ? 0.0f : type == kEnd ? 1.0f : 0.5f; }
 
-struct Box {
-    float x = 0, y = 0, w = 0, h = 0;
-};
+using Box = Rect;
 // A widget's rectangle; without one, the prototype's size (the disc's
 // script/Prototypes.mwidget: a page 640 x 480, a window 128 x 128).
 Box rect_of(const LiveWidget& w) {
-    if (const std::optional<Rect> g = w.data.rect("geometry")) return {g->x, g->y, g->w, g->h};
+    if (const std::optional<Rect> g = w.data.rect("geometry")) return *g;
     if (w.is("RootWindow") || w.is("Project")) return {0, 0, 640, 480};
     if (w.is("ColorWindow")) return {0, 0, 100, 100};
     return is_face(w) ? Box{} : Box{0, 0, 128, 128};
@@ -352,17 +350,11 @@ struct Packer {
     // A child takes the size it asks for (0x263C40; by sides 0x35C7F0: a box in a widget that packs nothing).
     void to_request(LiveWidget& c, const LiveWidget& parent) {
         if (by_sides) {
-            if (c.visible() && packs_children(c) && !packs_children(parent)) {
-                const Box a = asked(c);
-                put(c, {a.x, a.y, a.w, a.h});
-            }
+            if (c.visible() && packs_children(c) && !packs_children(parent)) put(c, asked(c));
             return;
         }
         if (is_face(c) || !c.visible() || !packing(c)) return;
-        Box b = rect_of(c);
-        const Box a = asked(c);
-        b.w = a.w, b.h = a.h;
-        put(c, b);
+        put(c, asked(c));
     }
 
     void child_draw(LiveWidget& c, const LiveWidget& parent) {
@@ -444,12 +436,10 @@ struct Packer {
             std::map<int, float> col_w, row_h;
             std::map<int, bool> col_ex, row_ex;
             int col = 0, row = 0;
-            row_h[0] = 0;
             for (const auto& cp : w.children) {
                 LiveWidget& c = *cp;
                 if (!takes_part(w, c)) continue;
-                if (col == columns) ++row, row_h[row] = 0, col = 0;
-                if (row == 0) col_w[col] = 0, col_ex[col] = false;
+                if (col == columns) ++row, col = 0;
                 const Box a = asked(c);
                 col_w[col] = std::max(col_w[col], a.w), row_h[row] = std::max(row_h[row], a.h);
                 if (fit_of(c).expand_x) col_ex[col] = true;

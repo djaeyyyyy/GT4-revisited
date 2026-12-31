@@ -27,12 +27,6 @@ using namespace gt4r;
 
 namespace {
 
-Disc* release_disc(const char* serial) {
-    for (const std::unique_ptr<Disc>& d : test::discs())
-        if (d->info().serial == serial) return d.get();
-    return nullptr;
-}
-
 std::unique_ptr<menu::Runtime> runtime_of(Disc& d) {
     menu::Runtime::Config config;
     config.region = d.info().region, config.language = d.info().language, config.product = d.info().product;
@@ -82,7 +76,7 @@ TEST(disc_regions_identified) {
     };
     int ran = 0;
     for (const Want& w : wants) {
-        Disc* d = release_disc(w.serial);
+        Disc* d = test::release_disc(w.serial);
         if (!d) continue;
         ++ran;
         const DiscInfo& i = d->info();
@@ -97,7 +91,7 @@ TEST(disc_regions_identified) {
 // Europe's boot asks for the language before anything else; French chosen, the menus are French with French units (km/h,
 // ch, kgf.m) and the car database's names are the French table's.
 TEST(disc_regions_europe_language_page) {
-    Disc* d = release_disc("SCES_517.19");
+    Disc* d = test::release_disc("SCES_517.19");
     if (!d) SKIP("needs Gran Turismo 4 (Europe), SCES-51719 (GT4R_DISC)");
     std::unique_ptr<menu::Runtime> rt = runtime_of(*d);
     rt->boot();
@@ -118,7 +112,7 @@ TEST(disc_regions_europe_language_page) {
 TEST(disc_regions_boot_without_language_page) {
     int ran = 0;
     for (const char* serial : {"SCUS_973.28", "SCPS_170.01", "SCCS_600.02", "SCAJ_300.07"}) {
-        Disc* d = release_disc(serial);
+        Disc* d = test::release_disc(serial);
         if (!d) continue;
         ++ran;
         std::unique_ptr<menu::Runtime> rt = runtime_of(*d);
@@ -182,7 +176,8 @@ TEST(regions_font_files) {
     CHECK(menu::race_kanji_font_path("us").empty() && menu::race_kanji_font_path("uk").empty());
     CHECK(menu::race_kanji_font_path("jp") == "font/jp_race.kf" && menu::race_kanji_font_path("kr") == "font/kr_race.kf");
     CHECK(menu::race_kanji_font_path("cn") == "font/cn_race.kf");
-    CHECK(menu::kanji_font_paths("CN") == std::vector<std::string>{"font/cn_menu.kf"});
+    const std::vector<std::string> cn_paths = menu::kanji_font_paths("CN");
+    CHECK(!cn_paths.empty() && cn_paths.front() == "font/cn_menu.kf" && cn_paths.size() > 1);
     // The online public test's American menus and race have Japan's, for the marks its texts use.
     CHECK(menu::kanji_font_paths("US", true) == std::vector<std::string>{"font/jp_menu.kf"});
     CHECK(menu::race_kanji_font_path("us", true) == "font/jp_race.kf");
@@ -235,19 +230,19 @@ void race_words_have_cells(Disc* d, char32_t first, char32_t last) {
 } // namespace
 
 TEST(disc_regions_korea_race_words_have_cells) {
-    Disc* d = release_disc("SCKA_300.01");
+    Disc* d = test::release_disc("SCKA_300.01");
     if (!d) SKIP("needs Gran Turismo 4 (Korea), SCKA-30001 (GT4R_DISC)");
     race_words_have_cells(d, 0xAC00, 0xD7A3);
 }
 
 TEST(disc_regions_simplified_chinese_race_words_have_cells) {
-    Disc* d = release_disc("SCCS_600.02");
+    Disc* d = test::release_disc("SCCS_600.02");
     if (!d) SKIP("needs Gran Turismo 4 (Simplified Chinese), SCCS-60002 (GT4R_DISC)");
     race_words_have_cells(d, 0x4E00, 0x9FFF);
 }
 
 TEST(disc_regions_traditional_chinese_race_words_have_cells) {
-    Disc* d = release_disc("SCAJ_300.07");
+    Disc* d = test::release_disc("SCAJ_300.07");
     if (!d) SKIP("needs Gran Turismo 4 (Traditional Chinese), SCAJ-30007 (GT4R_DISC)");
     race_words_have_cells(d, 0x4E00, 0x9FFF);
 }
@@ -255,7 +250,7 @@ TEST(disc_regions_traditional_chinese_race_words_have_cells) {
 // Prologue's Traditional Chinese release: its region, its own database's Chinese names and its race words, every character with a
 // cell in its font; its race display's pictures and its Chinese race movies.
 TEST(disc_regions_prologue_traditional_chinese) {
-    Disc* d = release_disc("SCAJ_200.66");
+    Disc* d = test::release_disc("SCAJ_200.66");
     if (!d) SKIP("needs Gran Turismo 4 Prologue (Traditional Chinese), SCAJ-20066 (GT4R_DISC)");
     const DiscInfo& i = d->info();
     CHECK(i.game == Game::Prologue && i.verified && i.region == "tw" && i.language == "TW" && i.product == "BISCAJ-20066");
@@ -309,7 +304,7 @@ TEST(disc_regions_prologue_traditional_chinese) {
 // Europe's options: Language, another language chosen and applied: the options end asking for no project and run again, in
 // that language (the menu sequence runs the project named next, the running one until another is asked for).
 TEST(disc_regions_europe_options_language) {
-    Disc* d = release_disc("SCES_517.19");
+    Disc* d = test::release_disc("SCES_517.19");
     if (!d) SKIP("needs Gran Turismo 4 (Europe), SCES-51719 (GT4R_DISC)");
     std::unique_ptr<menu::Runtime> rt = runtime_of(*d);
     auto press = [&rt](std::initializer_list<menu::Key> keys) {
@@ -428,13 +423,13 @@ TEST(disc_regions_dial_faces_in_every_language) {
 }
 
 TEST(disc_regions_japan_race_display_language) {
-    Disc* d = release_disc("SCPS_170.01");
+    Disc* d = test::release_disc("SCPS_170.01");
     if (!d) SKIP("needs Gran Turismo 4 (Japan), SCPS-17001 (GT4R_DISC)");
     race_display_language(d);
 }
 
 TEST(disc_regions_traditional_chinese_race_display_language) {
-    Disc* d = release_disc("SCAJ_300.07");
+    Disc* d = test::release_disc("SCAJ_300.07");
     if (!d) SKIP("needs Gran Turismo 4 (Traditional Chinese), SCAJ-30007 (GT4R_DISC)");
     race_display_language(d);
 }

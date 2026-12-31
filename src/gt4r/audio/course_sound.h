@@ -8,9 +8,9 @@
 //   crowds          placed: each point's weight, past 32 m x 32 / distance, panned, with Doppler
 //   cheer, sea      placed the same, without Doppler
 //
-// An emitter with two gates sounds by the cars between them (1 for the first such car, 0.8 for
-// the next, 0.64 ..., at most 1), its gain rising by 1/120 and falling by 1/180 a step; one
-// without gates sounds at once. Under the camera the road's flags & 0x18 choose: 0x08 the first
+// An emitter with two gates sounds by the cars between them (the cars in the race's order count
+// 1, 0.8, 0.64 ...; the sum of those between the gates, at most 1), its gain rising by 1/120 and
+// falling by 1/180 a step; one without gates sounds at once. Under the camera the road's flags & 0x18 choose: 0x08 the first
 // tunnel's pair and a reverb of 0.5; 0x10 the second's and 0.25; 0x18 a reverb of 0.25; else
 // 0.125. The reverb moves toward its target by 1/36 a step. Heard from more than one camera,
 // both sides take the larger level, the pitch is 1 and the reverb 0.125.
@@ -46,7 +46,7 @@ public:
     void clear();
     bool empty() const;
 
-    // One step: the cameras and each car's course distance (in grid order).
+    // One step: the cameras and each car's course distance (in the race's order).
     void update(const std::vector<Listener>& listeners, const std::vector<float>& car_distances);
 
     const Out& channel(int c) const { return out_[size_t(c)]; }

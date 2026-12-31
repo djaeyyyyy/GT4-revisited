@@ -5,6 +5,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace gt4r {
@@ -54,11 +55,21 @@ struct ArchiveIndex {
     size_t folders = 0;
     std::vector<ArchiveFile> files; // in index order
 
-    // Where the index starts in the volume at `base` of `file` (`length` bytes), when it has one.
-    static std::optional<u64> find(gt3r::Reader& file, u64 base, u64 length);
+    // Where the index starts in the volume at `base` of `file` (`length` bytes), when it has one. `page` (0: not known) is
+    // where the game's program looks for it (program_index_page): with an index header there, nothing else is read.
+    // Otherwise the volume is searched from its start for the first page with one.
+    static std::optional<u64> find(gt3r::Reader& file, u64 base, u64 length, u32 page = 0);
+    // Search once and read the index. A volume with no paged index returns nullopt.
+    // An index that is present but malformed still throws FormatError.
+    static std::optional<ArchiveIndex> read_if_present(gt3r::Reader& file, u64 base, u64 length, u32 page = 0);
     // Throws FormatError.
     static ArchiveIndex read(gt3r::Reader& file, u64 base, u64 length);
 };
+
+// The page the disc's program reads its volumes' tables from (docs/FORMATS.md "Volumes"), as its release record says: the
+// paged index's page, or 0 for a program that reads the front table (Prologue's). `product` is the disc's serial as
+// "SCUS-97328". None when the program holds no such record.
+std::optional<u32> program_index_page(ByteSpan program, std::string_view product);
 
 // The files of a volume whose front table is the one its game reads (Gran Turismo 4 Prologue):
 // Gran Turismo 3's table of contents (the shared engine's disc/volume.h has the layout), where a
@@ -67,6 +78,9 @@ struct ArchiveIndex {
 std::vector<ArchiveFile> read_front_table(gt3r::Reader& file, u64 base, u64 length, bool in_range = true);
 // The size of that table in bytes (0 when the volume does not start with one).
 u32 front_table_size(gt3r::Reader& file, u64 base, u64 length);
+// Whether that table describes the volume: packed files spread over it lie in the volume and start as packed files of their
+// sizes. A Gran Turismo 4 volume's leftover table does not.
+bool front_table_fits(gt3r::Reader& file, u64 base, u64 length);
 
 // A packed file's contents (`size` bytes). Throws FormatError.
 Bytes unpack_file(ByteSpan stored, size_t size);

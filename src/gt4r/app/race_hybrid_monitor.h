@@ -17,7 +17,6 @@ public:
     // Reads the picture's set (its palette's indices kept, its colors set aside). False when it is not a 256-color picture;
     // `image`: the picture as it is, for its texture.
     bool load(ByteSpan set, gt3r::Tex1::Image& image);
-    bool loaded() const { return !index_.empty(); }
     int width() const { return width_; }
     // The picture's pixels (RGBA8) for the box's flags (sim::rules::HybridState) and its store 0 .. 1 (in eighths), the waves
     // moved on by `seconds`.

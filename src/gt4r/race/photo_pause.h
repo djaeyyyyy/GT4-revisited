@@ -147,7 +147,7 @@ private:
     // The speed-ups (0x36F6A0: a count up to a limit): the turn, the roll, the zoom, the height.
     struct Ramp {
         int count = 0, limit = 18;
-        float step(bool on, float most, int sign = 1);
+        float step(bool on, float most);
     };
     Ramp turn_, roll_, zoom_, climb_{0, 30};
     int roll_hold_ = 0;  // +0x1B8: steps the roll stays at 0 when it crosses it

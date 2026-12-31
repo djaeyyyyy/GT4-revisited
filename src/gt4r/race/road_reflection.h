@@ -60,10 +60,10 @@ public:
     bool mask_visible(const gt3r::render::Mat4& view, const gt3r::render::Mat4& proj, const gt3r::render::Vec3& eye) const {
         return wet_.mask_visible(view, proj, eye);
     }
-    const gt3r::race::WetRoadParams& params() const { return wet_.params(); } // (its blur is 0: the passes are ours)
+    // (Gran Turismo 4's blur is 0: the passes are ours; Prologue's is the course's.)
+    const gt3r::race::WetRoadParams& params() const { return wet_.params(); }
     // The color animations of its sets (slot 9's), played as the course's (CourseScene::restart_colors).
     gt3r::race::ClutAnimations& clut_animations() { return wet_.clut_animations(); }
-    int blur() const { return blur_; }
     void add_buffer_items(std::vector<gt3r::render::DrawItem>& items, const gt3r::render::Mat4& view, const gt3r::render::Vec3& eye) {
         if (scenery_) wet_.add_buffer_items(items, view, eye, {});
     }

@@ -428,6 +428,21 @@ All 722 cars' two files are on the US disc (383 different numbers; 259 cars are 
 the Isuzu 117 Coupe: `sound/engine/55201` and `sound/normal0/55201`. The wind's bank is
 `sound/roadnoiz.es` [P].
 
+Mod cars can name ENGN files in `[sounds]`. Revisited selects these by car label and the equipped muffler.
+For exhaust it tries the specific muffler, then the mod's general exhaust and finally the fitted parts' numbered
+bank. Two cars sharing a sound number can use different banks. The editor and `gt4tool soundpack` write
+48 kHz layers (pitch 0x1000) with a silent lead-in, a loop-start frame and a repeating final frame. The same
+layer player previews them and plays them in a race.
+
+For per-car effects the loader checks each recording. At grid setup the game converts just the cars in use
+to mono 44.1 kHz PS-ADPCM, the note driver's middle C. Cars share one bank per source path and playback mode
+(loop or single note) for the race. The driver's usual priority, pitch, camera gains and event timing apply.
+The simulation and mixer never read the source recordings. The original game's effect programs are shared
+across cars, so a disc writer would need a policy for conflicting per-car effects.
+
+A future disc writer would need to allocate a free sound number for a distinct set of banks and populate
+its reachable normal and turbo variants, including the donor files for omitted entries.
+
 ### The layer players [P] (`audio/layer_player.*`)
 
 The driver has 24 players of 0x58 bytes at 0x64FBF8 (US 1.01), stepped 60 times a second by

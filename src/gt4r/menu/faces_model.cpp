@@ -14,7 +14,6 @@ ModelFaceSettings model_face_settings(const Widget& w) {
     s.env_image_path = w.text("env_image_path");
     face_floats(w, "model_translate", s.translate, 3);
     face_floats(w, "model_rotate", s.rotate, 3);
-    face_floats(w, "model_rotate_v", s.rotate_v, 3);
     return s;
 }
 

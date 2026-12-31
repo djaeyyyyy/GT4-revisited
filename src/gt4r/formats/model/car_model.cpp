@@ -92,7 +92,7 @@ Extent extent(const gt3r::scene::Model& m) {
 }
 
 // Puts a part in place: scaled along x and across it, turned half round about y for the
-// right side, then moved (column-major matrix; mesh.transform is applied after the mesh's own).
+// right side, then moved: its vertices' positions and normals themselves, no mesh matrix.
 void place(gt3r::scene::Model& m, float sx, float sr, bool right, float x, float y, float z) {
     for (gt3r::scene::Mesh& mesh : m.meshes) {
         for (gt3r::scene::Vertex& v : mesh.vertices) {
@@ -117,11 +117,7 @@ gt3r::scene::Model build_car(ByteSpan stored, ByteSpan pat, const Wheels* wheels
     // The body's models: 0 the body, 1 its light shadow, 2 its contact shadow, 3 the exhaust flame.
     mo.model = 0;
     gt3r::scene::Model model = mdls::build_model(file.subspan(c.body), mo, name);
-    model.name = name;
-    if (!opt.wheels || !wheels || !wheels->valid() || !c.wheel) {
-        model.compute_bounds();
-        return model;
-    }
+    if (!opt.wheels || !wheels || !wheels->valid() || !c.wheel) return model;
     // The wheel and tire sets are in units of their own: the tire one unit wide from its outer
     // face at x = 0, the rim's radius 0.8 where the tire's outer radius is about 1.3. Both are
     // scaled across by the tire's radius over the tire model's, and along by the tire's width.
@@ -129,9 +125,7 @@ gt3r::scene::Model build_car(ByteSpan stored, ByteSpan pat, const Wheels* wheels
     for (int axle = 0; axle < 2; ++axle) {
         const u32 tire_at = c.tire[axle] ? c.tire[axle] : c.tire[0];
         if (!tire_at) continue;
-        mdls::Options to = mo;
-        to.model = 0;
-        const gt3r::scene::Model tire = mdls::build_model(file.subspan(tire_at), to, "tire");
+        const gt3r::scene::Model tire = mdls::build_model(file.subspan(tire_at), mo, "tire");
         const Extent te = extent(tire);
         if (te.radius <= 0 || te.x1 <= te.x0) continue;
         const float radius = wheels->tire_diameter[axle] * 0.5f, width = wheels->tire_width[axle];

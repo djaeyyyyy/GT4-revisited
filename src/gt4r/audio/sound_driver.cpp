@@ -343,10 +343,6 @@ int SoundDriver::music_loops() const {
     std::lock_guard lock(mutex_);
     return music_.loops;
 }
-double SoundDriver::music_ticks() const {
-    std::lock_guard lock(mutex_);
-    return music_.time;
-}
 
 void SoundDriver::tick_music() {
     Music& m = music_;
@@ -453,8 +449,6 @@ void SoundDriver::music_control(u8 controller, u8 value, int channel) {
             }
     };
     switch (controller) {
-    case sound::kCtlLfoRate: c.lfo_rate = value; break;
-    case sound::kCtlLfoDepth: c.lfo_depth = value; break;
     case sound::kCtlVolume:
         c.volume = value;
         each([&](Voice& v) { v.channel_volume = value; });
@@ -468,7 +462,6 @@ void SoundDriver::music_control(u8 controller, u8 value, int channel) {
         each([&](Voice& v) { v.pan_channel = value; });
         break;
     case sound::kCtlHold:
-        c.hold = value;
         if (!value) each([&](Voice& v) { mixer_.key_off(v.id); });
         break;
     case sound::kCtlReverb: c.reverb = value; break;
@@ -568,29 +561,6 @@ u32 SoundDriver::play_effect(std::shared_ptr<const sound::InstBank> bank, int se
     set_tempo(e, kStartTempo);
     e.state = 2;
     return e.id;
-}
-
-void SoundDriver::set_effect(u32 id, const SoundParams& p) {
-    std::lock_guard lock(mutex_);
-    Effect* e = effect(id);
-    if (!e) return;
-    e->params = p;
-    for (Voice& v : voices_)
-        if (v.kind == Kind::Effect && v.owner == id) {
-            v.gain_l = q14(p.left);
-            v.gain_r = q14(p.right);
-            v.pan_sequence = p.pan;
-            v.pitch_factor = int(p.pitch * 4096.0f);
-            v.dirty = true;
-        }
-}
-
-void SoundDriver::stop_effect(u32 id) {
-    std::lock_guard lock(mutex_);
-    if (Effect* e = effect(id)) {
-        release(Kind::Effect, id, false);
-        e->state = 3;
-    }
 }
 
 bool SoundDriver::effect_playing(u32 id) const {

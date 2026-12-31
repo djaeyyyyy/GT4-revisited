@@ -8,6 +8,7 @@
 #include "gt4r/formats/course/runway_gtrw.h"
 #include "gt4r/formats/replay/demonstration.h"
 #include "gt4r/input/player_controls.h"
+#include "gt4r/sim/ai/run.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/rules_drive.h"
 #include "gt4r/sim/rules_input.h"
@@ -66,12 +67,6 @@ u8 clutch_after(u8 pressed, const rules::DrivelineBlock& d) {
     return c.clutch;
 }
 
-Disc* full_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
 struct DriveLog {
     int grabs = 0, flips = 0; // the clutch biting again as the pedal comes up; letting go with it all the way out
     float worst_jolt = 0, kmh = 0;
@@ -80,12 +75,7 @@ struct DriveLog {
 // A standing start and a shift to second, the pedal let out over `release` seconds (without one: the game's clutch).
 DriveLog drive(Disc& disc, const std::string& car, float release, float gas, bool log) {
     gt3r::Volume* vol = &disc.volume();
-    db::SpecDb db(
-        [vol](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = vol->find(path);
-            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-        },
-        [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    db::SpecDb db = sim::ai::open_specdb(disc);
     const Bytes data = vol->read(*vol->find("crs/tsukuba"));
     std::optional<course::Runway> road = course::course_road(course::CourseFile::parse(data), data);
     const sim::Program program = sim::Program::load(disc);
@@ -204,7 +194,7 @@ TEST(clutch_pedal_torque_as_gt3) {
 }
 
 TEST(clutch_pedal_drive) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const bool log = std::getenv("GT4R_CLUTCH_LOG") != nullptr;
     for (const char* car : {"nsx_r_02", "r34_gtr_v2_nur_02"})
@@ -264,7 +254,7 @@ TEST(clutch_pedal_frame_bytes) {
 }
 
 TEST(clutch_pedal_kept_in_a_saved_demonstration) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     const sim::Program program = sim::Program::load(*disc);
     std::optional<replay::Demonstration> d;

@@ -94,7 +94,7 @@ struct CarFacts {
 // The disc's side: builds the cars of descriptors.
 class CarBuilder {
 public:
-    // All kept by reference; `read` reads a file of the disc by its path.
+    // `db` and `program` kept by reference; `read` (kept) reads a file of the disc by its path.
     CarBuilder(db::SpecDb& db, const sim::Program& program, sim::FileReader read);
     ~CarBuilder();
 
@@ -104,8 +104,8 @@ public:
     // FNV-1a of the parameter block (0x1100 bytes) the converter makes of the car on a paved course, and of its condition;
     // 0 when it cannot be built.
     u64 digest(const CarChoice& c) const;
-    // Why a car received cannot race here ("" : it can): no such car or paint, a part that does not fit it, another digest
-    // than its owner's.
+    // Why a car received cannot race here ("" : it can): no such car, a part that does not fit it, settings it cannot have,
+    // another digest than its owner's.
     std::string problem(const CarChoice& c) const;
     // The menus' figures of the car as raced: its power (PS) and weight (kg); 0 when it cannot be built.
     int power(const CarChoice& c) const;

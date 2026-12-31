@@ -53,6 +53,9 @@ void move_to_other_side(Cockpit& c);
 // wanted (`left`: the car's x < 0). A centered seat (a single-seater, the handlebar cockpits) has no side and stays.
 // Returns whether they moved.
 bool seat_driver(std::vector<Cockpit>& seats, bool left);
+// The car's seats moved as one, with their steering wheels, pedals and levers, so that the driver's is at `seat` (a mod body's
+// [model] driver_seat; the car's frame).
+void move_seats(std::vector<Cockpit>& seats, V3 seat);
 
 // What the driver does in a step: the program's 64 floats (0x402320 makes them, 0x403260 moves them on), by byte offset.
 // Those the posture reads: +0x00 head roll, +0x04 head pitch, +0x08 lean, +0x0C the body's pitch, +0x10 .. +0x18 heave,

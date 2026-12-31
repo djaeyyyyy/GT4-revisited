@@ -29,7 +29,7 @@ namespace gt4r::race {
 //   ray_tracing = off | shadows | standard | full (default off; requires lighting_shading = full)
 //   tire_spray = original | volumetric (default original)
 struct ReplayEffectSettings {
-    bool haze = false, vignette = true, trail = true;
+    bool haze = false, vignette = true;
     enum class MotionBlur { Off, Trail, Shutter } motion_blur = MotionBlur::Shutter;
     enum class DepthOfField { Off, Standard, High } depth_of_field = DepthOfField::High;
     enum class LightingShading { Original, Hdr, Full } lighting_shading = LightingShading::Original;
@@ -59,6 +59,14 @@ struct EffectView {
     bool replay = false; // the race's play mode is not 0 (0x3431B8, 0x33F78C)
     bool several = false; // a half of the screen or a linked one: none of the passes
 };
+
+// GT4R_CINEMA's switches the race's own drawing reads (`active`: the variable is set): its tiers 2 to 4 and its
+// "nolights", "noshadows" and "nospray" words.
+struct CinemaEnvSwitches {
+    bool active = false, t2 = false, t3 = false, t4 = false;
+    bool no_lights = false, no_shadows = false, no_spray = false;
+};
+CinemaEnvSwitches cinema_env_switches();
 
 class ReplayEffects {
 public:

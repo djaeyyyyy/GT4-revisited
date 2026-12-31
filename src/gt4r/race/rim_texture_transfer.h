@@ -19,6 +19,7 @@
 #include "gt4r/base/types.h"
 #include "scene/model.h"
 
+#include <array>
 #include <vector>
 
 namespace gt4r::race {
@@ -41,6 +42,11 @@ struct RimTransfer {
 
 // Whether a primitive with `flags` is a color layer the transfer reads or writes (not a reflection pass, nor drawn over others).
 bool rim_color_layer(u32 flags);
+
+inline constexpr int kTurnSteps = 360; // the angles of the line-up's polar grid: the turns it tries
+
+// For every turn, the sum over a ring's kTurnSteps angles k of a[k] x b[k + turn] (b's angles going on round the ring).
+std::array<double, kTurnSteps> turn_sums(const float* a, const float* b);
 
 RimTransfer take_race_rim_colors(scene::Model& showroom_wheel, const scene::Model& race_wheel, float tire_width = 1.0f);
 

@@ -111,29 +111,23 @@ int players(const std::string& path) {
             // The race writes the inputs once a step and the player reads them on the sound thread: a
             // state taken between the two holds the next step's inputs over the last step's slots.
             // Look for the inputs of the step before: revs near these, sides that give every slot.
+            // (a side's input, the other's 0, that gives that side's output of every slot: the first, 0x10000 when none does)
+            const auto side = [&](int r, bool right) {
+                for (int v = -0x3FFF; v <= 0x3FFE; ++v) {
+                    bool all = true;
+                    for (int s = 0; s < 2 && all; ++s) {
+                        if (!layer_of[s]) continue;
+                        s16 l, rr;
+                        audio::LayerPlayer::layer_levels(*layer_of[s], layer_of[s ^ 1], r, s16(right ? 0 : v), s16(right ? v : 0), l, rr, &last[s]);
+                        all = right ? rr == last[s].right : l == last[s].left;
+                    }
+                    if (all) return v;
+                }
+                return 0x10000;
+            };
             for (int r = std::max(rpm - 600, audio::LayerPlayer::kMinRpm); !ok && r <= rpm + 600; ++r) {
                 if (!matches(r, 0, 0, false)) continue;
-                int found_l = 0x10000, found_r = 0x10000;
-                for (int v = -0x3FFF; v <= 0x3FFE && found_l > 0xFFFF; ++v) {
-                    bool all = true;
-                    for (int s = 0; s < 2 && all; ++s) {
-                        if (!layer_of[s]) continue;
-                        s16 l, rr;
-                        audio::LayerPlayer::layer_levels(*layer_of[s], layer_of[s ^ 1], r, s16(v), 0, l, rr, &last[s]);
-                        all = l == last[s].left;
-                    }
-                    if (all) found_l = v;
-                }
-                for (int v = -0x3FFF; v <= 0x3FFE && found_r > 0xFFFF; ++v) {
-                    bool all = true;
-                    for (int s = 0; s < 2 && all; ++s) {
-                        if (!layer_of[s]) continue;
-                        s16 l, rr;
-                        audio::LayerPlayer::layer_levels(*layer_of[s], layer_of[s ^ 1], r, 0, s16(v), l, rr, &last[s]);
-                        all = rr == last[s].right;
-                    }
-                    if (all) found_r = v;
-                }
+                const int found_l = side(r, false), found_r = side(r, true);
                 if (found_l <= 0xFFFF && found_r <= 0xFFFF) {
                     ok = true;
                     char b[96];

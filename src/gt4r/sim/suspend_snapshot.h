@@ -257,8 +257,6 @@ void install_snapshot(sim::Session& session, sim::ai::Field* field, sim::ai::Pit
 
 // The capture/install access for one object at a time (the world fills SWLD itself, app/race_world.cpp).
 void capture_session(const sim::Session& session, SessionGlobalState& global, std::vector<CarSnapshot>& cars);
-SessionGlobalState capture_session_global(const sim::Session& session);
-std::vector<CarSnapshot> capture_session_cars(const sim::Session& session);
 FieldSnapshot capture_field(const sim::ai::Field& field);
 PitSnapshot capture_pits(const sim::ai::PitStops& pits);
 FlowSnapshot capture_flow(const race::RaceFlow& flow);

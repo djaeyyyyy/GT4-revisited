@@ -16,8 +16,7 @@ struct ReplayStart {
 };
 
 // From the race's log, its conductor and the player's entry (the start's speed, m/s, and its kind: WorldEntry), at the race's
-// steps a second. Throws
-// FormatError on a log that is not one.
+// steps a second. It reads the log only as far as the start; throws FormatError where that part is malformed.
 ReplayStart replay_start(ByteSpan log, Conductor conductor, float start_speed, int start_kind, int steps_a_second = 60);
 
 } // namespace gt4r::race

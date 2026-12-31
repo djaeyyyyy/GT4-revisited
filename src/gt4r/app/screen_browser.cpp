@@ -41,10 +41,6 @@ struct Preview {
     }
 };
 
-bool ends_with(const std::string& s, std::string_view suffix) {
-    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
-
 std::string size_text(u64 bytes) {
     char b[32];
     if (bytes >= 10u << 20) std::snprintf(b, sizeof b, "%.1f MB", double(bytes) / (1 << 20));
@@ -287,19 +283,19 @@ private:
         models_.clear();
         course_ = false;
         preview_.path = path;
-        if (ends_with(path, ".ads")) {
+        if (path.ends_with(".ads")) {
             const auto stream = app.vfs()->open_stream(path);
             const bool ok = app.audio().play_music(*app.vfs(), path, false);
             preview_.summary = where(app, path, stream ? stream->size : 0) + (ok ? ", playing" : ", could not play this stream");
             return;
         }
-        if (ends_with(path, ".sqt") || ends_with(path, ".ins")) { // sequenced music and effect banks
+        if (path.ends_with(".sqt") || path.ends_with(".ins")) { // sequenced music and effect banks
             audio::AppSound* sound = app.sound();
             const auto stream = app.vfs()->open_stream(path);
             preview_.summary = where(app, path, stream ? stream->size : 0) + (sound ? sound->preview(path) : std::string());
             return;
         }
-        if (ends_with(path, ".pss")) {
+        if (path.ends_with(".pss")) {
             const auto stream = app.vfs()->open_stream(path);
             preview_.summary = where(app, path, stream ? stream->size : 0);
             try {

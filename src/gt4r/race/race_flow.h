@@ -6,6 +6,7 @@
 // docs/formats/race_flow.md.
 
 #include "gt4r/base/types.h"
+#include "game/data/event_rules.h"
 #include "gt4r/race/simulation.h"
 #include "gt4r/sim/step_rate.h"
 
@@ -107,6 +108,13 @@ std::vector<int> grid_places(size_t entries, size_t player);
 std::string place_text(int place);
 // Leave room for the title and the button prompt on the 360-unit race screen.
 constexpr size_t kResultsPerPage = 16;
+// The results movie's pages whose rows come in and wait for the button, by its root's frames (from 0; docs/formats/strobe.md "The
+// results movie"): they come from `rows` and it stops at `wait`. A race's, then a championship's times and its Point Ranking.
+// (Between those two, Drivers Point keeps the times' rows, and the ranking without this race goes by itself.)
+struct ResultPage {
+    int rows, wait;
+};
+constexpr ResultPage kResultPages[] = {{1, 20}, {32, 51}, {112, 131}};
 // A page of the plain results list: half-open row range, clamped to the last page.
 std::pair<size_t, size_t> results_page_range(size_t rows, size_t page, size_t per_page = kResultsPerPage);
 
@@ -135,6 +143,7 @@ public:
         s64 last_lap_ms = -1, best_lap_ms = -1;
         float prev_v = 0;
         bool has_v = false;
+        std::optional<gt3r::rules::Steward> steward; // only offline mod events
     };
     // What a step brought.
     struct Events {
@@ -195,6 +204,10 @@ public:
     // A car's finish as its own machine has it (an online race): its time, now or when it is seen to finish here, and its best
     // lap (ms; -1 none). The finished cars' order follows their times then.
     void claim_finish(size_t car, s64 units, s64 best_ms);
+    struct Condition { int services = 0; bool off = false; };
+    // Account for service and incidents after the native step, once per car and crossing.
+    void apply_event(const gt3r::rules::Book& book, std::span<const CarState> cars, std::span<const Condition> conditions);
+
     // The player's start signal before the line (a free run's hand-over: event 4 from DynamicsConductorFreeRun::vf14): the next
     // step's Events::start.
     void signal_start() { signal_start_ = true; }
@@ -257,6 +270,8 @@ public:
     void begin(size_t cars, size_t player, Words words = {}, bool time_limit = false);
     // The race's words, also once the rows are made: the running cars' rows take the new running word.
     void set_words(Words words);
+    // Refresh all finishers when time penalties may reorder earlier arrivals.
+    void reclassify(const RaceFlow& flow);
     // The cars that finished in a step, in that order (RaceFlow::Events::finished).
     void finished(const RaceFlow& flow, std::span<const size_t> cars);
     // While the page is up: the running cars' rows from the race's order now.

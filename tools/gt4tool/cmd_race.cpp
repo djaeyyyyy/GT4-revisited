@@ -26,6 +26,7 @@
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/formats/replay/demonstration.h"
+#include "gt4r/menu/project.h"
 #include "gt4r/save/codec.h"
 #include "gt4r/race/demonstration_run.h"
 #include "gt4r/race/recorded_race.h"
@@ -36,6 +37,7 @@
 #include "gt4r/race/strobe.h"
 #include "gt4r/race/rail_simulation.h"
 #include "gt4r/race/replay_script.h"
+#include "gt4r/sim/ai/run.h"
 
 #include <cmath>
 #include <cstdio>
@@ -49,30 +51,38 @@
 
 using namespace gt4r;
 
+namespace gt4tool {
+menu::FileReader disc_reader(Disc& disc); // cmd_menu.cpp
+}
+
 namespace {
 
 using Args = std::vector<std::string>;
 
-Bytes read_course(Disc& disc, const std::string& name) {
+// A course file's bytes and its sections.
+struct Course {
+    Bytes data;
+    course::CourseFile file;
+};
+Course read_course(Disc& disc, const std::string& name) {
     const std::string path = name.rfind("crs/", 0) == 0 ? name : "crs/" + name;
     const gt3r::Volume::Entry* e = disc.volume().find(path);
     if (!e) throw FormatError("no file " + path);
     Bytes data = disc.volume().read(*e);
     if (!course::CourseFile::looks_like_course(data)) throw FormatError(path + " is not a course");
-    return data;
+    course::CourseFile file = course::CourseFile::parse(data);
+    return {std::move(data), std::move(file)};
 }
 
 int race_sections(Disc& disc, const Args& a) {
-    const Bytes data = read_course(disc, a[1]);
-    const course::CourseFile file = course::CourseFile::parse(data);
+    const auto [data, file] = read_course(disc, a[1]);
     for (const course::Section& s : file.sections()) std::printf("%2d  %-4s  0x%08x  %8u bytes\n", s.slot, s.tag.c_str(), s.offset, s.size);
     return 0;
 }
 
 // The course's replay cameras (slot 44): each shot's distances, kind, its eye and look at the start.
 int race_replay_script(Disc& disc, const Args& a) {
-    const Bytes data = read_course(disc, a[1]);
-    const course::CourseFile file = course::CourseFile::parse(data);
+    const auto [data, file] = read_course(disc, a[1]);
     const race::ReplayScript s = race::ReplayScript::parse(file.section(data, a.size() > 2 ? std::atoi(a[2].c_str()) : course::kSlotReplay));
     std::printf("lap %.1f, end %.1f, %u variants, %zu shots\n", double(s.lap_length), double(s.end), s.variants, s.records.size());
     auto first = [](const race::ReplayCurve& c) { return c.empty() ? 0.0 : double(c.keys[0][1]); };
@@ -85,8 +95,7 @@ int race_replay_script(Disc& disc, const Args& a) {
 }
 
 int race_rail(Disc& disc, const Args& a) {
-    const Bytes data = read_course(disc, a[1]);
-    const course::CourseFile file = course::CourseFile::parse(data);
+    const auto [data, file] = read_course(disc, a[1]);
     const course::Runway road = course::Runway::parse(file.section(data, course::kSlotRunway));
     const float seconds = a.size() > 2 ? std::strtof(a[2].c_str(), nullptr) : 120.0f;
     std::vector<race::RailCar> specs(6);
@@ -123,8 +132,7 @@ int race_rail(Disc& disc, const Args& a) {
 
 // A course slot's model set as the race view decodes it: per model, what it draws and how.
 int race_models(Disc& disc, const Args& a) {
-    const Bytes data = read_course(disc, a[1]);
-    const course::CourseFile file = course::CourseFile::parse(data);
+    const auto [data, file] = read_course(disc, a[1]);
     const int slot = a.size() > 2 ? std::atoi(a[2].c_str()) : course::kSlotWorld;
     const ByteSpan s = file.section(data, slot);
     if (!mdls::is_mdls(s)) throw FormatError("the slot holds no model set");
@@ -223,8 +231,7 @@ int race_car(Disc& disc, const Args& a) {
 // A course slot's model scripts run once at a time of the race: the variables, and what each
 // scripted model's registers come to.
 int race_script(Disc& disc, const Args& a) {
-    const Bytes data = read_course(disc, a[1]);
-    const course::CourseFile file = course::CourseFile::parse(data);
+    const auto [data, file] = read_course(disc, a[1]);
     const int slot = a.size() > 2 ? std::atoi(a[2].c_str()) : course::kSlotWorld;
     const int ms = a.size() > 3 ? std::atoi(a[3].c_str()) : 1230;
     const mdls::Script script = mdls::Script::parse(file.section(data, slot));
@@ -268,12 +275,8 @@ int race_script(Disc& disc, const Args& a) {
 
 // The test rules of every event whose label starts with `prefix` (all with a rule when none is given).
 int race_license_rules(Disc& disc, const Args& a) {
-    gt3r::Volume* vol = &disc.volume();
-    auto read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-    db::SpecDb sdb(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const auto read = gt4tool::disc_reader(disc);
+    db::SpecDb sdb = sim::ai::open_specdb(disc);
     const db::RaceEvents ev(sdb, read);
     const std::string prefix = a.size() > 1 ? a[1] : "";
     const bool online_test = disc.info().game == Game::GT4 && sim::Program::load(disc).release() == sim::Release::OnlineTest;
@@ -294,7 +297,6 @@ int race_license_rules(Disc& disc, const Args& a) {
     return 0;
 }
 
-// The license tests' demonstrations played by our own race (no picture), against their recorded times.
 // The disc's recorded races (replay/<name>/<name>): class, event, course, entries and controls.
 int race_replays(gt4r::Disc& disc, const std::vector<std::string>& a) {
     const sim::Program program = sim::Program::load(disc);
@@ -331,7 +333,6 @@ int race_replays(gt4r::Disc& disc, const std::vector<std::string>& a) {
                 }
         }
         if (a.size() > 2) {
-            const Bytes body = file;
             const u32 hdr = u32(file[0]) | u32(file[1]) << 8, len = u32(file[4]) | u32(file[5]) << 8 | u32(file[6]) << 16;
             const u32 key = u32(file[0xC]) | u32(file[0xD]) << 8 | u32(file[0xE]) << 16 | u32(file[0xF]) << 24;
             if (const std::optional<Bytes> plain = replay::decipher_body(ByteSpan(file.data() + hdr, len), key, program)) {
@@ -375,13 +376,7 @@ int race_recording(Disc& disc, const Args& a) {
     std::string error;
     std::optional<sim::ai::DemoRun> run = sim::ai::DemoRun::load_replay(file, program, a[1], &error);
     if (!run) return std::printf("%s: %s\n", a[1].c_str(), error.c_str()), 1;
-    gt3r::Volume* vol = &disc.volume();
-    db::SpecDb sdb(
-        [vol](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = vol->find(path);
-            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-        },
-        [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    db::SpecDb sdb = sim::ai::open_specdb(disc);
     const s32 time = run->demo.time_ms, best = run->demo.time2_ms;
     std::printf("%s: %zu bytes, %s, mode %u, %zu entries, %zu steps, %d ms, best lap %d ms\n", a[1].c_str(), file.size(), run->demo.race_class.c_str(), run->demo.race_mode, run->demo.entries.size(), run->steps(), time, best);
     s64 ran = -1;
@@ -404,13 +399,11 @@ int race_recording(Disc& disc, const Args& a) {
     return exact ? 0 : 1;
 }
 
+// The license tests' demonstrations played by our own race (no picture), against their recorded times.
 int race_demos(Disc& disc, const Args& a) {
     gt3r::Volume* vol = &disc.volume();
-    auto read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-    db::SpecDb sdb(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const auto read = gt4tool::disc_reader(disc);
+    db::SpecDb sdb = sim::ai::open_specdb(disc);
     const db::RaceEvents ev(sdb, read);
     const std::string prefix = a.size() > 1 ? a[1] : "us";
     const int trace = a.size() > 2 ? std::atoi(a[2].c_str()) : 0;
@@ -447,12 +440,8 @@ int race_demos(Disc& disc, const Args& a) {
 }
 
 int race_starts(Disc& disc, const Args&) {
-    gt3r::Volume* vol = &disc.volume();
-    auto read = [vol](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = vol->find(path);
-        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-    };
-    db::SpecDb sdb(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const auto read = gt4tool::disc_reader(disc);
+    db::SpecDb sdb = sim::ai::open_specdb(disc);
     for (const db::CourseEntry& c : sdb.courses()) {
         race::CourseStart st = race::course_start(sdb, c.label);
         const std::optional<Bytes> ad = read("crs/" + c.label + ".ad");
@@ -521,8 +510,7 @@ int race_strobe_tree(Disc& disc, const Args& a) {
 }
 
 int race_motion(Disc& disc, const Args& a) {
-    const Bytes data = read_course(disc, a[1]);
-    const course::CourseFile file = course::CourseFile::parse(data);
+    const auto [data, file] = read_course(disc, a[1]);
     const bool replay = a.size() > 2 && a[2] == "replay";
     const race::CameraMotion m = race::CameraMotion::parse(file.section(data, replay ? race::kSlotReplayStartMotion : race::kSlotStartMotion));
     for (const race::MotionClip& c : m.clips)

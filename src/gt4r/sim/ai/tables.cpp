@@ -90,7 +90,6 @@ Tables Tables::load(const Program& program) {
         l.shift = u8((s32(s8(program.b(0x622088 + i))) * 128 + 0x3200) / 100);
         l.brake = gt3r::ee::int_to_f(program.b(0x622090 + i)) / hundred;
         l.corner = gt3r::ee::int_to_f(program.b(0x622098 + i)) / hundred;
-        l.x20E0 = gt3r::ee::int_to_f(s32(s8(program.b(0x6220A0 + i))) + 100) / hundred;
     }
     t.pace_start = {std::min<u8>(program.b(0x622080), 4), std::min<u8>(program.b(0x622081), 4)};
     t.driver_spread = program.b(kDriverSpread);

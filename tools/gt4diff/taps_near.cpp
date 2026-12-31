@@ -20,11 +20,8 @@ namespace rules = sim::rules;
 using sim::layout::Block;
 
 constexpr u32 kPhase = 0x3F4638, kPhaseEnd = 0x3F4B20;
-constexpr u32 kCount = 0x10000 - 0x760; // conductor +: the car count
-constexpr u32 kCourse = 0x10000 - 0x3428; // conductor +: the course object
 
 F f(Ee& ee, int r) { return F::raw(ee.fpr[r]); }
-u32 car_at(u32 cond, u32 i) { return cond_car(cond, int(i)); }
 
 // A car's record as the program has it now.
 sim::Record record(Ee& ee, u32 car) {
@@ -32,12 +29,6 @@ sim::Record record(Ee& ee, u32 car) {
     r.car.behaviour = rules::behaviour();
     load(r, read_image(ee, car));
     return r;
-}
-
-// The course's lap length (0x34C230: the course object's road (+0x04, then +0xDC), its +0x14).
-F lap_length(Ee& ee, u32 cond) {
-    const u32 course = ee.r32(cond + cond_off(kCourse));
-    return F::raw(ee.r32(ee.r32(ee.r32(course + 4) + 0xDC) + 0x14));
 }
 
 rules::NearPairs read_pairs(Ee& ee, u32 cond) {
@@ -55,12 +46,12 @@ rules::NearPairs read_pairs(Ee& ee, u32 cond) {
 void phase(TapCall& t) {
     Ee& ee = t.ee;
     const u32 cond = u32(ee.a(0));
-    const int n = int(ee.r32(cond + cond_off(kCount)));
+    const int n = int(ee.r32(cond + cond_off(kCondCars)));
     std::vector<sim::Record> recs(size_t(n > 0 ? n : 0));
     std::vector<rules::NearCar> cars;
     for (int k = 0; k < n; ++k) {
         sim::Record& r = k == t.car_index ? t.rec : recs[size_t(k)];
-        if (k != t.car_index) r = record(ee, car_at(cond, u32(k)));
+        if (k != t.car_index) r = record(ee, cond_car(cond, k));
         cars.push_back({&r.car, &r.x.near});
     }
     rules::NearPairs pairs = read_pairs(ee, cond);
@@ -68,7 +59,7 @@ void phase(TapCall& t) {
     char name[64];
     for (int k = 0; k < n; ++k) {
         if (k == t.car_index) continue;
-        const u32 car = car_at(cond, u32(k));
+        const u32 car = cond_car(cond, k);
         rules::near_fields(recs[size_t(k)].x.near, [&](const char* field, int i, Block b, u32 off, const auto& m) {
             if (b != Block::Car || off >= sim::layout::kState) return; // (the driver's part: what the phase writes)
             std::snprintf(name, sizeof name, i < 0 ? "car%d %s" : "car%d %s[%d]", k, field, i);
@@ -88,11 +79,10 @@ void phase(TapCall& t) {
 }
 
 // The routines' cars.
-u32 car_a0(Ee& e) { return u32(e.a(0)); }
 u32 car_a1(Ee& e) { return u32(e.a(1)); }
 u32 driver_car(Ee& e) { return u32(e.a(0)) - sim::layout::kDriver; }
 // (conductor, car index) routines: the car the index names.
-u32 indexed_car(Ee& e) { return u32(e.a(1)) < 6 ? car_at(u32(e.a(0)), u32(e.a(1))) : 0; }
+u32 indexed_car(Ee& e) { return u32(e.a(1)) < 6 ? cond_car(u32(e.a(0)), int(u32(e.a(1)))) : 0; }
 bool from_phase(Ee& e) {
     const u32 ra = e.g32(31);
     return ra >= kPhase && ra < kPhaseEnd;
@@ -175,10 +165,15 @@ void add_branch_counts(Taps& taps) {
 
 } // namespace
 
+gt3r::ee::F lap_length(Ee& ee, u32 cond) {
+    const u32 course = ee.r32(cond + cond_off(kCondCourse));
+    return gt3r::ee::F::raw(ee.r32(ee.r32(ee.r32(course + 4) + 0xDC) + 0x14));
+}
+
 void add_taps_near(Taps& taps) {
     if (std::getenv("GT4R_NEAR_BRANCHES")) add_branch_counts(taps);
     // ---- phase 14 ----
-    taps.add({kPhase, "near", [](Ee& e) { return car_at(u32(e.a(0)), 0); }, phase});
+    taps.add({kPhase, "near", [](Ee& e) { return cond_car(u32(e.a(0)), 0); }, phase});
     taps.add({0x343BF0, "near: left out", car_a0, [](TapCall& t) { t.ret_i("returns", rules::left_out(t.car, t.rec.x.near) ? 1 : 0); }});
     taps.add({0x3F40F8, "near: pair", car_a1, [](TapCall& t) {
                   const u32 out = u32(t.ee.a(0));
@@ -227,11 +222,11 @@ void add_taps_near(Taps& taps) {
                   t.ret_f("returns", p.slip[size_t(t.ee.a(1))][size_t(t.ee.a(2))]);
               }});
     taps.add({0x34C190, "near: car", [](Ee& e) { return from_phase(e) ? indexed_car(e) : 0; },
-              [](TapCall& t) { t.ret_i("returns", car_at(u32(t.ee.a(0)), u32(t.ee.a(1)))); }});
+              [](TapCall& t) { t.ret_i("returns", cond_car(u32(t.ee.a(0)), int(u32(t.ee.a(1))))); }});
     taps.add({0x34C230, "near: lap length",
               [](Ee& e) {
                   const u32 ra = e.g32(31);
-                  return ra >= 0x3F42D0 && ra < 0x3F4428 ? car_at(u32(e.a(0)), 0) : 0;
+                  return ra >= 0x3F42D0 && ra < 0x3F4428 ? cond_car(u32(e.a(0)), 0) : 0;
               },
               [](TapCall& t) { t.ret_f("returns", lap_length(t.ee, u32(t.ee.a(0)))); }});
 

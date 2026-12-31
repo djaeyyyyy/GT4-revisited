@@ -186,7 +186,8 @@ public:
         else render_pages(ui);
         if (picker_.active) {
             picker_.render(ui, hits_);
-            if (const std::string& label = picker_.items[size_t(picker_.sel)].picture; !label.empty()) pictures_.draw(app_, label, picker_.picture.x, picker_.picture.y);
+            if (picker_.sel >= 0 && size_t(picker_.sel) < picker_.items.size())
+                if (const std::string& label = picker_.items[size_t(picker_.sel)].picture; !label.empty()) pictures_.draw(app_, label, picker_.picture.x, picker_.picture.y);
         }
         if (pad_.active) pad_.render(ui, hits_);
         if (text_.active) text_.render(ui, hits_);
@@ -278,10 +279,11 @@ private:
                 if (g.current) l.label += "   (current)";
                 if (g.readable && !prologue_) l.value = credits(g.money) + ", " + times(g.cars, "car", "cars");
                 if (g.when) {
-                    const std::tm tm = *std::localtime(&g.when);
-                    char b[40];
-                    std::snprintf(b, sizeof b, "%s%04d-%02d-%02d %02d:%02d", l.value.empty() ? "" : ", ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
-                    l.value += b;
+                    if (const std::tm* tm = std::localtime(&g.when)) {
+                        char b[40];
+                        std::snprintf(b, sizeof b, "%s%04d-%02d-%02d %02d:%02d", l.value.empty() ? "" : ", ", tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min);
+                        l.value += b;
+                    }
                 }
                 list_.push_back(std::move(l));
             }
@@ -497,7 +499,7 @@ private:
             if (r.change) field.change = [this, f = r.change](int d) { f(d); touch(); };
             if (r.choose) {
                 field.options = r.options;
-                field.current = size_t(std::max(r.current, 0));
+                field.current = size_t(r.current);
                 field.choose = [this, f = r.choose](size_t n) { f(int(n)); touch(); };
                 field.options_on_tap = true;
                 if (!field.press) field.press = [this, f = r.change] { f(1); touch(); };
@@ -520,14 +522,13 @@ private:
         return rows_.back();
     }
     Row& choice(std::string label, const std::vector<std::string>& options, int now, std::function<void(int)> set, std::string hint = {}) {
-        Row r{Row::Kind::Choice, std::move(label), now >= 0 && now < int(options.size()) ? options[size_t(now)] : std::string("-"), std::move(hint)};
+        Row r{Row::Kind::Choice, std::move(label), options[size_t(now)], std::move(hint)};
         const int n = int(options.size());
         r.options = options;
         r.current = now;
         r.choose = [this, set, now](int i) { if (i != now) set(i), changed(); };
         r.change = [this, now, n, set = std::move(set)](int d) {
-            if (!n) return;
-            const int to = now < 0 ? (d > 0 ? 0 : n - 1) : (now + d + n) % n;
+            const int to = (now + d + n) % n;
             if (to != now) set(to), changed();
         };
         rows_.push_back(std::move(r));

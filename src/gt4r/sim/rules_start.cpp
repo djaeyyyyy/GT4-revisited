@@ -95,11 +95,7 @@ void moving_start(ex::Car& c, DriveExtra& x, F v, bool computer) {
     if (!(e.boost_max == k0)) {
         c.turbo_lag[0] = c.rpm;
         if (k0 < e.turbo_peak[1]) c.turbo_lag[1] = c.rpm;
-        F sum = k0;
-        for (int st = 0; st < 2; ++st)
-            if (!(e.turbo_peak[size_t(st)] == k0)) sum = sum + turbo_boost(e, c.rpm, st);
-        c.intake = sum + k1;
-        if (e.boost_max + k1 < c.intake) c.intake = e.boost_max + k1;
+        c.intake = boost_capped(e, c.rpm, c.rpm);
         c.turbo_load = k1;
         c.turbo_pitch = gt3r::u16(c.rpm);
         c.blowoff = k0;
@@ -238,8 +234,6 @@ void standing_start(ex::Car& c, Extra& x, const WheelLayout& l) {
 }
 
 void start_fuel(ex::Car& c, Extra& x, u8 fuel_rule, const StartTables& t) {
-    StartExtra& s = x.start;
-    s.fuel_on = 1, s.fuel_least = k0, s.x4be = 0, s.x4c4 = k0, s.x4c8 = k0;
     // (0x354AF8 itself and the masses with the fuel, 0x354AC0: rules_fuel.h)
     fuel_start(c, x.drive.fuel, fuel_rule, t.fuel_less, x.chassis.mass, x.body.sprung_mass);
     x.aids.fuel = x.drive.fuel.fuel, x.aids.fuel_capacity = x.drive.fuel.capacity;
@@ -386,7 +380,6 @@ bool hold_lift_body(ex::Car& c, const BodyExtra& b, F v) {
     u32 kind = 0;
     const F front = hold_lift(c.hold, v, kind);
     const F rear = hold_lift(u32(c.hold) + StepRate::current().steps(15u, 12u), v, kind);
-    const u32 out = kind != 0 ? 1 : 0;
     const F ground = c.ground_pos.z, z = c.pos.z;
     const F lo_front = ground + front, lo_rear = ground + rear;
     F hf = z + c.fwd.z * c.p.dist_front;
@@ -395,14 +388,10 @@ bool hold_lift_body(ex::Car& c, const BodyExtra& b, F v) {
     if (hf < lo_front) hf = lo_front, lifted = true;
     if (hr < lo_rear) hr = lo_rear, lifted = true;
     if (!lifted) return false;
-    if (out == 2) { // (0x36A318 compares its kind with 2: never, it keeps 0 or 1)
-        c.pos.z = ground + v;
-        c.pitch = k0, c.heave_acc = k0;
-    } else {
-        c.pos.z = hf * b.front_share + hr * c.p.rear_weight;
-        c.pitch = ex::atan2(c.behaviour, hf - hr, c.p.wheelbase);
-        c.heave_acc = (c.pos.z - z) * c.inv_dt;
-    }
+    // (0x36A318 then compares its kind, kept as 0 or 1 here, with 2: never equal)
+    c.pos.z = hf * b.front_share + hr * c.p.rear_weight;
+    c.pitch = ex::atan2(c.behaviour, hf - hr, c.p.wheelbase);
+    c.heave_acc = (c.pos.z - z) * c.inv_dt;
     c.roll = k0;
     c.vel.z = k0, c.roll_rate = k0, c.pitch_rate = k0;
     return true;

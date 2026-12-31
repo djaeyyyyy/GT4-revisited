@@ -242,7 +242,6 @@ void WholeStep::before() {
         sim::Record r;
         r.car = session_->record(size_t(i));
         r.x = session_->gt4_record(size_t(i));
-        r.layout = session_->wheel_layout(size_t(i));
         load(r, read_image(ee_, R));
         if (online_) r.x.input.follow_value = F::raw(ee_.r32(R + kFollowValue));
         if (open_drivers_) session_->load_moment(size_t(i), r.car, r.x); // (its place along the course too)
@@ -357,8 +356,6 @@ void WholeStep::after() {
     for (int i = 0; i < race_.cars; ++i) {
         if (only_ >= 0 && only_ != i) continue;
         sim::Record theirs;
-        theirs.car = session_->record(size_t(i));
-        theirs.x = session_->gt4_record(size_t(i));
         load(theirs, read_image(ee_, race_.car(i)));
         theirs.car.time_scale = F::raw(applied_scale_[size_t(i)]);
         sim::Record mine;

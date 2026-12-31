@@ -13,11 +13,17 @@
 #include "sim/exact/car_record.h"
 #include "sim/exact/race_inputs.h"
 
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
+
+namespace gt4r::sim::rules {
+struct SteerTables;
+}
 
 namespace gt4r::diff {
 
@@ -31,6 +37,9 @@ Image read_image(Ee& ee, u32 car);
 // The members of ours that have a place (sim::layout, sim::extra_fields), from an image; the others stay
 // as they are.
 void load(sim::Record& r, const Image& image);
+// Ours as a tap's call starts from an image of the program's record: the race's behavior, every placed member, the
+// wheel layout its parameter block names.
+void seed_record(Ee& ee, const Image& image, sim::Record& r);
 
 // A member of ours that has a place in Gran Turismo 4's record.
 struct Slot {
@@ -122,11 +131,6 @@ public:
     // call it compares where that call is left.
     void after(u32 address, std::function<void(Ee&)> fn);
     const std::vector<TapStat>& stats() const { return stats_; }
-    const TapStat* stat(const std::string& name) const {
-        for (const TapStat& s : stats_)
-            if (s.name == name) return &s;
-        return nullptr;
-    }
     void print() const;
 
 private:
@@ -149,6 +153,55 @@ private:
     std::map<u32, std::vector<std::function<void(Ee&)>>> after_; // by the running program's address
     std::map<u32, bool> after_due_;                               // to run once the comparison there is made
 };
+
+// The car a routine is called for in its first argument.
+inline u32 car_a0(Ee& e) { return u32(e.a(0)); }
+// An aid block in the interpreter's memory (the engine's ex::Aids layout).
+inline ex::Aids read_aids(Ee& ee, u32 at) {
+    ex::Aids a;
+    auto f = [&](u32 o) { return gt3r::ee::F::raw(ee.r32(at + o)); };
+    a.a_gain = f(0x00), a.a_thr = f(0x04), a.d_gain = f(0x08), a.c_gain = f(0x10), a.c_thr = f(0x14), a.e_gain = f(0x18);
+    a.tcs_gain = f(0x20), a.tcs_lat_a = f(0x24), a.tcs_lat_b = f(0x28), a.tcs_scale = f(0x2C);
+    for (u32 k = 0; k < 2; ++k) {
+        a.a_wheels[k] = ee.r8(at + 0x0C + k), a.d_wheels[k] = ee.r8(at + 0x0E + k);
+        a.c_wheels[k] = ee.r8(at + 0x1C + k), a.e_wheels[k] = ee.r8(at + 0x1E + k);
+    }
+    for (u32 k = 0; k < 4; ++k) a.on[k] = ee.r8(at + 0x30 + k);
+    return a;
+}
+
+// A computer driver's throttle `thr` slewed from the car's pedal by at most the step's time, as the step does in the
+// driver's modes 1 and 2.
+inline void slew_pedal(const ex::Car& car, gt3r::ee::F& thr) {
+    const gt3r::ee::F cur = car.throttle_pedal;
+    if (cur < thr) {
+        const gt3r::ee::F n = cur + car.dt;
+        thr = thr < n ? thr : n;
+    } else {
+        const gt3r::ee::F n = cur - car.dt;
+        thr = n < thr ? thr : n;
+    }
+}
+
+// A comparison's reporter, (name, the program's, ours): `clean` turned off and the field counted in `fields`, its first
+// difference kept as the example (car `car`, call `calls`).
+inline auto first_differences(std::map<std::string, std::pair<u64, std::string>>& fields, bool& clean, int car, u64 calls) {
+    return [&fields, &clean, car, calls](const std::string& name, double theirs, double ours) {
+        clean = false;
+        auto& [n, example] = fields[name];
+        if (n++ == 0) {
+            char text[160];
+            std::snprintf(text, sizeof text, "the program's %.9g, ours %.9g (car %d, call %llu)", theirs, ours, car, static_cast<unsigned long long>(calls));
+            example = text;
+        }
+    };
+}
+
+// The steering tables the race's start left in memory, read through a TableReader.
+sim::rules::SteerTables steer_tables(Ee& ee);
+
+// The course's lap length (0x34C230: the conductor's course object's road (+0x04, then +0xDC), its +0x14).
+gt3r::ee::F lap_length(Ee& ee, u32 cond);
 
 void add_taps_aids(Taps& taps); // the driving aids' phase and routines (taps_aids.cpp)
 void add_taps_steer(Taps& taps); // the steering phase and its routines (taps_steer.cpp)

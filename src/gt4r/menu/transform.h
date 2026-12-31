@@ -24,7 +24,7 @@ struct Affine {
     float a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
     bool identity() const { return a == 1 && b == 0 && c == 0 && d == 1 && e == 0 && f == 0; }
     Point apply(float x, float y) const { return {x * a + y * c + e, x * b + y * d + f}; }
-    // `first` applied to a point, then this.
+    // `l` applied to a point, then this.
     Affine after(const Affine& l) const {
         return {l.a * a + l.b * c, l.a * b + l.b * d, l.c * a + l.d * c, l.c * b + l.d * d, l.e * a + l.f * c + e, l.e * b + l.f * d + f};
     }

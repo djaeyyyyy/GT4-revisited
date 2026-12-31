@@ -14,13 +14,8 @@
 #include <utility>
 #include <vector>
 
-namespace gt4r::db {
-struct CarEntry;
-}
-
 namespace gt4r::menu {
 
-struct CarHandle;
 struct GameNatives;
 
 class SaveEditor {
@@ -43,7 +38,7 @@ public:
     void set_name(const std::string& v); // letters (and digits), at most ten; an empty one is left out
     int days() const { return int(state().today - GameState::kFirstDay); } // days gone by
     // The calendar moved on (each day passed a day with nothing in it, as the calendar's incDate) or back (the days after it
-    // taken out of the diary, which holds a day for each day gone by).
+    // taken out of the diary, which holds the latest GameState::kDiaryDays days).
     void set_days(int v);
     int completion(); // per mille
     int aspec_points();

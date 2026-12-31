@@ -689,6 +689,9 @@ brake state, the per-wheel values and the lamp level into the model; drawing is:
   surface drawn behind it (the shared engine's `gtm1` reflection weights; 400 of the 807 race bodies have reflections
   over such clear texels), its other texels by the cover's own alpha (`disc_car_lamp_covers_reflect_what_lies_behind`).
   GT3's cars draw theirs the same way (its Altezza RS200's tail lamps, its own 787B's headlamps).
+  On the Toyota Sera (`toyt0043`, nearest race model), the glass covers nine of the window frame's cut-out triangles
+  across the lower windshield. The per-triangle estimate finds the cabin behind the middle four. The other five keep
+  the background's full alpha where the frame is cut away (`disc_sera_windshield_reflection`).
   Soft cut-outs are drawn blended under the alpha test GREATER 0x7F with AFAIL RGB_ONLY (0x1C 06 7F, 0x2F 03): texels
   at full alpha write depth, the others only blend their color, so what is drawn later shows through them. The Celica
   ST185 rally car (`toyt0042`) draws the frame over its rear window so, before the window's glass and the roof's stickers

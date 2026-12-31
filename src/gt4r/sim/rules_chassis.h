@@ -1,6 +1,7 @@
 #pragma once
 
-// Gran Turismo 4's own routines of the race step (rules.h): the ground contact, suspension, attitude and the body's motion.
+// Gran Turismo 4's own routines of the race step (rules.h): the aerodynamics, the body's forward and sideways motion, the
+// wheels' hold near standstill, the stop and the airborne tests (the suspension and attitude: rules_body.h).
 
 #include "gt4r/sim/car_layout.h"
 #include "gt4r/sim/rules.h"
@@ -14,7 +15,7 @@ struct ChassisExtra {
     std::array<F, 4> wheel_lat; // wheel +0xD4: the wheel's force across the car
     F yaw_follow, yaw_follow_v; // F + 0x63C / + 0x640: a follower of the yaw acceleration (0x350D40)
     u8 aero_mode = 0;           // F + 0x5C3: 2 gives the drag a factor of 20 (0x3F3090) ❓ what sets it
-    F speed_part_state;         // F + 0x594: the part that changes with speed, how far it is out (phase 15, 0x3F28B8: not ported)
+    F speed_part_state;         // F + 0x594: the part that changes with speed, how far it is out (phase 15, 0x3F28B8: rules::speed_part)
 };
 // Every member of ChassisExtra with its place in Gran Turismo 4's record: v(name, index (-1: single), block, offset, member).
 template <class X, class V> void chassis_fields(X& x, V&& v) {
@@ -34,6 +35,9 @@ struct AeroGlobals {
 };
 constexpr u32 kAeroGlobals = 0x62230C;
 AeroGlobals aero_globals(const Program& program);
+// 0x3F3090's slipstream filter (F + 0x5A0) toward the target (F + 0x59C): down at `down` a second with no target, else up
+// at the target x `up`, within 0 .. 1; the share it leaves open (1 - the filter).
+F slip_open(ex::Car& c, F up, F down);
 // 0x3F3090 (phase 4): the slipstream's filter (F + 0x5A0) toward the target (F + 0x59C); the drag, its share a slipstream
 // takes off (x 20 in the mode F + 0x5C3 = 2); the downforce with the same, faded out with the flow's angle to the body
 // (atan2 of the velocity along the body's up axis over the speed) from 5 to 10 degrees; then the part that changes with
@@ -46,8 +50,9 @@ void aero(ex::Car& c, const ChassisExtra& x, u8 speed_part_kind, F speed_part_li
 // takes its lateral force across the wheel (Tire::x1da 1) has it along the wheel's steer angle.
 void forward_step(ex::Car& c, const ChassisExtra& x, const TireExtra& t, const WheelLayout& l);
 // 0x3522B0 (Prologue's 0x3BAFE0 is the same routine in its wheel layout): the wheel's sideways hold near standstill, 0 for
-// a wheel without load (+0x4C), its rim (+0x20) over 5 km/h either way, the hub (+0x28) off the rim by over 2 km/h, or the hub's
-// speed across the wheel (by the wheel's angle +0x00, +0x2C) over 4 km/h; else sin(0.9 pi x across) cos(0.36 pi x rim) x load.
+// a wheel without peak force (+0x4C), its rim (+0x20) over 5 km/h either way, the hub (+0x28) off the rim by over 2 km/h, or the
+// hub's speed across the wheel (by the wheel's angle +0x00, +0x2C) over 4 km/h; else sin(0.9 pi x across) cos(0.36 pi x rim) x
+// peak force.
 F low_speed_hold(const ex::Wheel& w);
 // 0x352848: the forces across the car and the yaw: each wheel's tire forces, its camber's force, the
 // low-speed hold (0x3522B0, the engine's with 2002 Tokyo-Geneva's constants) and the longitudinal

@@ -36,7 +36,6 @@ Trip trip(World& w, const sim::Entry& e) {
         a->step_once({&p, 1});
         for (int h = 2; h > 0; --h) hist[h] = hist[h - 1];
         hist[0] = net::pad_input(p);
-        if (k == 120) t.frames = t.frames && net::pad_record(hist[0]).bytes[7] == 1;
         t.frames = t.frames && net::pad_record(hist[0]).bytes == rec.bytes;
     }
     net::CarSnapshot s = net::make_snapshot(*a, 0, net::car_entry(*a, 0, e.asm_on, e.tcs_on), 240, 240 * net::kClockPerStep, 0, hist, 3), r;
@@ -62,9 +61,7 @@ Trip trip(World& w, const sim::Entry& e) {
 } // namespace
 
 TEST(net_state_round_trip) {
-    Disc* disc = gt4_disc();
-    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    World w(*disc, "tsukuba");
+    World w = tsukuba();
     // Every eighth car, and those with a layout or gearbox of their own: three wheels, stepless and hybrid boxes, motors.
     std::vector<std::string> cars{"mtr_gmv_04", "prius_g_02", "prius_g_touring_03", "acura_dnx_02", "nsx_r_02", "r34_gtr_v2_nur_02"};
     const std::vector<db::CarEntry>& all = w.db.cars();

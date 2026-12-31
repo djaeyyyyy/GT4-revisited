@@ -22,7 +22,7 @@ using gt3r::diff::Arg;
 using gt3r::diff::Ee;
 
 // Gran Turismo 4 SCUS-97328 v1.01 (the running program's: segments(), and pa() for an address).
-constexpr u32 kTextEnd = 0x617A14, kBssStart = 0x6D5E00, kBssEnd = 0x8A215C, kGp = 0x6DDDF0;
+constexpr u32 kTextEnd = 0x617A14, kBssStart = 0x6D5E00;
 constexpr Pa kDatabase{0x6235A8};  // the database object: a table's object at +0x134 + 4 x table id
 constexpr Pa kSetCar{0x444480};    // (equipment, car)
 constexpr Pa kBuildSpec{0x3F3B68}; // (spec, equipment, -, course kind)
@@ -31,14 +31,15 @@ constexpr Pa kConvert{0x361908};   // (parameter block, spec, control source, 0,
 
 // The conductor's layout (docs/specs/physics.md "The race step").
 constexpr u32 kCondSize = 0x10400;
-constexpr u32 kCar0 = 0x6698, kCarSize = 0x10A0;    // car i
+constexpr u32 kCarSize = 0x10A0;                    // car i
 constexpr u32 kParams0 = 0x98, kParamsSize = 0x1100; // car i's parameter block
 constexpr u32 kF = 0x104;                           // the car's state block
 constexpr Co kCondVtable{0x10140}; // (SCPS-17001 v1.05: +0x10128)
 constexpr u32 kCondCars = 0x10000 - 0x760, kCondCourse = 0x10000 - 0x3428;
-constexpr u32 kCondTimeScale = 0x10000 - 0x3408;
 
 db::SpecDb open_db(Disc& disc);
+// The disc's files by path (none for a path it does not have).
+db::SpecDb::Reader disc_reader(Disc& disc);
 // A car's equipment with parts that fit it (diff.cpp): `build` 0 the last of each kind, else a mix.
 std::optional<std::array<u8, 0x178>> tuned_equipment(Disc& disc, db::SpecDb& sdb, const sim::Program& program, const std::string& label, u32 build);
 // The program's pass code (0x44B258) against ours on made-up fields (passcode.cpp).
@@ -47,6 +48,13 @@ bool run_passcode(Disc& disc, int count);
 bool run_script_ops(Disc& disc);
 // The program loaded, with the database's tables opened from the disc's files as the game's loader leaves them.
 void boot(Ee& ee, Disc& disc, db::SpecDb& sdb);
+// A saved state's main memory in place of the interpreter's (the program's text writable), its probes cleared.
+inline void load_memory(Ee& ee, const Bytes& mem) {
+    ee.reset();
+    ee.protect_text = false;
+    ee.write_bytes(0, mem);
+    ee.clear_probes();
+}
 
 // What the pad of a human entry asks for in a step (the frame the driver input reads).
 struct Pad {

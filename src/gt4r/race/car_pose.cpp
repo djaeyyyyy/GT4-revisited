@@ -18,13 +18,13 @@ constexpr float kPi = 3.14159265f;
 
 render::Vec3 v3(const course::Vec3& v) { return {v.x, v.y, v.z}; }
 
+} // namespace
+
 Mat4 basis(const render::Vec3& right, const render::Vec3& up, const render::Vec3& back, const render::Vec3& origin) {
     Mat4 m;
     m.m = {right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, back.x, back.y, back.z, 0, origin.x, origin.y, origin.z, 1};
     return m;
 }
-
-} // namespace
 
 Mat4 body_matrix(const CarState& s, const CarSpec& spec) {
     const render::Vec3 right = v3(s.right), up = v3(s.up), forward = v3(s.forward), pos = v3(s.position);
@@ -52,6 +52,10 @@ Mat4 wheel_frame(const CarState& s, const CarSpec& spec, int w) {
     // (A positive steering angle turns the wheel's front to the right: about +y that is a negative turn.)
     return basis(v3(s.right), v3(s.up), v3(s.forward) * -1.0f, drawn_hub(s, spec, w)) * render::rotate_y(-ws.steer) *
            render::translate({(right_side ? 0.5f : -0.5f) * spec.tire_width[w / 2], 0, 0});
+}
+
+Mat4 tire_middle(const CarState& s, const CarSpec& spec, int w) {
+    return wheel_frame(s, spec, w) * render::translate({((w & 1) ? -0.5f : 0.5f) * spec.tire_width[w / 2], 0, 0});
 }
 
 Mat4 wheel_matrix(const CarState& s, const CarSpec& spec, int w) {
@@ -104,8 +108,6 @@ float hub_moved(HubTrack& track, int w, int frame, const Mat4& view_proj, const 
     track.frame[size_t(w)] = frame;
     return seen ? moved : 0.0f;
 }
-
-bool wheel_turning(const WheelState& w, float step) { return std::fabs(w.spin_rate * step) * (180.0f / kPi) > 5.0f; }
 
 namespace {
 Vec3 mix(const Vec3& a, const Vec3& b, float t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t}; }

@@ -1,4 +1,5 @@
 #include "gt4r/menu/game.h"
+#include "gt4r/formats/db/event_paints.h"
 #include "gt4r/menu/race_natives.h"
 
 #include "gt4r/sim/equipment.h"
@@ -28,7 +29,7 @@ struct Default {
 // the ones the option pages' scripts list ("NONE", "STEREO", "MPH", ...), saved by their numbers
 // in the program's tables of names (save/game_data.cpp); a new game's are the constructors'.
 const Default kDefaults[] = {
-    {"game_zone", std::string("US")}, {"language", std::string("US")}, {"wide_mode", 0}, {"race_display_mode", std::string("normal")},
+    {"language", std::string("US")}, {"wide_mode", 0}, {"race_display_mode", std::string("normal")},
     {"screen_adjust_h", 0}, {"screen_adjust_v", 0}, {"monitor_size", std::string("normal")}, {"race_color_correction", std::string("3 0 0 0")}, {"replay_color_correction", std::string("0 0 0 0")},
     {"physical_monitor_size", 0}, {"sharpness_mode", std::string("MILD")},
     {"menu_bgm", 1}, {"menu_bgm_volume", 115}, {"menu_bgm_volume_raw", 115}, {"menu_se", 1}, {"menu_se_volume", 115}, {"menu_se_volume_raw", 115},
@@ -53,8 +54,7 @@ const Default kDefaults[] = {
     {"netconf", std::string()}, {"LAN_machine_name", std::string("Player1")}, {"LAN_style", std::string("play")}, {"LAN_target_name", std::string("Player1")}, {"LAN_live_target", std::string("Player1")},
     {"LAN_monitor_num", 0}, {"LAN_monitor_position_x", 1}, {"LAN_monitor_position_y", 1}, {"LAN_delay_buffer_size", 2}, {"LAN_host", 0},
     {"LAN_heavy", 0}, {"LAN_player_num", 1}, {"LAN_auto_connect", 0}, {"LAN_auto_machine_num", 1}, {"LAN_auto_machine_idx", 0},
-    {"event_name", std::string()}, {"arcade_time_limit", 0}, {"default_language", std::string("US")}, {"unit_velocity", std::string("KMPH")}, {"unit_power", std::string("PS")},
-    {"unit_torque", std::string("KGFM")},
+    {"event_name", std::string()}, {"arcade_time_limit", 0}, {"default_language", std::string("US")},
 };
 
 } // namespace
@@ -258,7 +258,6 @@ void CarRecord::set_condition(size_t field, float v) {
 GameState::GameState() { new_game(); }
 
 namespace {
-u32 word_at(const Bytes& b, size_t o) { return u32(b[o]) | u32(b[o + 1]) << 8 | u32(b[o + 2]) << 16 | u32(b[o + 3]) << 24; }
 constexpr u64 kNoCourse = ~u64(0);
 } // namespace
 
@@ -281,7 +280,7 @@ void GameState::end_race_sequence() {
         if (d.b3 == 1) {
             const u32 best = u32(menu::quick_work(*this).get("BestTime"));
             const int unit = course_unit(d.code, true);
-            auto entry = [&](size_t k) { return unit < 0 ? kNoTime : word_at(course_record, size_t(unit) * kCourseUnit + 8 + k * 0x30); };
+            auto entry = [&](size_t k) { return unit < 0 ? kNoTime : rd32(course_record, size_t(unit) * kCourseUnit + 8 + k * 0x30); };
             d.word = best;
             if (best != kNoTime && entry(0) == best && entry(1) != best) d.b2 = 13;
         }
@@ -291,15 +290,32 @@ void GameState::end_race_sequence() {
     race_session.sequence.clear();
 }
 
+namespace {
+void fresh_course_unit(Bytes& b, size_t at, bool speed);
+// A mod's row (db::mod_row_id), past any of the disc's.
+bool is_mod_course(u64 code) { return (u32(code) & 0xC0000000u) == 0x40000000u; }
+} // namespace
+
 int GameState::course_unit(u64 code, bool make) {
     if (code == kNoCourse || course_record.size() < kCourseUnit * kCourseUnits) return -1;
     Bytes& b = course_record;
-    auto code_at = [&b](size_t i) { return u64(word_at(b, i * kCourseUnit)) | u64(word_at(b, i * kCourseUnit + 4)) << 32; };
+    auto code_at = [&b](size_t i) { return gt3r::rd64(b, i * kCourseUnit); };
     size_t i = 0;
     for (; i < kCourseUnits; ++i) {
         const u64 c = code_at(i);
         if (c == code) return int(i);
         if (c == kNoCourse || c > code) break;
+    }
+    // (a mod's course: after the save's 128, where the game's own are all that fit)
+    if (is_mod_course(code)) {
+        const size_t units = b.size() / kCourseUnit;
+        for (i = kCourseUnits; i < units; ++i)
+            if (code_at(i) == code) return int(i);
+        if (!make) return -1;
+        b.resize((units + 1) * kCourseUnit);
+        fresh_course_unit(b, units * kCourseUnit, false);
+        for (int k = 0; k < 8; ++k) b[units * kCourseUnit + size_t(k)] = u8(code >> (8 * k));
+        return int(units);
     }
     if (!make || i >= kCourseUnits || code_at(kCourseUnits - 1) != kNoCourse) return -1;
     std::memmove(b.data() + (i + 1) * kCourseUnit, b.data() + i * kCourseUnit, (kCourseUnits - 1 - i) * kCourseUnit);
@@ -312,29 +328,27 @@ int GameState::course_unit(u64 code, bool make) {
 
 namespace {
 
-void put32(Bytes& b, size_t o, u32 v) { b[o] = u8(v), b[o + 1] = u8(v >> 8), b[o + 2] = u8(v >> 16), b[o + 3] = u8(v >> 24); }
-
 // A ranking's empty entries (the constructors 0x432368, 0x433AA0): no time, the date 0, the
 // pass code "--------".
 void fresh_license_unit(Bytes& b, size_t at) {
     for (size_t e = 0; e < 10; ++e) {
         const size_t o = at + e * 0x2C;
-        put32(b, o, kNoTime);
+        gt3r::wr32(b, o, kNoTime);
         b[o + 8] = 15; // no result
         std::memset(b.data() + o + 9, '-', 8);
     }
-    for (size_t i = 0; i < 16; ++i) put32(b, at + 0x1B8 + 4 * i, kNoTime);
+    for (size_t i = 0; i < 16; ++i) gt3r::wr32(b, at + 0x1B8 + 4 * i, kNoTime);
 }
 
 void fresh_course_unit(Bytes& b, size_t at, bool speed) {
     std::memset(b.data() + at, 0xFF, 8); // no course
     for (size_t e = 0; e < 10; ++e) {
         const size_t o = at + 8 + e * 0x30;
-        put32(b, o, speed ? 0 : kNoTime);
+        gt3r::wr32(b, o, speed ? 0 : kNoTime);
         std::memset(b.data() + o + 8, 0xFF, 8); // no car
         std::memset(b.data() + o + 0x10, '-', 8);
     }
-    for (size_t i = 0; i < 16; ++i) put32(b, at + 0x1E8 + 4 * i, kNoTime);
+    for (size_t i = 0; i < 16; ++i) gt3r::wr32(b, at + 0x1E8 + 4 * i, kNoTime);
 }
 
 } // namespace
@@ -379,7 +393,28 @@ int GameState::garage_count() const {
     return n;
 }
 
+CarRecord GarageEntry::saved_record() const {
+    CarRecord out = *record;
+    if (!livery.empty())
+        for (int i = 0; i < 3; ++i) out.sheet(i)[0x18] = u8(finish);
+    return out;
+}
+
+void GarageEntry::refresh_livery() {
+    if (livery.empty()) return;
+    const int pick = used ? db::EventPaint{car, livery, finish}.pick() : -1;
+    // The menus read the paint as a signed byte. Keep the ID even if the mod is
+    // disabled or its new position is out of range, so it can return later.
+    paint = pick >= 0 && pick <= 127 ? pick : finish;
+    if (record)
+        for (int i = 0; i < 3; ++i) record->sheet(i)[0x18] = u8(paint);
+}
+
 int GameState::add_car(GarageEntry e) {
+    if (auto p = db::installed_event_paint(e.car, e.paint)) {
+        e.livery = std::move(p->id);
+        e.finish = p->finish;
+    }
     e.used = true;
     for (size_t i = 0; i < garage.size(); ++i)
         if (!garage[i].used) {

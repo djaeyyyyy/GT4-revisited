@@ -59,7 +59,7 @@ struct MusicMarkers {
 class DiveDirector {
 public:
     // The color presets (0x622700, 0x6228F8) and the cameras' shares (0x6210A8 .. 0x621130) are the program's. False for another
-    // program: no colors, the cameras by equal shares.
+    // program, the tables left as they were (none loaded: no colors, every camera's share 0: the point camera, else a round one).
     bool load(ByteSpan program, u32 load_address);
 
     struct Car {
@@ -95,8 +95,6 @@ public:
     Kind kind() const { return kind_; }
 
 private:
-    struct Point;
-    struct Round;
     bool begin_shot(const World& w, float length);
     bool begin_point(const World& w, float length);
     void begin_round(const World& w, float length, int way);

@@ -11,11 +11,10 @@
 namespace gt4r::menu {
 
 struct KnownStandIn {
-    const char* name; // as script::Vm::stub_uses counts it; a name ending in '*' covers every name it begins
+    const char* name; // as script::Vm::stub_uses counts it
     const char* why;
 };
 
-std::span<const KnownStandIn> known_stand_ins();
 // The entry that covers `what` (a stand-in's name, its member's, its call's: "X", "X.y", "X()"); null when none does.
 const KnownStandIn* known_stand_in(const std::string& what);
 

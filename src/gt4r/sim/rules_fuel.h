@@ -13,12 +13,12 @@ namespace gt4r::sim::rules {
 struct FuelState {
     F used;                    // F + 0x4C0 the fuel burnt since the start (the economy's display reads it)
     F economy_used, economy_distance; // F + 0x4C4 / + 0x4C8 the economy display's last readings
-    u8 economy_count = 0;      // F + 0x4BD steps until the economy display's next reading (0x354CE8: every 30)
+    u8 economy_count = 0;      // F + 0x4BD steps until the economy display's next reading (0x354CE8: 1, then every 30; 25 at 50 a second)
     u16 economy = 0;           // F + 0x4BE the economy display's value
     F capacity, fuel;          // F + 0x4CC / + 0x4D0 the tank and what is in it (liters)
     F nitrous_power;           // F + 0x4DC the nitrous's share of the engine's output this step
     F nitrous_left;            // F + 0x4E0 the nitrous left (the block's +0x10D8 at the start when +0x10D4 is set)
-    u8 nitrous_steps = 0;      // F + 0x4E4 steps the nitrous still runs (the input phase sets 6 while it is pressed)
+    u8 nitrous_steps = 0;      // F + 0x4E4 steps the nitrous still runs (the input phase sets 6, 5 at 50 a second, while it is pressed)
     F rate;                    // P + 0x104C the fuel rate
     F nitrous_share;           // P + 0x10D4 the nitrous's share of the output (the spec's +0x11D percent)
     F nitrous_stock;           // P + 0x10D8 the nitrous's stock (the spec's s16 +0x11E x 100)
@@ -43,6 +43,9 @@ template <class X, class V> void fuel_fields(X& x, V&& v) {
 // `fuel_rule`, the rule block's byte +0x4C, is set, less the program's byte 0x620E24, at least 0); the nitrous's stock when
 // the car has a share of it. Then the masses (masses()).
 void fuel_start(ex::Car& c, FuelState& f, u8 fuel_rule, u8 less, F& mass, F& sprung_mass);
+// Multiplies the fuel rate (f.rate) by a usage factor, so the engine burns that many times as much fuel. A factor of 1,
+// 0 or less leaves it.
+void scale_fuel_usage(FuelState& f, float factor);
 // 0x354AC0 (phase 4, and the start): the masses the step reads, F + 0x4D4 / + 0x4D8: the block's mass and sprung mass plus
 // 0.74 x the fuel.
 void masses(const ex::Car& c, const FuelState& f, F& mass, F& sprung_mass);
@@ -53,7 +56,7 @@ void fuel_use(ex::Car& c, FuelState& f, u8 gearbox_kind, F torque);
 // 0x472AE0: the economy display's value of a distance (m) and the fuel burnt over it in the game's units (0x6244E8: 0 km per
 // liter x 0.01, 1 / 2 miles per US / UK gallon x 0.01, 3 liters per 1,000 km), 0 .. 999.
 u16 economy_value(F distance, F used, u32 units);
-// 0x354CE8 (the axle step): every 30 steps the economy display's value over the distance and fuel since the last.
+// 0x354CE8 (the axle step): every 30 steps (25 at 50 a second) the economy display's value over the distance and fuel since the last.
 void fuel_economy(ex::Car& c, FuelState& f, u32 units = 0);
 
 } // namespace gt4r::sim::rules

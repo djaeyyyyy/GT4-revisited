@@ -30,7 +30,7 @@ TEST(run_mode_played) {
 }
 
 TEST(run_mode_scripted) {
-    for (const char* option : {"--shot", "--sweep"}) {
+    for (const char* option : {"--shot", "--shot-frames", "--sweep"}) {
         const RunMode m = mode({"disc.iso", option, "x"});
         CHECK(m.windowless && m.scripted && m.pictures);
         CHECK(m.pace == 0); // (held by its own rule)

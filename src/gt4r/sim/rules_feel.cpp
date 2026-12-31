@@ -311,9 +311,7 @@ void pad_rumble(const ex::Car& c, const WheelLayout& l, std::array<u8, 2>& pad, 
     F level = bump + kerb;
     if (level < forces) level = forces;
     if (level < hit) level = hit;
-    s32 v = gt3r::ee::to_int(level * F::raw(0x43800000));
-    if (!(v < 0x80)) v = 0x7F;
-    pad[1] = u8(v);
+    pad[1] = u8(level127(level * F::raw(0x43800000)));
 }
 
 } // namespace gt4r::sim::rules

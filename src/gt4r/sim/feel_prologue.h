@@ -39,8 +39,8 @@ void part_start(const ex::Car& c, const CarPart& x, FeelPart& f);
 // 0x3B1C58 (phase 15): the device moves: Gran Turismo 4's 0x3F28B8 (rules::speed_part) with kinds 1, 2 and 4 only.
 void part_step(ex::Car& c, const CarPart& x, FeelPart& f);
 // 0x3DBB70's last part (phase 4, after the engine's aerodynamics): a device of kind 1 or 2 adds its downforce to the rear by
-// how far it is out.
-void part_downforce(ex::Car& c, const CarPart& x, const FeelPart& f, const ex::Slipstream& s);
+// how far it is out, from the aerodynamics' downforce scale `a` (the slipstream share of speed squared).
+void part_downforce(ex::Car& c, const CarPart& x, const FeelPart& f, F a);
 
 // 0x3C6078 (the race's judge of a hit, DynamicsConductor's virtual 45; Gran Turismo 4's 0x35FCC8 without its mark): whether a
 // hit gives the car a penalty: control source 0, its race not ended, the rules' +0x4A set and none running; a hit at the front

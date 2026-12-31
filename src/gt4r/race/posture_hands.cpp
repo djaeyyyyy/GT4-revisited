@@ -9,14 +9,13 @@ namespace {
 // A point of the rim at an angle (its sine and cosine), `r` from the centre and `d` away along the column (0x414FE8).
 V3 rim_point(const Places& p, F s, F c, F r, F d) { return transform(p.wheel_frame, {-r * s, r * c, -d}) + p.wheel; }
 
-// The rim's outward direction there for the palm (0x4150A0) and its tangent, tilted by an angle (0x415148), in the frame.
+// The rim's outward direction there for the palm (0x4150A0) and its tangent (0x415148), in the frame.
 V3 rim_palm(const Places& p, int side, F s, F c) {
     const V3 v = side ? V3{-c, -s, f(0)} : V3{c, s, f(0)};
     return rotate(p.turn, transform(p.wheel_frame, v));
 }
-V3 rim_tangent(const Places& p, F tilt, F s, F c) {
-    V3 v{-s, c, f(0)};
-    if (!(tilt == f(0))) v = rotate(axis_angle({-c, s, f(0)}, tilt), v);
+V3 rim_tangent(const Places& p, F s, F c) {
+    const V3 v{-s, c, f(0)};
     return rotate(p.turn, transform(p.wheel_frame, v));
 }
 
@@ -33,13 +32,13 @@ V3 between_grips(const HandSolve& h, F from, F to, const Places& p, F t) {
 // The palm and fingers of a hand on the rim (0x416040).
 void grip(HandSolve& h, F angle, const Places& p) {
     if (h.grip_kind == 1) {
-        h.palm = rim_tangent(p, f(0), f(h.side ? 1 : -1), f(0));
+        h.palm = rim_tangent(p, f(h.side ? 1 : -1), f(0));
         h.finger = axis_y();
         return;
     }
     if (h.grip_kind == 2) {
         h.palm = -axis_y();
-        h.finger = rim_tangent(p, f(0), f(h.side ? 1 : -1), f(0));
+        h.finger = rim_tangent(p, f(h.side ? 1 : -1), f(0));
         return;
     }
     const F slope = f(0.11111109f), most = f(0.0872664526f), at = f(0.0872664377f);
@@ -48,7 +47,7 @@ void grip(HandSolve& h, F angle, const Places& p) {
     F s, c;
     ee::sincos(angle, s, c);
     h.palm = rim_palm(p, h.side, s, c);
-    h.finger = rim_tangent(p, f(0), s, c);
+    h.finger = rim_tangent(p, s, c);
 }
 
 int past_side(const HandSolve& h, F angle) {
@@ -121,17 +120,14 @@ int to_lever(HandSolve& h, F from, F to, const Places& p, F blend, F x) {
         h.pos = (between_grips(h, from, to, p, blend) * rest) + (lever * t);
         V3 v;
         if (clear_rim(v, p, to, rest)) h.pos = h.pos + v;
-        h.grip_side = f(0.5f);
     } else if (quarter <= x && x <= f(0.75f)) {
         h.pos = lever;
-        h.grip_side = f(0.5f);
     } else if (f(0.75f) <= x && x <= f(1)) {
         const F t = (x - f(0.75f)) * f(4);
         const V3 rim = between_grips(h, from, to, p, blend);
         h.pos = (lever * (f(1) - t)) + (rim * t);
         V3 v;
         if (clear_rim(v, p, to, t)) h.pos = h.pos + v;
-        h.grip_side = f(0.5f);
     }
     F angle = f(0);
     const auto mixed = [&] { return (from * (f(1) - blend)) + (to * blend); };
@@ -146,7 +142,7 @@ int to_lever(HandSolve& h, F from, F to, const Places& p, F blend, F x) {
         const V3 up = axis_y();
         if (t <= fifth) {
             const F u = t * f(5);
-            h.finger = turned_towards(rim_tangent(p, f(0), f(0), f(1)), up, nullptr, u);
+            h.finger = turned_towards(rim_tangent(p, f(0), f(1)), up, nullptr, u);
             h.hand_turn = f(1) - u;
             h.wrist = u * h.wrist_add;
         } else if (t <= four) {
@@ -155,7 +151,7 @@ int to_lever(HandSolve& h, F from, F to, const Places& p, F blend, F x) {
             h.hand_turn = f(0);
         } else {
             const F u = (t - four) * f(5);
-            h.finger = turned_towards(up, rim_tangent(p, f(0), f(0), f(1)), nullptr, u);
+            h.finger = turned_towards(up, rim_tangent(p, f(0), f(1)), nullptr, u);
             h.hand_turn = u;
             h.wrist = (f(1) - u) * h.wrist_add;
         }

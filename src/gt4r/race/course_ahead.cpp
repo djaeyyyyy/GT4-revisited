@@ -35,7 +35,6 @@ std::unique_ptr<CourseScene> CourseJob::scene() {
     return std::move(scene_);
 }
 
-// The thread's work.
 void CourseJob::make(gt3r::render::GpuContext& gpu) {
     const auto start = std::chrono::steady_clock::now();
     const auto ms = [&start] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };

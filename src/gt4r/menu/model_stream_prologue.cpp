@@ -9,11 +9,7 @@
 namespace gt4r::menu {
 
 namespace {
-float rdf(ByteSpan d, size_t at) {
-    float f = 0;
-    std::memcpy(&f, d.data() + at, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t at) { return gt3r::read_le<float>(d, at); }
 constexpr size_t kLight = 0x50, kFrame = 0x30;
 } // namespace
 

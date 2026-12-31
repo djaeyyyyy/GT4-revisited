@@ -21,34 +21,15 @@ using namespace gt4r;
 
 namespace menu_draw_test {
 
-menu::FileReader reader(Disc& d) {
-    return [&d](const std::string& path) -> std::optional<Bytes> {
-        const gt3r::Volume::Entry* e = d.volume().find(path);
-        if (!e) return std::nullopt;
-        return d.volume().read(*e);
-    };
-}
-menu::FolderLister lister(Disc& d) {
-    return [&d](const std::string& folder) {
-        std::vector<std::string> out;
-        for (const gt3r::Volume::Entry& e : d.volume().entries()) {
-            if (e.path.compare(0, folder.size(), folder) != 0) continue;
-            const size_t slash = e.path.find('/', folder.size());
-            std::string name = e.path.substr(folder.size(), slash == std::string::npos ? slash : slash + 1 - folder.size());
-            if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(std::move(name));
-        }
-        return out;
-    };
-}
 // The disc's main script run as at power on (the configuration's values, MpegRoot).
 std::unique_ptr<menu::Runtime> booted(Disc& d) {
     menu::Runtime::Config config;
     config.console_card = true;
-    config.list = lister(d);
+    config.list = test::lister(d);
     const std::vector<std::string> languages = menu::project_languages(config.list, "boot");
     if (!languages.empty()) config.language = languages[0];
     config.program = [&d] { return d.read_program(); };
-    auto rt = std::make_unique<menu::Runtime>(reader(d), config);
+    auto rt = std::make_unique<menu::Runtime>(test::reader(d), config);
     rt->boot();
     return rt;
 }
@@ -104,11 +85,11 @@ TEST(disc_menu_movies) {
         gt3r::Vfs vfs(&disc->volume());
         std::set<std::string> named;
         size_t faces = 0;
-        const menu::FolderLister list = lister(*disc);
+        const menu::FolderLister list = test::lister(*disc);
         for (const std::string& name : menu::list_projects(list)) {
             const std::vector<std::string> languages = menu::project_languages(list, name);
             if (languages.empty()) continue;
-            menu::Project project(reader(*disc), name, languages[0]);
+            menu::Project project(test::reader(*disc), name, languages[0]);
             for (const menu::Widget& page : project.pages())
                 each_widget(page, [&](const menu::Widget& w) {
                     if (w.type != "MovieFace") return;

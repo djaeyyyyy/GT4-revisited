@@ -14,18 +14,8 @@
 
 using namespace gt4r;
 
-namespace {
-
-Disc* full_disc() {
-    for (Disc* d : test::reference_discs())
-        if (d->info().game == Game::GT4 && sim::Program::load(*d).known()) return d;
-    return nullptr;
-}
-
-} // namespace
-
 TEST(sim_near_speed_part_params_and_damping_rows) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb sdb = diff::open_db(*disc);
     const sim::Program program = sim::Program::load(*disc);
@@ -73,7 +63,7 @@ TEST(sim_near_speed_part_params_and_damping_rows) {
 }
 
 TEST(sim_near_speed_part_equal_in_the_step) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     // The program's own race step with the cars whose part changes with speed (kinds 1, 2, 4, 5, 6) and those with its damping
     // (rows 1, 2, 4; row 3: the MTR GMV on a loose course): phase 15 (0x3F28B8, 0x3F2798), the damping (0x3F2650, 0x3F24A0) and
@@ -105,7 +95,7 @@ TEST(sim_near_speed_part_equal_in_the_step) {
 // The part's values the car model's callbacks 6 and 42-45 take (RaceCarParamSponsor's virtual 26 → 0x3F2E10), by kind,
 // part and both states, against the program's routine.
 TEST(sim_near_speed_part_value_for_the_model) {
-    Disc* disc = full_disc();
+    Disc* disc = test::known_gt4_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     db::SpecDb sdb = diff::open_db(*disc);
     diff::Ee ee;

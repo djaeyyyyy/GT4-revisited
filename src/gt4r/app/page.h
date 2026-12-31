@@ -28,7 +28,6 @@ void page_header(App& app, gt3r::Ui& ui, std::string_view title, std::string_vie
 struct ListScroll {
     int first = 0;
     int keep(int selected, int count, int shown);      // after a key moved the selection
-    void turn(float wheel, int& selected, int count, int shown); // the mouse wheel: the list moves, the selection stays in it
 };
 
 // The rows of a list page for the mouse: render() says where they are, update() what the mouse did with them.
@@ -105,6 +104,7 @@ public:
     void render(gt3r::Ui& ui, const gt3r::UiRect& area, bool focused = true, int pinned = -1, gt3r::UiRect button = {},
                 std::string_view shortcut = {});
     bool choosing() const { return choices_.active(); }
+    void close_choices() { choices_.close(); }
     void overlay(gt3r::Ui& ui) { choices_.draw(ui); }
     void reveal() { follow_ = true; }
     std::string hint() const; // the selected row's keys

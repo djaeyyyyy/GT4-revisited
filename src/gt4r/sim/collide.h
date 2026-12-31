@@ -119,12 +119,14 @@ struct Body {
     // the other car; cleared as the step starts (0x34DB30 -> 0x350308).
     F hit_sound;
     s32 hit_kind = -1, hit_other = -1;
+    bool pit_ghost = false; // stays out of car contact until clear on exit
 };
 
 // What the step reads of a body's car.
 struct CarIn {
     F dt;              // F +0x448 the step length
     bool ghost = false; // 0x343BF0: not in the race (F +0x441), or its driver on line 4 (driver +0x1C)
+    bool pit_lane = false; // extended grids only
     bool player = false; // 0x3451B8: control source and driver kind 0
     F steer;           // 0x344680: F +0x45C, the steering's value
     F* rumble = nullptr; // F +0x610: the last wall hit's strength for the pad's rumble
@@ -143,7 +145,7 @@ struct Hit {
     int car = 0;
     s32 kind = 0, part = 0;
     F strength;
-    // Two cars (ours, for online races): the other's index, the point and the impulse this car took (N s), in the record's frame.
+    // The other car (-1 for a wall), the point and impulse this car took (N s) in the record's horizontal frame (x, -z).
     int other = -1;
     F x, y, jx, jy;
 };

@@ -22,6 +22,10 @@ namespace gt4r::race {
 // y = R - q + its travel in the model's frame.
 gt3r::render::Mat4 body_matrix(const CarState& s, const CarSpec& spec);
 
+// The frame whose x, y and z axes are `right`, `up` and `back`, at `origin`.
+gt3r::render::Mat4 basis(const gt3r::render::Vec3& right, const gt3r::render::Vec3& up, const gt3r::render::Vec3& back,
+                         const gt3r::render::Vec3& origin);
+
 // Where wheel `w`'s hub is drawn: its center, lowered along the body's up axis where it would put
 // the top of its tire above the axle's tire top (CarSpec::tire_top, in that frame); the game's
 // model caps each hub it is given so (docs/formats/model.md "Wheels as the game places them").
@@ -31,6 +35,8 @@ gt3r::render::Vec3 drawn_hub(const CarState& s, const CarSpec& spec, int w);
 // of its tire: the drawn hub's place, the body's axes steered about its up axis, moved out by half the
 // tire's width. The brake parts are drawn in it as they are.
 gt3r::render::Mat4 wheel_frame(const CarState& s, const CarSpec& spec, int w);
+// That frame at the middle of the tire's width.
+gt3r::render::Mat4 tire_middle(const CarState& s, const CarSpec& spec, int w);
 // The tire's and wheel's matrix: that frame turned about the axle by the wheel's spin, scaled by
 // the rim's radius (the models' unit), the right side's turned half round (the models are a left
 // wheel's).
@@ -49,11 +55,9 @@ std::vector<gt3r::render::Mat4> link_frames(const CarState& s, const CarSpec& sp
 
 // A state between two steps' for a frame shown between them (`t` 0 at `a`, 1 at `b`): the body's
 // place and axes, the wheels' places, steering, roll and travel blended (the spin through the turn its rate makes over a
-// step, not back across a whole turn where the angle was taken back within one); the rest is `b`'s.
+// step, not back across a whole turn where the angle was taken back within one), the wheels' ground heights where both give
+// them and the course distance on the same lap too; the rest is `b`'s.
 CarState blend_states(const CarState& a, const CarState& b, float t, float step = 1.0f / 60);
-
-// Whether a wheel shows its turning pictures: it turns more than 5 degrees in a simulation step.
-bool wheel_turning(const WheelState& w, float step);
 
 // Where one car's wheel centres were on the race's main view's screen (normalised device coordinates), and the frame
 // of that view each was taken in, for the wheel blur's camera term. One per car: cars of one model, paint and wheels

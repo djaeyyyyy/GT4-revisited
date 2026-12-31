@@ -158,7 +158,7 @@ void install_prologue_license(Object& game, const RuntimeConfig* config) {
         try {
             const std::shared_ptr<const gt3r::CoreImage> image = config->image();
             const gt3r::CoreImage& core = *image;
-            if (const sim::PrologueProgram build = sim::PrologueProgram::locate(core.program, core.load_address); build.recognized()) {
+            if (const sim::PrologueProgram build = *sim::PrologueProgram::of(image); build.recognized()) {
                 r->categories = program_names(core.program, core.load_address, build.at(kCategoryNames), kCategoryCount);
                 r->medals = program_names(core.program, core.load_address, build.at(kMedalNames), kMedalCount);
                 r->no_pass_code = program_text(core.program, core.load_address, build.at(kNoPassCode));
@@ -181,24 +181,18 @@ void install_prologue_license(Object& game, const RuntimeConfig* config) {
         auto o = std::make_shared<Object>("MLicenseUnit");
         const size_t n = size_t(i);
         // category / detail: the unit's +0 and +4 by the program's names (0x3FE0A0 / 0x3FE030, 0x3FE158 / 0x3FE0E8).
-        o->property(
-            "category",
-            [r, n] {
-                const u32 c = LicenseRecord::get32(r->unit(n));
-                return Value::string(c < r->categories.size() ? r->categories[c] : std::string());
-            },
-            [r, n](const Value& v) {
-                if (v.kind == script::Kind::String) LicenseRecord::put32(r->unit(n), u32(LicenseRecord::index_of(r->categories, v.as_string())));
-            });
-        o->property(
-            "detail",
-            [r, n] {
-                const u32 c = LicenseRecord::get32(r->unit(n) + 4);
-                return Value::string(c < r->medals.size() ? r->medals[c] : std::string());
-            },
-            [r, n](const Value& v) {
-                if (v.kind == script::Kind::String) LicenseRecord::put32(r->unit(n) + 4, u32(LicenseRecord::index_of(r->medals, v.as_string())));
-            });
+        auto named = [&o, r, n](const char* name, size_t at, const std::vector<std::string>* names) {
+            o->property(
+                name,
+                [r, n, at, names] {
+                    const u32 c = LicenseRecord::get32(r->unit(n) + at);
+                    return Value::string(c < names->size() ? (*names)[c] : std::string());
+                },
+                [r, n, at, names](const Value& v) {
+                    if (v.kind == script::Kind::String) LicenseRecord::put32(r->unit(n) + at, u32(LicenseRecord::index_of(*names, v.as_string())));
+                });
+        };
+        named("category", 0, &r->categories), named("detail", 4, &r->medals);
         // isPassed (0x153640): the medal not 0; isCompletePassed (0x153A40): gold.
         o->method("isPassed", [r, n](Vm&, const Value&, Args) { return Value::integer(LicenseRecord::get32(r->unit(n) + 4) != 0 ? 1 : 0); });
         o->method("isCompletePassed", [r, n](Vm&, const Value&, Args) { return Value::integer(LicenseRecord::get32(r->unit(n) + 4) == 3 ? 1 : 0); });
@@ -222,10 +216,11 @@ void install_prologue_license(Object& game, const RuntimeConfig* config) {
             return Value::string(b);
         });
         // getEntryName([k]) (0x3FE5F0), getPoint([k]) (0x3FE688: the entry's), getMaxPoint (0x3FE6B0: the unit's +8).
-        o->method("getEntryName", [r, n, place](Vm&, const Value&, Args a) {
+        const auto entry_name = [r, n, place](Vm&, const Value&, Args a) {
             const int k = place(a);
             return Value::string(k < 0 ? std::string() : LicenseRecord::text(LicenseRecord::entry(r->unit(n), size_t(k)), 16));
-        });
+        };
+        o->method("getEntryName", entry_name);
         o->method("getPoint", [r, n, place](Vm&, const Value&, Args a) {
             const int k = place(a);
             return Value::integer(k < 0 ? 0 : s32(LicenseRecord::get32(LicenseRecord::entry(r->unit(n), size_t(k)) + 0x20)));
@@ -249,10 +244,7 @@ void install_prologue_license(Object& game, const RuntimeConfig* config) {
             const int k = place(a);
             return Value::integer(s32(k < 0 ? kNoTimeMs : LicenseRecord::get32(LicenseRecord::entry(r->unit(n), size_t(k)) + 0x10)));
         });
-        o->method("getRankName", [r, n, place](Vm&, const Value&, Args a) {
-            const int k = place(a);
-            return Value::string(k < 0 ? std::string() : LicenseRecord::text(LicenseRecord::entry(r->unit(n), size_t(k)), 16));
-        });
+        o->method("getRankName", entry_name);
         v = object_value(o);
         return v;
     };
@@ -308,11 +300,10 @@ void install_prologue_license(Object& game, const RuntimeConfig* config) {
     // the car's place, the course's place]]: prologue_table_place). A medal's result keeps the best medal (0x3FE1A0); a run with a time (359,999,999: none) also goes to
     // 0x3FE430: the most points kept, then the entry (the name, the time, the clock's date, the points, the pass code) put at the
     // time's place in the ranking, the slower ones moved down, the tenth dropped (0x3FE250); none past the tenth.
-    lic->method("recordResult", [r, unit, unit_number](Vm& vm, const Value&, Args a) -> Value {
+    lic->method("recordResult", [r, unit_number](Vm& vm, const Value&, Args a) -> Value {
         if (a.size() < 4) return {};
         const int n = unit_number(vm, a[0]);
         if (n < 0) return {};
-        unit(n);
         u8* u = r->unit(size_t(n));
         const std::string result = a[1].kind == script::Kind::String ? a[1].as_string() : "";
         for (size_t k = 1; k < r->medals.size(); ++k)
@@ -362,12 +353,8 @@ s32 prologue_license_points(ByteSpan row, const std::string& result, u32 t) {
     if (b == kNoTimeMs && kind == 0) kind = 2;
     auto ratio = [](u32 scale, u32 above, u32 span) { return span ? s32((scale * above) / span) : 0; };
     if (kind == 1) return r == 2 ? 100 : r == 3 ? 50 : 10; // 0x19F620
-    if (kind == 0) { // 0x19F508
-        if (r == 2) return ratio(100, sv - t, sv - g);
-        if (r == 3) return ratio(50, b - t, b - sv);
-        return 10;
-    }
-    if (r == 2) return ratio(100, sv - t, sv - g); // 0x19F670
+    if (kind == 0 && r == 3) return ratio(50, b - t, b - sv); // 0x19F508
+    if (r == 2) return ratio(100, sv - t, sv - g);            // 0x19F508, 0x19F670
     return r == 3 ? 50 : 10;
 }
 

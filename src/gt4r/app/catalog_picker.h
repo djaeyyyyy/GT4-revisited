@@ -13,10 +13,11 @@ namespace gt4r {
 
 class CatalogPicker final : public Screen {
 public:
-    CatalogPicker(std::unique_ptr<gt3r::PickerSide> side, const CarCatalog& catalog, CarPickerOptions options,
+    CatalogPicker(std::unique_ptr<gt3r::PickerSide> side, CarCatalog& catalog, CarPickerOptions options,
                   std::function<void(const PickedCar&)> chosen, bool bikes = false)
-        : side_(std::move(side)), pages_({std::move(options.title), bikes, options.colors}),
+        : catalog_(catalog), side_(std::move(side)), pages_({std::move(options.title), bikes, options.colors, options.filter}),
           keep_open_(std::move(options.keep_open)), chosen_(std::move(chosen)), colors_(options.colors) {
+        if (colors_ && !options.now.label.empty()) options.now.paint = catalog.place(options.now.label, options.now.paint);
         for (const auto& c : catalog.cars()) {
             if (options.allowed && !options.allowed(c)) continue;
             auto& car = cars_.emplace_back();
@@ -41,12 +42,13 @@ public:
         if (result == gt3r::CarPages::Result::None) return;
         if (result == gt3r::CarPages::Result::Chosen) {
             const auto& c = cars_[size_t(pages_.car())];
-            chosen_({c.label, colors_ ? pages_.paint() : c.paint});
+            chosen_({c.label, colors_ ? catalog_.pick(c.label, pages_.paint()) : c.paint});
         }
         app.pop();
     }
 
 private:
+    CarCatalog& catalog_;
     std::unique_ptr<gt3r::PickerSide> side_;
     std::vector<gt3r::PickerCar> cars_;
     gt3r::CarPages pages_;

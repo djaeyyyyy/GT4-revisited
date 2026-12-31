@@ -42,6 +42,7 @@ menu::FileReader disc_reader(Disc& disc) {
     };
 }
 
+// A folder's entries from the volume's flat list, in the disc's order, each once (a folder's with its slash).
 menu::FolderLister disc_lister(Disc& disc) {
     return [&disc](const std::string& folder) {
         std::vector<std::string> out;

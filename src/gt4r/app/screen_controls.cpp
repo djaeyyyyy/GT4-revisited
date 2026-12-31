@@ -73,7 +73,7 @@ public:
             app.pop();
             return;
         }
-        if (m.pressed(PadButton::Select) && selected_binding()) clear_selected(in);
+        if (m.pressed(PadButton::Select) && selected_binding()) clear_selected();
         else if (rows_.update(app).changed) changed_ = true;
         build(app);
     }
@@ -84,7 +84,7 @@ public:
     void on_event(App& app, const SDL_Event& e) override {
         if (releasing_ && e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) return end_capture(app);
         if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_DELETE && !e.key.repeat && !capturing_ && !confirm_.open() && !rows_.choosing() && selected_binding())
-            clear_selected(app.input());
+            clear_selected();
     }
 
     void render(App& app, Ui& ui) override {
@@ -208,8 +208,7 @@ private:
             if (bound) changed_ = true;
             else { // a button or key on a whole axis
                 const gt3r::PadAxis axis = target_.target.axis;
-                note_ = target_.menu                ? "A button or key can't move a stick both ways: use the direction buttons' rows."
-                        : axis == gt3r::PadAxis::RX ? "A button or key can't look both ways: bind it to Look left or Look right."
+                note_ = axis == gt3r::PadAxis::RX   ? "A button or key can't look both ways: bind it to Look left or Look right."
                         : axis == gt3r::PadAxis::RY ? "A button or key can't look both ways: bind it to Look back."
                                                     : "A button or key can't steer both ways: bind it to Steer left or Steer right.";
                 note_left_ = 4;
@@ -232,10 +231,8 @@ private:
     const Binding* selected_binding() const {
         return rows_.selected >= 0 && rows_.selected < int(bound_.size()) && bound_[size_t(rows_.selected)] ? &*bound_[size_t(rows_.selected)] : nullptr;
     }
-    void clear_selected(gt3r::InputManager& in) {
-        const Binding b = *selected_binding();
-        guard_edit(in, b, [this, &in, b] { clear(in, b), changed_ = true; });
-    }
+    // (Each row with a binding has its own clear.)
+    void clear_selected() { rows_.rows[size_t(rows_.selected)].clear(); }
 
     // An edit while a layout is chosen makes new custom bindings from it plus the edit. When custom ones are kept, that
     // replaces them: asked first, Cancel selected.

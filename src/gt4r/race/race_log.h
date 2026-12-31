@@ -5,7 +5,7 @@
 //
 // The log is a run of operations: u8 the operation, u16 its bytes' size, the bytes. A step's bytes are u8 flags (1 the
 // start's hold, 2 the computer drives the player's car), u32 the hold's steps left, u8 the cars, u32 a bit for each car whose
-// input differs from its last logged one, then each such car's input (LogWriter::input); the others keep their last.
+// input differs from its last logged one, then each such car's input (LogWriter::step); the others keep their last.
 
 #include "gt4r/base/types.h"
 #include "gt4r/race/simulation.h"
@@ -18,30 +18,30 @@ namespace gt4r::race {
 // What a race's log holds, in the order the race world's methods named here were called.
 enum class LogOp : u8 {
     Step = 1,          // RaceWorld::step
-    SetBackCrossings,  // car, u8 n
+    SetBackCrossings,  // car, s32 n
     SetCrossings,      // car, s32 n
     SetRank,           // car, s32 place
     CountRolling,      // car
-    FinishCar,         // car, s32 mode, u8 player
+    FinishCar,         // car, s32 mode, s32 player
     ReleaseStart,      // car
-    Command,           // car, s32 pace, u8 overtake
+    Command,           // car, s32 pace, s32 overtake
     Pit,               // car
     PitOffer,          // car
     PitWait,           // car
-    PitChoose,         // car, u8 front, u8 rear, u8 fuel
-    SetDrivingMode,    // u8 bspec
-    FinishRun,         // car, u8 test, s32 mode
-    PitCommand,        // car, u8 on
+    PitChoose,         // car, s32 front, s32 rear, s32 fuel
+    SetDrivingMode,    // s32 bspec
+    FinishRun,         // car, s32 test, s32 mode
+    PitCommand,        // car, s32 on
     Resume,            // the car's record bytes
     PitsByRecord,      //
     RefuelBegun,       // car
     StopRefuel,        // car
-    LicenseResult,     // u8 passed
+    LicenseResult,     // s32 passed
     StandCar,          // car, f32 x, z, heading
     SetPlayer,         // player, the choice (RaceWorld::PlayerChoice)
-    SetEquipment,      // car, the equipment's bytes, u32 grip front, rear
-    SetCondition,      // entry, u8 given, 0x20 bytes
-    SetComputerPlayer, // u8 on
+    SetEquipment,      // car, the equipment's bytes, u64 grip front, rear (each two u32)
+    SetCondition,      // entry, u8 given, 0x20 bytes when given
+    SetComputerPlayer, // s32 on
     SetBspecBook,      // 3 x 64 u16, 8 bytes of marks
     SetGearbox,        // player, u8 automatic: while the race runs
 };
@@ -116,6 +116,7 @@ public:
 
 private:
     ByteWriter log_;
+    ByteWriter step_payload_; // reused between steps, bounded by the inputs of at most 32 cars
     std::vector<std::pair<CarInput, PadRecord>> last_; // each car's last logged input, its pad frame beside it
     u32 steps_ = 0;
 };
@@ -136,6 +137,7 @@ public:
     // The next operation, and a reader of its bytes.
     LogOp next(ByteReader& payload);
     // A step's bytes (`payload` of a LogOp::Step) as the step's inputs: the cars not in it keep their last.
+    // The reader owns the result, updated in place on each step.
     const LoggedStep& step(ByteReader& payload);
 
 private:

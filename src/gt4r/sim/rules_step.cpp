@@ -7,7 +7,7 @@
 
 namespace gt4r::sim::rules {
 
-Tables tables(const Program& program, const ex::Statics&) {
+Tables tables(const Program& program) {
     Tables t;
     u8 b[8] = {};
     for (u32 i = 0; i < 8; ++i) b[i] = program.b(kSlipBytes + i);
@@ -23,10 +23,9 @@ Tables tables(const Program& program, const ex::Statics&) {
     // Each surface's factor: the static block's s16 at +0x34 + 2 s, x 0.01.
     for (u32 s = 0; s < 24; ++s)
         t.road.rolling_mu[s] = gt3r::ee::int_to_f(gt3r::s16(program.h(Program::kStatic + 0x34 + 2 * s))) * F::raw(0x3C23D70A);
-    // The mean slip angle's switch as a race's set-up leaves it (1 after the program's own set-up in tools/gt4diff;
-    // the image holds 0: ❓ the routine that sets it); the steering mode below (0x3F7BE0).
-    t.globals.steer_mode = 1;
     t.globals.camber_ref = F::raw(program.w(kCamberRef)), t.globals.camber_gain = F::raw(program.w(kCamberGain));
+    // The mean slip angle's switch as a race's set-up leaves it (1 after the program's own set-up in tools/gt4diff;
+    // the image holds 0: ❓ the routine that sets it).
     t.globals.mean_on = 1;
     t.globals.online_test = program.known() && program.release() == Release::OnlineTest;
     t.drive = drive_tables(program);

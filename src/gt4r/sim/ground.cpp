@@ -20,7 +20,35 @@ int surface_index(u8 material, u8 flags) {
     }
 }
 
-RoadGround::RoadGround(const course::Runway& road) : road_(&road) {
+namespace {
+
+using gt3r::ee::F;
+const F kZero = F::raw(0), kOne = F::raw(0x3F800000), kHalf = F::raw(0x3F000000), kSixtyFourth = F::raw(0x3C800000);
+const F k255 = F::raw(0x437F0000), k127 = F::raw(0x42FE0000);
+const F kFar = F::raw(0x7FFFFFFF); // 0x6A39F4: the triangle test's first bound
+
+// Every segment visits a node with the same box. Compute the split once, preserving the EE operation order.
+void prepare_splits(const course::Runway& road, std::vector<F>& splits, u32 node, int depth, std::array<F, 6> box) {
+    if (depth < 0 || node >= road.tree.size()) return;
+    const u8 byte = road.tree[node];
+    const u32 axis = byte >> 6;
+    if (axis > 2) return;
+    const F f = (gt3r::ee::int_to_f(byte & 63) + kHalf) * kSixtyFourth;
+    const F split = (box[axis] * (kOne - f)) + (box[axis + 3] * f);
+    splits[node] = split;
+    if (depth == 0) return;
+    auto low = box;
+    low[axis + 3] = split;
+    prepare_splits(road, splits, node + 1, depth - 1, low);
+    box[axis] = split;
+    prepare_splits(road, splits, node + (1u << u32(depth)), depth - 1, box);
+}
+
+} // namespace
+
+RoadGround::RoadGround(const course::Runway& road) : road_(&road), sift_(road) {
+    splits_.resize(road.tree.size());
+    prepare_splits(road, splits_, 0, int(road.tree_depth) - 1, {F(road.min.x), F(road.min.y), F(road.min.z), F(road.max.x), F(road.max.y), F(road.max.z)});
     vf_.reserve(road.vertices.size());
     for (const course::Runway::Vertex& v : road.vertices) vf_.push_back({gt3r::ee::F(v.pos.x), gt3r::ee::F(v.pos.y), gt3r::ee::F(v.pos.z)});
     // The checkpoints rise along the list from the one with the least distance (the list starts mid-lap).
@@ -49,11 +77,6 @@ RoadGround::RoadGround(const course::Runway& road) : road_(&road) {
 
 namespace {
 
-using gt3r::ee::F;
-const F kZero = F::raw(0), kOne = F::raw(0x3F800000), kHalf = F::raw(0x3F000000), kSixtyFourth = F::raw(0x3C800000);
-const F k255 = F::raw(0x437F0000), k127 = F::raw(0x42FE0000);
-const F kFar = F::raw(0x7FFFFFFF); // 0x6A39F4: the triangle test's first bound
-
 // 0x3E5F40 / 0x3E5FA8
 void cross(F o[3], const F a[3], const F b[3]) {
     o[0] = (a[1] * b[2]) - (a[2] * b[1]);
@@ -66,13 +89,15 @@ F dot(const F a[3], const F b[3]) { return ((a[0] * b[0]) + (a[1] * b[1])) + (a[
 
 // 0x3E5FD8: the segment a -> b against a cluster's triangles: the earliest along it (the first of equals in the list)
 // that it passes through from the upper side, edges included.
-bool RoadGround::test_cluster(int leaf, const F a[3], const F b[3], GroundHit& out) const {
+int RoadGround::test_cluster(int leaf, const F a[3], const F b[3], GroundHit* hit) const {
     const course::Runway& r = *road_;
-    if (leaf < 0 || size_t(leaf) >= r.clusters.size()) return false;
+    if (leaf < 0 || size_t(leaf) >= r.clusters.size()) return -1;
     const F d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
     F best = kFar, n[3] = {}, wb = kZero, wc = kZero, w0 = kZero;
     int found = -1;
+    const RoadSift::Line line = sift_.line(a, d);
     for (u16 ti : r.clusters[size_t(leaf)].triangles) {
+        if (sift_.misses(line, ti)) continue; // (the side tests below would turn it down)
         const course::Runway::Triangle& t = r.triangles[ti];
         const F* v0 = vf_[t.v[0]].data();
         const F* v1 = vf_[t.v[1]].data();
@@ -100,12 +125,14 @@ bool RoadGround::test_cluster(int leaf, const F a[3], const F b[3], GroundHit& o
             tt = num / den;
         }
         if (!(tt < best)) continue;
+        if (!hit) return leaf; // All accepted triangles in this leaf select the same checkpoint list.
         best = tt;
         n[0] = nn[0], n[1] = nn[1], n[2] = nn[2];
         wb = -s1, wc = s2, w0 = s0;
         found = int(ti);
     }
-    if (found < 0) return false;
+    if (found < 0) return -1;
+    GroundHit& out = *hit;
     const course::Runway::Triangle& t = r.triangles[size_t(found)];
     const std::array<F, 3>* v[3] = {&vf_[t.v[0]], &vf_[t.v[1]], &vf_[t.v[2]]};
     F p[3];
@@ -138,65 +165,47 @@ bool RoadGround::test_cluster(int leaf, const F a[3], const F b[3], GroundHit& o
         out.attr_b = gt3r::ee::min(gt3r::ee::max(m, kZero), kOne).host();
     }
     out.plane_d = (-dot(un, v[0]->data())).host();
-    return true;
+    return leaf;
 }
 
-// 0x3E5BC8: the lookup tree along the segment a -> b, the near side of each split first; the first cluster with a hit
-// ends the walk. `box` is the node's box (lower corner, upper corner).
-bool RoadGround::walk(u32 node, int depth, u32 leaf, const F box[6], const F a[3], const F b[3], GroundHit& out) const {
-    if (depth < 0) return test_cluster(int(leaf), a, b, out);
-    const course::Runway& r = *road_;
-    if (node >= r.tree.size()) return false;
-    const u8 byte = r.tree[node];
-    const u32 axis = byte >> 6;
-    if (axis > 2) return false;
-    const F f = (gt3r::ee::int_to_f(byte & 63) + kHalf) * kSixtyFourth;
-    const F split = (box[axis] * (kOne - f)) + (box[axis + 3] * f);
-    const F da = a[axis] - split, db = b[axis] - split;
-    F nb[6] = {box[0], box[1], box[2], box[3], box[4], box[5]};
-    const u32 low = node + 1, high = node + (1u << u32(depth)), l2 = leaf * 2;
-    if ((da * db) < kZero) {
-        // The segment crosses the split: the part on a's side first, then the rest.
-        const F inv = kOne / (b[axis] - a[axis]);
-        const F t = (split - a[axis]) * inv, u = (b[axis] - split) * inv;
-        F m[3] = {(u * a[0]) + (t * b[0]), (u * a[1]) + (t * b[1]), (u * a[2]) + (t * b[2])};
-        m[axis] = split;
-        if (da < kZero) {
-            nb[axis + 3] = split;
-            if (walk(low, depth - 1, l2, nb, a, m, out)) return true;
-            nb[axis] = split, nb[axis + 3] = box[axis + 3];
-            return walk(high, depth - 1, l2 + 1, nb, m, b, out);
+// 0x3E5BC8: visit the near side of each split first. Only recurse when the segment crosses the split.
+int RoadGround::walk(u32 node, int depth, u32 leaf, const F a[3], const F b[3], GroundHit* hit) const {
+    while (depth >= 0) {
+        if (node >= splits_.size()) return -1;
+        const u32 axis = road_->tree[node] >> 6;
+        if (axis > 2) return -1;
+        const F split = splits_[node];
+        const F da = a[axis] - split;
+        const u32 low = node + 1, high = node + (1u << u32(depth)), l2 = leaf * 2;
+        --depth;
+        // Crossing a height split can round even the horizontal coordinates of the midpoint.
+        if (a[axis].bits != b[axis].bits && da * (b[axis] - split) < kZero) {
+            const F inv = kOne / (b[axis] - a[axis]);
+            const F t = (split - a[axis]) * inv, u = (b[axis] - split) * inv;
+            F m[3] = {(u * a[0]) + (t * b[0]), (u * a[1]) + (t * b[1]), (u * a[2]) + (t * b[2])};
+            m[axis] = split;
+            const bool left = da < kZero;
+            const int first = walk(left ? low : high, depth, left ? l2 : l2 + 1, a, m, hit);
+            if (first >= 0) return first;
+            return walk(left ? high : low, depth, left ? l2 + 1 : l2, m, b, hit);
         }
-        nb[axis] = split;
-        if (walk(high, depth - 1, l2 + 1, nb, a, m, out)) return true;
-        nb[axis] = box[axis], nb[axis + 3] = split;
-        return walk(low, depth - 1, l2, nb, m, b, out);
+        node = da < kZero ? low : high;
+        leaf = da < kZero ? l2 : l2 + 1;
     }
-    if (da < kZero) {
-        nb[axis + 3] = split;
-        return walk(low, depth - 1, l2, nb, a, b, out);
-    }
-    nb[axis] = split;
-    return walk(high, depth - 1, l2 + 1, nb, a, b, out);
+    return test_cluster(int(leaf), a, b, hit);
 }
 
-bool RoadGround::query(const F p[3], GroundHit& out) const {
+int RoadGround::find_cluster(const F p[3], GroundHit* hit) const {
     const course::Runway& r = *road_;
     const F lo_y = F(r.min.y), hi_y = F(r.max.y);
-    if (p[1] < lo_y) return false;
+    if (p[1] < lo_y) return -1;
     const F a[3] = {p[0], hi_y < p[1] ? hi_y : p[1], p[2]};
     const F b[3] = {p[0], lo_y, p[2]};
-    const F box[6] = {F(r.min.x), lo_y, F(r.min.z), F(r.max.x), hi_y, F(r.max.z)};
-    GroundHit h;
-    if (r.tree.empty() || r.clusters.empty() || r.tree_depth == 0) {
-        // (a road without a tree: its one cluster)
-        if (!test_cluster(0, a, b, h)) return false;
-    } else if (!walk(0, int(r.tree_depth) - 1, 0, box, a, b, h)) {
-        return false;
-    }
-    out = h;
-    return true;
+    if (r.tree.empty() || r.clusters.empty() || r.tree_depth == 0) return test_cluster(0, a, b, hit);
+    return walk(0, int(r.tree_depth) - 1, 0, a, b, hit);
 }
+
+bool RoadGround::query(const F p[3], GroundHit& out) const { return find_cluster(p, &out) >= 0; }
 
 bool RoadGround::cast_down(const Vec3& from, GroundHit& out) const {
     const F p[3] = {F(from.x), F(from.y), F(from.z)};
@@ -248,14 +257,11 @@ F RoadGround::course_distance(const F p[3], s32 hint, bool* found) const {
     if (found) *found = false;
     const course::Runway& r = *road_;
     int cluster = int(hint >> 16);
-    GroundHit h;
     if (cluster <= 0) { // (0x3955E8: the road under the point, from 1,000 m above it)
         const F from[3] = {p[0], p[1] + F::raw(0x447A0000), p[2]};
-        if (!query(from, h)) return kZero;
-        cluster = h.cluster;
-        if (cluster <= 0) { // (0x3E6858: the road under the point itself)
-            if (!query(p, h)) return kZero;
-            cluster = h.cluster;
+        cluster = find_cluster(from, nullptr);
+        if (cluster == 0) { // (0x3E6858: the road under the point itself)
+            cluster = find_cluster(p, nullptr);
         }
     }
     if (cluster < 0 || size_t(cluster) >= r.clusters.size()) return kZero;
@@ -320,7 +326,6 @@ bool RoadGround::distance_along(const Vec3& p, float& v, int* hint) const {
         if (a < 0 || b >= 0) return;
         const course::Runway::Checkpoint &c = r.checkpoints[size_t(i)], &d = r.checkpoints[size_t(j)];
         const float t = a / (a - b);
-        // The nearest pair: by the distance from the middle line, a level apart counting ten times.
         const float off = std::fabs(side_i + (side_j - side_i) * t); // (the checkpoints' heights are not the road's)
         if (off >= best) return;
         float vj = d.v;
@@ -397,7 +402,8 @@ bool RoadGround::middle_run(float v, int road, const Vec3& near, Vec3& middle, f
     auto paved = [](int m) { return m == 0 || m == 1 || (m >= 7 && m <= 12); };
     const int steps = std::min(600 * density, int(len) * density + 1);
     const float top = road_->max.y + 1.0f;
-    // The runs of road surface along the gate: the one nearest to `near` (in the plane, then in height).
+    // The runs of road surface along the gate: the one nearest to `near` (its distance outside the run in the plane, plus
+    // 4 x its height's difference).
     bool found = false, in_run = false;
     float best = std::numeric_limits<float>::max(), run_from = 0, run_y = 0;
     Vec3 best_left, best_right;

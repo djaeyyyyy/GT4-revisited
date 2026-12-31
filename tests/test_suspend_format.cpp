@@ -5,6 +5,7 @@
 
 #include "net_machines.h"
 
+#include "gt4r/app/world_record.h"
 #include "gt4r/race/suspend_checkpoint.h"
 #include "gt4r/race/gadget_bodies.h"
 #include "gt4r/sim/suspend_snapshot.h"
@@ -141,7 +142,28 @@ TEST(suspend_snapshot_roundtrip) {
     const sim::suspend::RaceSnapshot s = synthetic_snapshot();
     check_roundtrip(s);
     sim::suspend::RaceSnapshot changed = s;
+    changed.cars[0].body.pit_ghost = true;
+    check_roundtrip(changed);
+    CHECK(sim::suspend::snapshot_hash(changed) != sim::suspend::snapshot_hash(s));
+    changed = s;
     changed.cars[0].published.course_v += 1.0f;
+    CHECK(sim::suspend::snapshot_hash(changed) != sim::suspend::snapshot_hash(s));
+
+    // Offline event state survives once per entry, including a contact in
+    // progress. A missing first entry must not drop the rest of the field.
+    changed = s;
+    auto& second = changed.flow.cars[1].steward.emplace();
+    second.stops = 1, second.penalties = 12, second.contact_until_ms = 12500;
+    second.touching = true, second.off = true;
+    bool rejected = false;
+    try {
+        sim::suspend::encode_snapshot(changed, 1234, 0, 0);
+    } catch (const gt3r::FormatError&) {
+        rejected = true;
+    }
+    CHECK(rejected);
+    changed.flow.cars[0].steward.emplace();
+    check_roundtrip(changed);
     CHECK(sim::suspend::snapshot_hash(changed) != sim::suspend::snapshot_hash(s));
 }
 
@@ -413,6 +435,28 @@ TEST(suspend_license_judging) {
     CHECK(!race::LicenseJudge().resume(saved.judge.progress));
 }
 
+TEST(suspend_world_record) {
+    race::LogWriter writer;
+    race::CarInput input;
+    for (int i = 0; i < 200; ++i) {
+        input.steer = float(i % 11) / 10.0f;
+        writer.step({&input, 1}, false, false, 0);
+    }
+    WorldRecord header;
+    header.setup.course = "test";
+    header.steps = writer.steps();
+    for (int hz : {50, 60}) {
+        header.setup.rate.hz = hz;
+        WorldRecord retained = header;
+        retained.log = writer.bytes();
+        const Bytes encoded = header.encode_with_log(writer.bytes());
+        CHECK(encoded == retained.encode());
+        const WorldRecord back = WorldRecord::decode(encoded);
+        CHECK(back.steps == writer.steps() && back.log == writer.bytes() && back.setup.rate.hz == hz);
+        CHECK(back.setup.course == header.setup.course && header.log.empty());
+    }
+}
+
 TEST(suspend_checkpoint_container) {
     const sim::suspend::RaceSnapshot s = synthetic_snapshot();
     race::suspend::WriteMetadata meta;
@@ -427,6 +471,7 @@ TEST(suspend_checkpoint_container) {
     const Bytes record(200, 0x5A);
     const Bytes file = race::suspend::write_checkpoint(s, 1234, ByteSpan(record.data(), record.size()), meta, 3,
                                                        gt3r::sim::exact::suspend::Compression::Zstd);
+    CHECK(file == race::suspend::write_checkpoint(s, 1234, Bytes(record), meta, 3, gt3r::sim::exact::suspend::Compression::Zstd));
     race::suspend::Checkpoint parsed = race::suspend::parse_checkpoint(ByteSpan(file.data(), file.size()));
     CHECK(parsed.run_id == "0123456789abcdef");
     CHECK(parsed.display == "Tsukuba - lap 2");
@@ -721,7 +766,6 @@ static void check_live_capture(Disc& disc) {
 }
 
 TEST(suspend_live_capture_install) {
-    // An Online driver's plan differs from the retail plan even in an otherwise identical field.
     bool ran = false;
     for (const auto& disc : test::discs()) {
         if (disc->info().game != Game::GT4 || !sim::Program::load(*disc).known()) continue;

@@ -46,7 +46,9 @@ ProgramCode::ProgramCode(ByteSpan program, u32 load_address) : load_(load_addres
     }
     text_end_ = std::min<u32>(load_ + u32(program.size()), (load_ + 4 * last + 8 + 15) & ~15u);
     const u32 code = (text_end_ - load_) / 4;
-    masked_.resize(code), address_.assign(code, 0);
+    address_.assign(code, 0);
+    prefix_.assign(code + 1, 0);
+    power_.assign(code + 1, 1);
     // What each register holds of an address: the upper half it was given (an index added or not).
     std::array<u32, 32> hi{};
     int reset_at = -1, reset_kind = 0; // after a jump's delay slot: every register (1) or the caller-saved ones (2)
@@ -90,12 +92,7 @@ ProgramCode::ProgramCode(ByteSpan program, u32 load_address) : load_(load_addres
             }
             if (writes_rt(op)) clear(rt);
         }
-        masked_[i] = m;
-    }
-    prefix_.assign(code + 1, 0);
-    power_.assign(code + 1, 1);
-    for (u32 i = 0; i < code; ++i) {
-        prefix_[i + 1] = prefix_[i] * kBase + u64(masked_[i]) + 1;
+        prefix_[i + 1] = prefix_[i] * kBase + u64(m) + 1;
         power_[i + 1] = power_[i] * kBase;
     }
 }
@@ -108,9 +105,9 @@ u64 ProgramCode::hash(u32 at, u32 words) const {
 
 std::vector<u32> ProgramCode::find(u64 h, u32 words) const {
     std::vector<u32> out;
-    if (words == 0 || words > masked_.size()) return out;
+    if (words == 0 || words > address_.size()) return out;
     const u64 pn = power_[words];
-    for (size_t i = 0; i + words <= masked_.size(); ++i)
+    for (size_t i = 0; i + words <= address_.size(); ++i)
         if (prefix_[i + words] - prefix_[i] * pn == h) out.push_back(load_ + u32(4 * i));
     return out;
 }

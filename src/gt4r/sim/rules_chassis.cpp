@@ -1,4 +1,5 @@
-// Gran Turismo 4's own routines of the race step: the ground contact, suspension, attitude and the body's motion (rules_chassis.h).
+// Gran Turismo 4's own routines of the race step: the aerodynamics, the body's forward and sideways motion, the wheels' hold
+// near standstill, the stop and the airborne tests (rules_chassis.h).
 
 #include "gt4r/sim/rules_chassis.h"
 
@@ -38,19 +39,24 @@ F low_speed_hold(const ex::Wheel& w) {
     return s * gt3r::ee::cos(ws * F::raw(0x3F90C3BC)) * w.peak_force;             // 0.36 pi
 }
 
+F slip_open(ex::Car& c, F up, F down) {
+    const F zero = F(), one = F::raw(0x3F800000);
+    if (c.slip_target == zero) {
+        const F y = c.slip_filter - (down * c.dt);
+        c.slip_filter = y < zero ? zero : y;
+    } else {
+        const F y = c.slip_filter + ((c.slip_target * up) * c.dt);
+        c.slip_filter = one < y ? one : y;
+    }
+    return one - c.slip_filter;
+}
+
 void aero(ex::Car& c, const ChassisExtra& x, u8 kind, F lift, const AeroGlobals& g) {
     const F zero = F(), one = F::raw(0x3F800000);
     const F v2 = c.speed * c.speed;
-    if (c.slip_target == zero) {
-        const F y = c.slip_filter - (g.rate_down * c.dt);
-        c.slip_filter = y < zero ? zero : y;
-    } else {
-        const F y = c.slip_filter + ((c.slip_target * g.rate_up) * c.dt);
-        c.slip_filter = one < y ? one : y;
-    }
+    const F open = slip_open(c, g.rate_up, g.rate_down);
     const F across = ((c.vel.x * c.up.x) + (c.vel.y * c.up.y)) + (c.vel.z * c.up.z);
     F angle = ex::atan2(behaviour(), across, c.speed);
-    const F open = one - c.slip_filter;
     F k = g.drag_share + ((one - g.drag_share) * open);
     if (x.aero_mode == 2) k = F::raw(0x41A00000);
     const F d = c.p.drag_coef * (k * v2);

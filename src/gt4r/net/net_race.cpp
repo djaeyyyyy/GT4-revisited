@@ -260,8 +260,7 @@ void NetRace::set_progress(std::span<const double> distance, double lap) {
 }
 
 void NetRace::finished(s64 units, s64 best_units) {
-    if (finish_sent_ || standing_.empty()) return;
-    finish_sent_ = true;
+    if (standing_.empty() || standing_[0].finished) return;
     Standing& s = standing_[0];
     s.finished = true, s.time_units = units, s.best_units = best_units;
     if (field_) field_->set_finished(0);

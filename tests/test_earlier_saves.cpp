@@ -4,13 +4,17 @@
 
 #include "menu_run_flow.h"
 
+#include "gt4r/campaign/authoring.h"
+#include "gt4r/formats/db/specdb.h"
 #include "gt4r/menu/earlier_saves.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/save/earlier_game.h"
 #include "gt4r/save/prologue_data.h"
 
 #include "formats/ps2/memcard.h"
+#include "base/file.h"
 #include "game/gt_save.h"
+#include "vfs/vfs.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -23,12 +27,7 @@ using script::Value;
 
 namespace {
 
-fs::path fresh(const char* name) {
-    const fs::path dir = fs::temp_directory_path() / name;
-    fs::remove_all(dir);
-    fs::create_directories(dir);
-    return dir;
-}
+using test::fresh;
 
 void put(const fs::path& path, ByteSpan b) {
     fs::create_directories(path.parent_path());
@@ -183,15 +182,13 @@ namespace {
 // Gran Turismo mode without a card (menu/no_card.h), a new game, the Status page.
 struct StatusFlow : Flow {
     std::vector<std::string> dialogs; // the dialogs' messages seen
-    StatusFlow(Disc& d, const fs::path& dir, const std::string& gt3r) : Flow(d, "US", dir.string(), false) {
+    StatusFlow(Disc& d, const fs::path& dir, const std::string& gt3r, std::shared_ptr<const campaign::Resolved> career = {},
+               const fs::path& earlier = {}, bool console_card = false) : Flow(d, "US", dir.string(), false) {
         menu::Runtime::Config config = rt->config();
-        config.gt3r_dir = gt3r;
-        rt = std::make_unique<menu::Runtime>(
-            [&d](const std::string& path) -> std::optional<Bytes> {
-                const gt3r::Volume::Entry* e = d.volume().find(path);
-                return e ? std::optional<Bytes>(d.volume().read(*e)) : std::nullopt;
-            },
-            config);
+        config.gt3r_dir = gt3r, config.console_card = console_card;
+        config.campaign = std::move(career);
+        config.earlier_save_dir = earlier.string();
+        rt = std::make_unique<menu::Runtime>(test::reader(d), config);
     }
     std::string message() {
         if (page() != "ConfirmDialog") return {};
@@ -237,6 +234,59 @@ struct StatusFlow : Flow {
 
 } // namespace
 
+TEST(campaign_earlier_save_transfer) {
+    Disc* disc = gt4_disc();
+    if (!disc || disc->info().region != "us" || test::online_test(*disc)) SKIP("set GT4R_DISC to a US retail disc");
+    const auto dir = fresh("gt4r-test-campaign-transfer");
+    const auto earlier = dir / "original", gt3 = dir / "earlier";
+    put(gt3 / "saves" / "Done.sav", gt3r_save(30000, all(0), "Done"));
+    put(earlier / "memorycard" / "BISCPS-15055GAMEDATA" / "BISCPS-15055GAMEDATA", prologue_file(all(2, 25)));
+    const auto catalog = campaign::Catalog::read(*disc);
+    const auto mods = (dir / "mods").string();
+    std::string error;
+    const auto m = campaign::create(mods, "transfer", "Transfer", *catalog, campaign::Template::Disc, nullptr, error);
+    CHECK(m);
+    if (!m) return;
+    gt3r::Vfs vfs(&disc->volume());
+    vfs.scan_mods(mods, nullptr);
+    db::SpecDb db([&](const auto& path) { return vfs.read(path); }, [&](const auto& path) { return vfs.list_dir(path); });
+    struct Case { std::string name, rules; bool credits, licenses; };
+    for (const Case& trial : {Case{"open", "preset = open", false, false},
+                              Case{"disc", "preset = disc", true, true},
+                              Case{"off", "preset = disc\ntransfer = none", false, false},
+                              Case{"gate", "preset = open\ntransfer = disc\n[license:a]\nrequires_completion = 10", true, false}}) {
+        put(m->root + "/progression.ini", "[progression]\nstarting_credits = 5200\n" + trial.rules + "\n");
+        auto c = campaign::resolve(*m, catalog, vfs.mods(), db);
+        if (!c->playable()) std::printf("  %s: %s\n", trial.name.c_str(), c->error().c_str());
+        CHECK(c->playable() && c->rules.transfer == trial.credits);
+        if (!c->playable()) continue;
+        StatusFlow f(*disc, dir / trial.name, gt3.string(), c, earlier);
+        CHECK(f.to_map() && f.to_status());
+        CHECK(f.rt->game().money == 5200);
+        menu::set_transfer_chooser(*f.rt, true);
+        f.press({menu::Key::Start});
+        const auto choice = menu::take_transfer_choice(*f.rt);
+        CHECK(choice.has_value() == trial.credits);
+        if (choice) {
+            CHECK(choice->licenses == trial.licenses);
+            CHECK(choice->found.size() == (trial.licenses ? 2u : 1u));
+            auto save = std::find_if(choice->found.begin(), choice->found.end(), [](const auto& g) { return g.name == "Done"; });
+            CHECK(save != choice->found.end());
+            if (save == choice->found.end()) continue;
+            menu::answer_transfer_choice(*f.rt, *save);
+            f.rt->settle();
+            for (int i = 0; i < 8 && f.page() == "ConfirmDialog"; ++i) {
+                if (f.focus() != "Yes" && f.focus() != "OK") f.press({menu::Key::Right});
+                f.press({menu::Key::Accept});
+            }
+        }
+        CHECK(f.page() == "StatusRoot" && f.clean());
+        CHECK(f.rt->game().money == (trial.credits ? 35200 : 5200));
+        CHECK(((f.unit("l0a0016") & 0xFFF) == 0xCC1) == trial.licenses);
+    }
+    fs::remove_all(dir);
+}
+
 TEST(disc_earlier_gt3_transfer_on_the_status_page) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
@@ -244,6 +294,12 @@ TEST(disc_earlier_gt3_transfer_on_the_status_page) {
     put(gt3r / "saves" / "Done.sav", gt3r_save(946'020, all(0), "Done"));
     put(gt3r / "saves" / "Started.sav", gt3r_save(2'650, {2, 1, 2}, "Started"));
     put(gt3r / "saves" / "current.txt", std::string("Started.sav\n"));
+    const auto read_saves = [&] {
+        std::vector<std::optional<Bytes>> v;
+        for (const char* name : {"Done.sav", "Started.sav", "current.txt"}) v.push_back(::gt3r::read_host_file((gt3r / "saves" / name).string()));
+        return v;
+    };
+    const std::vector<std::optional<Bytes>> saves = read_saves();
     StatusFlow f(*disc, dir, gt3r.string());
     CHECK(f.to_map() && f.to_status());
     menu::set_transfer_chooser(*f.rt, true);
@@ -289,8 +345,8 @@ TEST(disc_earlier_gt3_transfer_on_the_status_page) {
     f.answer_all();
     CHECK(!menu::take_transfer_choice(*f.rt) && f.dialogs.size() == 2 && f.rt->game().money == money + 100'000 && f.clean());
     for (const std::string& d : f.dialogs) std::printf("  again: %s\n", d.c_str());
-    // Nothing read from GT3 Revisited's folder was written.
-    CHECK(std::filesystem::file_size(gt3r / "saves" / "current.txt") == 12);
+    // The files read from GT3 Revisited's folder as they were.
+    CHECK(saves[0] && saves[1] && saves[2] && read_saves() == saves);
     fs::remove_all(dir), fs::remove_all(gt3r);
 }
 
@@ -302,18 +358,7 @@ TEST(disc_earlier_gt3_transfer_from_a_console_card) {
     if (disc->info().region != "us") SKIP("the US program's transfer (licenses and credits both from Gran Turismo 3's US save)");
     const fs::path dir = fresh("gt4r-test-transfer-card");
     put(dir / "memorycard" / "BASCUS-97102GAMEDATA" / "BASCUS-97102GAMEDATA", gt3_file(42'000, all(2, 8)));
-    StatusFlow f(*disc, dir, "");
-    {
-        menu::Runtime::Config config = f.rt->config();
-        config.console_card = true;
-        Disc& d = *disc;
-        f.rt = std::make_unique<menu::Runtime>(
-            [&d](const std::string& path) -> std::optional<Bytes> {
-                const gt3r::Volume::Entry* e = d.volume().find(path);
-                return e ? std::optional<Bytes>(d.volume().read(*e)) : std::nullopt;
-            },
-            config);
-    }
+    StatusFlow f(*disc, dir, "", {}, {}, true);
     CHECK(f.gt_mode_with_a_car() && f.to_status());
     const s64 money = f.rt->game().money;
     f.press({menu::Key::Start});

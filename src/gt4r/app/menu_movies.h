@@ -17,6 +17,8 @@
 #include <optional>
 #include <string>
 
+#include "formats/tex1.h"
+
 namespace gt3r {
 class Vfs;
 }
@@ -39,10 +41,11 @@ public:
     // Draws a movie face (PageDrawer::draw_live).
     void draw(const menu::LiveWidget& face, const SDL_FRect& dst, float opacity);
     void stop_all();
-    size_t playing() const { return movies_.size(); }
     const std::string& root() const { return root_; }
     // Whether films carry their alpha beside their colors (MMovieFace::expandAlpha).
     std::function<bool()> expand_alpha;
+    // The still of a film the disc lacks (a mod course's photo); null: none.
+    std::function<const gt3r::Tex1::Image*(const std::string& name)> other_still;
     // The film of that kind drawn last this picture: its time (seconds; nullopt: none), and what a
     // car standing in it reflects.
     std::optional<double> film_time() const { return film_time_; }

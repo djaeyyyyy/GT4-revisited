@@ -2,7 +2,7 @@
 //
 // config.ini [online] (the lobby's, screen_online_lobby.cpp): `server` the relay server (online_server: the offered one
 // until the player chooses another or none), `port` the local network's, `name`, `course`, `laps`, `ghost_ms`, and the
-// host's rules `tire_wear`, `boost`, `mods`, `garage_cars`, `stock_settings`, `any_car`, `category`, `drive`, `aspiration`,
+// host's rules `hud_overlays`, `tire_wear`, `boost`, `mods`, `garage_cars`, `stock_settings`, `any_car`, `category`, `drive`, `aspiration`,
 // `max_power`, `allowed_tires` (a mask of the tire kinds); our car `car`, `paint`, `gearbox`, `asm`, `tcs`; `car_page_filter`.
 // [online_tune]: the tires and settings of each car in the lobby. [online_cpu]: the host's CPU cars (the engine's OpponentGrid).
 // GT4R_NET_LOOPBACK=1: nothing but this machine is asked or told (tests).
@@ -18,6 +18,7 @@
 #include "gt4r/net/course_package.h"
 #include "gt4r/net/version_check.h"
 
+#include "app/online_lobby.h"
 #include "base/config.h"
 #include "base/file.h"
 #include "base/log.h"
@@ -315,6 +316,7 @@ private:
         if (host_) {
             auto settings = l.session().settings();
             settings.course = course_;
+            settings.hud_overlays = gt3r::host_hud_policy(app.config());
             const auto why = gt3r::game::offer_course(l.session(), settings, online_courses(app));
             if (!why.empty()) return leave(why);
             l.session().set_settings(settings);

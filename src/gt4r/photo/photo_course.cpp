@@ -10,12 +10,7 @@ namespace {
 
 constexpr float kPi = 3.14159274f;
 
-float f32_at(ByteSpan d, size_t o) {
-    float v = 0;
-    const u32 w = rd32(d, o);
-    std::memcpy(&v, &w, 4);
-    return v;
-}
+float f32_at(ByteSpan d, size_t o) { return gt3r::read_le<float>(d, o); }
 
 // The cosine of the corner b of two lines a-b, c-b (0x3C8F90).
 float corner_cos(const Vec2& at, const Vec2& a, const Vec2& b) {

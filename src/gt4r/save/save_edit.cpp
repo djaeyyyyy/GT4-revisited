@@ -1,5 +1,6 @@
 #include "gt4r/save/save_edit.h"
 
+#include "gt4r/save/campaign_files.h"
 #include "gt4r/save/card_image.h"
 #include "gt4r/save/codec.h"
 #include "gt4r/save/host_files.h"
@@ -12,7 +13,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -28,6 +28,7 @@ using menu::GameState;
 namespace {
 
 constexpr size_t kHeader = 0x40;
+constexpr const char* kCampaign = "This is a campaign save. Open it from Saved games to keep its progress and garage together.";
 
 u32 get32(const u8* p) { return u32(p[0]) | u32(p[1]) << 8 | u32(p[2]) << 16 | u32(p[3]) << 24; }
 void put32(u8* p, u32 v) { p[0] = u8(v), p[1] = u8(v >> 8), p[2] = u8(v >> 16), p[3] = u8(v >> 24); }
@@ -36,10 +37,6 @@ u32 clock_word() {
     static std::mt19937 random(std::random_device{}());
     return random();
 }
-
-// "BASCUS-97328GAMEDATA" of "BASCUS-97328"; "BISCPS-15055GAMEDATA" of Prologue's.
-std::string folder_of(const std::string& product) { return game_folder_name(product); }
-bool is_prologue(const std::string& product) { return is_prologue_product(product); }
 
 std::optional<Bytes> read_file(const fs::path& p) { return host::read(p.string()); }
 
@@ -66,14 +63,15 @@ bool set_why(std::string* why, std::string text) {
 
 std::string time_stamp() {
     const std::time_t t = std::time(nullptr);
-    const std::tm tm = *std::localtime(&t);
+    const std::tm* tm = std::localtime(&t);
+    if (!tm) return "0000-00-00 00.00.00";
     char b[40];
-    std::snprintf(b, sizeof b, "%04d-%02d-%02d %02d.%02d.%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    std::snprintf(b, sizeof b, "%04d-%02d-%02d %02d.%02d.%02d", tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec);
     return b;
 }
 
 // ---- A card image's pages (docs: formats/ps2/memcard.h of the shared engine).
-constexpr size_t kPage = 512, kSpare = 16, kCluster = 1024, kEntry = 512;
+constexpr size_t kPage = 512, kCluster = 1024, kEntry = 512;
 
 // The spare area's error-correcting bytes: three for each 128 bytes of a page (the parities of the bits' columns, then those of
 // the odd bytes' places and of their complements).
@@ -144,6 +142,8 @@ std::optional<Bytes> replace_in_card(ByteSpan image, const std::string& folder, 
     const u32 count = get32(d.data() + at(first[0], 0) + 4);
     const auto dir = count <= 4096 ? find(root, count, folder, 0x20) : std::nullopt;
     if (!dir || dir->length > 4096) return set_why(why, "the card holds no " + folder), std::nullopt;
+    if (find(dir->cluster, dir->length, folder + ".campaign", 0x10) || find(dir->cluster, dir->length, folder + ".pending", 0x10))
+        return set_why(why, kCampaign), std::nullopt;
     const auto f = find(dir->cluster, dir->length, file, 0x10);
     if (!f) return set_why(why, folder + " holds no " + file), std::nullopt;
     if (f->length != data.size()) return set_why(why, file + " has another length on the card"), std::nullopt;
@@ -161,7 +161,7 @@ std::optional<Bytes> replace_in_card(ByteSpan image, const std::string& folder, 
 
 std::optional<EditPlace> edit_place(const std::string& path, const std::string& product, std::string* why) {
     const fs::path p(path);
-    const std::string name = folder_of(product);
+    const std::string name = game_folder_name(product);
     if (host::is_dir(path)) {
         if (host::is_file((p / name).string())) return EditPlace{EditPlace::Kind::Folder, p.string()};
         if (host::is_file((p / name / name).string())) return EditPlace{EditPlace::Kind::Folder, (p / name).string()};
@@ -192,10 +192,11 @@ constexpr const char* kEarlierJapan =
     "This saved game was written by an earlier build in another format: load it in the game and save once to bring it up to date.";
 
 std::optional<EditFiles> read_files(const EditPlace& place, const std::string& product, std::string* why) {
-    const std::string name = folder_of(product);
-    const bool prologue = is_prologue(product);
+    const std::string name = game_folder_name(product);
+    const bool prologue = is_prologue_product(product);
     EditFiles out;
     if (place.kind == EditPlace::Kind::Folder) {
+        if (has_campaign_files((fs::path(place.path) / name).string())) return set_why(why, kCampaign), std::nullopt;
         const std::optional<Bytes> game = read_file(fs::path(place.path) / name);
         const std::optional<Bytes> garage = prologue ? Bytes{} : read_file(fs::path(place.path) / "garage");
         if (!game) return set_why(why, "The save's file " + name + " cannot be read."), std::nullopt;
@@ -209,6 +210,7 @@ std::optional<EditFiles> read_files(const EditPlace& place, const std::string& p
     try {
         for (const gt3r::ps2::McDir& d : gt3r::ps2::read_card(*image)) {
             if (d.name != name) continue;
+            if (has_campaign_files(d)) return set_why(why, kCampaign), std::nullopt;
             bool game = false, garage = prologue;
             for (const gt3r::ps2::McFile& f : d.files) {
                 if (f.name == name) out.game = f.data, game = true;
@@ -225,9 +227,10 @@ std::optional<EditFiles> read_files(const EditPlace& place, const std::string& p
 }
 
 bool write_files(const EditPlace& place, const std::string& product, const EditFiles& files, std::string* why) {
-    const std::string name = folder_of(product);
-    const bool prologue = is_prologue(product);
+    const std::string name = game_folder_name(product);
+    const bool prologue = is_prologue_product(product);
     if (place.kind == EditPlace::Kind::Folder) {
+        if (has_campaign_files((fs::path(place.path) / name).string())) return set_why(why, kCampaign);
         // As the program saves: the garage first, then the game data.
         if (!prologue && read_file(fs::path(place.path) / "garage") != files.garage && !write_file(fs::path(place.path) / "garage", files.garage, why)) return false;
         return write_file(fs::path(place.path) / name, files.game, why);
@@ -243,19 +246,18 @@ bool write_files(const EditPlace& place, const std::string& product, const EditF
 }
 
 bool SaveDocument::decode(std::string* why) {
-    prologue_ = is_prologue(product_);
+    prologue_ = is_prologue_product(product_);
     loaded_ = GameState();
     if (prologue_) {
-        if (!valid_prologue(files_.game) || !read_prologue(files_.game, loaded_)) return set_why(why, "This is not a whole saved game of Gran Turismo 4 Prologue.");
+        if (!read_prologue(files_.game, loaded_)) return set_why(why, "This is not a whole saved game of Gran Turismo 4 Prologue.");
         payload_ = files_.game;
         return true;
     }
     const std::optional<Bytes> file_payload = unscramble(files_.game, 0);
     if (!file_payload) return set_why(why, "The save's checksum is wrong: the file is damaged.");
     const std::optional<Bytes> payload = from_layout(*file_payload, layout_of_product(product_));
-    if (!payload || !valid_game(*payload)) return set_why(why, "This is not a whole saved game of this disc's release.");
     std::vector<int> wanted;
-    if (!read_game(*payload, loaded_, codes_, &wanted)) return set_why(why, "The saved game does not read.");
+    if (!payload || !read_game(*payload, loaded_, codes_, &wanted)) return set_why(why, "This is not a whole saved game of this disc's release.");
     payload_.assign(payload->begin(), payload->begin() + kPayloadSize);
     if (!complete_garage(files_.garage.size(), layout_of_product(product_))) return set_why(why, "The garage file has the wrong size for this game.");
     u8 h[kHeader];
@@ -268,7 +270,6 @@ bool SaveDocument::decode(std::string* why) {
     for (int i : wanted) {
         menu::GarageEntry& e = loaded_.garage[size_t(i)];
         const size_t at = kHeader + size_t(i) * slot_bytes;
-        if (files_.garage.size() < at + slot_bytes) continue;
         if (const std::optional<Bytes> rec = decode_slot(ByteSpan(files_.garage.data() + at, slot_bytes), loaded_.garage_key, u32(i))) {
             e.record = record_of_slot(*rec);
         }
@@ -293,13 +294,12 @@ std::optional<SaveDocument> SaveDocument::open(const EditPlace& place, const Cod
 }
 
 bool SaveDocument::reload(std::string* why) {
-    const std::optional<EditFiles> files = read_files(place_, product_, why);
+    std::optional<EditFiles> files = read_files(place_, product_, why);
     if (!files) return false;
-    SaveDocument d = *this;
-    d.files_ = *files;
-    if (!d.decode(why)) return false;
-    d.state = d.loaded_;
-    *this = std::move(d);
+    std::optional<SaveDocument> d = from_files(std::move(*files), codes_, product_, why);
+    if (!d) return false;
+    d->place_ = place_, d->backup_ = backup_;
+    *this = std::move(*d);
     return true;
 }
 
@@ -430,11 +430,9 @@ SaveDocument::Written SaveDocument::write(const std::string& backups) {
         r.message = "The save did not read back as written. The files were put back as they were.";
         return r;
     }
-    SaveDocument d = *this;
-    d.files_ = *out;
-    if (d.decode(&why)) {
-        d.state = d.loaded_;
-        *this = std::move(d);
+    if (std::optional<SaveDocument> d = from_files(*out, codes_, product_, &why)) {
+        d->place_ = place_, d->backup_ = backup_;
+        *this = std::move(*d);
     }
     r.ok = true;
     return r;

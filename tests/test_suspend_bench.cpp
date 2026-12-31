@@ -40,7 +40,7 @@ ss::RaceSnapshot synthetic_snapshot(size_t cars) {
     return s;
 }
 
-Bytes build_synthetic_log(u32 ticks, size_t cars) {
+race::LogWriter build_synthetic_log(u32 ticks, size_t cars) {
     race::LogWriter writer;
     std::vector<race::CarInput> inputs(cars);
     std::vector<race::PadRecord> pads(cars);
@@ -76,12 +76,13 @@ Bytes build_synthetic_log(u32 ticks, size_t cars) {
         }
         writer.step(inputs, false, false, 0);
     }
-    return writer.bytes();
+    return writer;
 }
 
 void bench_tier(const char* name, u32 ticks) {
     constexpr size_t kCars = 6;
-    const Bytes log = build_synthetic_log(ticks, kCars);
+    const auto writer = build_synthetic_log(ticks, kCars);
+    const Bytes& log = writer.bytes();
     const ss::RaceSnapshot snap = synthetic_snapshot(kCars);
     rs::WriteMetadata meta;
     meta.identity.app_version = "bench";
@@ -122,6 +123,7 @@ void bench_tier(const char* name, u32 ticks) {
             err = e.what();
         }
         const double write_ms = ms_since(tw);
+        CHECK(wrote);
         if (!wrote) {
             std::printf("  BENCH %-6s %-6s raw=%.2f MiB sweep=%.1f ms WRITE FAILED: %s\n", name, c.label,
                         double(log.size()) / (1024.0 * 1024.0), sweep_ms, err.c_str());
@@ -140,7 +142,7 @@ void bench_tier(const char* name, u32 ticks) {
         const Clock::time_point tr = Clock::now();
         const rs::Checkpoint parsed = rs::parse_checkpoint(file);
         const double read_ms = ms_since(tr);
-        CHECK(parsed.record.size() == log.size());
+        CHECK(parsed.record == log);
 
         std::printf("  BENCH %-6s %-6s raw=%6.2f MiB file=%5.2f MiB write=%7.1f ms read=%7.1f ms sweep=%6.1f ms probe=%5.2f ms glch=%5.2f ms\n",
                     name, c.label, double(log.size()) / (1024.0 * 1024.0), double(file.size()) / (1024.0 * 1024.0),

@@ -47,6 +47,15 @@ void book(Disc* disc) {
     CHECK(r.equal() && r.figures == 160 && r.records == 320 && r.backs == 320);
 }
 
+// The menus on the first Gran Turismo 4 disc, booted to the title (skipped without one whose program is known).
+Flow at_title() {
+    Disc* disc = gt4_disc();
+    if (!disc || !sim::Program::load(*disc).known()) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    Flow f(*disc);
+    CHECK(f.boot_to_title());
+    return f;
+}
+
 } // namespace
 
 TEST(sim_program_showroom_equal) { each_retail_program(showroom); }
@@ -63,10 +72,7 @@ TEST(sim_program_bspec_book_equal_online_test) { test::each_online_test_disc(boo
 // Route 5, Normal: Dodge Viper GTSR Concept '00, Shelby Cobra 427 '67, RUF CTR2 '96, Mercedes SL 65 AMG
 // '04, Ford GT '02.
 TEST(disc_menu_arcade_opponents) {
-    Disc* disc = gt4_disc();
-    if (!disc || !sim::Program::load(*disc).known()) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    Flow f(*disc);
-    CHECK(f.boot_to_title());
+    Flow f = at_title();
     if (f.page() != "TopRoot") return;
     f.press({menu::Key::Accept});
     CHECK(f.page() == "GameRoot");
@@ -83,12 +89,14 @@ TEST(disc_menu_arcade_opponents) {
         for (int k = 0; k < 40; ++k) {
             const Value got = vm.call(pick, args);
             std::set<std::string> one;
+            bool pairs = got.items() && got.items()->size() == 5;
             if (got.items())
                 for (const Value& p : *got.items()) {
                     const std::vector<Value>* pair = p.items();
+                    pairs = pairs && pair && pair->size() == 2;
                     if (pair && pair->size() == 2) one.insert((*pair)[0].to_string());
                 }
-            fives = fives && one.size() == 5 && !one.count(label);
+            fives = fives && pairs && one.size() == 5 && !one.count(label);
             seen.insert(one.begin(), one.end());
         }
         return fives;
@@ -99,7 +107,7 @@ TEST(disc_menu_arcade_opponents) {
     CHECK(picks("ford_gt_05", -0.025f, gt));
     // (Spec II: the original's grid at the Nurburgring, Normal: the R390 GT1 Road Car '98, CTR2, Cobra 427, SL 65 AMG and Viper GTSR
     // Concept; its Ford GT Concept '02 is of another category)
-    const bool spec_ii = test::spec_ii(*disc);
+    const bool spec_ii = test::spec_ii(f.disc);
     const char* sixth = spec_ii ? "r390_road_98" : "ford_gt_concept_dmv_02";
     for (const char* c : {"viper_gtsr_00", "cobra_67", "ctr2_96", "sl65_amg_04", sixth}) CHECK(gt.count(c));
     CHECK(gt.size() == 6);
@@ -116,7 +124,7 @@ TEST(disc_menu_arcade_opponents) {
     for (const char* c : {"viper_gtsr_00", "ctr_87", "cobra_67", "sl65_amg_04", sixth}) CHECK(gt_long.count(c));
     // (The Japanese disc's list names the 240SX '96 by its home market's name, the Silvia K's Aero '96.)
     CHECK(picks("mustang_gt_05", -0.025f, mustang));
-    const char* silvia = disc->info().region == "jp" ? "s14_ks_aero_96" : "_240sx_silvia_us_96";
+    const char* silvia = f.disc.info().region == "jp" ? "s14_ks_aero_96" : "_240sx_silvia_us_96";
     for (const char* c : {"celica_gt_four_rc_91", "stagea_25t_rs_fours_98", "legacy_wgn_30r_03", "legnum_vr4_v_98", silvia})
         CHECK(mustang.count(c));
 }
@@ -126,10 +134,7 @@ TEST(disc_menu_arcade_opponents) {
 // (GetRaceCode 0x12E150), the tire and dirt checks (0x12E388, 0x12E498: a car without a row answers 0), and the entry table
 // holding a row's label as that row (MGame.setEntryCarCode 0x161A50 through 0x447BB8).
 TEST(disc_menu_arcade_car_rows) {
-    Disc* disc = gt4_disc();
-    if (!disc || !sim::Program::load(*disc).known()) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    Flow f(*disc);
-    CHECK(f.boot_to_title());
+    Flow f = at_title();
     script::Vm& vm = f.rt->vm();
     auto call = [&](const char* name, std::vector<Value> args) { return vm.call(vm.lookup(std::string("main::menu::MCarData::") + name), args); };
     auto s = [](const char* t) { return Value::string(t); };
@@ -165,10 +170,7 @@ TEST(disc_menu_arcade_car_rows) {
 // Arcade's single race on a dirt course through the menus: doGame shifts every entry to its car's dirt version (ShiftCarCode),
 // so the request holds the cars with their ENEMY_CARS rows (the player's and the opponents').
 TEST(disc_menu_arcade_dirt_entries) {
-    Disc* disc = gt4_disc();
-    if (!disc || !sim::Program::load(*disc).known()) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    Flow f(*disc);
-    CHECK(f.boot_to_title());
+    Flow f = at_title();
     if (f.page() != "TopRoot") return;
     f.press({menu::Key::Accept});
     f.press({menu::Key::Accept});
@@ -199,17 +201,19 @@ TEST(disc_menu_arcade_dirt_entries) {
     const std::string version = race->course.find("ice") != std::string::npos ? "gt4sample_s_" : "gt4sample_d_";
     CHECK(race->car_enemy == version + race->car);
     CHECK(race->overwrite_enemy_num >= 1 && race->entry_enemies.size() > size_t(race->overwrite_enemy_num));
-    for (int i = 1; i <= race->overwrite_enemy_num && size_t(i) < race->entry_enemies.size(); ++i)
-        if (!race->entries[size_t(i)].empty()) CHECK(race->entry_enemies[size_t(i)] == version + race->entries[size_t(i)]);
+    int opponents = 0;
+    for (int i = 1; i <= race->overwrite_enemy_num && size_t(i) < race->entry_enemies.size() && size_t(i) < race->entries.size(); ++i) {
+        if (race->entries[size_t(i)].empty()) continue;
+        ++opponents;
+        CHECK(race->entry_enemies[size_t(i)] == version + race->entries[size_t(i)]);
+    }
+    CHECK(opponents > 0);
 }
 
 // A new car's figures (0x434E38 -> 0x440F78, 0x434FD0): run in, its showroom car's power; the never-driven
 // Panda Super i.e. '90 the original shows at 44 HP.
 TEST(disc_menu_new_car_power) {
-    Disc* disc = gt4_disc();
-    if (!disc || !sim::Program::load(*disc).known()) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    Flow f(*disc);
-    CHECK(f.boot_to_title());
+    Flow f = at_title();
     script::Vm& vm = f.rt->vm();
     const Value garage = vm.attribute(vm.lookup("main::game"), "garage");
     const std::vector<Value> args{Value::string("panda_super_ie_90"), Value::integer(0)};
@@ -246,10 +250,7 @@ TEST(sim_program_charts_equal_online_test) { test::each_online_test_disc(check_c
 
 // MCarGarage.buildEngineCurveData / buildGearRatioData as the settings pages call them (0x148B60, 0x148940).
 TEST(disc_menu_car_charts) {
-    Disc* disc = gt4_disc();
-    if (!disc || !sim::Program::load(*disc).known()) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    Flow f(*disc);
-    CHECK(f.boot_to_title());
+    Flow f = at_title();
     script::Vm& vm = f.rt->vm();
     const std::vector<Value> car{Value::string("ka_01"), Value::integer(0)};
     const Value cg = vm.call(vm.lookup("main::menu::MCarGarage"), car);
@@ -272,12 +273,9 @@ TEST(disc_menu_car_charts) {
 }
 
 // The menus' idle frames work out every car's showroom figures before the opponent picker asks for them: they are all kept
-// after a number of idle frames, each the same as worked out on its own.
+// after a number of idle frames, every 37th car's the same as worked out on its own.
 TEST(disc_menu_stock_showroom_warmed_while_idle) {
-    Disc* disc = gt4_disc();
-    if (!disc || !sim::Program::load(*disc).known()) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
-    Flow f(*disc);
-    CHECK(f.boot_to_title());
+    Flow f = at_title();
     const std::shared_ptr<menu::GameNatives> n = menu::natives_of(*f.rt);
     CHECK(n && n->database);
     if (!n || !n->database) return;

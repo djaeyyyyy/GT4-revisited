@@ -56,7 +56,7 @@ public:
     // (the engine's net/join_link.h).
     std::optional<std::string> take_join();
 
-    // The activity a text makes (tests).
+    // The activity a text makes.
     static gt3r::platform::DiscordActivity activity(const PresenceText& t, long long since);
 
 private:

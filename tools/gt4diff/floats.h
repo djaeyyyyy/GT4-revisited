@@ -52,7 +52,7 @@ public:
     int list_steps = 0;          // print the placed fields that differ, from the first step any does, for this many steps
     int first_fields_step = -1;
     bool own = false;            // from our own set-up (GT4R_FLOATS_OWN)
-    int compare(gt3r::diff::Ee& ee, const char* what); // prints the placed fields that differ
+    int compare(gt3r::diff::Ee& ee, const char* what, bool floats = true); // prints the placed fields that differ
 private:
     void load_all(gt3r::diff::Ee& ee, int first = 0);
     struct Impl;
@@ -157,7 +157,7 @@ struct ReplayBeside {
 // A license demonstration through the program's step, and our own race of it (race::run_demonstration) compared step by step.
 int run_demo_beside(Disc& disc, const std::string& label);
 ReplayBeside run_replay_beside(Disc& disc, const std::string& name);
-int run_floats_replays(Disc& disc, const std::vector<std::string>& args); // the Replay Theater's demo replays (floats_replays.cpp)
+int run_floats_replays(Disc& disc, const std::vector<std::string>& args, const FloatDemoOptions& options); // the Replay Theater's demo replays (floats_replays.cpp)
 int run_floats(Disc& disc, const std::vector<std::string>& args);
 
 } // namespace gt4r::diff

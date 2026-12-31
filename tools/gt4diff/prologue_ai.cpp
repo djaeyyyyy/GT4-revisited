@@ -156,6 +156,19 @@ private:
 
 World w; // (what the taps' ours read)
 
+// A point search's call: its point found and the x, y and h it leaves through the pointers in $a3, $t0 and $t1, against
+// `ours` (given them as the call is entered).
+PureTaps::Check point_check(Ee& e, const std::function<int(F& x, F& y, F& h)>& ours) {
+    F x, y, h;
+    const u32 px = u32(e.a(3)), py = e.g32(8), ph = e.g32(9);
+    x = F::raw(e.r32(px)), y = F::raw(e.r32(py)), h = F::raw(e.r32(ph));
+    const int k = ours(x, y, h);
+    return [=](Ee& q, const std::function<void(const char*, u32, u32)>& f) {
+        f("point", q.g32(2), u32(k));
+        f("x", q.r32(px), x.bits), f("y", q.r32(py), y.bits), f("h", q.r32(ph), h.bits);
+    };
+}
+
 } // namespace
 
 struct AiCheck {  // (prologue_race.h)
@@ -248,25 +261,11 @@ std::shared_ptr<AiCheck> ai_check(Ee& ee, Race& r, int cars, Disc& disc, const s
         const int ours = ap::resolve(w.course, int(s32(e.a(1))));
         return [ours](Ee& x, const std::function<void(const char*, u32, u32)>& f) { f("result", x.g32(2), u32(ours)); };
     });
-    pure.add(0x429CA0, "evaluate 0x429CA0", [](Ee& e) -> PureTaps::Check {
-        F x, y, h;
-        const u32 px = u32(e.a(3)), py = e.g32(8), ph = e.g32(9);
-        x = F::raw(e.r32(px)), y = F::raw(e.r32(py)), h = F::raw(e.r32(ph));
-        const int k = ap::evaluate(w.course, int(e.a(1)), int(e.a(2)), fpr(e, 12), x, y, h);
-        return [=](Ee& q, const std::function<void(const char*, u32, u32)>& f) {
-            f("point", q.g32(2), u32(k));
-            f("x", q.r32(px), x.bits), f("y", q.r32(py), y.bits), f("h", q.r32(ph), h.bits);
-        };
+    pure.add(0x429CA0, "evaluate 0x429CA0", [](Ee& e) {
+        return point_check(e, [&](F& x, F& y, F& h) { return ap::evaluate(w.course, int(e.a(1)), int(e.a(2)), fpr(e, 12), x, y, h); });
     });
-    pure.add(0x42A090, "stop line 0x42A090", [](Ee& e) -> PureTaps::Check {
-        F x, y, h;
-        const u32 px = u32(e.a(3)), py = e.g32(8), ph = e.g32(9);
-        x = F::raw(e.r32(px)), y = F::raw(e.r32(py)), h = F::raw(e.r32(ph));
-        const int k = ap::evaluate_stop(w.course, fpr(e, 12), x, y, h);
-        return [=](Ee& q, const std::function<void(const char*, u32, u32)>& f) {
-            f("point", q.g32(2), u32(k));
-            f("x", q.r32(px), x.bits), f("y", q.r32(py), y.bits), f("h", q.r32(ph), h.bits);
-        };
+    pure.add(0x42A090, "stop line 0x42A090", [](Ee& e) {
+        return point_check(e, [&](F& x, F& y, F& h) { return ap::evaluate_stop(w.course, fpr(e, 12), x, y, h); });
     });
     pure.add(0x42A2B0, "side map 0x42A2B0", [](Ee& e) -> PureTaps::Check {
         const bool ours = ap::side_swapped(w.course, int(e.a(1)), fpr(e, 12));

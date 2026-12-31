@@ -83,7 +83,7 @@ public:
     Bytes read_program();
     // The same unpacked: worked out once, at the first call or by prepare_program()'s thread. Throws as decoding does.
     std::shared_ptr<const gt3r::CoreImage> program_image();
-    // Starts unpacking it on a thread (as the disc opens, while the menus start).
+    // Starts unpacking it on a thread, when opening the disc has not.
     void prepare_program();
     // A file's bytes as the disc stores them (still packed when ImageFile::packed).
     Bytes read_stored(const ImageFile& f) { return file_->read_at(f.disc_offset, f.stored_size); }
@@ -94,6 +94,9 @@ public:
 private:
     Disc() = default;
     static std::unique_ptr<Disc> open_image(const std::string& path, std::string& problem);
+    Bytes open_program(Bytes core);  // CORE.GT4 as the disc has it, in the retail packing
+    void unpack_program(Bytes core); // on a thread, for program_image()
+    std::optional<u32> index_page(); // program_index_page of the program being unpacked
     std::unique_ptr<gt3r::Reader> file_;
     std::vector<std::unique_ptr<gt3r::Iso9660>> layers_;
     std::unique_ptr<ArchiveImage> image_;

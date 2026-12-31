@@ -32,11 +32,6 @@ struct StartExtra {
     u8 x4b4 = 0, x4b6 = 0;    // F + 0x4B4 / + 0x4B6: cleared by the set-up (0x363528 clears + 0x4B6) ❓
     u8 x5c2 = 0, x632 = 0;    // F + 0x5C2 / + 0x632: cleared by the set-up ❓ (0x35DF80 reads + 0x632: no messages when set)
     u32 x4dc = 0, x614 = 0;   // F + 0x4DC / + 0x614: cleared by the set-up ❓
-    // The fuel's block as 0x354AF8 starts it (F + 0x4BD 1, + 0x4BE, + 0x4C0 the least fuel, + 0x4C4, + 0x4C8; the step's
-    // fuel routines rewrite them, 0x354B78: not ported, so they have no place here; the fuel's own port places them).
-    u8 fuel_on = 0;
-    u16 x4be = 0;
-    F fuel_least, x4c4, x4c8;
     u8 x6c4 = 0;              // car + 0x6C4 (0x3F3360) ❓
 };
 template <class X, class V> void start_fields(X& x, V&& v) {
@@ -124,9 +119,9 @@ void clear_view_lags(ex::Car& c);
 // conductor's), F + 0x633 30 (0x353ED8), the engine sound's levels 0x7F; each wheel's effects (0x363018); the gearbox's
 // lock-out 12 for control source 1, a driver kind, or pedal style 0 or 2; the gear marks (0x35A638).
 void standing_start(ex::Car& c, Extra& x, const WheelLayout& l);
-// 0x354AF8 (a stand-in until the fuel's own port; the agent of the fuel owns it): the fuel's block; with the rule block's
-// +0x4C (`fuel_rule`) set, the tank (P + 0x104B) the capacity and the tank less 0x620E24 (at least the least fuel) the
-// fuel, else none; then the masses (0x354AC0).
+// 0x354AF8 (rules_fuel's fuel_start): the fuel's block; with the rule block's +0x4C (`fuel_rule`) set, the tank
+// (P + 0x104B) the capacity and the tank less 0x620E24 (at least the least fuel) the fuel, else none; then the masses
+// (0x354AC0).
 void start_fuel(ex::Car& c, Extra& x, u8 fuel_rule, const StartTables& t);
 
 // What the set-up's caller tells it (the initialisation 0x34D490 from the conductor's virtuals and the entry).
@@ -166,10 +161,10 @@ struct SetupHooks {
 // hold counter and the start's hold cleared, the best lap none (0x35E3B8), the line and the rank index; a pit start held
 // 120 steps (F + 0x4BA) on the stop line; a rolling start (kinds 2 .. 4, 8) held on line 6 (0x3452F0: driver kind 1) with
 // the gearbox locked out 12 steps; a moving start (0x363868) at its speed; the throttle's follower (0x3F9CF0), the
-// speed-switched part's state (0x3F27E8), a category 1 car's state (0x35C7E0), F + 0x634 the rpm (0x350EB0). Not here:
-// the laps and sectors from the place (the race's, F + 0x4AC .. + 0x4B0 but for + 0x4B0's clearing), the driving line's
-// place of a rolling start (0x34C5E0: the caller's x, y, z, heading), the driver's line start (0x4639E0), the hybrid
-// box's set-up (0x3683C8: not ported).
+// speed-switched part's state (0x3F27E8), a category 1 car's state (0x35C7E0), F + 0x634 the rpm (0x350EB0), for gearbox
+// kind 3 the hybrid box's set-up (0x3683C8). Not here: the laps and sectors from the place (the race's, F + 0x4AC ..
+// + 0x4B0 but for + 0x4B0's clearing), the driving line's place of a rolling start (0x34C5E0: the caller's x, y, z,
+// heading), the driver's line start (0x4639E0).
 void car_setup(ex::Car& c, Extra& x, const WheelLayout& l, const StartTables& t, const WearRules& wear, const SetupArgs& a, const SetupHooks& h);
 
 // 0x3452F0 on the record: unless the control source is 4, the car is held in its rolling start (F + 0x467 = 1). Returns

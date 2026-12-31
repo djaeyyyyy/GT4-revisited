@@ -118,19 +118,12 @@ void peak_force(ex::Car& c, const CarPart& x, bool wear) {
 void aero(ex::Car& c, const CarPart& x, const FeelPart& f, const StepTables& t) {
     const ex::Slipstream& s = t.slip;
     const F v2 = c.speed * c.speed;
-    if (c.slip_target == F()) {
-        const F y = c.slip_filter - s.k_down * c.dt;
-        c.slip_filter = y < F() ? F() : y;
-    } else {
-        const F y = c.slip_filter + c.slip_target * s.k_up * c.dt;
-        c.slip_filter = kOne < y ? kOne : y;
-    }
-    const F u = kOne - c.slip_filter;
+    const F u = rules::slip_open(c, s.k_up, s.k_down);
     const F d = c.p.drag_coef * ((s.drag_share + (kOne - s.drag_share) * u) * v2);
     c.drag = F() <= c.speed ? -d : d;
     const F a = (s.downforce_share + (kOne - s.downforce_share) * u) * v2;
     for (size_t j = 0; j < 2; ++j) c.downforce[j] = c.p.downforce_coef[j] * a;
-    part_downforce(c, x, f, s);
+    part_downforce(c, x, f, a);
 }
 
 F condition_factor(const ex::Condition& k, F e, F o) {
@@ -311,7 +304,6 @@ void suspension(ex::Car& c, CarPart& x, const Tables& t) {
     }
     std::array<F, 4> bar{};
     for (int k = 0; k < l.groups && k < 4; ++k) {
-        bar[size_t(k)] = F();
         const u8 first = l.group_first[size_t(k)];
         const u8 other = l.partner[first & 7];
         if (other == 0x7F) continue;

@@ -50,7 +50,7 @@ struct NewMaker {
 };
 
 // The makers' page with a button for each new maker, its Pane a scroll window (once).
-void add_makers_to_page(Runtime& rt, const std::vector<NewMaker>& makers) {
+void add_makers_to_page(Runtime& rt, const std::map<std::string, NewMaker>& makers) {
     const std::shared_ptr<LiveWidget> page = rt.vm().lookup("GTmodeProject::WheelMakerRoot").as<LiveWidget>();
     const std::shared_ptr<LiveWidget> pane = page ? page->child("Pane") : nullptr;
     if (!pane || !pane->is("Composite")) return; // (made a scroll window already, or not the disc's page)
@@ -63,7 +63,7 @@ void add_makers_to_page(Runtime& rt, const std::vector<NewMaker>& makers) {
     int at = 0;
     for (const auto& c : pane->children)
         if (c->is_composite() && std::find(bars.begin(), bars.end(), c) == bars.end()) ++at;
-    for (const NewMaker& m : makers) {
+    for (const auto& [key, m] : makers) {
         if (pane->child(m.key)) continue;
         std::shared_ptr<LiveWidget> b = model->copy();
         b->rename(m.key);
@@ -143,8 +143,7 @@ void add_mod_wheels_to_lists(GameNatives& n, const std::shared_ptr<Module>& into
         if (!w.for_sale) continue;
         std::string name = w.label;
         for (char& c : name) c = char(std::toupper(u8(c)));
-        constexpr std::string_view kStock = "_stock";
-        if (w.label.size() > kStock.size() && w.label.compare(w.label.size() - kStock.size(), kStock.size(), kStock) == 0 && w.disc_rim + "_stock" == w.label)
+        if (!w.disc_rim.empty() && w.disc_rim + "_stock" == w.label)
             if (const auto car = car_of_model.find(w.disc_rim); car != car_of_model.end()) name = car->second;
         if (d.rt) d.rt->add_text("WheelName", w.label, name);
         std::string maker;
@@ -160,9 +159,7 @@ void add_mod_wheels_to_lists(GameNatives& n, const std::shared_ptr<Module>& into
         }
         add_label(lists, maker, w.label);
     }
-    std::vector<NewMaker> added;
-    for (auto& [key, m] : makers) added.push_back(m);
-    if (!added.empty()) add_makers_to_page(n.rt, added);
+    if (!makers.empty()) add_makers_to_page(n.rt, makers);
 }
 
 } // namespace gt4r::menu

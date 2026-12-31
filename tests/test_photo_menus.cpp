@@ -53,6 +53,19 @@ void push(Flow& f, menu::Key key, u32 bit) {
     step(f, Pad{}, 10);
 }
 
+// From power on: Photo Lab, as Gran Turismo mode's Home opens it with a card connected (the lab's folder 1). True on its page.
+bool open_photo_lab(Flow& f) {
+    f.rt->boot();
+    f.rt->game().card.connected = true;
+    f.rt->game().major_menu_project = "gtmode", f.rt->game().major_menu_page = "HomeRoot";
+    if (const auto game = f.rt->vm().lookup("game").as<menu::Object>()) game->set("labo_folder", script::Value::integer(1));
+    f.rt->game().next_sequence = "photo_labo";
+    f.rt->start_project("labomode");
+    f.rt->settle();
+    for (int i = 0; i < 120; ++i) f.rt->update();
+    return f.page() == "PhotoRoot";
+}
+
 } // namespace
 
 TEST(disc_photo_shoot_pages) {
@@ -140,15 +153,7 @@ TEST(disc_photo_shoot_pages) {
     // Photo Lab: the photo in its list, its preview, its name changed, thrown away.
     {
         Flow f(*disc, "US", dir.string());
-        f.rt->boot();
-        f.rt->game().card.connected = true;
-        f.rt->game().major_menu_project = "gtmode", f.rt->game().major_menu_page = "HomeRoot";
-        if (const auto game = f.rt->vm().lookup("game").as<menu::Object>()) game->set("labo_folder", script::Value::integer(1));
-        f.rt->game().next_sequence = "photo_labo";
-        f.rt->start_project("labomode");
-        f.rt->settle();
-        for (int i = 0; i < 120; ++i) f.rt->update();
-        CHECK(f.page() == "PhotoRoot");
+        CHECK(open_photo_lab(f));
         CHECK(f.clean());
         // The card manager as its scripts use it.
         script::Vm& vm = f.rt->vm();
@@ -213,15 +218,7 @@ TEST(disc_photo_slide_list_asked) {
     const std::vector<u8> rgb(64 * 48 * 3, 0x80);
     CHECK(card.save(info, photo::encode_jpeg(rgb, 64, 48, 80, std::nullopt), std::vector<u16>(64 * 64), "Photo data") == save::Result::Ok);
     Flow f(*disc, "US", dir.string());
-    f.rt->boot();
-    f.rt->game().card.connected = true;
-    f.rt->game().major_menu_project = "gtmode", f.rt->game().major_menu_page = "HomeRoot";
-    if (const auto game = f.rt->vm().lookup("game").as<menu::Object>()) game->set("labo_folder", script::Value::integer(1));
-    f.rt->game().next_sequence = "photo_labo";
-    f.rt->start_project("labomode");
-    f.rt->settle();
-    for (int i = 0; i < 120; ++i) f.rt->update();
-    CHECK(f.page() == "PhotoRoot");
+    CHECK(open_photo_lab(f));
     f.press({menu::Key::Right, menu::Key::Accept}); // (the photo chosen in the list)
     CHECK(f.focus_on("ToSlide"));
     f.press({menu::Key::Accept});

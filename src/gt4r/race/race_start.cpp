@@ -55,10 +55,7 @@ PlannedStart plan_start(const StartRace& r, size_t car, int grid_place, std::opt
         // line; on a course without a lap no further than 20 m short of the last split point.
         int d = p.start.distance;
         const int whole = int(lap);
-        if (whole > 0) {
-            while (d >= whole && d > 0) d -= whole;
-            while (d <= -whole && d < 0) d += whole;
-        }
+        if (whole > 0) d %= whole;
         F s = gt3r::ee::int_to_f(d);
         const F twenty = F::raw(0x41A00000), least = -(F(lap) - twenty);
         if (s < least) s = least;
@@ -165,7 +162,6 @@ int planned_back(const StartRace& r, const PlannedStart& p, float v) {
 }
 
 std::string machine_speed_line(gt3r::ee::F v, bool mph) {
-    using gt3r::ee::F;
     F u = v * F::raw(0x40666666); // (x 3.6)
     if (mph) u = u * F::raw(0x3F1F136A);
     const s32 tenths = std::clamp(gt3r::ee::to_int(u * F::raw(0x41200000)), 0, 9999);

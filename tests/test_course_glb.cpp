@@ -101,6 +101,20 @@ TEST(course_glb_surface_names) {
 }
 
 TEST(course_glb_small_course) {
+    // The table describes the supplied order, including gaps, with no padding between the sections.
+    Bytes expected(48 * 4, 0);
+    put32(expected, 9 * 4, 48 * 4);
+    put32(expected, 2 * 4, 48 * 4 + 3);
+    expected.insert(expected.end(), {1, 2, 3, 4});
+    CHECK(course::write_course_file({{9, {1, 2, 3}}, {7, {}}, {2, {4}}}, 48) == expected);
+    bool duplicate = false;
+    try {
+        course::write_course_file({{2, {1}}, {2, {2}}});
+    } catch (const FormatError&) {
+        duplicate = true;
+    }
+    CHECK(duplicate);
+
     const Bytes road = make_rnw4(6);
     const Bytes file = make_course(road);
     CHECK(course::CourseFile::parse(file).section(file, course::kSlotRunway).size() == road.size());
@@ -145,43 +159,28 @@ TEST(course_glb_small_course) {
     CHECK(ldiff.size() == 1 && ldiff[0] == rd32(road, 0x74) + 0x10 * 5 + 0x0E && rr[ldiff[0]] == 17);
     for (gt3r::GlbPlainAttribute& a : lit.meshes[0].attributes)
         if (a.name == "_GT3R_LIGHT") a.values[2 * 5] = 300.0f;
-    bool refused = false;
-    try {
-        course::import_course_glb(course_glb_with(file, lit));
-    } catch (const FormatError&) {
-        refused = true;
-    }
-    CHECK(refused);
+    // Whether the .glb `glb()` makes is refused: a FormatError (whose text holds `why`).
+    const auto refused = [](const auto& glb, const char* why = "") {
+        try {
+            course::import_course_glb(glb());
+        } catch (const FormatError& e) {
+            return std::string(e.what()).find(why) != std::string::npos;
+        }
+        return false;
+    };
+    CHECK(refused([&] { return course_glb_with(file, lit); }));
 
     // A material over 31 is refused; so is a moved vertex here, the road having no lookup tree to make again (a road
     // of the disc's layout is made again around it: test_road_build.cpp).
     gt3r::GlbPlainLayer big = gt3r::course::road_glb_layer(mesh, course::gt4_road_surfaces());
     big.materials[0].name = "surface 40";
-    refused = false;
-    try {
-        course::import_course_glb(course_glb_with(file, big));
-    } catch (const FormatError&) {
-        refused = true;
-    }
-    CHECK(refused);
+    CHECK(refused([&] { return course_glb_with(file, big); }));
     gt3r::GlbPlainLayer moved = gt3r::course::road_glb_layer(mesh, course::gt4_road_surfaces());
     moved.meshes[0].positions[1] += 0.5f;
-    refused = false;
-    try {
-        course::import_course_glb(course_glb_with(file, moved));
-    } catch (const FormatError& e) {
-        refused = std::string(e.what()).find("layout") != std::string::npos;
-    }
-    CHECK(refused);
+    CHECK(refused([&] { return course_glb_with(file, moved); }, "layout"));
 
     // A file that is no course .glb.
-    refused = false;
-    try {
-        course::import_course_glb(gt3r::export_glb_layers({}, {}, {}, {layer}));
-    } catch (const FormatError&) {
-        refused = true;
-    }
-    CHECK(refused);
+    CHECK(refused([&] { return gt3r::export_glb_layers({}, {}, {}, {layer}); }));
 }
 
 // Every course of each disc: exported (without the models) and imported, the same file byte for byte, the road

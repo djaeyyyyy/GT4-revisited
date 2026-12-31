@@ -1,5 +1,6 @@
 #include "gt4r/save/card_image.h"
 
+#include "gt4r/save/campaign_files.h"
 #include "gt4r/save/host_files.h"
 
 #include "formats/ps2/memcard.h"
@@ -14,6 +15,8 @@ namespace gt4r::save {
 namespace fs = std::filesystem;
 
 namespace {
+
+constexpr const char* kCampaign = "A campaign needs its complete save folder. PS2 card transfers are for original saves.";
 
 // The order the game writes its files in (save.md "The folder"); others after them by name.
 int file_order(const std::string& name, const std::string& folder) {
@@ -54,6 +57,10 @@ CardImageResult import_card(ByteSpan image, const std::string& card, const std::
         return r;
     }
     const fs::path to = fs::path(card) / name;
+    if (has_campaign_files(*game) || has_campaign_files((to / name).string())) {
+        r.message = kCampaign;
+        return r;
+    }
     host::remove_all(to.string());
     host::make_dirs(to.string());
     for (const gt3r::ps2::McFile& f : game->files) {
@@ -74,6 +81,7 @@ Bytes export_card(const std::string& card, std::optional<ByteSpan> base, std::st
     };
     const std::string name = game_folder_name(product);
     const fs::path from = fs::path(card) / name;
+    if (has_campaign_files((from / name).string())) return fail(kCampaign);
     if (!host::exists((from / name).string())) return fail("no saved game in " + from.string());
     gt3r::ps2::McDir dir;
     dir.name = name;
@@ -94,6 +102,8 @@ Bytes export_card(const std::string& card, std::optional<ByteSpan> base, std::st
     try {
         if (base) {
             dirs = gt3r::ps2::read_card(*base);
+            for (const auto& d : dirs)
+                if (d.name == name && has_campaign_files(d)) return fail(kCampaign);
             dirs.erase(std::remove_if(dirs.begin(), dirs.end(), [&name](const gt3r::ps2::McDir& d) { return d.name == name; }), dirs.end());
         }
         dirs.push_back(std::move(dir));

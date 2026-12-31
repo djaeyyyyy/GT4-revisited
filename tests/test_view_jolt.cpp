@@ -68,7 +68,6 @@ TEST(view_jolt_program) {
 }
 
 TEST(view_jolt_camera) {
-    race::CarSpec spec;
     race::CarState s = level_car();
     std::vector<race::CameraMount> mounts(7);
     mounts[0] = {{0, 1.0f, 0.2f}, 0, 0, 0, 2.0503f, 5};
@@ -105,7 +104,6 @@ TEST(view_jolt_camera) {
 }
 
 TEST(view_shakes_by_place) {
-    race::CarSpec spec;
     race::CarState s = level_car();
     s.velocity = {30, 0, 0};
     std::vector<race::CameraMount> mounts(21);

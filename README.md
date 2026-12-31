@@ -7,6 +7,9 @@
 [Build from source](#building) · [Discord](https://discord.gg/BaxPA5DRA7) ·
 [Discussions](https://github.com/matt-pulsipher/GT4-revisited/discussions)
 
+**Mods on GameBanana** · [GT4 Revisited](https://gamebanana.com/games/26837) ·
+[GT3 Revisited](https://gamebanana.com/games/26834) · [TT Revisited](https://gamebanana.com/games/26838)
+
 GT4 Revisited is an open-source, native reimplementation of *Gran Turismo 4* for Windows,
 macOS, Linux, Android and iOS, with optional VR support for Quest and PC VR.
 
@@ -44,6 +47,10 @@ in the GT4R menu. You can keep multiple careers and export a save back to a card
 
 ## What Revisited adds
 
+- **[Built-in GameBanana browser](docs/PLAYING.md#gamebanana-mods)** — Find, install and update mods
+  in GT4 or [install them locally](docs/PLAYING.md#mods). Add cars, wheels, liveries, courses, events,
+  texture packs, shaders and [your own music](docs/PLAYING.md#your-music).
+- **[RetroAchievements](docs/PLAYING.md#retroachievements)** — Earn Casual Mode achievements on US and European GT4 discs and Spec II 1.10.
 - **Display** — Widescreen, high refresh rates, a graphics benchmark and optional enhanced
   lighting and ray tracing on supported hardware.
 - **[Controls](docs/PLAYING.md#controls)** — Remappable gamepad, keyboard and touch controls,
@@ -51,13 +58,15 @@ in the GT4R menu. You can keep multiple careers and export a save back to a card
 - **Custom races** — Browse the car database, build a grid or create a championship.
   Quick race lets you try any car or event without affecting your save.
 - **[Online battle](docs/PLAYING.md#racing-others-online-battle)** — Up to six players can race
-  over LAN or by session code using retail GT4 discs. Set entry rules, add CPU drivers
-  and tune garage cars in the lobby. Players can download mod cars, custom wheels
+  over LAN or by session code using retail GT4 discs. The host can arrange drivers and
+  CPU cars by hand, shuffle the grid or use the last race's results in either order.
+  Set entry rules and tune garage cars in the lobby. Players can download mod cars, custom wheels
   and the host's selected mod course there.
-- **Saves** — Suspend and resume single-player GT4 races or edit a career with the
+- **[GT Mode campaigns](docs/design/campaigns.md)** — Build a career from disc events or
+  your own races. Choose opponent liveries, dealer stock, rewards and unlocks. Each
+  campaign keeps its own saves.
+- **Saves** — Suspend and resume single-player GT4 races or edit an original save with the
   [save editor](docs/SAVE_EDITOR.md). Finish suspended races before updating.
-- **[Mods](docs/PLAYING.md#mods)** — Add cars, wheels, liveries, courses, events, texture packs,
-  shaders and [your own music](docs/PLAYING.md#your-music).
 - **[Replays](docs/PLAYING.md#watching-a-replay)** — Scrub through a lap, set up
   [custom cameras](docs/PLAYING.md#your-own-cameras), take free-camera photos or export video up to 4K.
 
@@ -94,7 +103,8 @@ and compare license demonstration times with the recordings on the disc.
 
 ## Building
 
-You'll need CMake 3.21+ and a C++20 compiler. CMake fetches SDL 3.4 if needed.
+You'll need CMake 3.21+ and a C++20 compiler. On Linux, install the libcurl
+development package. CMake fetches rcheevos and SDL 3.4 if needed.
 On macOS or Linux, run these commands from the repository root.
 
 ```sh

@@ -6,6 +6,7 @@
 #include "gt4r/formats/model/car_model.h"
 #include "gt4r/race/car_lamps.h"
 #include "gt4r/race/car_spec.h"
+#include "gt4r/sim/ai/run.h"
 
 #include <cstdio>
 #include <string>
@@ -15,12 +16,7 @@ namespace gt4r::tool {
 
 int cmd_carlamps(Disc& disc, const std::vector<std::string>& args) {
     gt3r::Volume* vol = &disc.volume();
-    db::SpecDb sdb(
-        [vol](const std::string& path) -> std::optional<Bytes> {
-            const gt3r::Volume::Entry* e = vol->find(path);
-            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
-        },
-        [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    db::SpecDb sdb = sim::ai::open_specdb(disc);
     std::string model;
     for (const db::CarEntry& c : sdb.cars())
         if (c.label == args[0]) model = c.model;

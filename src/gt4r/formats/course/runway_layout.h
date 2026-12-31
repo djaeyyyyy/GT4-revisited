@@ -25,6 +25,10 @@
 #include <string>
 #include <vector>
 
+namespace gt3r {
+class GlbDocument;
+}
+
 namespace gt4r::course {
 
 // The layout layer of an RNW4 road and its drivers' file (empty `ad`, or lines in the older fixed-point layout: no AI
@@ -44,6 +48,8 @@ struct Rnw4LayoutFromGlb {
 // The road `rnw4` (its triangles as the .glb's road layer left them) and drivers' file `ad` with what the .glb's layout
 // layer holds; as they are when it has none. Throws FormatError on malformed data and on objects the rules cannot make.
 Rnw4LayoutFromGlb rnw4_layout_from_glb(ByteSpan glb, ByteSpan rnw4, ByteSpan ad, const Rnw4LayoutOptions& options = {});
+Rnw4LayoutFromGlb rnw4_layout_from_glb(const gt3r::GlbDocument& glb, ByteSpan rnw4, ByteSpan ad,
+                                       const Rnw4LayoutOptions& options = {});
 
 // The rules on their own.
 // A heading (radians; the direction (-sin h, cos h) in the drivers' file's frame, -x and z of the course) of the

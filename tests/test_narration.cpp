@@ -19,7 +19,7 @@ void put(Bytes& b, const void* p, size_t n) { b.insert(b.end(), static_cast<cons
 void put32(Bytes& b, u32 v) { put(b, &v, 4); }
 void put16(Bytes& b, u16 v) { put(b, &v, 2); }
 
-// A clip of `packets` (each that many bytes of `fill`), the last `cut` bytes of the stream left out.
+// A clip of `packets` (each that many bytes of 0xA5), the last `cut` bytes of the stream left out.
 Bytes make_clip(const std::vector<u16>& packets, size_t cut = 0) {
     Bytes stream;
     for (u16 n : packets) {
@@ -136,7 +136,6 @@ TEST(disc_narration_japan) {
         Bytes head(audio::SpeexClip::kHeaderBytes);
         s->read(0, head.data(), head.size());
         const bool sized = rd32(head, 4) == s->size - 8 && rd32(head, 0x28) == s->size - audio::SpeexClip::kHeaderBytes;
-        head.resize(0x24);
         const Bytes form = make_clip({});
         if (sized && std::memcmp(head.data() + 8, form.data() + 8, 0x1C) == 0 && std::memcmp(head.data(), "PXSP", 4) == 0) ++same;
     }
@@ -170,14 +169,18 @@ TEST(disc_narration_japan) {
     std::vector<s16> out(half * 2);
     mixer.mix(out.data(), half);
     const double gain = double(audio::Narration::kLevel) * gt3r::VoiceMixer::kOutputTrim;
-    double best = 1e30, power = 0;
-    for (size_t i = 0; i < half; ++i) power += std::pow(all[i] * gain, 2);
-    for (int lag = 0; lag <= 8; ++lag) {
-        double err = 0;
-        for (size_t i = 64; i < half; ++i) err += std::pow(out[i * 2] - all[i - size_t(lag)] * gain, 2);
-        best = std::min(best, err);
-    }
-    const double snr = 10 * std::log10(power / std::max(best, 1.0));
+    // What was mixed against the decoded samples from `from` on, in dB: one delay (of up to 8 samples) for the whole of it.
+    const auto played_snr = [&](size_t from) {
+        double best = 1e30, power = 0;
+        for (size_t i = 64; i < half; ++i) power += std::pow(all[from + i] * gain, 2);
+        for (int lag = 0; lag <= 8; ++lag) {
+            double err = 0;
+            for (size_t i = 64; i < half; ++i) err += std::pow(out[i * 2] - all[from + i - size_t(lag)] * gain, 2);
+            best = std::min(best, err);
+        }
+        return 10 * std::log10(power / std::max(best, 1.0));
+    };
+    const double snr = played_snr(0);
     std::printf("  played against decoded: %.1f dB\n", snr);
     CHECK(snr > 15);
     CHECK(rms(out.data(), out.size(), 2) > 0.2 * loud * gain);
@@ -192,14 +195,9 @@ TEST(disc_narration_japan) {
     n.resume();
     CHECK(n.playing() && !n.paused());
     mixer.mix(out.data(), half);
-    double err = 0, p2 = 0;
-    for (size_t i = 64; i < half; ++i) {
-        const double want = all[half + i] * gain;
-        double e = 1e30;
-        for (int lag = 0; lag <= 8; ++lag) e = std::min(e, std::pow(out[i * 2] - all[half + i - size_t(lag)] * gain, 2));
-        err += e, p2 += want * want;
-    }
-    CHECK(10 * std::log10(p2 / std::max(err, 1.0)) > 15);
+    const double resumed = played_snr(half);
+    std::printf("  resumed against decoded: %.1f dB\n", resumed);
+    CHECK(resumed > 15);
 
     // To its end: the voice stops there.
     std::vector<s16> rest(48000 * 2);
