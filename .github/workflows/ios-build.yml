@@ -1,127 +1,153 @@
-name: iOS Build (Unsigned IPA)
-
-# Unsigned iOS arm64 .ipa for sideloading (LiveContainer / SideStore).
-# Based on docs/BUILDING.md "iOS" and CI's `ios` job in build.yml:
-# Ninja generator, -DCMAKE_SYSTEM_NAME=iOS, target `gt4r`, iOS 16.0+.
-# No signing, no certificates, no local Mac needed.
+name: build-ios
 
 on:
+  push:
+    branches: [master, main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'android/**'
+  pull_request:
+    types: [opened, synchronize, reopened, closed] # closed: membatalkan run PR yang masih berjalan
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'android/**'
   workflow_dispatch:
     inputs:
-      macos_runner:
-        description: 'Runner macOS (macos-15-intel = Intel x86_64, cross-compile ke arm64)'
-        required: true
+      generator:
+        description: "CMake generator (ninja lebih cepat + pakai ccache; xcode mengikuti build lokal)"
+        default: ninja
         type: choice
-        default: 'macos-15-intel'
-        options:
-          - macos-15-intel
-          - macos-14
-          - macos-15
-          - macos-latest
-      build_type:
-        description: 'CMake build type'
-        required: true
-        type: choice
-        default: 'Release'
-        options:
-          - Release
-          - RelWithDebInfo
-      xcode_version:
-        description: 'Versi Xcode, mis. 15.2 (kosong = default runner)'
-        required: false
+        options: [ninja, xcode]
+      deployment_target:
+        description: "Versi minimum iOS"
+        default: '16.0'
         type: string
-        default: ''
+      package_ipa:
+        description: "Bungkus gt4r.app menjadi .ipa dan upload sebagai artifact"
+        default: true
+        type: boolean
+      adhoc_sign:
+        description: "Tambahkan ad-hoc signing (codesign --sign -) sebelum dibungkus ke .ipa"
+        default: false
+        type: boolean
 
-env:
-  HOMEBREW_NO_AUTO_UPDATE: 1
-  HOMEBREW_NO_INSTALL_CLEANUP: 1
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.number && format('refs/pull/{0}/merge', github.event.number) || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  build-ios:
-    name: iOS arm64 unsigned on ${{ inputs.macos_runner }}
-    runs-on: ${{ inputs.macos_runner }}
-    timeout-minutes: 120
-
+  ios:
+    if: github.event.action != 'closed' && !(github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      GENERATOR: ${{ inputs.generator || 'ninja' }}
+      IOS_TARGET: ${{ inputs.deployment_target || '16.0' }}
+      ADHOC_SIGN: ${{ inputs.adhoc_sign == true && 'true' || 'false' }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: 'true'
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 1G
     steps:
-      - name: Checkout (with engine/gt3r submodule)
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           submodules: recursive
-          fetch-depth: 1
 
-      - name: Select Xcode (optional)
-        if: ${{ inputs.xcode_version != '' }}
-        run: |
-          XCODE_APP="/Applications/Xcode_${{ inputs.xcode_version }}.app"
-          if [ ! -d "$XCODE_APP" ]; then
-            echo "::error::$XCODE_APP not found. Installed:"
-            ls -d /Applications/Xcode*.app
-            exit 1
-          fi
-          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+      - name: Install Ninja, ccache, and zstd
+        if: env.GENERATOR == 'ninja'
+        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ninja ccache zstd
 
-      - name: Runner diagnostics
-        run: |
-          sw_vers
-          echo "Host arch: $(uname -m)"
-          xcodebuild -version
-          echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-path)"
+      - name: Compiler cache (restore)
+        id: ccache
+        if: env.GENERATOR == 'ninja'
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-ios-${{ github.sha }}
+          restore-keys: ccache-ios-
 
-      - name: Install CMake and Ninja
+      - name: Configure (Ninja)
+        if: env.GENERATOR == 'ninja'
+        env:
+          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: |
-          command -v cmake >/dev/null 2>&1 || brew install cmake
-          command -v ninja >/dev/null 2>&1 || brew install ninja
-          cmake --version
-          ninja --version
-
-      - name: Configure (iOS arm64, Ninja, unsigned)
-        run: |
-          IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-          CC_BIN="$(xcrun --sdk iphoneos -f clang)"
-          CXX_BIN="$(xcrun --sdk iphoneos -f clang++)"
-          # (the project needs 3.21+; iOS 16.0 is the deployment target CI uses)
           cmake -S . -B build-ios -G Ninja \
             -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_TARGET" \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
-            -DCMAKE_OSX_SYSROOT="${IOS_SDK}" \
-            -DCMAKE_C_COMPILER="${CC_BIN}" \
-            -DCMAKE_CXX_COMPILER="${CXX_BIN}" \
-            -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} \
-            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
-            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO \
-            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="" \
-            -DBUILD_TESTING=OFF \
-            -DGT4R_BUILD_TESTS=OFF \
-            -DGT4R_BUILD_TOOLS=OFF
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
-      - name: Build target gt4r
-        run: cmake --build build-ios --target gt4r -j "$(sysctl -n hw.ncpu)"
-
-      - name: Package unsigned .ipa
+      - name: Build app with Ninja (unsigned)
+        if: env.GENERATOR == 'ninja'
         run: |
-          APP_PATH="$(find build-ios -maxdepth 3 -type d -name 'gt4r.app' | head -n 1)"
+          ccache -z
+          cmake --build build-ios --target gt4r
+          ccache -sv
+
+      - name: Compiler cache (save)
+        if: env.GENERATOR == 'ninja' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: Configure (Xcode)
+        if: env.GENERATOR == 'xcode'
+        run: |
+          cmake -S . -B build-xcode -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_TARGET" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64
+
+      - name: Build app with Xcode (unsigned)
+        if: env.GENERATOR == 'xcode'
+        run: |
+          cmake --build build-xcode --config Release --target gt4r -- \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet
+
+      - name: Package .ipa
+        if: github.event_name != 'workflow_dispatch' || inputs.package_ipa == true
+        run: |
+          BUILD_DIR="build-ios"
+          if [ "$GENERATOR" = "xcode" ]; then
+            BUILD_DIR="build-xcode"
+          fi
+
+          APP_PATH=$(find "$BUILD_DIR" -maxdepth 5 -type d -name "gt4r.app" | head -n 1)
           if [ -z "$APP_PATH" ]; then
-            echo "::error::gt4r.app not found in build-ios"
-            find build-ios -maxdepth 3 -name '*.app'
+            echo "::error::gt4r.app tidak ditemukan di $BUILD_DIR"
+            find "$BUILD_DIR" -maxdepth 4 -ls
             exit 1
           fi
-          echo "Bundle: $APP_PATH"
-          file "$APP_PATH/gt4r" || true
-          lipo -info "$APP_PATH/gt4r" || true
+          echo "Ditemukan: $APP_PATH"
 
-          rm -rf Payload GT4-Revisited-unsigned.ipa
-          mkdir Payload
-          cp -R "$APP_PATH" Payload/
-          zip -qry9 GT4-Revisited-unsigned.ipa Payload
-          ls -lh GT4-Revisited-unsigned.ipa
-          shasum -a 256 GT4-Revisited-unsigned.ipa
+          rm -rf ipa-staging gt4r-ios.ipa
+          mkdir -p ipa-staging/Payload
+          ditto "$APP_PATH" ipa-staging/Payload/gt4r.app
 
-      - name: Upload .ipa
+          if [ "$ADHOC_SIGN" = "true" ]; then
+            codesign --force --deep --sign - ipa-staging/Payload/gt4r.app
+          fi
+
+          (cd ipa-staging && zip -r -y "../gt4r-ios.ipa" Payload -x "*.DS_Store")
+          ls -lh gt4r-ios.ipa
+
+      - name: Upload .ipa artifact
+        if: github.event_name != 'workflow_dispatch' || inputs.package_ipa == true
         uses: actions/upload-artifact@v4
         with:
-          name: GT4-Revisited-iOS-arm64-unsigned-${{ inputs.macos_runner }}-${{ inputs.build_type }}
-          path: GT4-Revisited-unsigned.ipa
-          if-no-files-found: error
+          name: gt4r-ios-${{ env.GENERATOR }}
+          path: gt4r-ios.ipa
           retention-days: 14
+          if-no-files-found: error
