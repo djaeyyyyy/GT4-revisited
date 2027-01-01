@@ -6,6 +6,7 @@
 // A machine's readiness is its record's sequence (8: ready, with its car); the host's Start is its own record at 8 and the
 // course wanted (Lobby::want_race). Every player must be ready, have the course and be able to race every car.
 
+#include "gt4r/app/app_identity.h"
 #include "gt4r/app/car_icon.h"
 #include "gt4r/app/car_picker.h"
 #include "gt4r/app/course_picker.h"
@@ -30,18 +31,22 @@
 #include "gt4r/menu/text_table.h"
 #include "gt4r/net/cpu_skill.h"
 #include "gt4r/net/discovery.h"
+#include "gt4r/net/gamebanana_package.h"
 #include "gt4r/net/identity.h"
 #include "gt4r/net/presence_text.h"
 #include "gt4r/sim/session.h"
 #include "net/socket.h"
+#include "vfs/gamebanana_install.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <future>
 #include <map>
 #include <set>
+#include <thread>
 
 namespace gt4r {
 
@@ -87,6 +92,9 @@ public:
 
     ~OnlineLobbyScreen() override {
         net::Lobby& l = net::lobby();
+        reset_source();
+        l.describe_sources = {};
+        l.remember_source = {};
         l.observe = {};
         l.ask_downloads = false;
         l.end();
@@ -282,6 +290,8 @@ private:
         net::Lobby& l = net::lobby();
         l.begin(name_);
         ready_ = starting_ = false;
+        reset_source();
+        last_download_.reset();
         prompts_.clear(), players_seen_ = 0;
         l.enter_sync();
         publish_room_settings();
@@ -299,7 +309,15 @@ private:
     }
     void side_frame() override {
         net::Lobby& l = net::lobby();
-        if (!l.active()) return;
+        if (pending_) {
+            // A new required course takes precedence over an optional car prompt.
+            if (!l.active() || (!course_prompting() && prompts_.empty()) || download_request(course_prompting()) != *pending_)
+                reset_source();
+        }
+        if (!l.active()) {
+            last_download_.reset();
+            return;
+        }
         if (page_ == Page::Driver) {
             const auto ids = l.grid_for_race();
             if (std::find(ids.begin(), ids.end(), u8(overview_sel_ - Driver)) == ids.end()) {
@@ -1586,6 +1604,119 @@ private:
                         edit ? "{Left/Right} Mode    {Down} Drivers    {Triangle} Back" : "{Left/Right} Mode    {Triangle} Back");
     }
 
+    // ---- An optional alternative to requesting the package from the player.
+
+    bool external_course_source() const override {
+        const auto& l = net::lobby();
+        // The host's member record can arrive after the session settings.
+        return !l.heard(0) || l.host_member().course != l.session().course() || bool(l.host_member().sources.course);
+    }
+
+    net::GameBananaRequest download_request(bool course) const {
+        const auto& l = net::lobby();
+        return course ? net::gamebanana_course(l.session(), l.host_member()) : net::gamebanana_request(prompts_.front());
+    }
+
+    void reset_source() {
+        download_sources_.close();
+        pending_.reset();
+        if (job_) job_->cancel = true;
+        job_.reset();
+        source_error_.clear();
+    }
+
+    void start_source() {
+        job_ = std::make_shared<DownloadJob>();
+        if (last_download_) {
+            job_->archive = std::move(last_download_->archive);
+            last_download_.reset();
+        }
+        source_error_.clear();
+        // A livery can come from a different archive than the car it fits. Snapshot
+        // the local car list instead of reading the live database during a rescan.
+        auto cars = pending_->kind == net::GameBananaRequest::Kind::Livery ? app_.vfs()->read(gt3r::Vfs::kModCarsList) : std::nullopt;
+        result_ = std::async(std::launch::async, [job = job_, request = *pending_, data = app_.data_dir(),
+                                                  disc = app_.disc(), cars = std::move(cars)] {
+            gt3r::gb::Client client(kGameBananaGame);
+            return net::download_packages(*job, client, data, disc->volume(), request, job->archive, cars);
+        });
+    }
+
+    std::optional<bool> download_answer(const MenuInput& m, bool course = false) override {
+        if (!pending_) {
+            const auto answer = OnlineLobby::download_answer(m);
+            if (!answer.value_or(false)) return answer;
+            const auto request = download_request(course);
+            if (!request.source) return request.peer ? answer : std::nullopt;
+            pending_ = request;
+            std::vector<std::string> choices;
+            if (request.peer) choices.push_back(course ? "Host" : "Player");
+            choices.push_back("GameBanana (full ZIP)");
+            download_sources_.open("Download from", std::move(choices));
+            return std::nullopt;
+        }
+        if (download_sources_.active()) {
+            const int pick = download_sources_.update(m, pointer_.take(), m.dt());
+            if (pick == -1) reset_source();
+            if (pick < 0) return std::nullopt;
+            if (pick == 0 && pending_->peer) {
+                reset_source();
+                return true;
+            }
+            start_source();
+            return std::nullopt;
+        }
+        const auto answer = OnlineLobby::download_answer(m);
+        if (answer && !*answer) {
+            reset_source();
+            return std::nullopt;
+        }
+        if (!source_error_.empty()) {
+            if (!answer) return std::nullopt;
+            if (pending_->peer) {
+                reset_source();
+                return true;
+            }
+            start_source();
+            return std::nullopt;
+        }
+        if (result_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+        try {
+            auto blobs = result_.get();
+            for (size_t i = 0; i < blobs.size(); ++i)
+                net::lobby().session().offer_package(pending_->items[i].hash, std::move(blobs[i]));
+            last_download_ = std::move(job_);
+            reset_source();
+            return true; // the existing request takes the verified copy from the session cache
+        } catch (const std::exception& e) {
+            LOG_WARN("Online: GameBanana download failed: %s", e.what());
+            source_error_ = "The original file could not be downloaded or did not match the offered mod.";
+            return std::nullopt;
+        }
+    }
+
+    void render_download_question(Ui& ui, const DownloadQuestion& q) override {
+        if (download_sources_.active()) return download_sources_.draw(ui);
+        const bool course = q.kind == DownloadKind::Course;
+        if (!pending_) {
+            auto question = q;
+            const auto r = download_request(course);
+            if (r.source) question.name += r.peer ? "  (GameBanana available)" : "  (GameBanana ZIP only)";
+            return OnlineLobby::render_download_question(ui, question);
+        }
+        const bool failed = !source_error_.empty();
+        std::string detail = failed ? source_error_ : "Checking the original file...";
+        const auto total = job_->progress.total.load(), done = job_->progress.done.load();
+        if (!failed && total && done < total) detail = "Downloading or unpacking ZIP   " + std::to_string(100 * done / total) + "%";
+        const std::array lines{q.name, detail};
+        gt3r::UiRect no, yes;
+        const auto action = !failed ? "Keep waiting" : !pending_->peer ? "Retry" : course ? "Use host" : "Use player";
+        gt3r::menu_dialog(ui, failed ? "GameBanana unavailable" : "GameBanana", lines, "Back", action, true, no, yes);
+        hits_.clear();
+        hits_.add(no, kHitPromptNo);
+        hits_.add(yes, kHitPromptYes);
+    }
+
     // ---- Other players' mod cars, wheels and liveries.
 
     bool modal_open() const override { return page_ != Page::Cars && page_ != Page::Courses && !prompts_.empty(); }
@@ -1599,10 +1730,10 @@ private:
                 if (*yes) net::lobby().accept(w.hash);
                 else net::lobby().decline(w.hash);
             }
-            status(*yes ? "Downloading wheels from " + p.from + "..." : "Skipped wheel download.", false);
+            status(*yes ? "Loading wheels..." : "Skipped wheel download.", false);
         } else if (*yes) {
             net::lobby().accept(p.hash);
-            status(p.livery ? "Downloading " + p.from + "'s livery..." : "Downloading " + p.car.label + " from " + p.from + "...", false);
+            status(p.livery ? "Loading " + p.from + "'s livery..." : "Loading " + p.car.label + "...", false);
         } else {
             net::lobby().decline(p.hash);
             status("Showing " + p.from + (p.livery ? "'s car without the livery." : "'s car in stock form."), false);
@@ -1935,6 +2066,17 @@ private:
         std::string text;
     };
     std::array<RosterStats, net::kMaxLobbyPlayers> roster_stats_{};
+    std::optional<net::GameBananaRequest> pending_;
+    struct DownloadJob : gt3r::gb::Job {
+        std::shared_ptr<gt3r::gb::Preview> archive;
+        ~DownloadJob() {
+            // Like the mod browser, keep removal of large unpacked ZIPs off the menu thread.
+            if (archive) std::thread([p = std::move(archive)]() mutable { p.reset(); }).detach();
+        }
+    };
+    std::shared_ptr<DownloadJob> job_, last_download_;
+    std::future<std::vector<Bytes>> result_;
+    std::string source_error_;
     std::deque<net::Lobby::Offer> prompts_; // other players' mod cars to ask about
     std::optional<std::pair<net::LobbyLimits, std::string>> rules_seen_;
     int players_seen_ = 0;

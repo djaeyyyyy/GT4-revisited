@@ -90,18 +90,21 @@ std::string SaveEditor::car_name(const std::string& label) const {
 
 std::vector<SaveEditor::Paint> SaveEditor::paints(const std::string& label) {
     std::vector<Paint> out;
+    // The editor and unrestricted car picker include the last paint even when the dealer hides it.
     Database& d = natives().db();
     const auto& all = d.spec(label).paints;
-    // getColorNum: the last one is left out when the car's row hides it.
-    const ByteSpan row = d.car_row(label);
-    size_t n = all.size();
-    if (n > 1 && row.size() > 0x12 && (row[0x12] & 2)) --n;
-    for (size_t i = 0; i < n; ++i) out.push_back({all[i].name, {all[i].rgb[0], all[i].rgb[1], all[i].rgb[2]}});
+    out.reserve(all.size());
+    for (const auto& p : all) out.push_back({p.name, {p.rgb[0], p.rgb[1], p.rgb[2]}});
+    // The prototypes and Formula Gran Turismo have unnamed black liveries with neutral chips from 6 to 31.
+    if (out.size() > 1 && out.back().name.empty() && d.paint_count(label) < int(out.size())) {
+        Paint& last = out.back();
+        if (last.rgb[0] == last.rgb[1] && last.rgb[1] == last.rgb[2] && last.rgb[0] <= 31) last.name = "Black";
+    }
     return out;
 }
 
 int SaveEditor::add_car(const std::string& label, int paint) {
-    if (state().garage_count() >= int(GameState::kGarageSize)) return -1;
+    if (state().garage_full()) return -1;
     const int n = std::max(1, int(paints(label).size()));
     const Value r = method(rt_->vm().attribute(game(), "garage"), "addNewCar", {Value::string(label), Value::integer(std::clamp(paint, 0, n - 1))});
     const int slot = int_of(r);

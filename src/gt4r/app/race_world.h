@@ -654,6 +654,10 @@ public:
     void aid_status(size_t i, u8& asm_status, u8& tcs_status) const;
     // A car's limiter and automatic up-shift revolutions (P + 0x1C4 and + 0x226; 0 not known).
     void rev_marks(size_t i, float& limit, float& shift) const;
+    // A car's engine and gearbox as its set-up made them, for Lua HUD mods; null without a session.
+    std::shared_ptr<const gt3r::overlay::CarSheet> car_sheet(size_t i) const;
+    // The course as this race runs it, for Lua HUD mods; `sectors` and `goal` the race flow's.
+    std::shared_ptr<const gt3r::overlay::CourseSheet> course_sheet(std::span<const float> sectors, float goal) const;
     // The suggested gear for a car the player drives (-1 none).
     int suggested_gear(size_t i) const;
     // The car's forward gears (the driveline's +0x02; 7 without a car): the highest gate an H-pattern shifter can select.

@@ -22,10 +22,12 @@ bool MenuSound::play(const std::string& name) {
     last_ = {};
     const sound::EffectEntry* e = library_->effects().find(name);
     if (!e) return false;
+    const float gain = library_->effect_gain(name);
+    if (gain == 0) return false;
     const std::shared_ptr<const sound::InstBank> bank = library_->effect_bank(e->bank);
     if (!bank) return false;
     SoundParams p;
-    p.left = p.right = effect_option_ * library_->levels().level(kStereo, sound::VolumeTable::Menu);
+    p.left = p.right = effect_option_ * library_->levels().level(kStereo, sound::VolumeTable::Menu) * gain;
     p.priority = kMenuPriority;
     if (e->sequence) return (last_ = {driver_.play_effect(bank, e->index, e->key, p), false}).id != 0;
     // An effect that is a held note (the race's): one note, left to ring.

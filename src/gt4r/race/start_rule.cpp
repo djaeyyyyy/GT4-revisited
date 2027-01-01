@@ -171,7 +171,19 @@ std::string championship_race_code(const std::string& series, int number) {
     return series.substr(0, series.size() - 2) + n;
 }
 
-std::optional<StartType> mod_race_start(db::SpecDb& db, const std::string& race) {
+StartChoice start_choice(std::string_view key) {
+    if (key == "standing") return StartChoice::Standing;
+    if (key == "rolling") return StartChoice::Rolling;
+    return StartChoice::Default;
+}
+
+const char* start_key(StartChoice choice) {
+    return choice == StartChoice::Standing ? "standing" : choice == StartChoice::Rolling ? "rolling" : "default";
+}
+
+std::optional<StartType> race_start_override(db::SpecDb& db, const std::string& race, StartChoice choice) {
+    if (choice == StartChoice::Standing) return StartType::Ten;
+    if (choice == StartChoice::Rolling) return StartType::Rolling;
     const db::ModRaceRules* m = db.mod_events().rules(race);
     if (!m || m->start < 0) return std::nullopt;
     return m->start ? StartType::Rolling : StartType::Ten;

@@ -16,6 +16,7 @@
 #include "gt4r/app/online.h"
 #include "gt4r/app/car_picker.h"
 #include "gt4r/net/course_package.h"
+#include "gt4r/net/gamebanana_package.h"
 #include "gt4r/net/version_check.h"
 
 #include "app/online_lobby.h"
@@ -35,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <set>
 
 namespace gt4r {
@@ -133,6 +135,21 @@ bool online_setup(App& app) {
             return label;
         }
     };
+    if (!l.describe_sources) {
+        // Load browser and multiplayer receipts once per visit. A mod rescan
+        // replaces the database, but preserves the current source index.
+        auto sources = std::async(std::launch::async, [data = app.data_dir()] {
+            return std::make_shared<net::GameBananaSources>(data);
+        }).share();
+        l.describe_sources = [a, &l, sources](const net::Member& m) {
+            const auto& mod = l.session().settings().course_mod;
+            return sources.get()->describe(m, *a->db(), *a->vfs(), mod ? mod->hash : std::string{});
+        };
+        l.remember_source = [a, sources](net::PackageKind kind, const std::string& hash, const std::string& label,
+                                         gt3r::gb::Source source) {
+            if (a->db() && a->vfs()) sources.get()->installed(kind, hash, label, source, *a->db(), *a->vfs());
+        };
+    }
     online_mod_cars(app, l);
     online_liveries(app, l);
     return true;
@@ -148,6 +165,12 @@ gt3r::game::CourseLibrary online_courses(App& app) {
             [&app] {
                 app.rescan_mods();
                 if (!online_setup(app)) throw FormatError("could not reload the online database");
+            },
+            [](const std::string& hash) {
+                auto& l = net::lobby();
+                const auto& host = l.host_member();
+                if (l.remember_source && host.course == l.session().course())
+                    l.remember_source(net::PackageKind::Course, hash, host.course, host.sources.course);
             }};
 }
 
@@ -239,7 +262,12 @@ public:
         status_ = ok ? (host_ ? "hosting" : "joining") : error;
         if (ok) begin(app);
     }
-    ~OnlineScript() override { net::lobby().end(); }
+    ~OnlineScript() override {
+        auto& l = net::lobby();
+        l.describe_sources = {};
+        l.remember_source = {};
+        l.end();
+    }
 
     void update(App& app, double dt) override {
         net::Lobby& l = net::lobby();

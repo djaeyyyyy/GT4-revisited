@@ -87,18 +87,38 @@ std::optional<CampaignStamp> campaign_stamp(const std::string& base) {
 
 std::optional<std::string> campaign_records(const std::string& base, const campaign::Resolved& c,
                                             ByteSpan game, ByteSpan garage, u32 key, u32 serial) {
-    const auto f = parse(host::read_text(base + ".campaign").value_or(""));
-    if (!f || !f->stamp.problem(c).empty() || f->stamp.key != key || f->stamp.serial != serial ||
-        f->game != crc32(game) || f->garage != crc32(garage)) return {};
-    return f->records;
+    return decode_campaign(host::read_text(base + ".campaign").value_or(""), c, game, garage, key, serial, nullptr);
+}
+
+std::optional<std::string> decode_campaign(const std::string& companion, const campaign::Resolved& c,
+                                           ByteSpan game, ByteSpan garage, u32 key, u32 serial, std::string* why) {
+    const auto f = parse(companion);
+    if (f) {
+        const auto problem = f->stamp.problem(c);
+        if (!problem.empty()) {
+            if (why) *why = problem;
+            return {};
+        }
+        if (f->stamp.key == key && f->stamp.serial == serial && f->game == crc32(game) && f->garage == crc32(garage))
+            return f->records;
+    }
+    if (why) *why = "Campaign progress does not match this game and garage. Restore the complete save folder.";
+    return {};
 }
 
 bool write_campaign(const std::string& base, const CampaignStamp& s, ByteSpan game, ByteSpan garage, const std::string& records) {
+    return commit_campaign(base, game, garage, campaign_companion(s, game, garage, records));
+}
+
+std::string campaign_companion(const CampaignStamp& s, ByteSpan game, ByteSpan garage, const std::string& records) {
     std::ostringstream header;
     header << s.disc << ' ' << s.id << ' ' << s.version << ' ' << s.key << ' ' << s.serial << ' ' << s.championship
            << ' ' << std::quoted(s.fingerprint) << ' ' << crc32(game) << ' ' << crc32(garage) << ' ' << std::quoted(s.name) << '\n';
     const auto body = header.str() + records;
-    const auto companion = "GT4R campaign 1 " + std::to_string(crc32(bytes(body))) + "\n" + body;
+    return "GT4R campaign 1 " + std::to_string(crc32(bytes(body))) + "\n" + body;
+}
+
+bool commit_campaign(const std::string& base, ByteSpan game, ByteSpan garage, const std::string& companion) {
     if (!parse(companion)) return false;
     const auto sizes = std::to_string(game.size()) + " " + std::to_string(garage.size()) + "\n";
     Bytes data(sizes.begin(), sizes.end());

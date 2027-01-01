@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 
 // The app's own pages share value rows, scrolling and confirmation dialogs.
 // The same actions are available by touch, mouse, keyboard and controller.
@@ -78,6 +79,7 @@ struct PageRow {
     std::string press_hint, other_hint; // what they do, for the footer ("{Cross}: " and "{Square}: " come before)
     gt3r::Color swatch{0, 0, 0, 0};
     bool options_on_tap = false; // editors retain Cross to cycle and allow tapping anywhere to choose
+    std::optional<std::string> keys; // binding rows split controller (value) and keyboard (keys)
     bool selectable() const { return kind != Kind::Info && kind != Kind::Heading && enabled; }
 };
 
@@ -85,6 +87,7 @@ struct PageRow {
 class PageRows {
 public:
     std::vector<PageRow> rows;
+    bool keyboard_column = false;
 
     PageRow& heading(std::string label);
     PageRow& info(std::string label, std::string value);

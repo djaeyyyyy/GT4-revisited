@@ -11,6 +11,7 @@
 #include "gt4r/menu/save_editor.h"
 #include "gt4r/menu/save_editor_prologue.h"
 #include "gt4r/net/car_choice.h"
+#include "gt4r/race/car_liveries.h"
 #include "gt4r/save/codec.h"
 #include "gt4r/save/memory_card.h"
 #include "gt4r/save/prologue_data.h"
@@ -136,6 +137,43 @@ TEST(disc_save_edit_lists) {
     ed.completion(), ed.aspec_points(), ed.bspec(), ed.course_records(), ed.presents_waiting();
     for (const SaveEditor::License& l : ed.licenses()) ed.license_held(l);
     CHECK(!e.changed());
+}
+
+TEST(disc_save_edit_reserved_paints) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Edit e(*disc, "gt4r-test-saveedit-paints");
+    CHECK(e.doc && e.editor);
+    if (!e.doc || !e.editor) return;
+    SaveEditor& ed = *e.editor;
+    std::map<std::string, int> reserved;
+    for (const db::CarEntry& car : e.sdb.cars()) {
+        const int shown = race::paints_shown(e.sdb, car.label);
+        if (shown >= int(car.paints)) continue;
+        const auto paints = ed.paints(car.label);
+        CHECK(paints.size() == car.paints);
+        const int last = int(car.paints) - 1;
+        const int slot = ed.add_car(car.label, last);
+        CHECK(slot >= 0);
+        if (slot < 0) continue;
+        CHECK(ed.car_paint(slot) == last);
+        ed.set_car_paint(slot, 0);
+        CHECK(ed.car_paint(slot) == 0);
+        ed.set_car_paint(slot, last);
+        CHECK(ed.car_paint(slot) == last);
+        reserved[car.label] = slot;
+    }
+    if (!test::spec_ii(*disc) && !test::online_test(*disc)) {
+        CHECK(reserved.size() == 15);
+        const char* toyota = reserved.contains("gt_one_race_exxon_99") ? "gt_one_race_exxon_99" : "gt_one_race_99";
+        for (const char* label : {"_787b_91", "r92cp_92", "r390_race_98", toyota, "formula_gran_turismo_04"}) {
+            const auto paints = ed.paints(label);
+            CHECK(reserved.contains(label) && !paints.empty() && paints.back().name == "Black");
+        }
+    }
+    CHECK(e.write());
+    CHECK(e.open());
+    for (const auto& [label, slot] : reserved) CHECK(ed.car_paint(slot) == int(ed.paints(label).size()) - 1);
 }
 
 TEST(disc_save_edit_career_and_records) {

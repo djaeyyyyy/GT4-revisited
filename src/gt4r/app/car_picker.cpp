@@ -23,7 +23,7 @@ bool can_show(std::string_view s) { return gt3r::ui_font::can_draw(s); }
 
 struct CarCatalog::Impl {
     std::unique_ptr<menu::SaveEditor> editor; // (a new game's: its natives name the makers and the colors)
-    std::map<std::string, int> paint_count;    // full factory count, before the menu hides a paint
+    std::map<std::string, int> paint_count;    // full factory count, before installed liveries
 };
 
 CarCatalog::~CarCatalog() = default;

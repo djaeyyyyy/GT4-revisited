@@ -874,6 +874,29 @@ void MenuCars::draw_roulette(menu::PrizeRoulette& roulette, const menu::Rect& at
     cars(true, won);
 }
 
+bool MenuCars::copy_page_picture() {
+    SDL_Renderer* r = app_.renderer();
+    SDL_Texture* page = SDL_GetRenderTarget(r);
+    if (!page) return false;
+    if (behind_ && (behind_->w != page->w || behind_->h != page->h)) SDL_DestroyTexture(behind_), behind_ = nullptr;
+    if (!behind_) behind_ = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, page->w, page->h);
+    if (!behind_ || !SDL_SetRenderTarget(r, behind_)) return false;
+    SDL_SetTextureBlendMode(page, SDL_BLENDMODE_NONE);
+    SDL_SetTextureAlphaMod(page, 255);
+    SDL_RenderTexture(r, page, nullptr, nullptr);
+    SDL_SetRenderTarget(r, page);
+    return true;
+}
+
+void MenuCars::lay_dissolve(float alpha) {
+    fading_now_ = true; // (the pages stay in a picture of their own)
+    SDL_Renderer* r = app_.renderer();
+    if (!behind_ || !SDL_GetRenderTarget(r)) return;
+    SDL_SetTextureBlendMode(behind_, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureAlphaModFloat(behind_, std::clamp(alpha, 0.0f, 1.0f));
+    SDL_RenderTexture(r, behind_, nullptr, nullptr);
+}
+
 void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity) {
     if (!view_) return;
     // The prize cars' roulette in the face's place; once only the car won is left, the face shows that car (below).
@@ -918,6 +941,12 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         Vec3 eye;
         if (s.advanced && !stage_.empty() && stage_camera(s.view, view, proj, eye))
             draw_backdrops(backdrops(), view, proj, eye, menu_face3d::on_screen({0, 0, 640, 480}, at, dst), opacity);
+        if (const auto it = face.extras.find("car_model"); it != face.extras.end())
+            if (const auto cell = std::dynamic_pointer_cast<script::Variable>(it->second))
+                if (const auto held = cell->value.as<menu::CarModelObject>()) {
+                    if (const auto asked = cars_.find(key); asked != cars_.end() && asked->second && asked->second->failed) held->m.failed_car = s.car_code;
+                    if (held->m.dissolve > 0) lay_dissolve(held->m.dissolve); // (the car it takes the place of stays until this one is ready)
+                }
         return;
     }
 
@@ -1116,21 +1145,12 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
     // pages and GT Auto: the copy's share 1 - the car's alpha, at that offset; ❓ the program's drawing is not read).
     SDL_Renderer* r2d = app_.renderer();
     const float car_alpha = std::clamp(m.cur_alpha, 0.0f, 1.0f);
-    SDL_Texture* page_picture = SDL_GetRenderTarget(r2d);
     bool lay_behind = false;
     if (!s.advanced && car_alpha < 1) {
         fading_now_ = true;
-        if (page_picture) {
-            if (behind_ && (behind_->w != page_picture->w || behind_->h != page_picture->h)) SDL_DestroyTexture(behind_), behind_ = nullptr;
-            if (!behind_) behind_ = SDL_CreateTexture(r2d, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, page_picture->w, page_picture->h);
-            if (behind_ && SDL_SetRenderTarget(r2d, behind_)) {
-                SDL_SetTextureBlendMode(page_picture, SDL_BLENDMODE_NONE);
-                SDL_SetTextureAlphaMod(page_picture, 255);
-                SDL_RenderTexture(r2d, page_picture, nullptr, nullptr);
-                SDL_SetRenderTarget(r2d, page_picture);
-                lay_behind = true;
-                o.composite_alpha = std::clamp(opacity, 0.0f, 1.0f);
-            }
+        if (copy_page_picture()) {
+            lay_behind = true;
+            o.composite_alpha = std::clamp(opacity, 0.0f, 1.0f);
         }
     }
     // `mirror` (normal mode): first the car and those models turned upside down about the floor
@@ -1348,6 +1368,9 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
     }
     o.mod_shaders = render::DrawOptions::ShaderMods::MenuCar;
     v3->draw(app_.renderer(), page_rect, view, proj, eye, items_, o);
+    m.drawn_car = s.car_code;
+    if (m.keep_picture) fading_now_ = true, copy_page_picture();
+    else if (m.dissolve > 0) lay_dissolve(m.dissolve);
     if (lay_behind) {
         constexpr float kBehindX = 2.5f, kBehindY = 5.0f * 480 / 448; // (page units)
         const SDL_FRect back{kBehindX * page_rect.w / 640, kBehindY * page_rect.h / 480, float(behind_->w), float(behind_->h)};

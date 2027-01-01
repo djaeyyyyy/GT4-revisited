@@ -6,6 +6,7 @@
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/race/license_rules.h"
+#include "gt4r/sim/ai/run.h"
 #include "gt4r/race/start_rule.h"
 #include "gt4r/race/sections.h"
 #include "gt4r/formats/course/course_file.h"
@@ -218,6 +219,30 @@ TEST(race_license_rules_disc) {
         ++ran;
     }
     if (!ran) SKIP("no Gran Turismo 4 US disc");
+}
+
+// The rows' target times tests/overlay_session.py expects a script to be told.
+TEST(overlay_targets_disc) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        const db::SpecDb::Reader read = test::reader(*disc);
+        db::SpecDb sdb = sim::ai::open_specdb(*disc);
+        const db::RaceEvents ev(sdb, read);
+        const std::string region = ev.event("ukl0s0001") ? "uk" : "us";
+        const auto expect = [&](const char* code, std::array<int, 3> ms) {
+            const std::optional<db::RaceEvent> e = db::find_event(ev, code, region);
+            CHECK(e.has_value());
+            if (!e) return;
+            for (size_t k = 0; k < 3; ++k) CHECK(int(e->target_ms[k]) == ms[k]);
+        };
+        expect("l0s0001", {137000, 141110, 146700});
+        expect("l0c0002", {28510, 29919, 0}); // (a coffee break without a bronze time)
+        expect("l0m0011", {0, 0, 0});
+        ++ran;
+    }
+    if (!ran) SKIP("no Gran Turismo 4 disc");
 }
 
 // The driving lines of the B and A licenses' tests (crs/bestline): one per test, each on its course's road.

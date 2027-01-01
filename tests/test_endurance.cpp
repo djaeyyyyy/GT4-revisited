@@ -4,6 +4,8 @@
 #include "test_framework.h"
 #include "race_field.h"
 
+#include "gt4r/app/world_record.h"
+#include "gt4r/sim/suspend_snapshot.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/race/race_display.h"
@@ -37,6 +39,38 @@ TEST(endurance_time_limited_events) {
             std::printf("  %-28s %-20s %5d min  laps %d\n", label.c_str(), e->course.c_str(), e->time_limit, e->laps);
         }
     CHECK(timed.size() == 8);
+}
+
+TEST(endurance_suspend_finish) {
+    WorldRecord record;
+    record.setup.course = "tsukuba";
+    record.setup.entries.resize(1);
+    record.setup.event_row.resize(0x97);
+    record.setup.event_row[0x18] = 1;
+    Field field({2.0f}, 2);
+    race::FlowSetup setup;
+    setup.start = race::StartType::None;
+    setup.laps = 0;
+    setup.lap_length = kLap;
+    setup.limit_ms = 60000;
+    race::RaceFlow live(setup, field.cars);
+    for (int i = 0; i < 3000; ++i) field.step(), live.step(field.cars);
+
+    // A cold resume has the event row in the world record and elapsed time in the snapshot.
+    const auto saved = sim::suspend::capture_flow(live);
+    const auto restored = WorldRecord::decode(record.encode());
+    setup.limit_ms = race::row_time_limit_ms(restored.setup.event_row);
+    race::RaceFlow resumed(setup, field.cars);
+    sim::suspend::install_flow(resumed, saved);
+    CHECK(race::total_time_display(resumed.setup().laps, resumed.setup().limit_ms));
+    CHECK(resumed.time_ms() == 50000);
+    for (int i = 0; i < 1200 && !live.everyone_finished(); ++i) {
+        field.step();
+        live.step(field.cars);
+        resumed.step(field.cars);
+    }
+    CHECK(resumed.everyone_finished());
+    CHECK(resumed.car(0).finish_units == live.car(0).finish_units);
 }
 
 TEST(endurance_time_limit_finish) {

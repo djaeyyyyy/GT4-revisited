@@ -198,7 +198,7 @@ private:
                 ask(*ap, true, (g.name.empty() ? std::string("GT4") : g.name) + ".ps2");
             });
             // (Not while a game runs: it saves by itself.)
-            if (g.campaign_id.empty() && g.readable && !hooks_.start) row("Edit", "", "open editor", [this, g, ap] { ap->push(make_save_editor(*ap, g.card)), stale_ = true; });
+            if (g.readable && !hooks_.start) row("Edit", "", "open editor", [this, g, ap] { ap->push(make_save_editor(*ap, g.card)), stale_ = true; });
             row("Delete", "", "delete", [this, g] {
                 if (g.current && hooks_.start) return say("Load another save before deleting the current one.", true);
                 const auto name = g.name.empty() ? "Unnamed save" : g.name;

@@ -3,9 +3,8 @@
 
 namespace gt4r::campaign {
 
-// A private definition can add and remove rounds. A placement can only
-// change settings. The display copy may contain data read from a disc,
-// while the file contains just the fields changed since opening it.
+// A disc placement stores its own round order and only the changed fields.
+// Keep the display baseline aligned as the author moves the rounds.
 struct EventEdit {
     std::shared_ptr<Draft> draft;
     std::string id, hall, placement, definition;
@@ -14,6 +13,14 @@ struct EventEdit {
     bool create = false;
     std::vector<std::string> rounds;
     db::EventDefinition opened;
+    bool disc_source = false;
+    std::vector<std::string> initial_rounds;
+    gt3r::data::ModEventRace new_race;
+    bool can_restructure() const { return !reference() || disc_source; }
+    void add_round(db::EventDefinition& event, gt3r::data::ModEventRace race);
+    void remove_round(db::EventDefinition& event, size_t index);
+    void move_round(db::EventDefinition& event, size_t index, size_t to);
+    void set_championship(db::EventDefinition& event, bool championship);
     bool reference() const { return definition.empty(); }
 
     static EventEdit existing(const std::shared_ptr<Draft>& draft, const Event& entry, const Resolved& campaign,

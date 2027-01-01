@@ -101,6 +101,12 @@ struct CarMotion {
     float model_scale = 1;
     bool independent = false;
     std::string placed_car; // the car set_car placed last (a new car is placed where the layout says)
+    // Ours: the car the screen drew last, and one whose model could not be read.
+    std::string drawn_car, failed_car;
+    // Ours: one car turned into another with all that stands round them (mod_gtauto.cpp). While `keep_picture` the page as
+    // drawn up to the car is kept; then `dissolve` of it, 1 down to 0, lies over the new car, whole while that one loads.
+    bool keep_picture = false;
+    float dissolve = 0, dissolve_step = 0;
 
     // The model sets' motions (loadModelMotion: MCarModel +0x78), each drawn every picture: set
     // the index of a model set (loadModelSet's order), align where on the car it stands, shadow

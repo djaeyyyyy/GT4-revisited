@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 
 namespace gt4r::menu {
 using script::Module;
@@ -12,6 +13,22 @@ using script::Vm;
 namespace {
 
 std::string paint(int n) { return n < 0 ? "-" : std::to_string(n + 1); }
+
+// PresentRoot::win normally consumes present_result and improves spot_result, the
+// place shown on the ticket and course page. Campaign claims bypass that script,
+// and events without a prize never call it. Take pending results on entry to GT
+// mode so this also covers earlier saves, without undoing a player's Clear Results.
+void update_spot_results(GameNatives& n, const campaign::Event& e) {
+    auto& units = n.state().mod_race_units;
+    for (const auto& round : e.rounds) {
+        const auto it = units.find(n.config.campaign->record(round.code));
+        if (it == units.end()) continue;
+        auto& word = it->second;
+        const u32 last = word >> 8 & 15, shown = word >> 12 & 15;
+        if (last < 8 && last < shown) word = (word & ~0xF000u) | last << 12;
+        word |= 0xF00u;
+    }
+}
 
 void replace_prizes(GameNatives& n, const std::shared_ptr<Module>& data) {
     constexpr std::array<const char*, 5> names{"condition", "detail", "type", "content", "content2"};
@@ -34,7 +51,7 @@ void replace_prizes(GameNatives& n, const std::shared_ptr<Module>& data) {
         return rules.ending && rules.finish.conditions.size() == 1 && rules.finish.conditions.front().kind == campaign::Goal::Win &&
                rules.finish.conditions.front().id == e.id;
     };
-    std::set<std::string> placed;
+    std::map<std::string, bool> placed; // record owner -> the disc's win script handles the prize
     for (const auto& source : c.catalog->awards) {
         const auto a = rules.apply_changes(source);
         if (a.removed() && rules.award_changes.count(a.id)) continue;
@@ -42,20 +59,22 @@ void replace_prizes(GameNatives& n, const std::shared_ptr<Module>& data) {
             for (const auto& e : c.events) {
                 if (!e.inherits_prize(a)) continue;
                 const auto& key = c.record_owner(e);
-                if (!placed.insert(key).second) continue;
+                const bool inherited = e.prize_gate.empty() && !e.repeat_set && rules.disc;
+                if (!placed.emplace(key, inherited).second) continue;
                 std::string extra = a.extra;
                 if (extra == "ending" && (!finish(e) || !e.prize_gate.empty())) extra = "-";
                 if (extra == "ending") menus.ending_prize = &e;
                 const auto detail = e.uses_original_codes() ? a.detail : e.item;
-                put({"prize:" + key, &e, nullptr, e.prize_gate.empty() && !e.repeat_set && rules.disc},
-                    {a.kind, detail, a.type, a.content, extra});
+                put({"prize:" + key, &e, nullptr, inherited}, {a.kind, detail, a.type, a.content, extra});
             }
         } else if (rules.includes(a)) {
             put({"award:" + a.id}, {a.kind, a.detail, a.type, a.content, a.extra});
         }
     }
     for (const auto& e : c.events) {
-        if (e.def.prize_cars.empty() || placed.count(e.id)) continue;
+        const auto prize = placed.find(c.record_owner(e));
+        if (!e.def.championship && (prize == placed.end() || !prize->second)) update_spot_results(n, e);
+        if (e.def.prize_cars.empty() || prize != placed.end()) continue;
         const auto& first = e.def.prize_cars.front();
         put({"prize:" + e.id, &e}, {"win", e.item, "car", first.car, paint(first.paint)});
     }

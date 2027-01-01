@@ -20,7 +20,7 @@
 //   texture_compression = off ; on: GPU block-compress large (>= 512x512) static model textures (BC7 / ASTC 4x4 / BC3)
 //   render_scale = auto      ; auto | 0.5 .. 4.0, the 3D views' size beside the screen's
 //   dynamic_resolution = off ; on: lowered to keep the frame rate (phones and tablets: on)
-//   smoke_picture = auto     ; auto (phones and tablets: smaller) | full | smaller (Tire smoke quality): the tire smoke on the
+//   smoke_picture = auto     ; auto (benchmark recommendation, otherwise full) | full | smaller (Tire smoke quality): the tire smoke on the
 //                            ; courses whose data divides its picture (course::smoke_picture_division), at the view's size or a
 //                            ; quarter of its width and height
 //   menu_car_stage = auto    ; auto (phones and tablets: smaller) | full | smaller (Menu car reflections): the car pages' floor
@@ -50,6 +50,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -67,10 +68,9 @@ enum class Stretch { Automatic, On, Off };
 using CarDetail = gt3r::render::CarDetail;
 // The tire smoke's picture on the courses whose data divides it (Env0 +0x914 / +0x91C over 1, course::smoke_picture_division), shown
 // as Tire smoke quality: drawn straight into the view (Full), or off screen at a quarter of the view's width and height (Smaller,
-// shown as Reduced: less work for the GPU where the smoke covers the picture). Automatic: Smaller on phones and tablets, Full
-// elsewhere (smaller_smoke).
+// shown as Reduced). Automatic uses Full unless the device benchmark recommends Reduced.
 enum class SmokePicture { Automatic, Full, Smaller };
-bool smaller_smoke(SmokePicture s, bool mobile);
+bool smaller_smoke(SmokePicture s, std::string_view recommendation = {});
 // The car pages' stage pictures (the floor's reflection of the car, the stage's shadow, the Arcade stage's backdrop before its
 // soft focus), shown as Menu car reflections: at the page's size with MSAA, the shadow drawn with the car (Full, shown as
 // Enhanced), or each at most 640 x 480, one sample, the shadow in a picture of its own (Smaller, shown as Original: the console's

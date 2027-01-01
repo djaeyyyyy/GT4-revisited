@@ -40,7 +40,8 @@ void assign_codes(Event& e, const DiscEvent* original, const Catalog& catalog) {
     const int count = e.def.championship ? int(e.rounds.size()) : 0;
     for (size_t i = 0; i < e.rounds.size(); ++i) e.rounds[i].code = e.series + suffix(count, int(i + 1));
     e.item = e.series + suffix(count, !e.def.championship && e.rounds.size() == 1 ? 1 : 0);
-    if (original && !e.def.championship) e.item = e.series + original->code.substr(original->code.size() - 5);
+    if (original && !e.def.championship && !original->championship && !e.overrides("event", "rounds"))
+        e.item = e.series + original->code.substr(original->code.size() - 5);
 }
 
 bool yes(const std::optional<std::string>& v) {
@@ -75,7 +76,7 @@ void Resolver::apply_race_defaults(Event& e, const DiscEvent* original, Ini& def
             definition.set(sec, key, value);
             e.defaults.set(sec, key, value);
         };
-        const DiscRound* disc = original && i < original->rounds.size() ? &original->rounds[i] : nullptr;
+        const DiscRound* disc = original ? original->round(e.rounds[i].original) : nullptr;
         int own = -1; // the round's opponents (-1 uses the default of five)
         if (const auto v = definition.get(sec, "cars")) own = std::atoi(v->c_str());
         else if (disc) own = std::max(0, disc->grid - 1);
@@ -122,7 +123,17 @@ void Resolver::event(const Ini& ini) {
         original = out.catalog->event(target);
         if (!original) return issue("source", "Missing disc event " + target);
         e.original = target, e.hall = original->hall;
-        for (const auto& r : original->rounds) e.rounds.push_back({r.code, r.code, {}});
+        if (const auto order = ini.get("event", "rounds")) {
+            // A new ID gets the first disc race's rules and lineup, never its result.
+            if (original->rounds.empty()) return issue("source", "No disc races to copy");
+            for (const auto& key : values(*order)) {
+                const auto* row = original->round(key);
+                if (!row && !ini.get("race:" + key, "course")) return issue("rounds", "Missing course for new race " + key);
+                e.rounds.push_back({key, row ? row->code : original->rounds.front().code, {}});
+            }
+        } else {
+            for (const auto& r : original->rounds) e.rounds.push_back({r.code, r.code, {}});
+        }
     } else if (type == "mod" || type == "local") {
         auto [pack_id, key] = parts(target, '/');
         if (type == "local") key = target;
@@ -144,6 +155,8 @@ void Resolver::event(const Ini& ini) {
         }
     } else return issue("source", "Expected disc:, local:, mod: or campaign:, got " + source);
 
+    if (type != "disc" && (ini.get("event", "rounds") || ini.get("event", "championship")))
+        return issue("source", "Change the format and rounds on the source event");
     if (e.rounds.empty() || e.rounds.size() > 99) return issue("source", "Expected 1 to 99 rounds");
     e.id = id, e.source = source, e.file = path;
     e.hall = get(ini, "event", "hall", e.hall);
@@ -165,7 +178,11 @@ void Resolver::event(const Ini& ini) {
         definition.set("event", "championship", original->championship ? "yes" : "no");
         definition.set("event", "base", e.rounds.front().original);
         if (!original->level.empty()) definition.set("event", "level", original->level);
-        for (size_t i = 0; i < original->rounds.size(); ++i) definition.set(race_section(i), "course", original->rounds[i].course);
+        for (size_t i = 0; i < e.rounds.size(); ++i) {
+            const auto* row = original->round(e.rounds[i].original);
+            if (!row) return issue("source", "Missing disc round " + e.rounds[i].original);
+            definition.set(race_section(i), "course", row->course);
+        }
     }
     Ini overlay;
     for (const auto& s : ini.sections()) {
@@ -193,7 +210,7 @@ void Resolver::event(const Ini& ini) {
                 else overlay.set(section, race_section(size_t(it - e.rounds.begin())) + k.substr(dot), v);
                 continue;
             }
-            if (section == "event" && (k == "base" || k == "championship" || k == "league")) {
+            if (section == "event" && (k == "base" || k == "league")) {
                 issue(k, "Change the source definition or the placement's hall instead");
                 continue;
             }

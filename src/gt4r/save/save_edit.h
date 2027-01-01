@@ -24,10 +24,12 @@ struct EditPlace {
 // itself, a card image. None when it is none of those (`why`: what it is not).
 std::optional<EditPlace> edit_place(const std::string& path, const std::string& product, std::string* why = nullptr);
 
-// The save's two changing files.
+// The original files and, for a campaign, the matching progress file.
 struct EditFiles {
     Bytes game;   // the game data file (Prologue's: its payload)
     Bytes garage; // the garage file (Prologue has none)
+    std::string companion{};
+    bool operator==(const EditFiles&) const = default;
 };
 
 class SaveDocument {

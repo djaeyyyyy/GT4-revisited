@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace gt4r::db {
@@ -22,6 +23,10 @@ class SpecDb;
 namespace gt4r::race {
 
 enum class StartType : int;
+
+enum class StartChoice { Default, Standing, Rolling };
+StartChoice start_choice(std::string_view key);
+const char* start_key(StartChoice choice);
 
 struct CourseStart {
     bool known = false;     // the course has a row
@@ -39,6 +44,8 @@ struct CourseStart {
     bool pits = true;       // the row's +0x14 is not 0 (K +0xCBE0)
     float practice_distance_m = 0; // the drivers' file's +0x1F x 10 m: the online public test's free practice's run-up, 0 the free run's
     bool fuel = false;      // the course's races count fuel (the row's +0x14, K +0xCBE0, on a paved course: 0x34CA20)
+    // Rolling needs a run-up behind the line, which one-way layouts lack.
+    bool can_choose_start() const { return way == 0 && !strip; }
     float speed() const { return speed_kmh / 3.6f; } // metres per second
 };
 
@@ -129,8 +136,7 @@ void force_wear_curve(std::vector<u8>& row);
 // A championship's race `number` (1 .. 99): the series' code ("<series>_0200", or any of its races' codes) with the number in
 // its last two digits ("<series>_0202").
 std::string championship_race_code(const std::string& series, int number);
-// The start a mod event's race asks for (db::ModRaceRules): a standing start from the grid (StartType::Ten) or a rolling one
-// at the course's speed; none where the race keeps its course's start, or is not a mod event's.
-std::optional<StartType> mod_race_start(db::SpecDb& db, const std::string& race);
+// Quick race overrides the mod event's rule. Without either, keep the course start.
+std::optional<StartType> race_start_override(db::SpecDb& db, const std::string& race, StartChoice choice = StartChoice::Default);
 
 } // namespace gt4r::race

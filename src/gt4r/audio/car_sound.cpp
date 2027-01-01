@@ -296,6 +296,9 @@ bool CarSound::load(int sound_id, int variant) {
 bool CarSound::load(const CarSoundFiles& files) {
     stop();
     files_ = files;
+    engine_gain_ = vfs_.sound_gain("engine");
+    exhaust_gain_ = vfs_.sound_gain("exhaust");
+    wind_gain_ = vfs_.sound_gain("wind");
     load_effects();
     if (files_.engine.empty()) return false;
     const int sound_id = files_.id, variant = files_.variant_index();
@@ -342,6 +345,7 @@ const char* CarSound::wheel_note_name(int note) {
 
 CarSound::Effect CarSound::effect(const char* name) {
     Effect e;
+    e.gain = vfs_.sound_gain(name);
     if (!library_) return e;
     const sound::EffectEntry* entry = library_->effects().find(name);
     if (!entry || entry->sequence) return e;
@@ -374,7 +378,8 @@ void CarSound::load_effects() {
             }
         }
         if (!it->second) return false;
-        target = {it->second, 0};
+        target.bank = it->second;
+        target.program = 0;
         return true;
     };
     custom(CarEffect::Turbo, turbine_fx_);
@@ -382,8 +387,12 @@ void CarSound::load_effects() {
     if (custom(CarEffect::Whine, whine_fx_)) files_.whine = true;
     const bool first = custom(CarEffect::Backfire, backfire_fx_[0]);
     const bool second = custom(CarEffect::Backfire2, backfire_fx_[1]);
-    if (first && !second) backfire_fx_[1] = backfire_fx_[0];
-    if (second && !first) backfire_fx_[0] = backfire_fx_[1];
+    // A shared recording still has two independently adjustable effect names.
+    if (first != second) {
+        auto& dest = backfire_fx_[first ? 1 : 0];
+        dest.bank = backfire_fx_[first ? 0 : 1].bank;
+        dest.program = 0;
+    }
     heartbeat_fx_ = effect("heartbeat");
     clash_fx_[0] = effect("clash"), clash_fx_[1] = effect("clash2"), clash_fx_[2] = effect("clash4");
     for (int n = 0; n < kWheelNotes; ++n) wheel_fx_[size_t(n)] = effect(wheel_note_name(n));
@@ -397,6 +406,7 @@ float CarSound::ease(Loop& loop, float level) {
 
 void CarSound::send(Loop& loop, const Effect& e, float level, const Placement& at, float pitch) {
     if (!effects_ || !e) return;
+    level *= e.gain;
     const float l = at.left * level, r = at.right * level;
     if (std::fabs(l) * 16383.0f < 1.0f && std::fabs(r) * 16383.0f < 1.0f) {
         if (loop.id) effects_->note_off(loop.id), loop.id = 0;
@@ -414,7 +424,7 @@ void CarSound::send(Loop& loop, const Effect& e, float level, const Placement& a
 
 void CarSound::play_once(const Effect& e, float strength, float gain, const Placement& at) {
     if (!effects_ || !e || strength < kNoteThreshold) return;
-    const float level = strength * gain;
+    const float level = strength * gain * e.gain;
     if (level == 0) return;
     SoundParams p;
     p.left = at.left * level, p.right = at.right * level;
@@ -506,6 +516,9 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
     report_.engine_gain = g_engine * gain(SoundChannel::Engine) * float(engine_level_) / 64.0f;
     report_.exhaust_gain = g_exhaust * gain(SoundChannel::Exhaust) * float(exhaust_level_) / 64.0f;
     report_.wind_gain = g_engine * gain(SoundChannel::Wind) * wind;
+    report_.engine_gain *= engine_gain_;
+    report_.exhaust_gain *= exhaust_gain_;
+    report_.wind_gain *= wind_gain_;
     report_.wind_rpm = wind_rpm;
     feed(engine_, car.rpm, report_.engine_gain, at_engine, doppler);
     feed(exhaust_, car.rpm, report_.exhaust_gain, at_exhaust, doppler);

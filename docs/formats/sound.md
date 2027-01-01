@@ -591,8 +591,10 @@ sides' crossfaded levels).
   camera kind (the manager + 0x148 + 0x19C × screen; written by each camera as it is chosen:
   CameraDesigner::vf39 writes 2, the on-board camera 1 or 3, the finish 4, ride-on 5, path 6, pit
   7, interrupt 8, point 9, auto fix 10, shot 11, round 12, follow 13, heli 14, grid 15) is 2, the
-  course's replay script: **in a replay the cars and the course fall to 0.45 on the script's shots
-  and come back on the on-board ones**. (The saved state taken in the replay shows kind 1 and the
+  course's replay script. **In replays, demonstrations and [event previews](race_flow.md#an-events-preview),
+  the cars and course fade to 45% on scripted shots and return to full level on ride-on views.**
+  The script keeps running behind a ride-on view. Only the camera on screen sets the level.
+  (The saved state taken in the replay shows kind 1 and the
   flag off.) The second is the free run's (RaceFreeRun 0x3BA6A0, 0x3BA8B8, 0x3BA938, on a change
   only): on while it plays a narration clip (`narration/<region>/%08d.xsp`, 0x4606D0 → 0x460658:
   the narration's level 1.0 through 0x460600, the clip through the stream routines 0x5587C0 /
@@ -601,8 +603,7 @@ sides' crossfaded levels).
   not 0; on the US disc it is 0 and the folder holds no `.xsp` (its 56 `.ads` are the event and
   license narrations, `ev*e.ads`, `l0p*e.ads`): **the free run's duck never turns on** there. 0x391DC8 fades out (0x3E1C80,
   0x3E1EA0 ❓). `RaceSound::fade(target, seconds)` is the routine; `set_replay_shot(designer)`
-  (every step of a replay) and `set_free_run_duck(on)` are the ducks; `replay()` starts the
-  master from 0 over 3 s.
+  (every step in modes 2 and up) and `set_free_run_duck(on)` control the two ducks.
 - **The levels** (0x350080, 60 a second): n = the friction torque / (the friction torque + the
   full-throttle torque) is the throttle that just holds the revs; e = |load - n| + n with the engine's load
   min(F +0x4F0, 1) (the throttle, for a boosted engine times its boost: a turbo car is near full level from about 0.6 of

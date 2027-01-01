@@ -161,11 +161,12 @@ public:
     size_t recorded_steps() const { return recorded_.size(); }
     // A run begins (also a retry): its kind of music, and by its start (the race information's +0xB4, 0x3C0208): 1 and 2 (a
     // hold of 8 or 10 s) the kind's start jingle, -1 (rolling) the racing music at once (rolling()), any other nothing until
-    // the start. `as_replay`: a recorded race of the disc's run again as its replay (the Replay Theater's, the title's
-    // time-out's: the program's load_replay plays them in the race's replay mode): heard with the replay's options, the
-    // master rising over 3 s as a replay's (replay()), the start as the run has it and the play list's next piece chosen at
-    // once (its caption shows before the start; first_song()), played at the start.
+    // the start. `as_replay`: a recorded demonstration or a live preview. Use the replay's options and camera ducking,
+    // but keep the run's own start. Choose the play list's next piece at once for the caption (first_song()) and play
+    // it at the start.
     void begin_run(RaceMusic kind, int start, bool as_replay = false);
+    // Resume without replaying the start jingle or signal. A pending countdown still cues the song.
+    void resume_run(RaceMusic kind, bool held);
     // A replay loaded from its file, before replay(): its race's kind and start as begin_run takes them, and the steps heard
     // before the start's signal (none: a start without one of its own, a rolling one). replay() then plays it as the replay
     // after the race: the start's jingle, count and signal, the play list's next piece as the race's first.
@@ -230,6 +231,7 @@ private:
     struct Held {
         std::shared_ptr<const sound::InstBank> bank;
         int program = -1;
+        float gain = 1;
         u32 id = 0;
     };
     Held held(const char* name);
@@ -278,7 +280,7 @@ private:
     // (the live run's step of START, kept here), as its recording has it.
     size_t start_step_ = SIZE_MAX, replay_piece_step_ = SIZE_MAX;
     bool replay_ = false;
-    bool run_as_replay_ = false; // a recorded race run as its replay (begin_run): the replay's options, the start heard live
+    bool run_as_replay_ = false; // a demonstration or preview (begin_run): the replay's options, the start heard live
     bool first_queued_ = false;  // its first piece chosen, not yet played (rolling() plays it)
     bool replay_levels() const { return replay_ || run_as_replay_; }
     bool intro_ = false; // the run began with its kind's start jingle (begin_run): its replay plays it again

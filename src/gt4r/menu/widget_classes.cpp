@@ -799,8 +799,9 @@ void widget_focus_entered(Runtime& rt, LiveWidget& w) {
 }
 
 // A select box (MSelectBox, MSelectBar): its rows one after the other along its direction, all
-// the size of the first, the chosen one `magnify_ratio` larger. While a select bar has the focus
-// its chosen row is `active` and the others are not; without the focus it leaves them as they are
+// the size of the first except for event tickets, the chosen one `magnify_ratio` larger.
+// While a select bar has the focus its chosen row is `active` and the others are not;
+// without the focus it leaves them as they are
 // (the row chosen last stays active). A select box leaves its rows' `active` to the scripts (a
 // favorite's mark). The row chosen is
 // kept in the middle of the box while the rows are longer than the box (0.3 of a row may show
@@ -813,6 +814,7 @@ void widget_focus_entered(Runtime& rt, LiveWidget& w) {
 void select_box_layout(LiveWidget& box, bool warp) {
     const std::vector<W> rows = rows_of(box);
     const std::optional<Rect> g = box.data.rect("geometry");
+    box.select_total = 0;
     if (rows.empty() || !g) return;
     const bool vertical = box.data.number("direction") != 0, bar = box.is("SelectBar");
     const float magnify = box.data.has("magnify_ratio") ? box.data.number("magnify_ratio") : 1.0f;
@@ -820,13 +822,21 @@ void select_box_layout(LiveWidget& box, bool warp) {
     const int alignment = int(box.data.number("alignment"));
     const int count = int(rows.size()), index = std::clamp(box.index(), 0, count - 1);
     const float item = vertical ? box.item_h : box.item_w, extent = vertical ? g->h : g->w;
-    const float pitch = item + spacing, chosen = item * magnify;
-    const float total = pitch * float(count - 1) + chosen;
+    const auto height = [&](const LiveWidget& row) { return vertical && row.ticket_h > 0 ? row.ticket_h : box.item_h; };
+    // Measure the rows before the selection and the whole list with the same heights used to place them.
+    float before = 0, chosen = 0, total = 0;
+    for (int i = 0; i < count; ++i) {
+        if (i) total += spacing;
+        const float size = vertical ? height(*rows[size_t(i)]) : item;
+        if (i == index) before = total, chosen = size * magnify;
+        total += i == index ? chosen : size;
+    }
+    box.select_total = total;
     float target = 0;
     if (total < extent) target = alignment == 0 ? (extent - total) * 0.5f : alignment == 1 ? spacing : 0.0f;
     else {
         const float margin = item * (alignment == 0 ? 0.3f : 0.0f);
-        target = extent * 0.5f - (pitch * float(index) + chosen * 0.5f);
+        target = extent * 0.5f - (before + chosen * 0.5f);
         target = std::min(target, margin);
         target = std::max(target, extent - margin - total);
     }
@@ -844,15 +854,16 @@ void select_box_layout(LiveWidget& box, bool warp) {
         LiveWidget& row = *rows[size_t(i)];
         const float scale = i == index ? magnify : 1.0f;
         row.set_property("w", Value::number(box.item_w * scale));
-        row.set_property("h", Value::number(box.item_h * scale));
+        const float h = height(row) * scale;
+        row.set_property("h", Value::number(h));
         if (bar && (box.state & kFocus)) row.set_state(kActive, i == index);
         if (vertical) {
             row.set_property("x", Value::number(border));
             row.set_property("y", Value::number(at));
-            at += spacing + box.item_h * scale;
+            at += spacing + h;
         } else {
             row.set_property("x", Value::number(at));
-            row.set_property("y", Value::number(g->h - box.item_h * scale - border));
+            row.set_property("y", Value::number(g->h - h - border));
             at += spacing + box.item_w * scale;
         }
     }
@@ -861,14 +872,10 @@ void select_box_layout(LiveWidget& box, bool warp) {
 // Whether a select box's rows go on past the end of the box / before its start: what lights
 // the arrows of the scroll box around it (the program's 0x2DBB80, 0x2DBC58).
 bool select_box_more(const LiveWidget& box, bool forward) {
-    const std::vector<W> rows = rows_of(box);
-    const std::optional<Rect> g = box.data.rect("geometry");
-    if (rows.empty() || !g) return false;
-    const bool vertical = box.data.number("direction") != 0;
-    const float magnify = box.data.has("magnify_ratio") ? box.data.number("magnify_ratio") : 1.0f;
-    const float item = vertical ? box.item_h : box.item_w, extent = vertical ? g->h : g->w;
-    const float total = (item + box.data.number("spacing")) * float(rows.size() - 1) + item * magnify;
-    return forward ? extent < box.scroll + total : box.scroll < 0;
+    const auto g = box.data.rect("geometry");
+    if (!g || box.select_total <= 0) return false;
+    const float extent = box.data.number("direction") != 0 ? g->h : g->w;
+    return forward ? extent < box.scroll + box.select_total : box.scroll < 0;
 }
 
 bool condition_holds(const LiveWidget& w) {
@@ -1160,14 +1167,10 @@ void set_chip_words(LiveWidget& w, const Value& words) {
 bool scroll_fractions(const LiveWidget& list, float& start, float& part) {
     float extent = 0, total = 0;
     if (is_select_box(list)) {
-        const std::vector<W> rows = rows_of(list);
-        const std::optional<Rect> g = list.data.rect("geometry");
-        if (rows.empty() || !g) return false;
-        const bool vertical = list.data.number("direction") != 0;
-        const float magnify = list.data.has("magnify_ratio") ? list.data.number("magnify_ratio") : 1.0f;
-        const float item = vertical ? list.item_h : list.item_w;
-        extent = vertical ? g->h : g->w;
-        total = (item + list.data.number("spacing")) * float(rows.size() - 1) + item * magnify;
+        const auto g = list.data.rect("geometry");
+        if (!g) return false;
+        extent = list.data.number("direction") != 0 ? g->h : g->w;
+        total = list.select_total;
     } else if (list.is("ListBox")) {
         if (list.list_items.empty()) return false;
         extent = lb_extent(list), total = lb_total(list);
@@ -2017,7 +2020,9 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
                     if (!v.is_number()) return Value{};
                     i = s32(v.as_float());
                 }
-                const Value colors = vm.call(vm.attribute(a[0], "getColors"), {});
+                // A saved paint indexes the full factory list, including BLACK. An
+                // explicit showroom index can instead refer to a listed livery.
+                const Value colors = vm.call(vm.attribute(a[0], a.size() == 1 ? "getAllColors" : "getColors"), {});
                 const std::vector<Value>* list = colors.items();
                 if (!list || i < 0 || size_t(i) >= list->size()) return Value{};
                 set_chip_words(*w, vm.attribute((*list)[size_t(i)], "chip"));

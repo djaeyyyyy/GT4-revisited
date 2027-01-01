@@ -162,9 +162,12 @@ void Resolver::rules(const Ini& input) {
         }
         for (auto& e : out.events)
             if (e.id == r.world && !e.gate_set) {
-                for (const auto& other : out.events)
-                    if (!other.optional && other.id != e.id && (other.hall == "beginner" || other.hall == "professional"))
-                        e.gate.conditions.push_back({Goal::Win, other.id});
+                // Spec II's canEntryGTWorldChamp accepts a career with no event wins.
+                if (!spec) {
+                    for (const auto& other : out.events)
+                        if (!other.optional && other.id != e.id && (other.hall == "beginner" || other.hall == "professional"))
+                            e.gate.conditions.push_back({Goal::Win, other.id});
+                }
                 e.gate = gate(ini, "world", e.gate);
             }
     }

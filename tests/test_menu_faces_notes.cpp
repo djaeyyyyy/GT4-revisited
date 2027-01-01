@@ -3,6 +3,7 @@
 
 #include "menu_run_flow.h"
 
+#include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/runtime_internal.h"
 
 #include <cmath>
@@ -31,6 +32,59 @@ Value color(float r, float g, float b, float a) {
 }
 
 } // namespace
+
+// A BLACK car's saved paint is hidden in the showroom. Reusing the face must replace
+// the previous chip, even when a selectable livery has the same list index.
+TEST(menu_color_chip_hidden_factory_paint) {
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
+    const auto top = page(rt, R"([1] { ColorChipFace { name string {"paint"} } })");
+    const auto face = top->child("paint");
+    script::Vm& vm = rt.vm();
+    const Value set_data = vm.attribute(menu::widget_value(face), "setData");
+    auto paint = [](int word) {
+        auto c = std::make_shared<menu::Object>("MColorObject");
+        c->set("chip", Value::array({Value::integer(word)}));
+        return menu::object_value(c);
+    };
+    auto car = std::make_shared<menu::Object>("MCar");
+    car->method("getColorIndex", [](auto&, const auto&, auto) { return Value::integer(1); });
+    car->method("getColors", [paint](auto&, const auto&, auto) { return Value::array({paint(0x010000ff), paint(0x0100ff00)}); });
+    car->method("getAllColors", [paint](auto&, const auto&, auto) { return Value::array({paint(0x010000ff), paint(0x01010101)}); });
+    const Value own[] = {menu::object_value(car)};
+    const Value selected[] = {own[0], Value::integer(1)};
+    vm.call(set_data, selected);
+    CHECK(face->data.chip[0] == 0x0100ff00);
+    vm.call(set_data, own);
+    CHECK(face->data.chip[0] == 0x01010101);
+}
+
+TEST(disc_menu_color_chip_black_cars) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    Flow f(*disc);
+    CHECK(f.gt_mode_with_a_car());
+    if (f.page() != "TopRoot") return;
+    script::Vm& vm = f.rt->vm();
+    const Value garage = vm.attribute(vm.lookup("game"), "garage");
+    const Value add[] = {Value::string("_787b_91"), Value::integer(1)};
+    const Value slot[] = {vm.call(vm.attribute(garage, "addNewCar"), add)};
+    CHECK(vm.call(vm.attribute(garage, "changeRidingCar"), slot).as_string() == "OK");
+    const auto& paints = menu::natives_of(*f.rt)->db().spec("_787b_91").paints;
+    CHECK(paints.size() >= 2);
+    if (paints.size() < 2) return;
+    const auto black = std::to_array(paints[1].chip);
+    // Home has the current car's chip. Garage also has one in the car's row.
+    std::function<int(const menu::LiveWidget&)> count = [&](const menu::LiveWidget& w) {
+        int n = w.is("ColorChipFace") && w.data.chip == black;
+        for (const auto& child : w.children) n += count(*child);
+        return n;
+    };
+    f.map_focus("Home");
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "HomeRoot" && count(*f.rt->current_page()) >= 1);
+    f.press({menu::Key::Accept});
+    CHECK(f.page() == "GarageRoot" && count(*f.rt->current_page()) >= 2);
+}
 
 // setColor on a color face: every one of its colors (the corners keep their count), or the one of an index.
 TEST(menu_color_face_set_color) {

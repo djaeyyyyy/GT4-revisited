@@ -641,6 +641,18 @@ TEST(input_simulated_devices) {
             pump(in), pump(in);
             RaceInput r = read_player(in, 0, wheel);
             CHECK(r.frame.kind == 2 && r.frame.steer == -4096 && r.frame.throttle == 4096 && r.frame.brake > 1800 && r.frame.brake < 2300);
+            // Removing the keyboard's Left binding leaves both forms of controller steering intact.
+            gt3r::PadTarget left;
+            CHECK(gt3r::PadTarget::parse("Left", left));
+            in.clear_race_target(0, left, gt3r::BindingSet::Keyboard);
+            pad.button(SDL_GAMEPAD_BUTTON_DPAD_LEFT, true);
+            pump(in), pump(in);
+            r = read_player(in, 0, wheel);
+            CHECK(r.frame.kind == 0 && r.frame.steer == 2);
+            pad.button(SDL_GAMEPAD_BUTTON_DPAD_LEFT, false);
+            pump(in), pump(in);
+            r = read_player(in, 0, wheel);
+            CHECK(r.frame.kind == 2 && r.frame.steer == -4096);
             // Within the stick's dead zone nothing.
             pad.axis(SDL_GAMEPAD_AXIS_LEFTX, 0.05f);
             pump(in), pump(in);
@@ -790,4 +802,56 @@ TEST(input_original_as_custom) {
     CHECK(has(race, target("Cross"), src("pad.south")) && has(race, target("L1"), src("pad.leftshoulder")) && has(race, target("Start"), src("pad.start")));
     CHECK(has(race, target("Circle"), src("pad.north")));                                    // and the edit
     gt3r::set_menu_race_copy({});
+}
+
+TEST(input_keyboard_steering_conflict) {
+    gt3r::InputManager in;
+    in.load(gt3r::IniDocument{});
+    const auto bind = [&](const char* target, const char* key, bool replace = true) {
+        gt3r::PadTarget t;
+        gt3r::InputSource s;
+        CHECK(gt3r::PadTarget::parse(target, t) && gt3r::InputSource::parse(key, s));
+        CHECK(in.bind_race(0, t, s, replace));
+        return in.steering_conflict(0, t, s);
+    };
+    const auto targets = [&](const char* key, bool menu = false) {
+        gt3r::InputSource s;
+        CHECK(gt3r::InputSource::parse(key, s));
+        std::vector<std::string> out;
+        for (const auto& b : (menu ? in.profile(0) : in.race_profile(0)).bindings)
+            if (b.source == s) out.push_back(b.target.to_string());
+        return out;
+    };
+    // Analog keys and digital buttons can coexist, just like a stick and a D-pad.
+    CHECK(!bind("LX-", "key.A") && !bind("LX+", "key.D"));
+    CHECK(targets("key.Left") == std::vector<std::string>{"Left"});
+    CHECK(targets("key.Right") == std::vector<std::string>{"Right"});
+    CHECK(!bind("Cross", "key.Down"));
+    const auto conflict = bind("Square", "key.Left");
+    CHECK(conflict && conflict->button == PadButton::Left);
+    CHECK(targets("key.Left").size() == 2); // Keep both
+    gt3r::InputSource arrow;
+    CHECK(gt3r::InputSource::parse("key.Left", arrow));
+    if (conflict) in.remove_race_key(0, *conflict, arrow);
+    gt3r::PadTarget right;
+    CHECK(gt3r::PadTarget::parse("Right", right));
+    in.clear_race_target(0, right, gt3r::BindingSet::Keyboard);
+
+    gt3r::IniDocument saved;
+    in.save(saved);
+    in.load(saved);
+    CHECK(targets("key.A") == std::vector<std::string>{"LX-"});
+    CHECK(targets("key.D") == std::vector<std::string>{"LX+"});
+    CHECK(targets("key.Down") == std::vector<std::string>{"Cross"});
+    CHECK(targets("key.Left") == std::vector<std::string>{"Square"});
+    CHECK(targets("key.Right").empty());
+    CHECK(targets("key.Left", true) == std::vector<std::string>{"Left"});
+    CHECK(targets("key.Right", true) == std::vector<std::string>{"Right"});
+
+    // Never offer to clear unrelated keys on the same direction.
+    CHECK(!bind("Left", "key.Left") && !bind("Left", "key.Z", false));
+    const auto other = bind("Square", "key.Left");
+    CHECK(other);
+    if (other) in.remove_race_key(0, *other, arrow);
+    CHECK(targets("key.Z") == std::vector<std::string>{"Left"});
 }

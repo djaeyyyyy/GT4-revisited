@@ -1296,8 +1296,9 @@ TEST(disc_mod_event_two_race_championship) {
                     const std::optional<db::RaceEvent> row1 = events.event("am_x_copa_calle_copa_calle_0201"), row2 = events.event(next);
                     CHECK(row1 && row1->course == "tsukuba" && row1->laps == 1);
                     CHECK(row2 && row2->course == "mini" && row2->laps == 2);
-                    CHECK(race::mod_race_start(*sdb, "am_x_copa_calle_copa_calle_0201") == race::StartType::Ten);
-                    CHECK(race::mod_race_start(*sdb, next) == race::StartType::Rolling);
+                    CHECK(race::race_start_override(*sdb, "am_x_copa_calle_copa_calle_0201") == race::StartType::Ten);
+                    CHECK(race::race_start_override(*sdb, next) == race::StartType::Rolling);
+                    CHECK(race::race_start_override(*sdb, next, race::StartChoice::Standing) == race::StartType::Ten);
                 }
             }
             else CHECK(q.work().get("GrandPrize") == 40000 && q.work().get("SeriesRank") == 0);

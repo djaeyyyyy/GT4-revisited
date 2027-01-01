@@ -56,6 +56,11 @@ struct DiscEvent {
     std::string placement; // one per ticket, even when two dealers share a disc event
     bool championship = false;
     std::vector<DiscRound> rounds;
+    const DiscRound* round(const std::string& label) const {
+        for (const auto& r : rounds)
+            if (r.code == label) return &r;
+        return nullptr;
+    }
 };
 struct Hall {
     std::string id, list, header, title;

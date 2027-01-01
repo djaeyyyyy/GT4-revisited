@@ -3,6 +3,8 @@
 #include "gt4r/menu/prize_roulette.h"
 #include "gt4r/menu/runtime_internal.h"
 
+#include "base/config.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -34,6 +36,26 @@ std::string campaign_lock(GameNatives& n, const campaign::Event& e) {
     const auto& c = *n.config.campaign;
     const auto p = campaign_progress(n);
     if (const auto it = c.rules.halls.find(e.hall); it != c.rules.halls.end() && !p.allows(it->second)) return p.explain(it->second, c);
+    // The editor can save the World Championship prerequisites as individual wins.
+    // Count outstanding wins by hall for both forms, keeping the final event's name.
+    if (e.id == c.rules.world && !e.gate.any) {
+        std::set<std::string> left;
+        for (const auto& g : e.gate.conditions) {
+            if (p.meets(g)) continue;
+            if (g.kind != campaign::Goal::Win) return p.explain(e.gate, c);
+            left.insert(g.id);
+        }
+        if (left.size() > 1) {
+            int beginner = 0, professional = 0;
+            for (const auto& event : c.events) {
+                if (!left.count(event.id)) continue;
+                if (event.hall == "beginner") ++beginner;
+                else if (event.hall == "professional") ++professional;
+                else return p.explain(e.gate, c);
+            }
+            return "Required wins remaining\nBeginner  " + std::to_string(beginner) + "     Professional  " + std::to_string(professional);
+        }
+    }
     return p.explain(e.gate, c);
 }
 
@@ -62,6 +84,8 @@ void install_statistics(GameNatives& n) {
             if (name == "getRaceEventRecordStatistics") return Value::array({Value::integer(p.permille()), Value::integer(p.points)});
             if (name == "canEntryGTWorldChamp") {
                 const auto* e = c.event(c.rules.world);
+                // Spec II checks International B separately at the Extreme Hall entrance.
+                if (c.catalog->disc.mod == DiscMod::SpecII) return Value::integer(e && p.allows(e->gate));
                 return Value::integer(e && p.allows(*e, c.rules));
             }
             const std::string hall = name == "canEntryExtreme" ? "extreme" : "endurance";
@@ -198,10 +222,13 @@ std::string requirement(GameNatives& n, LiveWidget& page, LiveWidget& w) {
     const auto& c = *n.config.campaign;
     if (page.name == "EventHallRoot") {
         if (const auto* e = ticket_event(n, w)) return campaign_lock(n, *e);
-    } else if (page.name == "TopRoot") {
+    } else if (page.name == "TopRoot" || page.name == "EventHallPopup") {
         if (w.name.starts_with("UsedCar")) return campaign_dealer_lock(n, page, w);
+        if (w.name == "Mission" && c.rules.missions.empty()) return "This campaign has no missions.";
+        // Spec II's shortcut calls the map button directly, skipping the map's input checks.
+        const auto shortcut = page.name == "EventHallPopup" ? gt3r::to_lower(w.name) : std::string();
         for (const auto& h : c.catalog->halls)
-            if (map_name(h) == w.name) {
+            if (shortcut.empty() ? map_name(h) == w.name : h.id == shortcut) {
                 if (!has_events(c, h.id)) return "This campaign has no events here.";
                 const auto it = c.rules.halls.find(h.id);
                 if (it != c.rules.halls.end()) return campaign_progress(n).explain(it->second, c);
@@ -317,12 +344,9 @@ void campaign_page(Runtime& rt) {
                 if (!id.empty() && !c.rules.licenses.count(id)) hide(*w);
             }
     } else if (page.name == "EventHallRoot") {
+        // Leave the hall heading and ticket description to the disc. Entry
+        // requirements belong in the dialog opened by campaign_blocked.
         if (auto* list = focus->parent_widget()) missing_championship_records(*n, *list);
-        if (const auto* e = ticket_event(*n, *focus))
-            if (const auto why = campaign_lock(*n, *e); !why.empty()) {
-                if (const auto tip = focus->find("tooltip_text")) tip->value = Value::string(why);
-                if (const auto info = page.child("info")) info->set("text", Value::string(why));
-            }
     }
     if (!focus->shown() || focus->insensitive())
         if (const auto first = first_focus(page)) rt.set_focus(page, first);

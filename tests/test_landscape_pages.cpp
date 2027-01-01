@@ -140,3 +140,28 @@ TEST(landscape_page_confirm_requires_a_new_action) {
     question.update({}, yes, step);
     CHECK(deleted == 1);
 }
+
+TEST(landscape_binding_columns) {
+    Canvas canvas;
+    CHECK(canvas.renderer);
+    if (!canvas.renderer) return;
+    gt3r::Ui ui(canvas.renderer, gt3r::MenuTitle::GT4);
+    ui.set_layout(800, 360, {0, 0, 800, 360}, true);
+    gt4r::PageRows page;
+    auto& row = page.action("Steer left (digital)", "D-pad left", "Bind", [] {});
+    row.keys = "Key Left";
+    row.other = [] {};
+    bool cleared_keys = false;
+    row.clear = [&] { cleared_keys = page.keyboard_column; };
+    page.render(ui, {60, 48, 560, 265});
+    CHECK(tap(page, 495, 75).changed && page.keyboard_column);
+    CHECK(tap(page, 310, 75).changed && !page.keyboard_column);
+    CHECK(page.update(press(PadButton::Right), {}, step).consumed && page.keyboard_column);
+    CHECK(page.update(press(PadButton::Left), {}, step).consumed && !page.keyboard_column);
+    CHECK(tap(page, 590, 75).consumed && page.choosing());
+    page.overlay(ui);
+    page.update(press(PadButton::Down), {}, step);
+    page.update(press(PadButton::Down), {}, step);
+    page.update(press(PadButton::Cross), {}, step);
+    CHECK(cleared_keys && !page.choosing());
+}

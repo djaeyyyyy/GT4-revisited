@@ -11,8 +11,10 @@
 #include "gt4r/formats/model/car_model.h"
 #include "gt4r/formats/model/mdls.h"
 #include "gt4r/formats/model/model_script.h"
+#include "gt4r/race/course_scene.h"
 #include "gt4r/sim/ai/run.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -600,6 +602,28 @@ TEST(runway_light_at_crossing) {
     CHECK(!r.height_at(2, 2, -1, y));
 }
 
+TEST(runway_road_sun) {
+    // Two roads cross. The lower one's direct light varies even under open sky.
+    course::Runway r;
+    r.vertices = {{{0, -1, 0}, -1, 0, 127}, {{0, -1, 8}, -1, 0, 127}, {{8, -1, 0}, -1, 255, 127},
+                  {{0, 10, 0}, -1, 255, 0}, {{0, 10, 8}, -1, 255, 0}, {{8, 10, 0}, -1, 255, 0}};
+    r.triangles = {{{0, 1, 2}}, {{3, 4, 5}}};
+    const auto map = race::road_sun_map(r);
+    CHECK(map.width == 10 && map.height == 10 && map.x == -1 && map.z == -1);
+    if (map.rgba.size() != 100) return;
+    const u32 texel = map.rgba[23]; // world (2.5, 1.5)
+    float sun, sky;
+    CHECK(r.light_at(2.5f, 1.5f, 0, sun, sky) && sky == 1);
+    CHECK(std::fabs(float(texel & 255) / 255 - (1 - sun)) < 0.002f);
+    CHECK(((texel >> 8) & 65535) == 32768 - 100 && texel >> 24 == 255);
+    CHECK(map.rgba.back() == 0);
+    r.lamps.emplace_back();
+    CHECK(race::road_sun_map(r).rgba.empty());
+    r.lamps.clear();
+    for (auto& v : r.vertices) v.b = 255;
+    CHECK(race::road_sun_map(r).rgba.empty());
+}
+
 TEST(disc_roads_read) {
     if (test::discs().empty()) SKIP("set GT4R_DISC");
     for (const auto& disc : test::discs()) {
@@ -610,6 +634,17 @@ TEST(disc_roads_read) {
             const Bytes data = disc->volume().read(e);
             const course::CourseFile c = course::CourseFile::parse(data);
             const course::Runway r = course::Runway::parse(c.section(data, course::kSlotRunway));
+            if (e.path == "crs/trialmt" || e.path == "crs/nurburgring" || e.path == "crs/sarthe" ||
+                e.path == "crs/testcourse" || e.path == "crs/route5") {
+                const auto map = race::road_sun_map(r);
+                if (e.path == "crs/route5") {
+                    CHECK(map.rgba.empty());
+                } else {
+                    CHECK(!map.rgba.empty() && map.rgba.size() * sizeof(u32) <= 128 * 1024 * 1024);
+                    CHECK(map.metres_per_texel == 1);
+                    CHECK(std::any_of(map.rgba.begin(), map.rgba.end(), [](u32 p) { return (p & 255) > 128; }));
+                }
+            }
             ++roads;
             CHECK(r.length > 100 && r.length < 30000 && !r.triangles.empty() && !r.checkpoints.empty());
             float y;

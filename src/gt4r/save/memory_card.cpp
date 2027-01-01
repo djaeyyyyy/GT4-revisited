@@ -115,14 +115,15 @@ static u64 garage_code(const menu::GarageEntry& e, const Codes& codes) {
     return e.missing() ? e.missing_code : codes.code(0, e.car);
 }
 
-static std::string mod_records(const GameState& s, const Codes& codes) {
+std::string mod_records(const GameState& s, const Codes& codes) {
     const bool garage = std::any_of(s.garage.begin(), s.garage.end(), [](const auto& e) {
         return (e.used || e.missing()) && !e.livery.empty();
     });
     const bool paints = s.suspended && std::any_of(s.series.entrants.begin(), s.series.entrants.end(), [](const auto& e) { return !e.livery.empty(); });
     // The stock game data keeps a championship's first six entrants; the rest are kept beside it.
     const bool many = s.suspended && !s.series.label.empty() && s.series.label == s.suspended_racecode && s.series.entrants.size() > 6;
-    if (s.mod_race_units.empty() && !paints && !many && !garage) return {};
+    if (!paints && !many && !garage && std::none_of(s.mod_race_units.begin(), s.mod_race_units.end(),
+        [](const auto& record) { return record.second != 0x0000FFF0u; })) return {};
     std::ostringstream out;
     char line[32];
     std::snprintf(line, sizeof line, "key %08X\n", s.garage_key);
@@ -158,12 +159,15 @@ bool GameSave::restore_records(GameState& s, ByteSpan game, ByteSpan garage) con
     s.mod_race_units.clear();
     const auto data = codes_.campaign ? campaign_records(folder_ + name_, *codes_.campaign, game, garage, s.garage_key, s.garage_serial)
                                       : host::read_text(mod_records_file());
-    if (!data) return !codes_.campaign;
-    if (data->empty()) return true;
-    std::istringstream in(*data);
+    return (data && restore_mod_records(s, codes_, *data)) || !codes_.campaign;
+}
+
+bool restore_mod_records(GameState& s, const Codes& codes, const std::string& data) {
+    if (data.empty()) return true;
+    std::istringstream in(data);
     std::string header, word, key;
-    if (!std::getline(in, header) || header != "GT4R mod event records" || !(in >> word >> key) || word != "key") return !codes_.campaign;
-    if (std::strtoul(key.c_str(), nullptr, 16) != s.garage_key) return !codes_.campaign; // (another game's: a save made or copied in since)
+    if (!std::getline(in, header) || header != "GT4R mod event records" || !(in >> word >> key) || word != "key") return false;
+    if (std::strtoul(key.c_str(), nullptr, 16) != s.garage_key) return false; // (another game's: a save made or copied in since)
     std::string code, value, entrants_label;
     struct Extra {
         size_t index;
@@ -192,7 +196,7 @@ bool GameSave::restore_records(GameState& s, ByteSpan game, ByteSpan garage) con
             if (!(row >> i >> serial >> car >> day >> finish >> std::quoted(id)) || i >= s.garage.size() ||
                 serial != s.garage_serial || id.empty()) continue;
             auto& e = s.garage[i];
-            if ((!e.used && !e.missing()) || garage_code(e, codes_) != car || e.day != day || e.paint != finish) continue;
+            if ((!e.used && !e.missing()) || garage_code(e, codes) != car || e.day != day || e.paint != finish) continue;
             e.livery = std::move(id);
             e.finish = finish;
             e.refresh_livery();

@@ -8,6 +8,7 @@
 #include "gt4r/net/car_choice.h"
 #include "gt4r/net/cpu_skill.h"
 #include "gt4r/net/discovery.h"
+#include "gt4r/net/gamebanana_package.h"
 #include "gt4r/net/identity.h"
 #include "gt4r/net/lobby.h"
 #include "gt4r/sim/ai/grid.h"
@@ -178,6 +179,7 @@ TEST(net_lobby_missing_car_mod) {
     if (!p.ok) return;
     net::Lobby& guest = p.b.lobby;
     guest.wants_package = [](const net::CarChoice&) { return true; };
+    guest.remember_source = [](auto, const auto&, const auto&, auto) { CHECK(false); };
     guest.check_car = [](const net::CarChoice&, const net::LobbyLimits&) { return std::string(); };
     bool installed = false;
     guest.on_package = [&](const std::string&, const Bytes&, const net::CarChoice&, const std::string&) {
@@ -188,6 +190,7 @@ TEST(net_lobby_missing_car_mod) {
     p.a.lobby.change([&](net::Member& m) {
         m.choice = some_choice("custom_car");
         m.choice->donor = "nsx_r_02", m.choice->package = gt3r::sha256_hex(blob), m.choice->package_size = u32(blob.size());
+        m.sources.car = {42, 98};
     });
     CHECK(pump({&p.a, &p.b}, [&] { return !guest.fetching().empty(); }));
     CHECK(guest.car_problem(0) == "waiting for the car mod");
@@ -253,6 +256,13 @@ TEST(net_lobby_wheel_offers) {
     b.ask_downloads = true;
     b.wants_wheel = [](const std::string&) { return true; };
     int installed = 0;
+    const gt3r::gb::Source source{42, 99};
+    std::map<std::string, gt3r::gb::Source> remembered;
+    b.remember_source = [&](auto kind, const auto& hash, const auto& label, auto origin) {
+        CHECK(kind == net::PackageKind::Wheels && installed > 0);
+        CHECK((hash == f.hash && label == f.label) || (hash == r.hash && label == r.label));
+        remembered[hash] = origin;
+    };
     b.on_wheel = [&](const gt3r::game::WheelOffer& w, const Bytes& blob, const std::string& from) {
         CHECK(from == "One" && ((w == f && blob == front) || (w == r && blob == rear)));
         ++installed;
@@ -261,7 +271,7 @@ TEST(net_lobby_wheel_offers) {
     a.change([](net::Member& m) { m.choice = some_choice("coupe"), m.limits.mods = false; });
     CHECK(pump({&p.a, &p.b}, [&] { return b.host_member().choice && !b.host_member().limits.mods; }));
     CHECK(b.offers().empty());
-    a.change([](net::Member& m) { m.limits.mods = true; });
+    a.change([&](net::Member& m) { m.limits.mods = true; m.sources.wheels.fill(source); });
     CHECK(pump({&p.a, &p.b}, [&] { return b.host_member().limits.mods; }));
     const auto offers = b.offers();
     CHECK(offers.size() == 1 && offers.front().wheels == (std::vector{f, r}));
@@ -269,6 +279,7 @@ TEST(net_lobby_wheel_offers) {
     if (offers.empty()) return;
     for (const auto& w : offers.front().wheels) b.accept(w.hash);
     CHECK(pump({&p.a, &p.b}, [&] { return installed == 2; }));
+    CHECK(remembered.size() == 2 && remembered[f.hash] == source && remembered[r.hash] == source);
     const auto done = b.take_fetched();
     CHECK(done.size() == 2 && done[0].wheel && done[1].wheel && done[0].why.empty() && done[1].why.empty());
     a.change([](net::Member& m) { m.choice = some_choice(); });
@@ -337,6 +348,11 @@ TEST(net_lobby_liveries) {
     bool installed = false;
     Bytes got;
     b.ask_downloads = true, b.ask_liveries = true;
+    const gt3r::gb::Source paint_source{123, 400};
+    bool recorded = false;
+    b.remember_source = [&](auto kind, const auto& h, const auto& label, auto origin) {
+        recorded = installed && kind == net::PackageKind::Livery && h == hash && label == "nsx_r_02" && origin == paint_source;
+    };
     b.wants_livery = [&](const net::CarChoice& c) { return !installed && c.label == "nsx_r_02"; };
     b.on_livery = [&](const std::string& h, const Bytes& data, const net::CarChoice& c, const std::string& from) {
         got = data, installed = h == hash && c.label == "nsx_r_02" && from == "One";
@@ -345,6 +361,7 @@ TEST(net_lobby_liveries) {
     b.local_paint = [&](const net::CarChoice& c) { return u8(installed && c.livery == hash ? 17 : c.paint); };
     a.change([&](net::Member& m) {
         m.choice = some_choice("nsx_r_02"), m.choice->livery = hash, m.choice->livery_size = u32(blob.size());
+        m.sources.livery = paint_source;
     });
     std::vector<net::Lobby::Offer> offers;
     CHECK(pump({&p.a, &p.b}, [&] {
@@ -361,6 +378,7 @@ TEST(net_lobby_liveries) {
         return !fetched.empty();
     }));
     CHECK(fetched.size() == 1 && fetched[0].livery && fetched[0].why.empty() && fetched[0].label == "One's livery");
+    CHECK(recorded);
     CHECK(installed && got == blob);
     // The race: the guest shows the host's car in the livery, the host its own choice's paint (no local_paint there).
     a.enter_sync(), b.enter_sync();
@@ -395,6 +413,12 @@ TEST(net_lobby_required_course) {
     a.want_race(st.course);
     CHECK(pump({&p.a, &p.b}, [&] { return a.member(1).sequence == 8 && p.b.session.settings().course_mod == st.course_mod; }));
     CHECK(!a.waiting_for().empty() && p.a.session.in_lobby() && !a.take_race());
+    auto host = b.host_member();
+    host.sources.course = {5, 13};
+    const auto request = net::gamebanana_course(p.b.session, host);
+    CHECK(request.source == host.sources.course && request.items.size() == 1 && request.items.front().hash == st.course_mod->hash);
+    host.course = "previous";
+    CHECK(!net::gamebanana_course(p.b.session, host).source);
     p.b.session.confirm_course(st.course_mod->hash);
     std::optional<net::OnlineRace> ra, rb;
     CHECK(p.races(ra, rb));
@@ -869,6 +893,21 @@ TEST(net_lobby_relay) {
         g.lobby.begin("Two");
         CHECK(step([&] { return g.lobby.active() && h.lobby.count() == 2 && h.lobby.heard(1) && g.lobby.heard(0); }));
         CHECK(g.session.link(0).known && g.session.link(0).relay == !direct);
+        // A large mod is still offered when the relay cannot carry it. It must
+        // never start a transfer without an explicit source decision.
+        g.lobby.ask_downloads = true;
+        g.lobby.wants_package = [](const auto&) { return true; };
+        g.lobby.on_package = [](const auto&, const auto&, const auto&, const auto&) { return std::string{}; };
+        h.lobby.change([](net::Member& m) {
+            auto& car = m.choice.emplace(some_choice("large_car"));
+            car.package = std::string(64, 'a'), car.package_size = gt3r::net::kMaxRelayPackage + 1;
+            car.donor = "nsx_r_02", m.sources.car = {1, 42};
+        });
+        CHECK(step([&] { return bool(g.lobby.host_member().sources.car); }));
+        const auto offers = g.lobby.offers();
+        CHECK(offers.size() == 1 && offers.front().peer == direct && offers.front().source.file == 42);
+        CHECK(g.lobby.fetching().empty());
+        if (!offers.empty()) g.lobby.decline(offers.front().hash);
         // A race through it (the relay's link slots are asked for first).
         for (Machine* m : {&h, &g}) m->lobby.enter_sync();
         CHECK(step([&] { return h.lobby.synced() && g.lobby.synced(); }));
@@ -1020,4 +1059,76 @@ TEST(disc_net_cars) {
     }
     std::printf("  %d cars, %d as garage cars with %d parts fitted, dirt tires on %d, snow on %d, chosen tires on %d\n", cars, garage, fitted, dirt, snow, tires);
     CHECK(fitted > 2000 && cars > 600 && tires > 400);
+}
+
+TEST(gamebanana_lobby_records) {
+    net::Member m;
+    m.grid_order = true;
+    m.course = "rain_cup";
+    auto& c = m.choice.emplace(some_choice("custom_car"));
+    c.package = std::string(64, 'a'), c.package_size = 100, c.donor = "nsx_r_02";
+    c.livery = std::string(64, 'b'), c.livery_size = 200;
+    c.wheels = {{"front", std::string(64, 'c'), 300}, {"rear", std::string(64, 'd'), 400}};
+    const auto legacy = net::encode_member(m, true);
+    const auto old = net::decode_member(legacy);
+    CHECK(old && !old->sources.car && !old->sources.course);
+    m.sources.course = {1, 10}, m.sources.car = {2, 20}, m.sources.livery = {3, 30};
+    m.sources.wheels = {{{4, 40}, {5, 50}}};
+    auto bytes = net::encode_member(m, true);
+    CHECK(bytes.size() == legacy.size() + 42 && std::equal(legacy.begin(), legacy.end(), bytes.begin()));
+    const auto full = net::decode_member(bytes);
+    CHECK(full && *full == m && full->sources.course == m.sources.course && full->sources.car == m.sources.car &&
+          full->sources.livery == m.sources.livery && full->sources.wheels == m.sources.wheels);
+    const auto guest = net::decode_member(net::encode_member(m, false));
+    CHECK(guest && !guest->sources.course && guest->sources.wheels == m.sources.wheels);
+    bytes.back() = 0xff;
+    CHECK(!net::decode_member(bytes));
+    bytes.pop_back();
+    CHECK(!net::decode_member(bytes));
+}
+
+// There is no offer in the host's session. Only the guest's verified copy can satisfy this request.
+TEST(gamebanana_lobby_cached_package) {
+    Pair p;
+    CHECK(p.ok);
+    if (!p.ok) return;
+    auto& b = p.b.lobby;
+    b.ask_downloads = true;
+    b.wants_package = [](const net::CarChoice&) { return true; };
+    b.wants_wheel = [](const auto&) { return true; };
+    b.on_wheel = [](const auto&, const auto&, const auto&) { return std::string{}; };
+    const Bytes blob(800, 42);
+    const auto hash = gt3r::sha256_hex(blob);
+    const gt3r::gb::Source source{45, 123};
+    bool installed = false;
+    bool remembered = false;
+    b.remember_source = [&](auto kind, const auto& id, const auto& label, auto origin) {
+        remembered = installed && kind == net::PackageKind::Car && id == hash && label == "custom_car" && origin == source;
+    };
+    b.on_package = [&](const auto& id, const Bytes& data, const auto&, const auto&) {
+        installed = id == hash && data == blob;
+        return std::string{};
+    };
+    p.a.lobby.change([&](net::Member& m) {
+        auto& c = m.choice.emplace(some_choice("custom_car"));
+        c.package = hash, c.package_size = u32(blob.size()), c.donor = "nsx_r_02";
+        c.wheels = {{"front", std::string(64, 'c'), 300}, {"rear", std::string(64, 'd'), 400}};
+        m.sources.car = source, m.sources.wheels[0] = source;
+    });
+    std::vector<net::Lobby::Offer> offers;
+    CHECK(pump({&p.a, &p.b}, [&] {
+        offers = b.offers();
+        return !offers.empty();
+    }));
+    CHECK(offers.size() == 3 && offers[0].source == source && offers[0].hash == hash && offers[0].peer &&
+          offers[1].source == source && !offers[2].source);
+    if (offers.empty()) return;
+    const auto request = net::gamebanana_request(offers.front());
+    CHECK(request.kind == net::GameBananaRequest::Kind::Car && request.source == source && request.items.size() == 1 &&
+          request.items.front().hash == hash && request.items.front().size == blob.size());
+    CHECK(!p.b.session.download(hash) && !installed);
+    p.b.session.offer_package(hash, blob);
+    b.accept(hash);
+    CHECK(pump({&p.a, &p.b}, [&] { return installed; }));
+    CHECK(remembered && b.fetching().empty() && b.take_fetched().size() == 1);
 }

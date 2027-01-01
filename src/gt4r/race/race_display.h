@@ -10,10 +10,24 @@
 #include <algorithm>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace gt4r::race {
+
+// B-spec's Race Monitor has six rows. Keep the followed car near the middle, filling all six
+// even at the front and back. The table and gap strip share this slice of the current race order.
+struct MonitorRows {
+    static constexpr size_t kCount = 6;
+    size_t first = 0; // zero-based place of the first visible car
+    std::span<const size_t> cars;
+    size_t total = 0;
+    bool large() const { return total > kCount; }
+};
+MonitorRows monitor_rows(std::span<const size_t> order, size_t followed);
+// The car's starting grid slot, independent of its current place. A .. Z, AA .. AF.
+std::string monitor_letter(int grid);
 
 // The tire diagram's color of a wheel by its wear level (0x3677F8): from a level under -0x3F black, -0x3F
 // .. -1 blue turning green, 0 .. 0x1F green turning yellow, 0x20 .. 0x3F yellow turning orange, 0x40 .. 0x7F orange

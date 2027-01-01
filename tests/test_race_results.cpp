@@ -99,6 +99,40 @@ TEST(strobe_external_pictures_disc) {
     }
 }
 
+// The license results' two buttons under a mouse: a hover takes the focus to either, a click on it chooses.
+TEST(license_results_buttons_take_the_mouse_disc) {
+    if (test::discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        for (const char* language : {"US", "GB", "ES"}) {
+            const gt3r::Volume::Entry* e = disc->volume().find("menu/" + std::string(language) + "/result_license.strb");
+            if (!e) continue;
+            const auto m = std::make_shared<const race::StrobeMovie>(race::StrobeMovie::parse(disc->volume().read(*e)));
+            for (const int prize : {2, 3}) // (a pass, a fail)
+                for (const bool retry : {false, true}) {
+                    std::string chosen;
+                    race::StrobePlayer p(m, [&](const std::string& n, const std::vector<race::StrobePlayer::Value>& args) {
+                        using V = race::StrobePlayer::Value;
+                        if (n == "PrizeLevel" || n == "prizelevel") return V::number(prize);
+                        if ((n == "EXIT_MENU" || n == "exit_menu") && !args.empty()) chosen = args[0].to_string();
+                        return V::number(0);
+                    });
+                    p.navigate(true, true);
+                    for (int i = 0; i < 60 * 8; ++i) p.advance(1.0f / 60);
+                    float first[4], other[4];
+                    CHECK(p.button_box("", first)); // (RETRY has the focus)
+                    p.key(0x28);
+                    CHECK(p.button_box("", other) && other[1] > first[1]);
+                    const auto at = [&](const float* b, bool tap) { return p.point((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, tap); };
+                    CHECK(at(retry ? other : first, false) && at(retry ? first : other, false));
+                    CHECK(chosen.empty() && at(retry ? first : other, true));
+                    for (int i = 0; i < 60 * 3; ++i) p.advance(1.0f / 60);
+                    CHECK(chosen == (retry ? "retry" : "exit"));
+                }
+        }
+    }
+}
+
 // On result.strb's exit fade-out, every _EXT_CARICON external sits beneath the final full-screen fade curtain:
 // the fade is drawn over the car icons.
 TEST(result_movie_fadeout_layers_disc) {

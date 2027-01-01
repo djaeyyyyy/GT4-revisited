@@ -778,6 +778,11 @@ TEST(sound_menu_effects_on_disc) {
         menu.play("ok");
         s.advance_seconds(1.5);
         CHECK(near(audio::measure(s.pcm).peak, full / 2, 0.1));
+        gt3r::ModInfo mod;
+        mod.sound_gains["ok"] = 0;
+        vfs.apply_mods({mod});
+        CHECK(!menu.play("ok"));
+        CHECK(menu.play("cancel"));
     }
 }
 

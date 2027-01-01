@@ -74,9 +74,9 @@ public:
     bool road_middle(float v, int road, const Vec3& near, Vec3& middle, float* width = nullptr) const;
     // The same for the track run only: triangles flagged as the pit lane (bit 0) are skipped, and the
     // gate is scanned four times finer so its centre line suits start-grid placement. `run_left` and
-    // `run_right` (when given): the run's edge points on the gate.
+    // `run_right` (when given): the run's edge points on the gate. `density`: samples a metre.
     bool track_middle(float v, int road, const Vec3& near, Vec3& middle, float* width = nullptr, Vec3* run_left = nullptr,
-                      Vec3* run_right = nullptr) const;
+                      Vec3* run_right = nullptr, int density = 4) const;
 
     // The nearest wall segment within `reach` of p, in the horizontal plane: the closest point on
     // it and the unit normal from the wall towards p. False when none is that near.

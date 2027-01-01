@@ -187,8 +187,11 @@ is not changed. The row is EXIT's sprite and button again with the word SUSPEND,
 menus; EXIT and what is under it move down 30, and the panel and its lower corners with them. Its press goes to
 `SUSPEND_CONFIRM`, frames added after the last: `CONFIRM`'s page with our question, OK (the focus;
 `EXIT_MENU("suspend")`) and CANCEL (back to `topMenu`). A movie not laid out this way is left as it is.
-Only the new fields get translated when the movie is made. The Japanese and the two Chinese releases get our words
-(`suspend_word`: JP 中断セーブ, TW 存檔點, CN 存档点 and their questions), other languages the English.
+Only the new fields get translated when the movie is made. The Japanese and the two Chinese releases and Spanish, French, German and Italian get our words
+(`suspend_word`: JP 中断セーブ, TW 存檔點, CN 存档点, ES SUSPENDER, FR SUSPENDRE, DE UNTERBRECHEN, IT SOSPENDI and their questions), other languages the English.
+In the last four CANCEL and the replace question are the disc's own, read in the language chosen (`read_disc_words`: projects/cursor's
+CANCEL, projects/memcard's "Overwrite save"); no table of the disc has a word for suspending a race.
+When a text table lacks a translation, as on Spec II, the pause menu uses a localized fallback.
 
 ## The pause as the program drives it
 
@@ -481,6 +484,7 @@ from the stop): the title 0.1 s after, the time 0.6 s, the trophy fading in from
 Here: the grade from the run's time against the page's gold, silver and bronze times (❓ the
 tests' own failing rules are not read), the time and the gap as the program writes them, the title from the race code
 (❓ the program's title routine is not read); RETRY runs the test again at once.
+A mouse or a finger takes RETRY and EXIT too (ours, as the pause's entries).
 
 ## The race monitor (`racemonitor.strb`)
 
@@ -490,20 +494,29 @@ named instances each frame (0x3D8DB8 → 0x3DAF60 the current car, `BAR%d` rows,
 (`gt4tool race <disc> strobe-tree menu/common/racemonitor.strb`): `CURRENTCAR` (text), `CURRENTCAR_ICON`
 (the car's picture, an external), `CURRENTCARGRID` (a letter, sprite of 6 frames A .. F), `TOTAL`, `LAP`,
 `SPEED` (the view's speed "x 1" .. "x 3"), `PACEPANEL` with `PACETEXT` and `PACE1` .. `PACE7` (3 frames each),
-`BAR1` .. `BAR6` (2 frames: the second lit, the player's row) each with `NAME`, `GRID` (6 frames), `TIME`,
+`BAR1` .. `BAR6` (2 frames: the second lit, the followed car's row) each with `NAME`, `GRID` (6 frames), `TIME`,
 `DIFF`, `LAP`, `PIT`, `BEST`, `ICON` (6 frames), `BESTMARK` and two externals; `CARPOS_A` .. `F` (the map's
 letters: `GRID` of 12 frames, `PACEUP_MARK`), `GAP1` .. `GAP5` (`TEXT`: the gap strip), `PITPANEL` (three
 stops' lap and front / rear tires, `TIRE_PANEL` of 80 frames), `DISTUNIT`, `MAP_PANEL` (an external: the
 course map). Here (`screen_race.cpp` `fill_monitor`): the followed car's name, letter and picture, the
 pace's word and lit key, the total time `h:mm'ss`, the lap, a row per car in race order (its short name, its
 grid letter, its last lap, its gap to the leader: the time since the leader was where it is ❓), the
-player's row lit; the course map drawn in `MAP_PANEL`'s place with each car's grid letter at its place
+followed car's row lit; the course map drawn in `MAP_PANEL`'s place with each car's grid letter at its place
 (the followed car's orange: race_display.md "The course map", "In the Race Monitor"); the gap strip (two neighbors d meters
 apart stand 62 + 38 x clamp((d - 20) / 80, 0, 1) units apart, 0x3DBE98, the whole row centered) with its
 pace-up marks, the pit panel, and the rows' `LAP`, `PIT`, `BEST`, `BESTMARK`, always filled and shown (0x3DA7C8 has no test of
 Show Map: `MAP_PANEL`'s black covers that column while the map is up, ✔ 21-gtmode-deep `bspec_race_monitor.png`)
 (race_flow.md "What runs where"). The
 reference's B-spec race (`03-race/bspec_race_monitor.png`) has the same rows, letters and lit row.
+
+**Larger fields in Revisited.** The movie has six rows, one picture for places 1 through 6 and six
+letter sprites. For more than six cars, `race::monitor_rows` keeps two cars ahead of the followed car
+where possible, filling all six rows at either end. The table, sector bars, paint chips and gap strip
+use the same six cars after the race steps. The time differences still refer to the overall leader.
+`RaceHud::draw_monitor_places` draws the actual places and the range above the names. Grid letters run
+from A through Z and then AA through AF. The map reserves space for the followed car's letter first
+and uses dots for cars outside the table or where letters would overlap.
+
 **The view's speed** (`SPEED`, `"x %d"` 0x3DBBD0 of the monitor's +0x74): the monitor's keys (0x3D95F0) with the race pad's bit
 0x80 held (L1, the help line's "L1 + ◁▷ Change View Speed") take Left (0x100) one slower down to 1 (0x3DA008) and Right (0x200) one
 faster up to 3 (0x3D9FB8); each opening of the monitor sets it to 1 (0x3D91C0). While the monitor is up (its +0x28 and +0x2C 1),

@@ -42,16 +42,18 @@ using namespace gt4r::settings;
         if (!(cond)) return; \
     } while (0)
 
-// The tire smoke's picture: Automatic unless the config says full or smaller; Automatic takes the smaller picture on phones and
-// tablets alone.
+// Automatic starts at Full on every platform. Only a benchmark recommendation can lower it.
 TEST(settings_smoke_picture) {
     CHECK(Video{}.smoke_picture == SmokePicture::Automatic);
     CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsmoke_picture = full\n")).smoke_picture == SmokePicture::Full);
     CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsmoke_picture = Smaller\n")).smoke_picture == SmokePicture::Smaller);
     CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsmoke_picture = half\n")).smoke_picture == SmokePicture::Automatic);
-    CHECK(smaller_smoke(SmokePicture::Automatic, true) && !smaller_smoke(SmokePicture::Automatic, false));
-    CHECK(!smaller_smoke(SmokePicture::Full, true) && !smaller_smoke(SmokePicture::Full, false));
-    CHECK(smaller_smoke(SmokePicture::Smaller, true) && smaller_smoke(SmokePicture::Smaller, false));
+    CHECK(!smaller_smoke(SmokePicture::Automatic));
+    CHECK(!smaller_smoke(SmokePicture::Automatic, "full"));
+    CHECK(!smaller_smoke(SmokePicture::Automatic, "unknown"));
+    CHECK(smaller_smoke(SmokePicture::Automatic, "smaller"));
+    CHECK(!smaller_smoke(SmokePicture::Full) && !smaller_smoke(SmokePicture::Full, "smaller"));
+    CHECK(smaller_smoke(SmokePicture::Smaller) && smaller_smoke(SmokePicture::Smaller, "full"));
     gt3r::IniDocument ini;
     Video v;
     v.smoke_picture = SmokePicture::Full;

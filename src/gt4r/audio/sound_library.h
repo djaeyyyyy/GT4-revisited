@@ -74,6 +74,7 @@ public:
 
     // --- effects ---
     const sound::EffectIndex& effects();
+    float effect_gain(const std::string& name) const;
     // An effect bank by its number in the index; null when the disc has none. The shutter
     // bank (4) is the one chosen with set_shutter().
     std::shared_ptr<const sound::InstBank> effect_bank(int bank);

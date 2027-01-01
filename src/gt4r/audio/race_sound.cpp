@@ -170,6 +170,7 @@ RaceSound::Held RaceSound::held(const char* name) {
     Held h;
     const sound::EffectEntry* e = name ? library_->effects().find(name) : nullptr;
     if (!e || e->sequence) return h;
+    h.gain = library_->effect_gain(name);
     h.bank = library_->effect_bank(e->bank);
     h.program = h.bank && h.bank->program(e->index) ? e->index : -1;
     return h;
@@ -177,6 +178,8 @@ RaceSound::Held RaceSound::held(const char* name) {
 
 void RaceSound::send(Held& h, float left, float right, float pitch) {
     if (!h.bank || h.program < 0) return;
+    left *= h.gain;
+    right *= h.gain;
     if (paused_ || (std::fabs(left) < kQuiet && std::fabs(right) < kQuiet)) {
         if (h.id) driver_.note_off(h.id), h.id = 0;
         return;
@@ -194,6 +197,8 @@ bool RaceSound::play_effect(const char* name, float level) {
     if (!library_ || level <= 0) return false;
     const sound::EffectEntry* e = library_->effects().find(name);
     if (!e) return false;
+    level *= library_->effect_gain(name);
+    if (level <= 0) return false;
     const auto bank = library_->effect_bank(e->bank);
     if (!bank) return false;
     if (sound_log()) LOG_INFO("Sound: %s at %.4f", name, double(level));
@@ -359,7 +364,7 @@ void RaceSound::start() {
 
 void RaceSound::begin_run(RaceMusic kind, int start, bool as_replay) {
     kind_ = kind;
-    started_ = racing_ = replay_ = false;
+    started_ = racing_ = replay_ = designer_shot_ = false;
     run_as_replay_ = as_replay, first_queued_ = false;
     first_song_ = {};
     start_step_ = replay_piece_step_ = SIZE_MAX;
@@ -372,6 +377,11 @@ void RaceSound::begin_run(RaceMusic kind, int start, bool as_replay) {
     intro_ = start == 1 || start == 2;
     if (intro_) intro();
     else if (start == -1) rolling();
+}
+
+void RaceSound::resume_run(RaceMusic kind, bool held) {
+    begin_run(kind, int(race::StartType::None));
+    if (!held && racing_music(kind)) rolling();
 }
 
 void RaceSound::begin_saved_replay(RaceMusic kind, int start, std::optional<size_t> before_start) {
@@ -402,7 +412,7 @@ void RaceSound::rolling() {
     racing_ = play_racing(); // (with the music off nothing plays and no next piece is asked for)
 }
 
-void RaceSound::duck() { fade(designer_shot_ && replay_ ? 0.45f : free_run_duck_ ? 0.2f : 1.0f, 1.0f); }
+void RaceSound::duck() { fade(designer_shot_ && replay_levels() ? 0.45f : free_run_duck_ ? 0.2f : 1.0f, 1.0f); }
 
 void RaceSound::set_free_run_duck(bool on) {
     if (on == free_run_duck_) return;
@@ -494,9 +504,9 @@ void RaceSound::stop() {
 
 void RaceSound::update(std::span<const CarSoundState> states, const SoundListener& camera, int target) {
     if (paused_) return;
-    // The master level. In a replay the duck is asked for every step (RaceBase virtual 75): the
+    // The master level. In replays and demonstrations the duck is asked for every step (RaceBase virtual 75): the
     // step toward it is worked out again from where the master is.
-    if (replay_) duck();
+    if (replay_levels()) duck();
     if (mix_->tables.prologue) fade_ = fade_target_ = 1.0f; // (Prologue's master has no fade and no duck: [0x50397C] is 1)
     fade_ = fade_ < fade_target_ ? std::min(fade_ + fade_step_, fade_target_) : std::max(fade_ - fade_step_, fade_target_);
     const float table = library_ ? library_->levels().level(int(options_.mode), sound::VolumeTable::Race) : 1.0f;

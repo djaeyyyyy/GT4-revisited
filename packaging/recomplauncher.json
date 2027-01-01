@@ -6,9 +6,10 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your disc image (.iso or .chd) of Gran Turismo 4: the US (SCUS-97328), European (SCES-51719) or Japanese (SCPS-17001) release, or the Japanese Gran Turismo 4 Prologue (SCPS-15055).",
+      "label": "Your Gran Turismo 4, Prologue, Online Public Test or Spec II 1.10 disc image (.iso or .chd).",
+      "help": "GT4 supports US, European, Japanese, Korean and Chinese discs. Prologue supports Japan and Traditional Chinese. Online Public Test and Spec II share the US test disc ID. Choose the image you want to play.",
       "formats": [{ "type": "file", "extensions": ["iso", "chd"] }],
-      "check": { "ids": ["SCUS-97328", "SCES-51719", "SCPS-17001", "SCPS-15055"] }
+      "check": { "ids": ["SCUS-97328", "SCES-51719", "SCPS-17001", "SCPS-15055", "SCKA-30001", "SCCS-60002", "SCAJ-30007", "SCAJ-20066", "SCUS-97436"] }
     }
   ],
   "start": {
@@ -169,9 +170,23 @@
     "{data}/games",
     "{data}/memorycard",
     "{data}/memorycard2",
-    "{data}/config.ini"
+    "{data}/config.ini",
+    "{data}/spec-ii",
+    "{data}/campaigns",
+    "{data}/replays",
+    "{data}/photos",
+    "{data}/usb",
+    "{data}/gt4r-options.txt"
   ],
-  "mods": {"loader":"folder","stores":{"gamebanana":26837}},
+  "retroachievements": true,
+  "mods": {
+    "loader": "folder",
+    "stores": { "gamebanana": 26837 },
+    "starts_with": [
+      "mod.ini", "files", "cars", "makers", "courses", "events",
+      "textures", "liveries", "wheels", "shaders", "replacements"
+    ]
+  },
   "folders": {
     "saves": [{ "path": "{data}/games" }],
     "mods": [{ "path": "{data}/mods" }],

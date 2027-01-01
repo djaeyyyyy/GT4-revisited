@@ -56,7 +56,7 @@ public:
     void set_finishes(int place, u32 n); // 0: not finished; 1 .. 6
     // What may be brought over from other games, the ending.
     bool ending_seen() const { return state().option_int("can_watch_ending") != 0; }
-    void set_ending_seen(bool on) { state().options["can_watch_ending"] = s32(on); }
+    void set_ending_seen(bool on);
     std::string championship_under_way(); // its name; "" : none
     void abandon_championship() { state().suspend_series(false); }
 
@@ -83,17 +83,26 @@ public:
     bool license_held(const License& l); // the game's own rule
 
     // ---- Events
+    // Even an unchanged disc race can have several campaign placements.
+    struct RaceUnit {
+        int index;
+        std::string key;
+        RaceUnit(int i = -1) : index(i) {}
+        explicit operator bool() const { return index >= 0 || !key.empty(); }
+    };
     struct EventRace {
         std::string label, name; // its course's name
-        int unit = -1;
+        RaceUnit unit;
     };
     struct Event {
         std::string code, name, level; // "am_sunday_0000", "Sunday Cup", "Easy" ("" : none)
         bool championship = false;
-        int unit = -1; // a championship's own record
+        RaceUnit unit; // a championship's own record
         std::vector<EventRace> races;
         std::string prize; // the prize car's label ("" : none)
         int prize_paint = -1;
+        int claim = -1; // index of a campaign prize, -1 for the disc's result-based rules
+        bool prize_draw = false; // GT Mode runs the roulette
         bool prize_ending = false; // the game's ending comes with it
     };
     struct EventList {
@@ -103,7 +112,7 @@ public:
     const std::vector<EventList>& events() const { return events_; }
     static constexpr int kNotRun = -1, kOther = -2;
     // The best place (0 first .. 5; kNotRun; kOther: a result that is no place).
-    int place(int unit) const;
+    int place(const RaceUnit& unit) const;
     bool entered(const Event& e) const;
     bool won(const Event& e) const; // a championship's own record, or every race
     // A race's best place, and what the map shows; with kNotRun the race as never run. (The A-spec points stay with a place.)
@@ -111,10 +120,11 @@ public:
     void set_series(const Event& e, int place); // a championship's own record
     void set_won(const Event& e, bool won);     // every race of it first (and the championship won), or never run
     void win_all(bool won);
-    int score(int unit) const { return unit < 0 ? 0 : int(state().race_units[size_t(unit)] >> 16 & 0xFF); }
-    void set_score(int unit, int points);
+    int score(const RaceUnit& u) const { return int(record(u) >> 16 & 0xFF); }
+    void set_score(const RaceUnit& unit, int points);
     static constexpr int kMaxScore = 200; // a race's most
     // The prize car waits for the next visit to Gran Turismo mode (the present page's own test).
+    bool prize_eligible(const Event& e) const;
     bool prize_waiting(const Event& e) const;
     void set_prize_waiting(const Event& e, bool on);
     void all_prizes_waiting(); // of every event won
@@ -132,7 +142,7 @@ public:
         int id = 0;
         std::string how, what; // "B License", all gold; the car's name
         std::string car;       // its label ("" : a paper or a movie)
-        std::string kind, about;
+        std::string kind, about, claim;
         int paint = -1; // -1: any
         bool ending = false;
     };
@@ -140,8 +150,8 @@ public:
     bool present_given(const Present& p) const;
     void set_present_given(const Present& p, bool on);
     bool present_earned(const Present& p); // and not given
-    // The presents earned and not given, taken at once as the present page gives them (a day passes for each car); the ending's
-    // car and movie are left for the game to show. The cars got; `full`: the garage was full for some.
+    // The presents earned and not given, taken at once as the present page gives them (a day passes for each car); prize draws
+    // and the ending are left for the game to show. The cars got; `full`: the garage was full for some.
     int receive_presents(bool* full = nullptr);
     int presents_waiting(); // how many that would give
 
@@ -285,7 +295,7 @@ private:
     std::unordered_map<std::string, size_t> car_index_;
     std::vector<Extra> wheels_, wings_;
 
-    GameNatives& natives();
+    GameNatives& natives() const;
     script::Value lookup(const std::string& path);
     script::Value call(const script::Value& f, std::vector<script::Value> args = {});
     script::Value method(const script::Value& object, const std::string& name, std::vector<script::Value> args = {});
@@ -294,7 +304,8 @@ private:
     std::string hall_title(const std::string& key);
     std::string setting_label(const std::string& page, const std::string& key) const;
     std::string course_name(const std::string& label);
-    u32& unit(int i) { return state().race_units[size_t(i)]; }
+    u32 record(const RaceUnit& u) const;
+    u32& unit(const RaceUnit& u);
     void read_licenses();
     void read_events();
     void read_missions();

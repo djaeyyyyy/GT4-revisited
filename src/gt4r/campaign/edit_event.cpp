@@ -50,6 +50,7 @@ void display_disc(const Event& entry, const Resolved& campaign, db::SpecDb& db, 
     d.prize_cars = campaign.prize_cars(entry);
     const db::RaceEvents rows(db, {});
     d.limits.time_limits.resize(d.races.size());
+    const auto* source = campaign.catalog->event(entry.original);
     for (size_t i = 0; i < entry.rounds.size(); ++i) {
         const auto sec = "race" + std::to_string(i + 1);
         const auto row = rows.event(entry.rounds[i].original);
@@ -64,7 +65,8 @@ void display_disc(const Event& entry, const Resolved& campaign, db::SpecDb& db, 
         if (!entry.overrides(sec, "tire_wear") && row->bytes.size() > 0x4F) r.wear = row->bytes[0x4F] != 0;
         if (entry.overrides("field", "opponents") || entry.overrides(sec, "opponents") || (i && d.championship)) continue;
         auto& pool = d.championship ? d.field : r.opponents;
-        for (const auto& car : rows.pool(*row))
+        const auto shared = d.championship && !source->championship ? rows.event(source->rounds.front().code) : std::nullopt;
+        for (const auto& car : rows.pool(shared ? *shared : *row))
             if (!car.enemy.empty()) pool.push_back({car.enemy, u32(car.paint)});
     }
 }
@@ -115,12 +117,80 @@ EventEdit EventEdit::existing(const std::shared_ptr<Draft>& draft, const Event& 
         edit.original = entry.original;
         edit.opened = entry.def;
         display_disc(entry, campaign, db, edit.opened);
+        edit.disc_source = entry.source.starts_with("disc:");
+        if (edit.disc_source) {
+            edit.initial_rounds = edit.rounds;
+            const auto* source = campaign.catalog->event(entry.original);
+            const db::RaceEvents rows(db, {});
+            edit.new_race.laps = 0; // always save a new race's distance
+            if (const auto row = rows.event(source->rounds.front().code)) {
+                edit.new_race.cars = std::max(0, row->grid - 1);
+                edit.new_race.wear = row->bytes.size() > 0x4F && row->bytes[0x4F] != 0;
+                if (edit.opened.field.empty())
+                    for (const auto& car : rows.pool(*row))
+                        if (!car.enemy.empty()) edit.new_race.opponents.push_back({car.enemy, u32(car.paint)});
+            }
+        }
     }
     return edit;
 }
 
+void EventEdit::add_round(db::EventDefinition& event, gt3r::data::ModEventRace race) {
+    if (disc_source) {
+        race.cars = new_race.cars;
+        race.wear = new_race.wear;
+        if (event.field.empty()) race.opponents = new_race.opponents;
+        else race.opponents.clear();
+    }
+    if (create && rounds.empty() && !event.races.empty()) rounds.push_back("round1");
+    const auto stamp = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+    rounds.push_back("round_" + stamp + "_" + std::to_string(rounds.size() + 1));
+    event.races.push_back(std::move(race));
+}
+
+void EventEdit::remove_round(db::EventDefinition& event, size_t index) {
+    event.races.erase(event.races.begin() + index);
+    auto& times = event.limits.time_limits;
+    if (index < times.size()) times.erase(times.begin() + index);
+    rounds.erase(rounds.begin() + index);
+}
+
+void EventEdit::move_round(db::EventDefinition& event, size_t index, size_t to) {
+    std::swap(event.races[index], event.races[to]);
+    auto& times = event.limits.time_limits;
+    times.resize(event.races.size());
+    std::swap(times[index], times[to]);
+    std::swap(rounds[index], rounds[to]);
+}
+
+void EventEdit::set_championship(db::EventDefinition& event, bool championship) {
+    if (disc_source && championship && event.field.empty()) {
+        // Show the inherited field without writing the disc's lineup to the ZIP.
+        event.field = new_race.opponents;
+    } else if (disc_source && !championship && opened.field.empty() &&
+               std::equal(event.field.begin(), event.field.end(), new_race.opponents.begin(), new_race.opponents.end(),
+                          [](const auto& a, const auto& b) { return a.label == b.label && a.color == b.color; })) {
+        event.field.clear();
+    }
+    event.championship = championship;
+}
+
 Ini changed_fields(Ini placement, const EventEdit& edit, const db::EventDefinition& event) {
-    const auto before = Ini::parse(db::format_event(edit.opened));
+    // Compare each race to itself, even after several moves, insertions or deletions.
+    auto baseline = edit.opened;
+    if (edit.disc_source && edit.initial_rounds != edit.rounds) {
+        baseline.races.clear();
+        baseline.limits.time_limits.clear();
+        for (const auto& key : edit.rounds) {
+            const auto it = std::find(edit.initial_rounds.begin(), edit.initial_rounds.end(), key);
+            const auto i = size_t(it - edit.initial_rounds.begin());
+            baseline.races.push_back(it == edit.initial_rounds.end() ? edit.new_race : edit.opened.races[i]);
+            baseline.limits.time_limits.push_back(edit.opened.limits.time_limit(i));
+        }
+    }
+    if (edit.disc_source && event.championship && !baseline.championship && baseline.field.empty())
+        baseline.field = edit.new_race.opponents;
+    const auto before = Ini::parse(db::format_event(baseline));
     const auto after = Ini::parse(db::format_event(event));
     std::set<std::pair<std::string, std::string>> keys;
     for (const auto* doc : {&before, &after})
@@ -128,7 +198,8 @@ Ini changed_fields(Ini placement, const EventEdit& edit, const db::EventDefiniti
             for (const auto& [k, v] : s.entries) keys.emplace(s.name, k);
     std::set<std::string> pools;
     for (const auto& [sec, k] : keys) {
-        if (sec == "event" && (k == "league" || k == "championship" || k == "base")) continue;
+        if (k == "laps" && after.get(sec, "time_limit")) continue;
+        if (sec == "event" && (k == "league" || k == "base" || (k == "championship" && !edit.disc_source))) continue;
         const auto value = after.get(sec, k);
         if (value == before.get(sec, k)) continue;
         auto target = mapped_section(edit, sec);
@@ -141,7 +212,8 @@ Ini changed_fields(Ini placement, const EventEdit& edit, const db::EventDefiniti
             std::erase_if(placement.sections(), [&](const auto& s) { return s.name == sec; });
             continue;
         }
-        if (!value && (k == "start" || k == "tire_wear" || k == "catch_up" || k == "tires")) placement.remove(target, k);
+        if (!value && sec == "event" && (k == "bonus" || k == "points")) placement.remove(sec, k);
+        else if (!value && (k == "start" || k == "tire_wear" || k == "catch_up" || k == "tires")) placement.remove(target, k);
         else if (!value && k == "time_limit") {
             placement.remove(target, k);
             placement.set(target, "laps", after.get(sec, "laps").value_or("1"));
@@ -156,7 +228,8 @@ Ini changed_fields(Ini placement, const EventEdit& edit, const db::EventDefiniti
         const auto target = mapped_section(edit, pool);
         clear_pool_paints(placement, pool);
         clear_pool_paints(placement, target);
-        placement.set(target, "opponents", after.get(pool, "opponents").value_or(""));
+        if (event.championship && pool.starts_with("race")) placement.remove(target, "opponents");
+        else placement.set(target, "opponents", after.get(pool, "opponents").value_or(""));
         if (const auto* refs = after.find("liveries"))
             for (const auto& [k, v] : refs->entries)
                 if (k.starts_with(pool + ".")) placement.set("liveries", target + k.substr(pool.size()), v);
@@ -178,11 +251,24 @@ bool EventEdit::save(db::EventDefinition event, const std::optional<Bytes>& bann
     picture(banner, event.picture, "");
     picture(ticket, event.icon, "_icon");
     if (reference()) {
-        if (event.races.size() != rounds.size()) {
-            error = "A reference keeps its source rounds.";
+        if (disc_source && event.prize_cars.size() > event.prize_room()) {
+            error = "A set of single races can award one prize car. Keep one car in Prizes or use a championship.";
             return false;
         }
-        edit[placement] = changed_fields(draft->open(placement), *this, event).serialize();
+        if (event.races.empty() || event.races.size() != rounds.size() || event.races.size() > 99) {
+            error = "Expected 1 to 99 races with matching IDs.";
+            return false;
+        }
+        auto doc = changed_fields(draft->open(placement), *this, event);
+        if (disc_source && rounds != initial_rounds) {
+            doc.set("event", "rounds", join(rounds));
+            for (const auto& key : initial_rounds) {
+                if (std::find(rounds.begin(), rounds.end(), key) != rounds.end()) continue;
+                std::erase_if(doc.sections(), [&](const auto& s) { return s.name == "race:" + key; });
+                clear_pool_paints(doc, "race:" + key);
+            }
+        }
+        edit[placement] = doc.serialize();
     } else {
         auto def = Ini::parse(db::format_event(event));
         // The shared event editor handles event-wide payouts. Retain any

@@ -27,6 +27,11 @@ bool has_campaign_files(const std::string& base);
 bool has_campaign_files(const gt3r::ps2::McDir& folder);
 std::optional<CampaignStamp> campaign_stamp(const std::string& base);
 bool recover_campaign(const std::string& base);
+// Build and verify a generation in memory before committing it to the journal.
+std::string campaign_companion(const CampaignStamp& stamp, ByteSpan game, ByteSpan garage, const std::string& records);
+std::optional<std::string> decode_campaign(const std::string& companion, const campaign::Resolved& c,
+                                           ByteSpan game, ByteSpan garage, u32 key, u32 serial, std::string* why);
+bool commit_campaign(const std::string& base, ByteSpan game, ByteSpan garage, const std::string& companion);
 bool write_campaign(const std::string& base, const CampaignStamp& stamp, ByteSpan game, ByteSpan garage, const std::string& records);
 std::optional<std::string> campaign_records(const std::string& base, const campaign::Resolved& c,
                                             ByteSpan game, ByteSpan garage, u32 key, u32 serial);

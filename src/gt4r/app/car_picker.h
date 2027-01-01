@@ -41,7 +41,7 @@ public:
     struct Paint {
         std::string name;
         std::array<u8, 3> rgb{};
-        int pick = 0; // full paint index, including a hidden factory paint before the first livery
+        int pick = 0; // full paint index, including dealer-reserved paints before installed liveries
         bool custom = false;
     };
     struct Car {

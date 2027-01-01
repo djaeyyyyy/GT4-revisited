@@ -375,6 +375,7 @@ private:
                 app_ = &app;
                 app.play_campaign(launch_.campaign);
                 config.campaign = launch_.campaign;
+                config.overlays = &app.overlays;
                 config.campaign_test = launch_.test;
                 mods_seen_ = app.mods_generation();
                 if (!launch_.test && !online_start_ && !launch_.dir.empty())

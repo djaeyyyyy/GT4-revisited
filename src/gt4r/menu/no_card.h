@@ -33,10 +33,18 @@ bool matches_template(const std::string& text, const std::string& pattern);
 // The texts of a project that speak of a card, in our words (the English ones; another language keeps its own).
 void reword_card_texts(Project& project, const std::string& language);
 
+// Our notices in the game's own dialog, in the menus' language (the original speaks of a memory card there); {} is the save's
+// folder. English for a language without words.
+enum class SaveNotice { NoGame, NoOtherGame, SaveFailed, LoadFailed };
+std::string save_notice(SaveNotice what, const std::string& language, const std::string& folder = {});
+
 // Saving by itself: when the game has changed since it was last saved or loaded (the options' autosave on). Called where no
 // script is running: Prologue's pages as they change; Gran Turismo 4 when the player leaves the game or the app (its scripts
 // save it where the program does).
-void autosave(Runtime& rt);
+// `tell_failure` false: the caller tells it. False: a save was due and failed.
+bool autosave(Runtime& rt, bool tell_failure = true);
+// Save a passed GT4 test with the map as the resume point. Keep the current test open for retries.
+void autosave_license(Runtime& rt);
 // The mark of the game as a save would write it: what tells autosave whether it has changed since (set when it is saved or
 // loaded).
 u32 game_print(GameNatives& n);

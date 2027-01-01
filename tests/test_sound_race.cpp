@@ -4,6 +4,7 @@
 
 #include "test_framework.h"
 
+#include "base/config.h"
 #include "disc/core_image.h"
 #include "gt4r/audio/analysis.h"
 #include "gt4r/audio/car_sound.h"
@@ -65,6 +66,60 @@ std::shared_ptr<const course::Runway> open_road(Disc& disc, const std::string& n
 
 // The races' play list (0x438170): the enabled rows in their order, round after round; a row
 // played this round passes its turn on; a shuffled order holds every enabled row once.
+TEST(sound_mod_controls) {
+    const auto mods = test::fresh("gt4r_test_sound_controls");
+    std::filesystem::create_directory(mods / "mix");
+    CHECK(gt3r::IniDocument::parse("[mod]\nname=Mix\n[sound_effects]\nexhaust=0.5\n"
+                                   "[settings.motor]\ntype=slider\nsound=engine\nmin=0\nmax=100\ndefault=100\nvalue=25\n")
+              .save((mods / "mix/mod.ini").generic_string()));
+    gt3r::Vfs vfs(nullptr);
+    vfs.scan_mods(mods.generic_string(), nullptr);
+    auto render = [&] {
+        audio::OfflineSound out(false);
+        audio::CarSound car(vfs, out.mixer());
+        auto mix = std::make_shared<audio::RaceMix>();
+        mix->tables.params.wind_gain = 0.001f;
+        car.set_mix(mix);
+        car.load(audio::CarSoundFiles{}); // channel levels are available without sample banks
+        audio::CarSoundState state;
+        state.engine_level = state.exhaust_level = 64;
+        state.speed = 40;
+        car.update(state, audio::SoundListener{}, true);
+        return car.report();
+    };
+    const auto mix = render();
+    vfs.set_mod_enabled("mix", false);
+    const auto stock = render();
+    CHECK(stock.engine_gain > 0 && stock.exhaust_gain > 0 && stock.wind_gain > 0);
+    CHECK(mix.engine_gain == stock.engine_gain * 0.25f && mix.exhaust_gain == stock.exhaust_gain * 0.5f);
+    CHECK(mix.wind_gain == stock.wind_gain);
+    std::filesystem::remove_all(mods);
+}
+
+TEST(sound_mod_whine_on_disc) {
+    Disc* disc = test::known_gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    gt3r::Vfs vfs(&disc->volume());
+    auto render = [&](float gain) {
+        gt3r::ModInfo mod;
+        mod.sound_gains = {{"engine", 0}, {"exhaust", 0}, {"wind", 0}, {"turbine2", gain}};
+        vfs.apply_mods({mod});
+        audio::OfflineSound out(false);
+        auto library = std::make_shared<audio::SoundLibrary>(vfs);
+        audio::CarSound car(vfs, out.mixer(), &out.driver(), library);
+        CHECK(car.load("impreza_wrc_03"));
+        audio::CarSoundState in;
+        in.whine_given = true;
+        in.whine_level = 0.25f;
+        in.whine_pitch = 1;
+        out.advance(30, [&](int) { car.update(in, audio::SoundListener{}, true); });
+        return audio::measure(out.pcm).peak;
+    };
+    const int full = render(1);
+    CHECK(full > 0 && render(0) == 0);
+    CHECK(std::abs(render(0.5f) - full * 0.5f) < 0.05f * full + 2);
+}
+
 TEST(sound_race_playlist) {
     audio::RacePlaylist list = audio::RacePlaylist::in_order(8, {5, 2, 7});
     std::vector<int> got;
@@ -251,6 +306,31 @@ TEST(sound_race_views) {
     CHECK(audio::sound_view(K::Chase, true) == audio::SoundView::ChaseTarget);
     CHECK(audio::sound_view(K::Chase, false) == audio::SoundView::ChaseOther);
     CHECK(audio::sound_view(K::Other, true) == audio::SoundView::Other);
+}
+
+// An event preview runs the field live, but uses the replay cameras and levels without calling replay().
+TEST(sound_race_preview_camera) {
+    gt3r::Vfs vfs(nullptr);
+    audio::OfflineSound out(false);
+    audio::RaceSound sound(vfs, out.mixer(), out.driver(), nullptr, audio::RaceSoundTables::flat());
+    audio::RaceSoundOptions options;
+    options.effects = 64, options.replay_effects = 128;
+    options.music_on = options.replay_music_on = false;
+    sound.set_options(options);
+    const auto steps = [&](bool trackside, int n) {
+        for (int i = 0; i < n; ++i) {
+            sound.set_replay_shot(trackside);
+            sound.update(std::span<const audio::CarSoundState>{}, audio::SoundListener{}, -1);
+        }
+        return sound.master();
+    };
+    sound.begin_run(audio::RaceMusic::Race, -1, true);
+    CHECK(near(steps(true, 600), 0.45, 0.001));
+    CHECK(near(steps(false, 60), 1 - 0.55 * std::pow(59.0 / 60.0, 60), 0.001));
+    CHECK(near(steps(false, 540), 1, 0.001));
+    CHECK(near(steps(true, 600), 0.45, 0.001));
+    sound.begin_run(audio::RaceMusic::Race, -1);
+    CHECK(near(steps(false, 18), 0.5, 0.001));
 }
 
 // The course's ambience on made-up emitters.
@@ -1001,6 +1081,24 @@ TEST(sound_race_standing_start_replay) {
     sound.finish();
     const int goal = sound::stream_group(audio::race_goal_group(audio::RaceMusic::Race));
     CHECK(played.size() == 3 && played[2].first == library->stream_file(goal, 0) && near(played[2].second, table, 1e-6));
+
+    // A resumed run needs a live song without another jingle, countdown or START.
+    played.clear();
+    sound.resume_run(audio::RaceMusic::Race, false);
+    CHECK(played.size() == 1 && played.front().first == library->stream_file(racing, 16));
+    CHECK(sound.report().beeps == 6 && sound.report().starts == 2);
+    played.clear();
+    sound.resume_run(audio::RaceMusic::License, false);
+    CHECK(played.empty());
+    sound.resume_run(audio::RaceMusic::Race, true);
+    CHECK(played.empty());
+    sound.count(0);
+    CHECK(played.size() == 1 && sound.report().starts == 3);
+    played.clear();
+    o.music_on = false;
+    sound.set_options(o);
+    sound.resume_run(audio::RaceMusic::Race, false);
+    CHECK(played.empty());
 }
 
 // A recorded race of the disc's run again as its replay (the Replay Theater's, issue #558): heard with the replay's options

@@ -388,8 +388,8 @@ bool RoadGround::road_middle(float v, int road, const Vec3& near, Vec3& middle, 
     return middle_run(v, road, near, middle, width, false, 1);
 }
 
-bool RoadGround::track_middle(float v, int road, const Vec3& near, Vec3& middle, float* width, Vec3* run_left, Vec3* run_right) const {
-    return middle_run(v, road, near, middle, width, true, 4, run_left, run_right);
+bool RoadGround::track_middle(float v, int road, const Vec3& near, Vec3& middle, float* width, Vec3* run_left, Vec3* run_right, int density) const {
+    return middle_run(v, road, near, middle, width, true, density, run_left, run_right);
 }
 
 bool RoadGround::middle_run(float v, int road, const Vec3& near, Vec3& middle, float* width, bool avoid_pit, int density,

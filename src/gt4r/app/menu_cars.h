@@ -150,6 +150,8 @@ private:
     std::vector<std::unique_ptr<gt3r::render::View3D>> spare_views_;
     // A car fading in (a normal face): what the page shows behind its face, read before the car is drawn, laid back over it.
     SDL_Texture* behind_ = nullptr;
+    bool copy_page_picture(); // the pages' own picture as drawn so far into behind_; false when they have none
+    void lay_dissolve(float alpha); // that picture over the page (CarMotion::dissolve)
     std::unique_ptr<gt3r::render::View3D> view_;
     std::unique_ptr<gt3r::render::View3D> mirror_view_; // the cars' mirrored copies (`mirror`)
     Target mirror_target_; // its picture, added to the page (on phones and tablets at most 640 x 480, one sample)

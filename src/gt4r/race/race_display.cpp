@@ -21,6 +21,22 @@
 
 namespace gt4r::race {
 
+MonitorRows monitor_rows(std::span<const size_t> order, size_t followed) {
+    constexpr size_t count = MonitorRows::kCount;
+    if (order.size() <= count) return {0, order, order.size()};
+    const auto at = std::find(order.begin(), order.end(), followed);
+    const size_t index = at == order.end() ? 0 : size_t(at - order.begin());
+    constexpr size_t ahead = (count - 1) / 2;
+    const size_t first = std::min(index > ahead ? index - ahead : 0, order.size() - count);
+    return {first, order.subspan(first, count), order.size()};
+}
+
+std::string monitor_letter(int grid) {
+    if (grid < 0 || grid >= kMaxRaceCars) return {};
+    if (grid < 26) return std::string(1, char('A' + grid));
+    return {'A', char('A' + grid - 26)};
+}
+
 u32 tire_color(int t) {
     int r = 0, g = 0, b = 0;
     const int hi = 0xFC; // (the program's -4, a byte)

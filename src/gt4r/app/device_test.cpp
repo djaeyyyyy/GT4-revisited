@@ -292,9 +292,10 @@ race::ReplayEffectSettings App::effect_settings() const {
 }
 
 bool App::smaller_smoke() const {
-    if (video_.smoke_picture == settings::SmokePicture::Automatic)
-        if (const auto v = device_value("smoke_picture")) return *v == "smaller";
-    return settings::smaller_smoke(video_.smoke_picture, gt3r::platform::is_mobile());
+    // During the device test, measure the trial even if the player normally forces one mode.
+    const auto setting = device_testing() ? settings::SmokePicture::Automatic : video_.smoke_picture;
+    if (setting != settings::SmokePicture::Automatic) return settings::smaller_smoke(setting);
+    return settings::smaller_smoke(setting, device_value("smoke_picture").value_or(""));
 }
 
 void App::apply_msaa(int samples) {

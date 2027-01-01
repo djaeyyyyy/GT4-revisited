@@ -175,6 +175,30 @@ bool matches_template(const std::string& text, const std::string& pattern) {
     }
 }
 
+std::string save_notice(SaveNotice what, const std::string& language, const std::string& folder) {
+    struct Words {
+        const char *language, *text[4]; // by SaveNotice
+    };
+    static constexpr Words kWords[] = {
+        {"", {"There is no saved game yet.", "There is no other saved game.", "The game could not be saved in\n{}\nCheck that the folder can be written in.",
+              "The saved game could not be read:\n{}"}},
+        {"ES", {"Aún no hay ninguna partida guardada.", "No hay ninguna otra partida guardada.",
+                "No se ha podido guardar la partida en\n{}\nComprueba que se pueda escribir en la carpeta.", "No se ha podido leer la partida guardada:\n{}"}},
+        {"FR", {"Il n'y a pas encore de partie sauvegardée.", "Il n'y a pas d'autre partie sauvegardée.",
+                "La partie n'a pas pu être sauvegardée dans\n{}\nVérifiez que l'écriture dans ce dossier est autorisée.", "La partie sauvegardée n'a pas pu être lue :\n{}"}},
+        {"DE", {"Es gibt noch keinen gespeicherten Spielstand.", "Es gibt keinen anderen gespeicherten Spielstand.",
+                "Das Spiel konnte nicht gespeichert werden in\n{}\nBitte prüfen, ob in den Ordner geschrieben werden kann.", "Der Spielstand konnte nicht gelesen werden:\n{}"}},
+        {"IT", {"Non c'è ancora nessuna partita salvata.", "Non c'è nessun'altra partita salvata.",
+                "Impossibile salvare la partita in\n{}\nControlla che si possa scrivere nella cartella.", "Impossibile leggere la partita salvata:\n{}"}},
+    };
+    const Words* w = &kWords[0];
+    for (const Words& k : kWords)
+        if (language == k.language) w = &k;
+    std::string text = w->text[int(what)];
+    if (const size_t at = text.find("{}"); at != std::string::npos) text.replace(at, 2, folder);
+    return text;
+}
+
 std::optional<CardAnswer> card_answer(Runtime& rt, const std::string& message) {
     if (rt.config().console_card) return std::nullopt;
     const std::shared_ptr<GameNatives> n = natives_of(rt);
@@ -186,13 +210,13 @@ std::optional<CardAnswer> card_answer(Runtime& rt, const std::string& message) {
         const std::string folder = n ? folded(n->card().folder()) : std::string();
         switch (r.what) {
         case Do::Answer: break;
-        case Do::NoGame: a.shown = "There is no saved game yet."; break;
-        case Do::NoOtherGame: a.shown = "There is no other saved game."; break;
+        case Do::NoGame: a.shown = save_notice(SaveNotice::NoGame, rt.language()); break;
+        case Do::NoOtherGame: a.shown = save_notice(SaveNotice::NoOtherGame, rt.language()); break;
         case Do::SaveFailed:
-            if (n && !n->save_failure_told) n->save_failure_told = true, a.shown = "The game could not be saved in\n" + folder + "\nCheck that the folder can be written in.";
+            if (n && !n->save_failure_told) n->save_failure_told = true, a.shown = save_notice(SaveNotice::SaveFailed, rt.language(), folder);
             break;
         case Do::LoadFailed:
-            if (n && !n->load_failure_told) n->load_failure_told = true, a.shown = "The saved game could not be read:\n" + folder;
+            if (n && !n->load_failure_told) n->load_failure_told = true, a.shown = save_notice(SaveNotice::LoadFailed, rt.language(), folder);
             break;
         }
         rt.note("answered: " + std::string(r.key));
@@ -249,7 +273,7 @@ bool load_saved_game(Runtime& rt) {
     if (n->card().exists() != 0) return false;
     if (n->load_game() == save::Result::Ok) return true;
     n->load_failure_told = true;
-    tell(rt, "The saved game could not be read:\n" + folded(n->card().folder()));
+    tell(rt, save_notice(SaveNotice::LoadFailed, rt.language(), folded(n->card().folder())));
     return false;
 }
 
@@ -263,33 +287,33 @@ std::string save_game_now(Runtime& rt) {
     return {};
 }
 
-void autosave(Runtime& rt) {
+static bool save_if_changed(Runtime& rt, bool tell_failure, bool license) {
     const std::shared_ptr<GameNatives> n = natives_of(rt);
-    if (!n || rt.config().console_card || rt.data_dir().empty()) return;
+    if (!n || rt.config().console_card || rt.data_dir().empty()) return true;
     GameState& s = n->state();
     const bool prologue = rt.is_prologue();
     // (Gran Turismo 4: a game loaded or made, its options' Autosave on; Prologue has no new game's page: its first progress makes
     // the game.)
     if (prologue) {
-        if (!n->checked) return;
+        if (!n->checked) return true;
     } else {
         const auto option = s.options.find("auto_save");
-        if (!s.valid_game_data || n->card().exists() != 0 || (option != s.options.end() && std::holds_alternative<int>(option->second) && std::get<int>(option->second) == 0)) return;
+        if (!s.valid_game_data || n->card().exists() != 0 || (option != s.options.end() && std::holds_alternative<int>(option->second) && std::get<int>(option->second) == 0)) return true;
     }
     // Not while a championship runs (the original saves on the map only, which a running championship reaches only by leaving
     // it: then it is kept, 0x119BD8): such a save would hold the series' page with no series and no menu stack.
-    if (!prologue && !s.series.label.empty() && !s.suspended) return;
+    if (!prologue && !s.series.label.empty() && !s.suspended) return true;
     // Nor while a race's own menus run (an event's, a free run's: the quick- projects): the menus' place is then the race's,
     // the stack and page Gran Turismo mode keeps to come back to, and a game loaded from it opens a page with nothing on it.
     // The map after the race saves it.
-    if (s.during_quick_menu || (rt.project() && rt.project()->name().rfind("quick", 0) == 0)) return;
+    if (!license && (s.during_quick_menu || (rt.project() && rt.project()->name().rfind("quick", 0) == 0))) return true;
     const u32 now = game_print(*n);
     if (!n->saved_print) { // the game as it was loaded (or a disc just started)
         n->saved_print = now;
-        return;
+        return true;
     }
-    if (now == n->saved_print) return;
-    n->saved_print = now; // (told once however it goes)
+    if (now == n->saved_print) return true;
+    if (!license) n->saved_print = now; // (told once however it goes)
     const auto before = std::chrono::steady_clock::now();
     // (The game's own need to save stays as it was: the map's save after a race (TopRoot's checkAutoSave, isNeedSave) still
     // runs and names the map as the menus' place, as the original's only save there does.)
@@ -298,11 +322,50 @@ void autosave(Runtime& rt) {
     s.need_save = need_save;
     rt.note("autosave: " + std::string(save::result_name(r)) + ", " +
             std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before).count()) + " ms");
-    if (r == save::Result::Ok) n->save_failure_told = false;
-    else if (!n->save_failure_told) {
+    if (r == save::Result::Ok) {
+        n->save_failure_told = false;
+        // A write advances the garage serial. Compare the next checkpoint with the saved state.
+        if (license) n->saved_print = game_print(*n);
+    } else if (tell_failure && !n->save_failure_told) {
         n->save_failure_told = true;
-        tell(rt, "The game could not be saved in\n" + folded(n->card().folder()) + "\nCheck that the folder can be written in.");
+        tell(rt, save_notice(SaveNotice::SaveFailed, rt.language(), folded(n->card().folder())));
     }
+    return r == save::Result::Ok;
+}
+
+bool autosave(Runtime& rt, bool tell_failure) { return save_if_changed(rt, tell_failure, false); }
+
+void autosave_license(Runtime& rt) {
+    const auto n = natives_of(rt);
+    if (!n || rt.is_prologue()) return;
+    GameState& s = n->state();
+    if (s.major_menu_project != "gtmode" || !s.race_session.license_open || s.race_session.license_day.type != 4) return;
+
+    // A reload ends the sequence on the map, including its one diary day. A live retry
+    // still belongs to that same day. Restore the session even if writing fails.
+    struct Restore {
+        GameState& s;
+        GameState::RaceSession session = s.race_session;
+        std::deque<DayEvent> diary = s.diary;
+        u32 today = s.today;
+        bool need_save = s.need_save;
+        std::string page = std::exchange(s.major_menu_page, "TopRoot");
+        std::string widget = std::exchange(s.major_menu_widget, {});
+        int depth = std::exchange(s.saved_menu_depth, -1);
+        Bytes stack = std::exchange(s.saved_menu_stack, {});
+        ~Restore() {
+            s.race_session = std::move(session);
+            s.diary = std::move(diary);
+            s.today = today;
+            s.need_save = need_save;
+            s.major_menu_page = std::move(page);
+            s.major_menu_widget = std::move(widget);
+            s.saved_menu_depth = depth;
+            s.saved_menu_stack = std::move(stack);
+        }
+    } restore{s};
+    s.end_race_sequence();
+    save_if_changed(rt, true, true);
 }
 
 std::optional<ActiveSaveHandle> active_save_handle(Runtime& rt, const std::string& card_id) {

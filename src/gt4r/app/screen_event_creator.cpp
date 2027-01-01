@@ -265,6 +265,7 @@ private:
         PageRows rows;
         int save_row = -1, first_opponent = 0, lineup_row = -1;
         size_t prize_preview = 0;
+        std::vector<std::string> round_ids; // undo a move or insertion along with the race settings
         std::optional<db::EventDefinition> opened; // the event as an editing page found it
         explicit PageState(Page k = Page::List, int r = -1, int e = -1) : kind(k), race(r), entry(e) {}
     };
@@ -495,8 +496,12 @@ private:
         if (campaign_) {
             r.info("Hall", destination(ed_.league));
         } else build_destination(r);
-        if (campaign_ && campaign_->reference()) r.info("Format", ed_.championship ? "Championship" : "Single races");
-        else r.choice("Format", {"Single races", "Championship"}, ed_.championship ? 1 : 0, [this](size_t i) { ed_.championship = i == 1, dirty_ = true; });
+        if (campaign_ && !campaign_->can_restructure()) r.info("Format", ed_.championship ? "Championship" : "Single races");
+        else r.choice("Format", {"Single races", "Championship"}, ed_.championship ? 1 : 0, [this](size_t i) {
+            if (campaign_) campaign_->set_championship(ed_, i == 1);
+            else ed_.championship = i == 1;
+            dirty_ = true;
+        });
         build_event_settings(r);
     }
 
@@ -545,14 +550,16 @@ private:
             r.action("Race " + std::to_string(k + 1), course_name(race.course) + ", " + length + (own ? ", custom lineup" : ""),
                      "Edit track, race length and opponents", [this, k] { open(Page::Race, int(k)); });
         }
-        if ((!campaign_ || !campaign_->reference()) && int(ed_.races.size()) < (campaign_ ? 99 : ModEventDef::kMaxRaces))
+        if ((!campaign_ || campaign_->can_restructure()) && int(ed_.races.size()) < (campaign_ ? 99 : ModEventDef::kMaxRaces))
             r.action("Add a race", "", "up to " + std::to_string(campaign_ ? 99 : ModEventDef::kMaxRaces), [this] {
                 go_ = [this] {
                     ModEventRace race;
                     race.course = ed_.races.empty() ? courses_.front().label : ed_.races.back().course;
                     race.laps = ed_.races.empty() ? 3 : ed_.races.back().laps;
                     open_now(Page::Race, int(ed_.races.size()));
-                    ed_.races.push_back(race), dirty_ = true;
+                    if (campaign_) campaign_->add_round(ed_, race);
+                    else ed_.races.push_back(race);
+                    dirty_ = true;
                 };
             });
         if (campaign_) return campaign_actions(r);
@@ -645,13 +652,27 @@ private:
         }
         r.heading("");
         put_back_row(r);
-        if (campaign_ && campaign_->reference()) return;
+        if (campaign_ && !campaign_->can_restructure()) return;
+        if (campaign_ && ed_.races.size() > 1) {
+            const auto move = [this, k](int to) {
+                go_ = [this, k, to] {
+                    campaign_->move_round(ed_, size_t(k), size_t(to));
+                    pages_.back().race = to;
+                    dirty_ = true;
+                };
+            };
+            if (k > 0) r.action("Move race up", "", "Move before the previous race", [=] { move(k - 1); });
+            if (size_t(k + 1) < ed_.races.size()) r.action("Move race down", "", "Move after the next race", [=] { move(k + 1); });
+        }
         r.action("Remove race", "", "remove", [this, k] {
             if (ed_.races.size() <= 1) return void(note_ = "An event needs at least one race.");
             question_.ask("Remove race?", {ed_.title, course_name(ed_.races[size_t(k)].course)}, "Remove", "Cancel", [this, k] {
-                ed_.races.erase(ed_.races.begin() + k), dirty_ = true;
-                if (campaign_ && size_t(k) < campaign_->rounds.size()) campaign_->rounds.erase(campaign_->rounds.begin() + k);
-                if (size_t(k) < ed_.limits.time_limits.size()) ed_.limits.time_limits.erase(ed_.limits.time_limits.begin() + k);
+                if (campaign_) campaign_->remove_round(ed_, size_t(k));
+                else {
+                    ed_.races.erase(ed_.races.begin() + k);
+                    if (size_t(k) < ed_.limits.time_limits.size()) ed_.limits.time_limits.erase(ed_.limits.time_limits.begin() + k);
+                }
+                dirty_ = true;
                 pages_.pop_back();
             });
         });
@@ -827,9 +848,13 @@ private:
                 }));
             };
         };
-        const bool several = ed_.prize_cars.size() > 1 && room > 1;
+        // After changing format, let the author choose which prize to keep.
+        const bool excess = campaign_ && campaign_->disc_source && ed_.prize_cars.size() > room;
+        if (excess) r.info("Single races", "Keep one prize car");
+        const bool several = ed_.prize_cars.size() > 1 && (room > 1 || excess);
         pages_.back().prize_preview = 0;
-        for (size_t i = 0; i < std::min(ed_.prize_cars.size(), room); ++i) {
+        const auto visible = excess ? ed_.prize_cars.size() : std::min(ed_.prize_cars.size(), room);
+        for (size_t i = 0; i < visible; ++i) {
             const auto row = int(r.rows.size());
             if (r.selected == row || r.selected == row + 1) pages_.back().prize_preview = i;
             const ModEventPrize& prize = ed_.prize_cars[i];
@@ -981,6 +1006,7 @@ private:
         r.action("Undo changes on this page", "", "Restore settings and go back", [this] {
             go_ = [this] {
                 if (pages_.back().opened) ed_ = *pages_.back().opened, dirty_ = true;
+                if (campaign_ && pages_.back().kind == Page::Race) campaign_->rounds = pages_.back().round_ids;
                 pages_.pop_back();
             };
         });
@@ -1154,6 +1180,7 @@ private:
     void open_now(Page kind, int race = -1, int entry = -1) {
         PageState p(kind, race, entry);
         if (kind != Page::Event && kind != Page::Lineups) p.opened = ed_;
+        if (campaign_ && kind == Page::Race) p.round_ids = campaign_->rounds;
         pages_.push_back(std::move(p));
         details_.jump(0), note_.clear();
     }

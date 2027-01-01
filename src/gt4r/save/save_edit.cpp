@@ -1,5 +1,6 @@
 #include "gt4r/save/save_edit.h"
 
+#include "gt4r/campaign/campaign.h"
 #include "gt4r/save/campaign_files.h"
 #include "gt4r/save/card_image.h"
 #include "gt4r/save/codec.h"
@@ -172,7 +173,7 @@ std::optional<EditPlace> edit_place(const std::string& path, const std::string& 
         set_why(why, "There is no such file.");
         return std::nullopt;
     }
-    if (p.filename() == name) return EditPlace{EditPlace::Kind::Folder, p.parent_path().string()};
+    if (p.filename() == name || p.filename() == name + ".campaign") return EditPlace{EditPlace::Kind::Folder, p.parent_path().string()};
     if (const std::optional<Bytes> b = read_file(p); b && is_card_image(*b)) {
         try {
             for (const gt3r::ps2::McDir& d : gt3r::ps2::read_card(*b))
@@ -191,12 +192,19 @@ std::optional<EditPlace> edit_place(const std::string& path, const std::string& 
 constexpr const char* kEarlierJapan =
     "This saved game was written by an earlier build in another format: load it in the game and save once to bring it up to date.";
 
-std::optional<EditFiles> read_files(const EditPlace& place, const std::string& product, std::string* why) {
+static std::optional<EditFiles> read_document(const EditPlace& place, const std::string& product, bool campaign, std::string* why) {
     const std::string name = game_folder_name(product);
     const bool prologue = is_prologue_product(product);
     EditFiles out;
+    if (campaign && (prologue || place.kind != EditPlace::Kind::Folder))
+        return set_why(why, "Campaigns need a GT4 save folder."), std::nullopt;
     if (place.kind == EditPlace::Kind::Folder) {
-        if (has_campaign_files((fs::path(place.path) / name).string())) return set_why(why, kCampaign), std::nullopt;
+        const auto base = (fs::path(place.path) / name).string();
+        if (campaign) {
+            if (!recover_campaign(base)) return set_why(why, "The interrupted campaign save could not be recovered."), std::nullopt;
+            out.companion = host::read_text(base + ".campaign").value_or("");
+            if (out.companion.empty()) return set_why(why, "Campaign progress is missing. Restore the complete save folder."), std::nullopt;
+        } else if (has_campaign_files(base)) return set_why(why, kCampaign), std::nullopt;
         const std::optional<Bytes> game = read_file(fs::path(place.path) / name);
         const std::optional<Bytes> garage = prologue ? Bytes{} : read_file(fs::path(place.path) / "garage");
         if (!game) return set_why(why, "The save's file " + name + " cannot be read."), std::nullopt;
@@ -226,9 +234,14 @@ std::optional<EditFiles> read_files(const EditPlace& place, const std::string& p
     return set_why(why, "The card holds no " + name + "."), std::nullopt;
 }
 
+std::optional<EditFiles> read_files(const EditPlace& place, const std::string& product, std::string* why) {
+    return read_document(place, product, false, why);
+}
+
 bool write_files(const EditPlace& place, const std::string& product, const EditFiles& files, std::string* why) {
     const std::string name = game_folder_name(product);
     const bool prologue = is_prologue_product(product);
+    if (!files.companion.empty()) return set_why(why, kCampaign);
     if (place.kind == EditPlace::Kind::Folder) {
         if (has_campaign_files((fs::path(place.path) / name).string())) return set_why(why, kCampaign);
         // As the program saves: the garage first, then the game data.
@@ -248,6 +261,9 @@ bool write_files(const EditPlace& place, const std::string& product, const EditF
 bool SaveDocument::decode(std::string* why) {
     prologue_ = is_prologue_product(product_);
     loaded_ = GameState();
+    if (codes_.campaign) {
+        if (prologue_ || !codes_.campaign->catalog || !codes_.campaign->playable()) return set_why(why, "This campaign is unavailable.");
+    } else if (!files_.companion.empty()) return set_why(why, kCampaign);
     if (prologue_) {
         if (!read_prologue(files_.game, loaded_)) return set_why(why, "This is not a whole saved game of Gran Turismo 4 Prologue.");
         payload_ = files_.game;
@@ -266,13 +282,19 @@ bool SaveDocument::decode(std::string* why) {
     if (get32(h + 0x38) != loaded_.garage_key || (get32(h + 0x2C) != loaded_.garage_serial && get32(h + 0x30) != loaded_.garage_serial))
         return set_why(why, "The garage file belongs to another saved game.");
     loaded_.money = s64(u64(get32(h)) << 32 | get32(h + 4));
+    if (codes_.campaign) {
+        const auto records = decode_campaign(files_.companion, *codes_.campaign, files_.game, files_.garage, loaded_.garage_key, loaded_.garage_serial, why);
+        if (!records) return false;
+        if (!restore_mod_records(loaded_, codes_, *records)) return set_why(why, "The campaign records are damaged.");
+    }
     const size_t slot_bytes = garage_slot(files_.garage.size());
     for (int i : wanted) {
         menu::GarageEntry& e = loaded_.garage[size_t(i)];
         const size_t at = kHeader + size_t(i) * slot_bytes;
         if (const std::optional<Bytes> rec = decode_slot(ByteSpan(files_.garage.data() + at, slot_bytes), loaded_.garage_key, u32(i))) {
             e.record = record_of_slot(*rec);
-        }
+            if (codes_.campaign) e.refresh_livery();
+        } else if (codes_.campaign) return set_why(why, "A car in the campaign garage could not be read.");
     }
     return true;
 }
@@ -286,7 +308,7 @@ std::optional<SaveDocument> SaveDocument::from_files(EditFiles files, const Code
 }
 
 std::optional<SaveDocument> SaveDocument::open(const EditPlace& place, const Codes& codes, const std::string& product, std::string* why) {
-    std::optional<EditFiles> files = read_files(place, product, why);
+    std::optional<EditFiles> files = read_document(place, product, bool(codes.campaign), why);
     if (!files) return std::nullopt;
     std::optional<SaveDocument> d = from_files(std::move(*files), codes, product, why);
     if (d) d->place_ = place;
@@ -294,11 +316,9 @@ std::optional<SaveDocument> SaveDocument::open(const EditPlace& place, const Cod
 }
 
 bool SaveDocument::reload(std::string* why) {
-    std::optional<EditFiles> files = read_files(place_, product_, why);
-    if (!files) return false;
-    std::optional<SaveDocument> d = from_files(std::move(*files), codes_, product_, why);
+    auto d = open(place_, codes_, product_, why);
     if (!d) return false;
-    d->place_ = place_, d->backup_ = backup_;
+    d->backup_ = backup_;
     *this = std::move(*d);
     return true;
 }
@@ -321,6 +341,7 @@ bool SaveDocument::changed() const {
     if (changed_payload() != payload_) return true;
     if (prologue_) return false;
     if (state.money != loaded_.money) return true;
+    if (codes_.campaign && mod_records(state, codes_) != mod_records(loaded_, codes_)) return true;
     for (size_t i = 0; i < state.garage.size(); ++i) {
         if (!state.garage[i].record || int(i) == state.riding_car) continue;
         if (i >= loaded_.garage.size() || !loaded_.garage[i].record || loaded_.garage[i].record->bytes != state.garage[i].record->bytes) return true;
@@ -365,10 +386,17 @@ std::optional<EditFiles> SaveDocument::files(std::string* why) const {
         const Bytes slot = encode_slot(record, loaded_.garage_key, u32(i), clock_word(), coding_of_product(product_));
         std::memcpy(out.garage.data() + at, slot.data(), slot_bytes);
     }
+    if (const auto& c = codes_.campaign) {
+        const CampaignStamp stamp{c->catalog->disc.key, c->manifest.id, c->manifest.name, c->fingerprint, c->manifest.save_version,
+                                  state.garage_key, state.garage_serial, bool(state.suspended)};
+        out.companion = campaign_companion(stamp, out.game, out.garage, mod_records(state, codes_));
+    }
     // Read back as the program reads them: the same state.
     std::string inner;
     const std::optional<SaveDocument> back = from_files(out, codes_, product_, &inner);
     if (!back) return set_why(why, "the changed save did not read back: " + inner), std::nullopt;
+    if (codes_.campaign && mod_records(back->state, codes_) != mod_records(state, codes_))
+        return set_why(why, "the campaign progress did not read back the same"), std::nullopt;
     if (back->payload_ != payload || back->state.money != state.money) return set_why(why, "the changed save did not read back the same"), std::nullopt;
     for (size_t i = 0; i < state.garage.size(); ++i) {
         const menu::GarageEntry& e = state.garage[i];
@@ -387,12 +415,12 @@ SaveDocument::Written SaveDocument::write(const std::string& backups) {
         return r;
     }
     std::string why;
-    const std::optional<EditFiles> now = read_files(place_, product_, &why);
+    const std::optional<EditFiles> now = read_document(place_, product_, bool(codes_.campaign), &why);
     if (!now) {
         r.message = why;
         return r;
     }
-    if (now->game != files_.game || now->garage != files_.garage) {
+    if (*now != files_) {
         r.message = "The save has changed since it was opened here (the game wrote it). Nothing was written.";
         return r;
     }
@@ -416,15 +444,27 @@ SaveDocument::Written SaveDocument::write(const std::string& backups) {
         backup_ = to.string();
     }
     r.backup = backup_;
-    if (!write_files(place_, product_, *out, &why)) {
+    if (codes_.campaign) {
+        // A failed publication may already have a complete journal. Keep it
+        // for recovery instead of rolling back individual files.
+        const auto base = (fs::path(place_.path) / game_folder_name(product_)).string();
+        if (!commit_campaign(base, out->game, out->garage, out->companion)) {
+            r.message = "Could not finish writing the campaign. Reopen the slot to recover any pending save.";
+            return r;
+        }
+    } else if (!write_files(place_, product_, *out, &why)) {
         // (Each file is the old one or the new one: put back what was.)
         std::string ignored;
         write_files(place_, product_, files_, &ignored);
         r.message = "The save was not written: " + why + ".";
         return r;
     }
-    const std::optional<EditFiles> back = read_files(place_, product_, &why);
-    if (!back || back->game != out->game || back->garage != out->garage) {
+    const std::optional<EditFiles> back = read_document(place_, product_, bool(codes_.campaign), &why);
+    if (!back || *back != *out) {
+        if (codes_.campaign) {
+            r.message = "Could not verify the saved campaign. Check the complete slot before continuing.";
+            return r;
+        }
         std::string ignored;
         write_files(place_, product_, files_, &ignored);
         r.message = "The save did not read back as written. The files were put back as they were.";

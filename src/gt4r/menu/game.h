@@ -210,6 +210,7 @@ struct GarageEntry {
     CarRecord saved_record() const;
     void refresh_livery();
     bool missing() const { return missing_code != ~u64(0) && !used && car.empty(); }
+    bool occupied() const { return used || missing(); }
 };
 
 // A day of the calendar's diary (16 bytes; save.md "The calendar"): what was done that day.
@@ -318,6 +319,11 @@ struct GameState {
     u32 garage_key = 0, garage_serial = 0;
     std::array<s32, 4> garage_kept{}; // the four words after the key (not named)
     int garage_count() const;
+    int garage_slots_used() const; // Includes places reserved for temporarily unavailable cars.
+    bool garage_full() const { return garage.size() >= kGarageSize && garage_slots_used() >= int(kGarageSize); }
+    bool championship_in_progress() const { return suspended || !series.label.empty(); }
+    // Exchange the car being driven in place. The caller owns confirmation and persistence.
+    bool exchange_car(int slot, std::string_view expected, GarageEntry replacement, s64 price);
     int add_car(GarageEntry e); // the first free place; -1 when full
     static constexpr size_t kGarageSize = 1000;
 

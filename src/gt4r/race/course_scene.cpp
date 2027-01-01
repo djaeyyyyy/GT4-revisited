@@ -238,7 +238,7 @@ std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx
 }
 
 CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const std::string& name, int section)
-    : data_(course_file.begin(), course_file.end()), file_(course::CourseFile::parse(data_)) {
+    : data_(course_file.begin(), course_file.end()), file_(course::CourseFile::parse(data_)), gpu_(ctx) {
     const ByteSpan env = file_.section(data_, course::kSlotEnv);
     env_ = gt3r::race::SunParams::from_env0(env);
     color_scale_ = course::scenery_color_scale(env);
@@ -410,6 +410,48 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
 }
 
 CourseScene::~CourseScene() = default;
+
+gt3r::race::RoadSunMap road_sun_map(const course::Runway& road) {
+    if (road.gtrw) return gt3r::race::road_sun_map(*road.gtrw); // Prologue
+    if (!road.lamps.empty() || road.triangles.empty()) return {};
+
+    // RNW4 uses one vertex table and 16-bit triangle indices. As in Runway::light_at,
+    // b is direct sunlight. Expand it to GTRW's 16-bit A, leaving sky and lamp data out.
+    gt3r::course::Road source;
+    auto& segment = source.segments.emplace_back();
+    segment.vertices.reserve(road.vertices.size());
+    segment.vertex_attrs.reserve(road.vertices.size());
+    for (const auto& v : road.vertices) {
+        segment.vertices.push_back({v.pos.x, v.pos.y, v.pos.z});
+        segment.vertex_attrs.push_back(u32(v.b) * 257);
+    }
+    segment.triangles.reserve(road.triangles.size());
+    for (const auto& t : road.triangles) segment.triangles.push_back({t.v[0], t.v[1], t.v[2]});
+    // The longest tracks (Nürburgring, La Sarthe) need coarser samples.
+    return gt3r::race::road_sun_map(source, 4);
+}
+
+void CourseScene::apply_road_sun(render::CinemaOptions& c) {
+    if (!c.tier3 || c.night_course || c.wet_road) return;
+    // Scenes can be built on a worker before the view's lighting mode is known.
+    // Upload on the first eligible view and reuse across cameras and retries.
+    if (!road_sun_tried_) {
+        road_sun_tried_ = true;
+        const Uint64 start = SDL_GetTicksNS();
+        const auto map = road_sun_map(road_);
+        if (!map.rgba.empty() && road_sun_.create(nullptr, &gpu_, map.width, map.height, map.rgba.data())) {
+            road_sun_x_ = map.x;
+            road_sun_z_ = map.z;
+            road_sun_scale_ = 1.0f / float(map.metres_per_texel);
+            LOG_INFO("Road shade: %dx%d at %d m per texel in %.2f ms", map.width, map.height,
+                     map.metres_per_texel, double(SDL_GetTicksNS() - start) / 1e6);
+        }
+    }
+    c.road_sun = road_sun_.gpu();
+    c.road_sun_x = road_sun_x_;
+    c.road_sun_z = road_sun_z_;
+    c.road_sun_scale = road_sun_scale_;
+}
 
 void CourseScene::load_driving_line(render::GpuContext& ctx, ByteSpan set, const std::string& name) {
     line_ = build_set(ctx, set, name, false, false), line_in_mirror_ = false;

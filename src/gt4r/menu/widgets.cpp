@@ -259,6 +259,11 @@ void LiveWidget::append(const std::shared_ptr<LiveWidget>& child, const LiveWidg
         at = std::find_if(children.begin(), children.end(), [&](const auto& c) { return c.get() == before; });
     // A select box's rows are all the size of the first one it is given (the program's 0x2DB8B8).
     if (is_select_box(*this) && child->is_composite()) {
+        // A custom event can put the hall's tall ticket among compact ones, in either order.
+        child->ticket_h = 0;
+        if (const auto ticket = child->child("Ticket"))
+            if (const auto* root = page(); root && root->name == "EventHallRoot")
+                child->ticket_h = ticket->get("h").as_float();
         bool first = true;
         for (const auto& c : children) first = first && !c->is_composite();
         if (first)
@@ -277,6 +282,7 @@ void LiveWidget::remove(const std::shared_ptr<LiveWidget>& child) {
 }
 
 void LiveWidget::remove_children() {
+    select_total = 0;
     for (const auto& c : children) {
         const auto it = members.find(c->name);
         if (it != members.end() && it->second->value.p == c) members.erase(it);

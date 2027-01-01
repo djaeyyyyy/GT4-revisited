@@ -5,20 +5,29 @@
 
 #include "gt4r/race/strobe.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace gt4r::race {
 
+// The disc's own words for the page, in the menus' language (Spanish, French, German and Italian); empty: it has none.
+struct DiscWords {
+    std::string cancel;  // the menus' CANCEL (projects/cursor)
+    std::string replace; // "Overwrite save", asked (projects/memcard)
+};
+DiscWords read_disc_words(const std::function<std::optional<Bytes>(const std::string&)>& read, const std::string& language);
+
 // The pause movie with the row and its page, whose OK calls EXIT_MENU("suspend") and whose CANCEL goes back to the menu.
 // `question` is the page's text. Nothing when the movie is not laid out as the discs' are.
-std::optional<StrobeMovie> with_suspend_row(const StrobeMovie& pause, const std::string& question, std::string_view language = {});
+std::optional<StrobeMovie> with_suspend_row(const StrobeMovie& pause, const std::string& question, std::string_view language = {}, const DiscWords& disc = {});
 
 // The page's questions: an empty place, and another race's suspension in it.
 inline constexpr const char* kSuspendQuestion = "Suspend and Exit?";
 inline constexpr const char* kReplaceQuestion = "Replace saved race?";
-// The row's and the page's words in a disc's language ("JP"), which its own table (rtext/race<language>.rt2) does not have;
+// The row's and the page's words in a disc's language ("JP") that are ours: no game of the series suspends a race, so no
+// table of the disc has a word for it;
 // null: as they are.
 const char* suspend_word(std::string_view language, std::string_view key);
 

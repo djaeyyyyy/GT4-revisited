@@ -133,7 +133,9 @@ bool fits(const LiveWidget& box) {
         return pitch * float(box.list_items.size()) <= extent + 0.5f;
     }
     const float pitch = (vertical ? box.item_h : box.item_w) + box.data.number("spacing");
-    return pitch * float(rows_of(box).size()) <= extent + 0.5f;
+    const auto rows = rows_of(box);
+    if (vertical && !rows.empty() && rows.front()->ticket_h > 0) return box.select_total <= extent + 0.5f;
+    return pitch * float(rows.size()) <= extent + 0.5f;
 }
 
 // The focus on `w` as a move of the pad's makes it: the page's navigate sound.
@@ -238,8 +240,11 @@ float pitch_of(const LiveWidget& box) {
     float item = vertical ? box.item_h : box.item_w;
     if (is_select_box(box)) {
         const std::vector<W> rows = rows_of(box);
-        if (!rows.empty())
-            if (const std::optional<Rect> g = rows[0]->data.rect("geometry")) item = vertical ? g->h : g->w;
+        if (!rows.empty()) {
+            const auto& selected = rows[size_t(std::clamp(box.index(), 0, int(rows.size()) - 1))];
+            if (vertical && selected->ticket_h > 0) item = selected->ticket_h;
+            else if (const auto g = rows.front()->data.rect("geometry")) item = vertical ? g->h : g->w;
+        }
     }
     return std::max(item + box.data.number("spacing"), 8.0f);
 }

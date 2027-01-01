@@ -150,6 +150,36 @@ TEST(menu_select_box_places_rows) {
     CHECK(!(bar->state & menu::kFocus) && active(*bar, 2) && !active(*bar, 3));
 }
 
+// The hall script appends tickets from two templates. The taller one can also come first.
+TEST(menu_select_box_mixed_event_tickets) {
+    menu::Runtime rt(no_files());
+    const auto top = rt.start_layout(menu::parse_layout(std::string_view(kLayout)))->child("Top");
+    top->rename("EventHallRoot");
+    const auto scroll = top->child("Scroll"), box = scroll->child("Box");
+    box->remove_children();
+    box->set_property("alignment", Value::integer(2));
+    box->set_property("spacing", Value::integer(2));
+    for (int h : {22, 12, 22}) {
+        auto row = top->child("Left")->copy();
+        row->set_property("h", Value::integer(h));
+        auto ticket = row->copy();
+        ticket->rename("Ticket");
+        row->append(ticket);
+        box->append(row);
+    }
+    rt.open_page(top, true);
+    const auto& rows = box->children;
+    CHECK(rows[0]->get("y").as_float() == 0 && rows[1]->get("y").as_float() == 24 && rows[2]->get("y").as_float() == 38);
+    box->set("index", Value::integer(1));
+    CHECK(rows[1]->get("h").as_float() == 12 && rows[1]->get("y").as_float() == 12); // centered in 36
+    box->set("index", Value::integer(2));
+    rt.update();
+    CHECK(rows[2]->get("y").as_float() == 14 && !(scroll->child("inc_arrow")->state & menu::kActive));
+    box->set("index", Value::integer(0));
+    rt.update();
+    CHECK(box->scroll == 0 && (scroll->child("inc_arrow")->state & menu::kActive));
+}
+
 // The event thread: a key goes to the focused widget and up its parents; a handler that waits
 // holds the thread; a dialog's own event loop lets events through until it is left.
 TEST(menu_event_thread_waits_and_nests) {

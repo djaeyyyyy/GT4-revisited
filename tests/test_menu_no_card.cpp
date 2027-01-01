@@ -100,6 +100,20 @@ TEST(menu_card_text_templates) {
     CHECK(menu::matches_template("x at y in z", "x at %s in z") && !menu::matches_template("x at y", "x at %s in z"));
 }
 
+TEST(menu_save_notices_by_language) {
+    using menu::SaveNotice;
+    for (const SaveNotice what : {SaveNotice::NoGame, SaveNotice::NoOtherGame, SaveNotice::SaveFailed, SaveNotice::LoadFailed}) {
+        const std::string english = menu::save_notice(what, "US", "/saves");
+        const bool folder = what == SaveNotice::SaveFailed || what == SaveNotice::LoadFailed;
+        CHECK(english == menu::save_notice(what, "GB", "/saves") && english == menu::save_notice(what, "JP", "/saves"));
+        for (const char* language : {"US", "ES", "FR", "DE", "IT"}) {
+            const std::string t = menu::save_notice(what, language, "/saves");
+            CHECK(!t.empty() && t.find("{}") == std::string::npos && (t.find("\n/saves") != std::string::npos) == folder);
+            CHECK(std::string(language) == "US" || t != english);
+        }
+    }
+}
+
 TEST(disc_menu_no_card_new_game) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
@@ -351,6 +365,65 @@ TEST(disc_menu_no_card_no_autosave_in_a_race) {
     fs::remove_all(dir);
 }
 
+// A license test's medal is saved at once, among the tests: the game loaded from it has the license and opens on the map.
+TEST(disc_menu_no_card_saves_a_license_in_its_tests) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC to a Gran Turismo 4 disc");
+    const fs::path dir = fresh("gt4r-test-nocard8");
+    save::SaveLibrary lib(dir.string(), disc->info().product);
+    std::array<u32, 768> kept{};
+    u32 day = 0;
+    {
+        NoCard f(*disc, dir);
+        CHECK(f.first_boot_to_gt_mode());
+        const std::string game = lib.current();
+        menu::GameState& s = f.rt->game();
+        const std::array<u32, 768> none = s.race_units;
+        menu::autosave(*f.rt); // (the game as saved, known)
+        s.major_menu_project = "gtmode", s.major_menu_page = "LicenseRoot", s.major_menu_widget = "B1";
+        s.during_quick_menu = true;
+        s.race_session.sequence = "license";
+        s.race_session.license_open = true;
+        day = s.today;
+        const auto run = [&](const char* result) {
+            menu::RaceResult r;
+            r.kind = menu::RaceResult::Kind::License, r.race = "l0b0001", r.course = "testcourse_100m";
+            r.finished = true, r.time_ms = 10'100, r.result = result;
+            f.rt->race_finished(r);
+        };
+        u64 mark = lib.change_mark(game);
+        menu::autosave_license(*f.rt);
+        CHECK(lib.change_mark(game) == mark); // (nothing new)
+        run("gold");
+        menu::autosave(*f.rt);
+        CHECK(lib.change_mark(game) == mark); // (not the page's own)
+        menu::autosave_license(*f.rt);
+        CHECK(lib.change_mark(game) != mark && f.clean());
+        CHECK(s.major_menu_page == "LicenseRoot" && s.major_menu_widget == "B1" && s.during_quick_menu); // (the race's way back stays)
+        CHECK(s.today == day && s.race_session.license_open && s.race_session.license_day.type == 4);
+        mark = lib.change_mark(game);
+        menu::autosave_license(*f.rt);
+        CHECK(lib.change_mark(game) == mark);
+        s.options["auto_save"] = 0;
+        s.money += 5;
+        menu::autosave_license(*f.rt);
+        CHECK(lib.change_mark(game) == mark); // (the option off)
+        kept = s.race_units;
+        CHECK(kept != none);
+    }
+    NoCard again(*disc, dir);
+    again.title(); // Spec II has already advanced to the map here.
+    if (again.rt->project_name() != "gtmode")
+        CHECK(again.rt->finished() && again.rt->wanted_project() == "gtmode" && again.rt->advance());
+    again.rt->settle(), again.past_messages();
+    CHECK(again.rt->project_name() == "gtmode" && again.page() == "TopRoot" && again.clean());
+    CHECK(again.rt->game().valid_game_data);
+    const menu::GameState& s = again.rt->game();
+    CHECK(s.race_units == kept);
+    CHECK(s.today == day + 1 && !s.diary.empty() && s.diary.back().type == 4 && s.diary.back().word == 10'100);
+    fs::remove_all(dir);
+}
+
 // A folder that cannot be written: said once (the game left twice), with the folder; a game that cannot be read: said once at the boot, which goes on
 // to the name entry as with no game, and stays as it is when the new one is made.
 TEST(disc_menu_no_card_failures) {
@@ -409,9 +482,7 @@ TEST(disc_menu_no_card_failures) {
         if (!f.dialogs.empty()) std::printf("  shown: %s\n", f.dialogs[0].c_str());
         f.press({menu::Key::Accept});
         // Then as with no game: the name entry, and the new game in a folder of its own.
-        if (test::spec_ii(*disc)) f.to_name_entry();
-        else for (int i = 0; i < 400 && f.page() != "EntryRoot" && !f.rt->finished(); ++i) f.rt->update();
-        f.rt->settle();
+        f.to_name_entry(); // PAL asks for the language again after the unreadable save.
         if (f.page() != "EntryRoot") std::printf("  then: page %s, finished %d, wants %s\n", f.page().c_str(), f.rt->finished(), f.rt->wanted_project().c_str());
         CHECK(f.page() == "EntryRoot" && !f.rt->game().valid_game_data);
         CHECK(f.enter_name() && f.rt->game().valid_game_data && fs::file_size(file) == 7);

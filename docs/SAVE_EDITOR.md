@@ -8,9 +8,18 @@ save <folder or card image>` (`tools/gt4diff/save_check.*`). The saved game's la
 
 ## Using it
 
-The editor works with original GT4 and Prologue saves. Open a
-[campaign save](design/campaigns.md#updating-a-career) through **Saved games**.
-Keep its progress file, game and garage together when copying the slot.
+Open an original GT4, Prologue or [campaign save](design/campaigns.md#updating-a-career)
+from **Save editor** or choose **Edit** on its **Saved games** page at the hub.
+Campaign slots show the campaign name beside the player. Editing a slot leaves the
+active career selected.
+
+For a campaign, open the matching disc and enable the campaign and its required packs.
+The editor uses that campaign's events, licenses, missions, rewards and completion rules.
+You can change results separately for two copies of the same cup. A prize with extra
+requirements becomes available once you meet them. GT Mode handles prize car draws.
+The editor backs up and saves the game, garage and `.campaign` progress file together.
+Keep all three when copying a slot or restoring a backup. You can also drop the game data
+or `.campaign` file on the editor to open that folder. PS2 images cannot carry campaign saves.
 
 The first page lists the saved games of the save folder (`save/save_library.h`: each with its player, credits, cars and date)
 and *Another save*: a PlayStation 2 memory card image (`.ps2`, `.mcd`) the game data file of a save, or its folder; a
@@ -25,6 +34,8 @@ then moves from a row to the section list. Return or Right goes back to the row.
 section list leaves the editor after you handle any unsaved changes.
 
 Adding a car opens the maker, car and paint lists in turn. Triangle returns to your previous choice.
+The editor and unrestricted car picker include every factory paint, even ones the dealer keeps back.
+For the black 787B, R92CP, R390 GT1 Race Car or GT-ONE, choose the race car and select **Black**.
 A car's picture is its icon from the dealers' and Arcade's car lists (`piece/car_mini/<label>.img`; a mod car's thumbnail).
 
 | Page | What it changes |

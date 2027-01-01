@@ -205,8 +205,17 @@ private:
         } else if (const auto got = in.poll_capture()) {
             const bool bound = target_.menu ? in.bind(player_, target_.target, got->source, replace_, got->rest)
                                             : in.bind_race(player_, target_.target, got->source, replace_, got->rest);
-            if (bound) changed_ = true;
-            else { // a button or key on a whole axis
+            if (bound) {
+                changed_ = true;
+                if (!target_.menu) {
+                    if (const auto other = in.steering_conflict(player_, target_.target, got->source)) {
+                        const std::string text = in.describe(player_, got->source) + " now controls " + target_.label + " and " +
+                                                 std::string(gt3r::race_action_name(*other)) + ". Remove it from the other steering control?";
+                        confirm_.ask("Confirm change", {text}, "Remove", "Keep both",
+                                     [this, &in, t = *other, key = got->source] { in.remove_race_key(player_, t, key); });
+                    }
+                }
+            } else { // a button or key on a whole axis
                 const gt3r::PadAxis axis = target_.target.axis;
                 note_ = axis == gt3r::PadAxis::RX   ? "A button or key can't look both ways: bind it to Look left or Look right."
                         : axis == gt3r::PadAxis::RY ? "A button or key can't look both ways: bind it to Look back."
@@ -246,11 +255,10 @@ private:
     }
 
     void clear(gt3r::InputManager& in, const Binding& b) {
-        for (const gt3r::BindingSet s : {gt3r::BindingSet::Controller, gt3r::BindingSet::Keyboard}) {
-            if (b.action >= 0) in.clear_action(player_, gt3r::PadAction(b.action), s);
-            else if (b.menu) in.clear_target(player_, b.target, s);
-            else in.clear_race_target(player_, b.target, s);
-        }
+        const auto s = rows_.keyboard_column ? gt3r::BindingSet::Keyboard : gt3r::BindingSet::Controller;
+        if (b.action >= 0) in.clear_action(player_, gt3r::PadAction(b.action), s);
+        else if (b.menu) in.clear_target(player_, b.target, s);
+        else in.clear_race_target(player_, b.target, s);
     }
 
     void build(App& app) {
@@ -359,23 +367,25 @@ private:
 
         steering_rows(p);
 
-        rows_.heading("Race controls");
+        rows_.heading("Race controls").keys = "";
         const auto add = [&](const Binding& b) {
             bound_.resize(rows_.rows.size());
-            PageRow& r = rows_.action(b.label, bound(in, b), "bind", [this, &in, b] { begin(in, b, true); });
+            auto [controller, keys] = bound(in, b);
+            PageRow& r = rows_.action(b.label, controller, "bind", [this, &in, b] { begin(in, b, true); });
+            r.keys = keys;
             r.other = [this, &in, b] { begin(in, b, false); }, r.other_hint = "Add binding";
             r.clear = [this, &in, b] { guard_edit(in, b, [this, &in, b] { clear(in, b), changed_ = true; }); };
-            if (capturing_ && target_.label == b.label && target_.menu == b.menu && target_.action == b.action) r.value = releasing_ ? "let go first" : "press it now";
+            if (capturing_ && target_.label == b.label && target_.menu == b.menu && target_.action == b.action) (rows_.keyboard_column ? *r.keys : r.value) = releasing_ ? "let go first" : "press it now";
             bound_.push_back(b);
         };
         for (const Binding& b : bindings(in)) add(b);
         rows_.action("Every race control", in.is_race_custom(p) ? "as bound here" : "as it comes", "as it comes", [&in, p] { in.set_race_layout(p, in.race_layout(p)); });
-        rows_.heading("Clutch and H-pattern shifter (manual gearbox)");
+        rows_.heading("Clutch and H-pattern shifter (manual gearbox)").keys = "";
         Binding clutch;
         clutch.label = "Clutch";
         clutch.target = gt3r::clutch_target();
         add(clutch);
-        if (bound(in, clutch) != "-") {
+        if (rows_.rows.back().value != "-" || *rows_.rows.back().keys != "-") {
             const float grip = in.clutch_grip(p), engaged = in.clutch_engaged(p);
             rows_.slider("Clutch starts to grip at", grip, gt3r::InputManager::kClutchGapMin, 1, 0.01f,
                          [](float v) { return percent(v) + " pressed"; },
@@ -390,13 +400,13 @@ private:
             gate.target = gt3r::gear_slot(gear);
             add(gate);
         }
-        rows_.heading("Songs (any buttons or keys, held together)");
+        rows_.heading("Songs (any buttons or keys, held together)").keys = "";
         for (const gt3r::PadAction a : {gt3r::PadAction::NextSong, gt3r::PadAction::PreviousSong}) {
             Binding b;
             b.label = a == gt3r::PadAction::NextSong ? "Next song" : "Song before", b.action = int(a);
             add(b);
         }
-        rows_.heading("Menu buttons");
+        rows_.heading("Menu buttons").keys = "";
         for (const auto& [name, button] : {std::pair<const char*, PadButton>{"Cross (confirm)", PadButton::Cross}, {"Triangle (back)", PadButton::Triangle}, {"Circle", PadButton::Circle},
                                            {"Square", PadButton::Square}, {"Up", PadButton::Up}, {"Down", PadButton::Down}, {"Left", PadButton::Left}, {"Right", PadButton::Right},
                                            {"L1", PadButton::L1}, {"R1", PadButton::R1}, {"L2", PadButton::L2}, {"R2", PadButton::R2}, {"Start", PadButton::Start}, {"Select", PadButton::Select}})
@@ -445,8 +455,14 @@ private:
 
     std::vector<Binding> bindings(const gt3r::InputManager& in) const {
         const bool wheel = in.wheel_steering(player_);
-        std::vector<Binding> out{axis("Steer (an axis)", gt3r::InputSource::Half::Full), axis("Steer left", gt3r::InputSource::Half::Negative), axis("Steer right", gt3r::InputSource::Half::Positive),
-                                 button("Accelerate", PadButton::Cross), button("Brake", PadButton::Square), button("Handbrake", PadButton::Circle), button("Reverse", PadButton::Triangle)};
+        using Half = gt3r::InputSource::Half;
+        std::vector<Binding> out{axis(Half::Full, gt3r::PadAxis::LX), axis(Half::Negative, gt3r::PadAxis::LX), axis(Half::Positive, gt3r::PadAxis::LX)};
+        if (!wheel) {
+            out.push_back(button("Steer left (digital)", PadButton::Left));
+            out.push_back(button("Steer right (digital)", PadButton::Right));
+        }
+        for (const Binding& b : {button("Accelerate", PadButton::Cross), button("Brake", PadButton::Square), button("Handbrake", PadButton::Circle), button("Reverse", PadButton::Triangle)})
+            out.push_back(b);
         // The nitrous (player_controls.h kNitrousControl): the engine's extra control, on every device.
         Binding nitrous;
         nitrous.label = "Nitrous", nitrous.target = gt3r::extra_control(input::kNitrousControl);
@@ -477,21 +493,27 @@ private:
         return false;
     }
 
-    std::string bound(const gt3r::InputManager& in, const Binding& b) const {
-        std::string out;
+    std::array<std::string, 2> bound(const gt3r::InputManager& in, const Binding& b) const {
+        std::array<std::string, 2> columns;
+        const auto append = [&](gt3r::BindingSet set, const std::string& label) {
+            auto& out = columns[set == gt3r::BindingSet::Keyboard ? 1 : 0];
+            if (!out.empty()) out += ", ";
+            out += label;
+        };
         if (b.action >= 0) {
-            for (const gt3r::Chord& c : in.actions(player_).of(gt3r::PadAction(b.action))) out += (out.empty() ? "" : ", ") + in.describe(player_, c);
-            return out.empty() ? "-" : out;
+            for (const gt3r::Chord& c : in.actions(player_).of(gt3r::PadAction(b.action))) append(c.set(), in.describe(player_, c));
+        } else {
+            const gt3r::Profile& p = b.menu ? in.profile(player_) : in.race_profile(player_);
+            // (under "original" the menu bindings, each on the race control it does: input::original_race_copy)
+            const bool original = !b.menu && in.race_uses_menu_pad(player_) && !in.wheel_steering(player_);
+            for (const gt3r::Binding& x : p.bindings)
+                for (const gt3r::Binding& r : original ? input::original_race_copy(x) : std::vector<gt3r::Binding>{x})
+                    if (r.target == b.target) append(gt3r::binding_set(r.source), in.describe(player_, r.source));
+                    else if (b.halves && r.target.kind == PadTarget::Kind::Axis && r.target.axis == b.target.axis)
+                        append(gt3r::binding_set(r.source), std::string(r.target.half == gt3r::InputSource::Half::Positive ? "+" : "-") + in.describe(player_, r.source));
         }
-        const gt3r::Profile& p = b.menu ? in.profile(player_) : in.race_profile(player_);
-        // (under "original" the menu bindings, each on the race control it does: input::original_race_copy)
-        const bool original = !b.menu && in.race_uses_menu_pad(player_) && !in.wheel_steering(player_);
-        for (const gt3r::Binding& x : p.bindings)
-            for (const gt3r::Binding& r : original ? input::original_race_copy(x) : std::vector<gt3r::Binding>{x})
-                if (r.target == b.target) out += (out.empty() ? "" : ", ") + in.describe(player_, r.source);
-                else if (b.halves && r.target.kind == PadTarget::Kind::Axis && r.target.axis == b.target.axis)
-                    out += (out.empty() ? "" : ", ") + std::string(r.target.half == gt3r::InputSource::Half::Positive ? "+" : "-") + in.describe(player_, r.source);
-        return out.empty() ? "-" : out;
+        for (auto& column : columns) if (column.empty()) column = "-";
+        return columns;
     }
 
     void save(App& app) {

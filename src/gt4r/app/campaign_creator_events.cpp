@@ -158,15 +158,23 @@ void Creator::event_changes(PageRows& r, const Event& event) {
     for (const auto& section : doc.sections()) {
         if (section.name == "prize") continue;
         std::string label = display_name(section.name), race, pool = section.name;
+        bool added = false;
         for (size_t i = 0; i < event.rounds.size(); ++i)
             if (section.name == "race:" + event.rounds[i].id) {
                 label = "Race " + std::to_string(i + 1);
                 pool = "race" + std::to_string(i + 1);
                 race = event.rounds[i].id;
+                added = event.from_disc() && race != event.rounds[i].original;
                 break;
             }
         for (const auto& [k, v] : section.entries) {
             if (section.name == "event" && (keep(k) || (k == "prize_paint" && doc.get("event", "prize_car")))) continue;
+            if (section.name == "event" && (k == "rounds" || k == "championship")) {
+                if (k == "rounds") r.info("Race order", event.rounds.size() == 1 ? "1 race" : std::to_string(event.rounds.size()) + " races");
+                else r.info("Format", event.def.championship ? "Championship" : "Single races");
+                continue;
+            }
+            if (k == "course" && added) continue;
             const bool car = section.name == "event" && (k == "prize_cars" || k == "prize_car");
             auto name = "Reset " + label + "  /  " + display_name(k);
             auto value = v.empty() ? "Cleared" : v;
@@ -190,7 +198,7 @@ void Creator::event_changes(PageRows& r, const Event& event) {
             if (focused(r) && car) preview_ = {Page::Event, event.id, "prizes"};
         }
     }
-    if (!r.rows.empty()) button(r, "Reset all event settings", "", "Keep event order and unlocks", [this, file, keep] {
+    if (!r.rows.empty()) button(r, "Reset all event settings", "", "Restore source races and settings, keep hall order and unlocks", [this, file, keep] {
         auto doc = draft_->open(file);
         std::erase_if(doc.sections(), [](const auto& s) { return s.name != "event" && s.name != "prize"; });
         std::erase_if(doc.get_or_add("event").entries, [&](const auto& pair) { return !keep(pair.first); });
@@ -219,8 +227,8 @@ void Creator::event_changes(PageRows& r, const Event& event) {
 Creator::RaceLength Creator::race_length(const Event& event, const DiscEvent* base, size_t index) {
     // A disc reference only stores the race length when the author changes it.
     const auto section = "race" + std::to_string(index + 1);
-    if (base && index < base->rounds.size() && !event.sets(section, "laps") && !event.sets(section, "time_limit"))
-        return {base->rounds[index].laps, base->rounds[index].minutes};
+    if (base && !event.sets(section, "laps") && !event.sets(section, "time_limit"))
+        if (const auto* row = base->round(event.rounds[index].original)) return {row->laps, row->minutes};
     return {event.def.races[index].laps, event.def.limits.time_limit(index)};
 }
 
@@ -344,8 +352,9 @@ void Creator::event_pages(Panel& p) {
             r.info("All races", join(parts));
         }
         auto payouts = e->def.prizes;
-        if (base && index < base->rounds.size() && !e->overrides("event", "prizes")) {
-            const auto& prizes = base->rounds[index].prizes;
+        const auto* row = base ? base->round(it->original) : nullptr;
+        if (row && !e->overrides("event", "prizes")) {
+            const auto& prizes = row->prizes;
             for (size_t i = 0; i < std::min(payouts.size(), prizes.size()); ++i) payouts[i] = 100 * prizes[i];
         }
         if (const auto local = e->changes.get(sec, "prizes")) {
@@ -364,9 +373,12 @@ void Creator::event_pages(Panel& p) {
                 });
             });
         if (const auto* changes = original.find(section); changes && !changes->entries.empty())
-            button(r, "Reset this race", "", "Restore original race settings", [this, file, section, sec] {
+            button(r, "Reset this race", "", "Restore original race settings", [this, file, section, sec,
+                   keep_course = base && it->id != it->original] {
                 auto doc = draft_->open(file);
+                const auto course = doc.get(section, "course");
                 remove_section(doc, section);
+                if (keep_course && course) doc.set(section, "course", *course);
                 clear_pool_paints(doc, section);
                 clear_pool_paints(doc, sec);
                 write(file, doc);

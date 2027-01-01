@@ -104,7 +104,6 @@ struct HudState {
     // The single race's display with the total time (race::total_time_display: 10 laps or more, a time limit): "Total Time" and
     // the race's time, "Best Lap" and the best lap in place of the best and the last laps.
     bool total_display = false;
-    bool help = true;                 // the help strip along the bottom
     std::string strip_name;           // Select Car: the followed car's name on the strip, over the help line
     float strip_name_opacity = 0;
     std::string car_name;             // a replay: the followed car's name on the text line, after the car changed
@@ -141,6 +140,8 @@ public:
     bool ready() const;
     SDL_Texture* tire_diagram() const; // borrowed for the overlay renderer
     void draw(Ui& ui, const HudState& s);
+    // Interactive pit prompts and the refuel bar when the live B-spec display is hidden.
+    void draw_pit_controls(const HudState& s);
     // Only a license test's three target times with their trophies (over its results page).
     void draw_license_targets(Ui& ui, const HudState& s);
     // The two-player halves' layouts are the program's (HudState::split).
@@ -182,12 +183,14 @@ public:
     // A movie's text field whose words are cut to its box's width with "..." (the Race Monitor's car names: 0x3DA668
     // fits them with 0x48F790 to the field's width).
     void fit_field(const race::StrobeMovie::TextField* field) { fitted_fields_.insert(field); }
-    // The course map in a box of the canvas (race::CourseMap::fit), each car's letter at its place (`grid` 0 .. 5: A .. F; the
-    // car `lit` in orange, over the others; places past six are target/rival dots): the Race Monitor's MAP_PANEL.
+    // The Race Monitor's map. Cars in the six rows carry their grid letters. The rest are dots.
     struct Letter {
         float x = 0, z = 0;
-        int grid = 0;
+        int grid = -1;
     };
+    // For a larger field, replace the movie's fixed 1 .. 6 column and A .. F sprites.
+    void draw_monitor_places(const race::MonitorRows& rows, std::span<const Letter> cars, size_t lit);
+    void draw_monitor_letter(float x, float y, int grid, bool lit, float opacity);
     // A paint's chip (its words' colors in bands, the gloss over them) at a place of the canvas.
     void draw_chip(float x, float y, float w, float h, const std::array<u32, 4>& words);
     // A plain box in a GS colour (R the low byte, alpha 0x80 full) on the canvas (640 x 480): the Race Monitor's sector bars.

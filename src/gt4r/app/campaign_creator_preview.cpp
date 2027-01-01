@@ -235,8 +235,8 @@ void Creator::Details::event() {
             const auto length = race_length(*e, base, i);
             fact("Campaign", length.minutes ? std::to_string(length.minutes) + " min" : count(length.laps, "lap", "laps"));
         }
-        if (base && i < base->rounds.size()) {
-            const auto& original = base->rounds[i];
+        if (const auto* row = base ? base->round(it->original) : nullptr) {
+            const auto& original = *row;
             rule();
             heading("Disc settings");
             if (original.course != race.course) fact("Course", editor.course_name(original.course));

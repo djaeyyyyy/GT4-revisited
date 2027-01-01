@@ -927,6 +927,10 @@ each glyph first 1.2 frame pixels right and down in the shadow color, 0x4925DC; 
 (0 .. 1) as 2a − 0.25 times 4/3 within 0 .. 1, 0x44DE80 -> 0x44DEE8), not larger. Here `HudState::status_shadow`. The commands: Left / Right the pace, Triangle overtake,
 Cross the view, R2 the display; the race opens in the low view from the car's nose.
 
+In Revisited, R2 hides the live B-spec display including the commands, event pictures and HUD overlays.
+The pit menu and refuel controls, pause and results still draw. R1 opens the Race Monitor independently
+and returning to the live view preserves the R2 setting. Each new run starts with the display on.
+
 **The display's car (Select Car).** The display shows one car, its member +0x2E; +0x2F is its own (the
 player's). Each step the race gives it the camera's target (RaceSinglePlayer::vf74 0x3D5FF8 and the network
 races' vf74: the camera manager's current entry, +0x9BC x 0x19C, its car +0x1C, to RaceDisplay::vf11 0x39CDF0).

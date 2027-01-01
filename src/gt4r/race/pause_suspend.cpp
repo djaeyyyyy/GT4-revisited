@@ -1,5 +1,7 @@
 #include "gt4r/race/pause_suspend.h"
 
+#include "gt4r/menu/text_table.h"
+
 #include <algorithm>
 #include <initializer_list>
 #include <string_view>
@@ -109,6 +111,12 @@ const char* suspend_word(std::string_view language, std::string_view key) {
         {"JP", "中断セーブ", "キャンセル", "中断セーブして終了？", "中断データを上書き？"},
         {"TW", "存檔點", "取消", "建立存檔點並結束嗎？", "確定要覆寫存檔點嗎？"},
         {"CN", "存档点", "取消", "建立存档点并结束吗?", "确定要覆盖存档点吗?"},
+        // (beside their race<language>.rt2's EXIT and "Exit Sure?": SALIR, QUITTER, VERLASSEN, ESCI)
+        // Fallbacks for discs with incomplete localized text tables. Prefer the disc when available.
+        {"ES", "SUSPENDER", "CANCELAR", "¿Suspender y salir?", "¿Sobrescribir datos?"},
+        {"FR", "SUSPENDRE", "ANNULER", "Suspendre et quitter ?", "Écraser sauvegarde ?"},
+        {"DE", "UNTERBRECHEN", "ABBRECHEN", "Rennen unterbrechen?", "Überschreiben?"},
+        {"IT", "SOSPENDI", "ANNULLA", "Sospendere e uscire?", "Sovrascrivi?"},
     };
     for (const Words& w : kWords) {
         if (w.language != language) continue;
@@ -120,8 +128,27 @@ const char* suspend_word(std::string_view language, std::string_view key) {
     return nullptr;
 }
 
-std::optional<StrobeMovie> with_suspend_row(const StrobeMovie& pause, const std::string& question, std::string_view language) {
-    const auto label_text = [language](const std::string& key) -> std::string {
+DiscWords read_disc_words(const std::function<std::optional<Bytes>(const std::string&)>& read, const std::string& language) {
+    DiscWords w;
+    const auto find = [&](const char* project, const char* page, const char* key) -> std::string {
+        const std::optional<Bytes> file = read("projects/" + std::string(project) + "/" + language + "/rtext.rt2");
+        if (!file || !menu::TextTable::is_table(*file)) return {};
+        const menu::TextTable table = menu::TextTable::parse(*file);
+        const std::string* t = table.find(page, key);
+        return t && *t != key ? *t : std::string(); // (a key for its own text: not translated)
+    };
+    if (language != "ES" && language != "FR" && language != "DE" && language != "IT") return w;
+    w.cancel = find("cursor", "CursorProject::ProgressDialog", "CANCEL");
+    // "Overwrite save" as a question, by the language's own marks.
+    if (std::string t = find("memcard", "MemcardProject::StoreHouse", "over write"); !t.empty())
+        w.replace = language == "ES" ? "¿" + t + "?" : language == "FR" ? t + " ?" : t + "?";
+    return w;
+}
+
+std::optional<StrobeMovie> with_suspend_row(const StrobeMovie& pause, const std::string& question, std::string_view language, const DiscWords& disc) {
+    const auto label_text = [language, &disc](const std::string& key) -> std::string {
+        if (key == "CANCEL" && !disc.cancel.empty()) return disc.cancel;
+        if (key == kReplaceQuestion && !disc.replace.empty()) return disc.replace;
         if (const char* translated = suspend_word(language, key)) return translated;
         return key;
     };

@@ -6,13 +6,17 @@
 
 #include "gt4r/campaign/authoring.h"
 #include "gt4r/campaign/edit_event.h"
+#include "gt4r/campaign/library.h"
 #include "gt4r/campaign/progress.h"
 #include "gt4r/menu/campaign_menus.h"
 #include "gt4r/menu/game_progress.h"
 #include "gt4r/menu/no_card.h"
+#include "gt4r/menu/save_editor.h"
 #include "gt4r/formats/db/mod_events.h"
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/save/host_files.h"
+#include "gt4r/save/save_edit.h"
+#include "base/config.h"
 #include "formats/png_writer.h"
 #include "vfs/mod_archive.h"
 #include "vfs/vfs.h"
@@ -247,6 +251,20 @@ TEST(campaign_disc_reference_templates) {
         auto normal = f.database();
         CHECK(normal.mod_events().series().size() == 1);
         if (!c->playable()) continue;
+        // A campaign copied from the disc still stores its event results by
+        // stable ID. Exercise regional race aliases and shared dealer tickets.
+        auto config = editor_config(*d);
+        config.campaign = c;
+        menu::SaveEditor editor([&](const auto& path) { return f.vfs.read(path); }, config);
+        menu::GameState fresh;
+        fresh.option_defaults(config.region);
+        editor.start(fresh);
+        size_t count = 0;
+        for (const auto& list : editor.events()) count += list.events.size();
+        CHECK(count == c->events.size());
+        editor.win_all(true);
+        CHECK(editor.state().race_units == fresh.race_units);
+        for (const auto& [code, key] : c->records) CHECK(editor.state().mod_race_units.count(key));
         const auto zip = export_zip(*c, f.why);
         CHECK(!zip.empty() && host::write(f.dir + "/template.zip", zip));
         const auto archive = gt3r::ZipArchive::open(f.dir + "/template.zip", &f.why);
@@ -335,6 +353,94 @@ int entitled(menu::Runtime& rt) {
 
 } // namespace
 
+TEST(campaign_save_editor_events_and_rewards) {
+    Disc* disc = gt4_disc();
+    if (!disc || test::online_test(*disc)) SKIP("set GT4R_DISC to a retail disc");
+    CampaignDisc f(*disc, "editor");
+    const auto m = f.make("club", Template::Empty);
+    f.put(m.root + "/progression.ini", "[progression]\npreset = open\nmissions = 2\nrequired_missions = none\nlicenses = b\n"
+                                      "[reward:extra]\ncar = civic_sir2_92\nrequires_win = tour\n");
+    f.put(m.root + "/definitions/tour.ini", "[event]\ntitle = Track Tour\nchampionship = yes\nprize_cars = a112_abarth_79:0\n"
+          "[field]\nopponents = civic_sir2_92\n[race1]\nid = east\ncourse = tsukuba\nlaps = 1\n[race2]\nid = west\ncourse = mini\nlaps = 2\n");
+    f.put(m.root + "/events/tour.ini", event_reference("tour", "local:tour", "beginner", 1) + "[prize]\nrequires_win = again\n");
+    f.put(m.root + "/events/first.ini", event_reference("am_sunday_0000", "disc:am_sunday_0000", "beginner", 2) + "prize_cars = none\n");
+    f.put(m.root + "/events/copy.ini", event_reference("again", "disc:am_sunday_0000", "beginner", 3) + "title = Return Visit\nprize_cars = none\n");
+    const auto c = f.read(m);
+    if (!c->playable()) return;
+    auto config = editor_config(*disc);
+    config.campaign = c;
+    menu::SaveEditor editor([&](const auto& path) { return f.vfs.read(path); }, config);
+    menu::GameState fresh;
+    fresh.option_defaults(config.region);
+    fresh.username = "Driver", fresh.money = 5200;
+    auto db = f.database(c);
+    auto codes = save::database_codes(db);
+    auto slots = Libraries(f.dir, disc->info()).library(m.id);
+    const auto card = slots.new_card();
+    CHECK(slots.open(card, codes).save_new(fresh, "Game Data") == save::Result::Ok);
+    const auto place = save::edit_place(card, slots.product());
+    CHECK(place);
+    if (!place) return;
+    auto doc = save::SaveDocument::open(*place, codes, slots.product());
+    CHECK(doc);
+    if (!doc) return;
+    editor.start(doc->state);
+    CHECK(editor.licenses().size() == 1 && editor.licenses()[0].category == "l0b");
+    CHECK(editor.missions().size() == 1 && editor.missions()[0].label == "l0m0002");
+    CHECK(editor.events().size() == 1 && editor.events()[0].events.size() == 3);
+    if (editor.events().size() != 1 || editor.events()[0].events.size() != 3) return;
+    const auto& events = editor.events()[0].events;
+    const auto& tour = events[0];
+    CHECK(tour.championship && tour.name == "Track Tour" && tour.races.size() == 2 && events[2].name == "Return Visit");
+    if (tour.races.empty()) return;
+    CHECK(editor.completion() == 0 && editor.presents_waiting() == 0 && editor.state().mod_race_units.empty());
+    doc->state = editor.state();
+    CHECK(!doc->changed());
+    editor.set_won(tour, true);
+    editor.set_score(tour.unit, 30);
+    editor.set_score(tour.races[0].unit, 70);
+    CHECK(editor.won(tour) && editor.aspec_points() == 100 && editor.completion() > 0);
+    CHECK(editor.state().mod_race_units.count("title:tour") && editor.state().mod_race_units.count("round:tour/east"));
+    CHECK(!editor.prize_eligible(tour) && !editor.prize_waiting(tour) && editor.presents_waiting() == 1);
+    editor.all_prizes_waiting();
+    CHECK(!editor.state().mod_race_units.count("reward:extra"));
+    editor.set_won(events[2], true);
+    CHECK(!editor.won(events[1]) && editor.won(events[2]) && editor.prize_waiting(tour));
+    editor.win_all(true);
+    CHECK(editor.completion() == 1000 && editor.state().race_units == fresh.race_units);
+    CHECK(editor.presents_waiting() == 2 && editor.receive_presents() == 2 && editor.presents_waiting() == 0);
+    CHECK(editor.state().mod_race_units.count("prize:tour") && editor.state().mod_race_units.count("reward:extra"));
+    CHECK(editor.state().presents == fresh.presents);
+    doc->state = editor.state();
+    const auto written = doc->write("");
+    CHECK(written.ok);
+    if (!written.ok) std::printf("%s\n", written.message.c_str());
+    menu::GameState loaded;
+    CHECK(slots.open(card, codes).load(loaded) == save::Result::Ok);
+    CHECK(loaded.garage_count() == 2 && loaded.mod_race_units == editor.state().mod_race_units);
+    editor.start(loaded);
+    CHECK(editor.won(tour) && editor.score(tour.unit) == 30 && editor.presents_waiting() == 0);
+    editor.set_prize_waiting(tour, true);
+    CHECK(editor.prize_waiting(tour) && entitled(editor.runtime()) == 1 && entitled(editor.runtime()) == 0);
+    editor.win_all(false);
+    CHECK(!editor.entered(tour) && editor.completion() == 0 && editor.aspec_points() == 0);
+    editor.set_ending_seen(true);
+    CHECK(editor.ending_seen() && editor.state().mod_race_units.count("ending"));
+    editor.set_ending_seen(false);
+    CHECK(!editor.ending_seen() && !editor.state().mod_race_units.count("ending"));
+    for (const auto& p : editor.presents()) {
+        editor.set_present_given(p, true);
+        CHECK(editor.present_given(p) && editor.state().mod_race_units.count(p.claim));
+        editor.set_present_given(p, false);
+        CHECK(!editor.present_given(p) && !editor.state().mod_race_units.count(p.claim));
+    }
+    CHECK(editor.state().presents == fresh.presents);
+    doc->state = editor.state();
+    // Clearing results leaves the event car claimed by PresentRoot above.
+    CHECK(doc->write("").ok);
+    CHECK(doc->state.mod_race_units.size() == 1 && doc->state.mod_race_units.count("prize:tour"));
+}
+
 TEST(campaign_duplicate_cups_independent_rows_and_results) {
     Disc* disc = gt4_disc();
     if (!disc || test::online_test(*disc)) SKIP("set GT4R_DISC to a retail disc");
@@ -406,6 +512,259 @@ TEST(campaign_duplicate_cups_independent_rows_and_results) {
     for (const auto& r : two.rounds) finish(rt, r.code);
     CHECK(menu::completion_permille(rt) == 1000 && entitled(rt) == 0);
     CHECK(rt.game().mod_race_units.count("ending") && rt.game().option_int("can_watch_ending"));
+    // An older campaign save can have pending places even after the prize was claimed.
+    // The copy has no prize. Its cleared result and its better place must both survive.
+    auto& units = rt.game().mod_race_units;
+    auto& cleared = units.at(c->record(two.rounds.front().code));
+    auto& better = units.at(c->record(two.rounds.back().code));
+    cleared = 0xFF02; // best first, no pending place after Clear Results
+    better = 0x0202;  // first on the ticket, third pending
+    rt.start_project("gtmode");
+    rt.settle();
+    CHECK(cleared == 0xFF02 && better == 0x0F02);
+    for (const auto& r : one.rounds) CHECK((units.at(c->record(r.code)) & 0xFFFF) == 0x0F02);
+    CHECK(entitled(rt) == 0);
+    CHECK(flow.clean());
+}
+
+// American-style Events normally uses compact tickets. Mix in the full-height generated
+// artwork both between disc events and at the end, where the list clips to its window.
+TEST(campaign_last_custom_ticket) {
+    Disc* disc = gt4_disc();
+    if (!disc || test::online_test(*disc)) SKIP("set GT4R_DISC to a retail disc");
+    CampaignDisc f(*disc, "tickets");
+    auto m = f.make("tickets", Template::Empty);
+    f.put(m.root + "/progression.ini", "[progression]\npreset = open\nmissions = none\nlicenses = none\n");
+    f.put(m.root + "/definitions/race.ini", "[event]\ntitle = Finale\n[field]\nopponents = civic_sir2_92\n[race1]\ncourse = tsukuba\nlaps = 1\n");
+    int order = 0;
+    for (const auto& e : f.catalog->events) {
+        if (e.hall != "american") continue;
+        f.put(m.root + "/events/" + e.placement + ".ini", event_reference(e.placement, "disc:" + e.code, e.hall, ++order));
+        if (order == 1) f.put(m.root + "/events/middle.ini", event_reference("middle", "local:race", e.hall, ++order));
+    }
+    f.put(m.root + "/events/last.ini", event_reference("last", "local:race", "american", order + 1));
+    const auto c = f.read(m);
+    if (!c->playable()) return;
+    Flow flow(*disc, "US", "", true, "", "", [&](const auto& path) { return f.vfs.read(path); }, c);
+    CHECK(campaign_game(flow));
+    const auto* hall = f.catalog->hall("american");
+    CHECK(hall);
+    if (!hall) return;
+    flow.map_focus(hall->header);
+    flow.press({menu::Key::Accept});
+    CHECK(flow.page() == "EventHallRoot");
+    for (int i = 0; i < order; ++i) flow.press({menu::Key::Down});
+    flow.frames(60);
+    const auto* last = flow.rt->focused();
+    const auto* box = last ? last->parent_widget() : nullptr;
+    CHECK(box && box->children.size() == size_t(order + 1));
+    if (!box || box->children.empty()) return;
+    CHECK(box->index() == order && box->children.back().get() == last);
+    const auto view = box->screen_rect();
+    float bottom = 0;
+    for (const auto& row : box->children) {
+        const auto ticket = row->child("Ticket");
+        CHECK(ticket);
+        if (!ticket) return;
+        const auto rect = ticket->screen_rect();
+        CHECK(row->screen_rect().h == rect.h);
+        if (row != box->children.front()) CHECK(rect.y == bottom + box->data.number("spacing"));
+        bottom = rect.y + rect.h;
+    }
+    CHECK(bottom == view.y + view.h);
+    CHECK(flow.clean());
+}
+
+// Spec II 1.10 lets a licensed driver start the series with zero event wins.
+TEST(campaign_spec_ii_world_championship) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs GT4 Spec II");
+    CampaignDisc f(*disc, "spec_world");
+    const auto m = f.make("world", Template::Disc);
+    const auto c = f.read(m);
+    if (!c->playable()) return;
+    const auto* world = c->event(c->rules.world);
+    CHECK(world && world->hall == "extreme" && world->gate.empty());
+    if (!world) return;
+    CHECK(!Progress{}.allows(*world, c->rules));
+    Flow flow(*disc, "US", f.dir + "/game", true, "", "", [&](const auto& path) { return f.vfs.read(path); }, c);
+    menu::ProgressPlan plan;
+    plan.event_lists.clear();
+    plan.cars = {{"r390_race_98", 0}};
+    auto& rt = *flow.rt;
+    const auto report = menu::play_progress(rt, plan);
+    CHECK(report.ok);
+    if (!report.ok) return;
+    const auto p = menu::campaign_progress(*menu::natives_of(rt));
+    CHECK(p.wins.empty() && p.permille() == 0 && p.allows(*world, c->rules) && !p.finished(c->rules));
+    flow.map_focus("ExtremeHall");
+    flow.press({menu::Key::Accept, menu::Key::Accept});
+    CHECK(flow.page() == "EventInfoDialog");
+    for (int i = 0; i < 6 && !rt.race_request(); ++i) flow.press({menu::Key::Accept});
+    const auto request = rt.race_request();
+    CHECK(request && request->race == world->item && request->sequence == "championship");
+    CHECK(flow.clean());
+
+    // An author can still require an event win on the championship ticket.
+    Draft draft(m);
+    auto doc = draft.open(world->file);
+    doc.set("event", "requires_win", "am_sunday_0000");
+    CHECK(draft.put(world->file, doc, f.why));
+    const auto edited = f.read(m);
+    const auto* locked = edited->event(world->id);
+    CHECK(locked && !p.allows(*locked, edited->rules));
+}
+
+// The World Championship starts Extreme in Spec II and ends Professional on retail.
+TEST(campaign_hall_lock_text) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC");
+    CampaignDisc f(*disc, "hall_text");
+    const auto m = f.make("world", Template::Disc);
+    if (test::spec_ii(*disc)) {
+        // Recreate the long list explicitly on a disc that doesn't require it.
+        std::vector<std::string> wins;
+        for (const auto& e : f.catalog->events)
+            if (e.hall == "beginner" || e.hall == "professional") wins.push_back(e.placement);
+        f.put(m.root + "/progression.ini", "[progression]\npreset = disc\n[hall:extreme]\nrequire = none\n[world]\nrequires_win = " + join(wins) + "\n");
+    }
+    const auto c = f.read(m);
+    if (!c->playable()) return;
+    const auto* world = c->event(c->rules.world);
+    CHECK(world && world->gate.conditions.size() > 2);
+    if (!world || world->gate.conditions.size() <= 2) return;
+    Flow flow(*disc, "US", "", true, "", "", [&](const auto& path) { return f.vfs.read(path); }, c);
+    CHECK(campaign_game(flow));
+    auto& rt = *flow.rt;
+    flow.map_focus(f.catalog->hall(world->hall)->header);
+    flow.press({menu::Key::Accept});
+    CHECK(flow.page() == "EventHallRoot");
+    if (flow.page() != "EventHallRoot") return;
+    const auto info = rt.current_page()->child("info");
+    const auto tip = flow.widget("tip");
+    CHECK(info && tip);
+    if (!info || !tip) return;
+    for (const auto& e : c->events) {
+        if (e.hall != world->hall) continue;
+        if (e.id == world->id) break;
+        flow.press({menu::Key::Down});
+    }
+    flow.frames(60);
+    auto& natives = *menu::natives_of(rt);
+    const auto why = menu::campaign_lock(natives, *world);
+    int beginner = 0, professional = 0;
+    for (const auto& e : c->events) {
+        if (e.optional || e.id == world->id) continue;
+        if (e.hall == "beginner") ++beginner;
+        if (e.hall == "professional") ++professional;
+    }
+    CHECK(why == "Required wins remaining\nBeginner  " + std::to_string(beginner) + "     Professional  " + std::to_string(professional));
+    const auto description = tip->data.text("value");
+    const auto event_info = rt.translate(rt.vm().lookup("GTmodeProject::EventHallRoot"), "EventInfo", world->series);
+    CHECK(!event_info.empty() && event_info != world->series && description.find(event_info) != std::string::npos);
+    const auto header = info->data.text("text");
+    CHECK(!header.empty() && header != why);
+    flow.press({menu::Key::Accept});
+    CHECK(flow.page() == "ConfirmDialog" && flow.text_of("message") == why);
+    const auto message = flow.widget("message");
+    CHECK(message && message->data.number("multiline") != 0);
+    CHECK(info->data.text("text") == header && tip->data.text("value") == description);
+    flow.press({menu::Key::Accept});
+    flow.frames(60);
+    CHECK(flow.page() == "EventHallRoot" && info->data.text("text") == header && tip->data.text("value") == description);
+    flow.press({test::spec_ii(*disc) ? menu::Key::Down : menu::Key::Up});
+    flow.frames(60);
+    CHECK(flow.page() == "EventHallRoot" && info->data.text("text") == header && tip->data.text("value") != description);
+    // Saving the requirements explicitly must keep the summary. An "any"
+    // rule, on the other hand, must not imply that both wins are needed.
+    auto edited = *world;
+    edited.gate_set = true;
+    CHECK(menu::campaign_lock(natives, edited) == why);
+    edited.gate.conditions.resize(2);
+    edited.gate.any = true;
+    CHECK(menu::campaign_lock(natives, edited).find(" or ") != std::string::npos);
+    const auto* first = c->event(edited.gate.conditions.front().id);
+    const auto* second = c->event(edited.gate.conditions.back().id);
+    CHECK(first && second);
+    if (!first || !second) return;
+    for (const auto& r : first->rounds) finish(rt, r.code);
+    CHECK(menu::campaign_lock(natives, edited).empty());
+    edited.gate.any = false;
+    CHECK(menu::campaign_lock(natives, edited) == "Win " + second->title(*c->catalog));
+    CHECK(flow.clean());
+}
+
+TEST(campaign_spec_ii_home_from_extreme) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs GT4 Spec II");
+    using menu::Key;
+    CampaignDisc f(*disc, "extreme_home");
+    const auto m = f.make("home", Template::Disc);
+    f.put(m.root + "/progression.ini", "[progression]\npreset = disc\n[hall:extreme]\nrequire = none\n[world]\nrequire = none\n");
+    const auto c = f.read(m);
+    if (!c->playable()) return;
+    Flow flow(*disc, "US", "", true, "", "", [&](const auto& path) { return f.vfs.read(path); }, c);
+    CHECK(campaign_game(flow));
+    flow.map_focus("ExtremeHall");
+    flow.press({Key::Accept});
+    CHECK(flow.page() == "EventHallRoot" && flow.rt->focused());
+    if (!flow.rt->focused()) return;
+    // Keep the hovered ticket alive even after the hall removes its children.
+    const auto ticket = flow.rt->focused()->self();
+    CHECK(ticket->name == "EventItem");
+    flow.press({Key::Select});
+    CHECK(flow.page() == "QuickMenuPopup" && flow.focus_on("Home"));
+    flow.press({Key::Accept});
+    flow.frames(60);
+    flow.rt->settle();
+    CHECK(flow.page() == "HomeRoot");
+    CHECK(flow.clean());
+}
+
+TEST(campaign_spec_ii_hall_jumps) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs GT4 Spec II");
+    using menu::Key;
+    CampaignDisc f(*disc, "hall_jumps");
+    const auto m = f.make("switch", Template::Disc);
+    for (const auto& e : f.catalog->events)
+        if (e.hall == "endurance") CHECK(host::remove(m.root + "/events/" + e.placement + ".ini"));
+    f.put(m.root + "/progression.ini", "[progression]\npreset = open\n[hall:professional]\nrequires_completion = 50\n");
+    const auto c = f.read(m);
+    if (!c->playable()) return;
+    Flow flow(*disc, "US", "", true, "", "", [&](const auto& path) { return f.vfs.read(path); }, c);
+    CHECK(campaign_game(flow));
+    flow.map_focus("BeginnerHall");
+    flow.press({Key::Accept});
+    auto& rt = *flow.rt;
+    const auto jump = [&](const char* hall) {
+        flow.press({Key::Select});
+        CHECK(flow.page() == "QuickMenuPopup" && flow.focus_on("EventHall"));
+        flow.press({Key::Accept});
+        CHECK(flow.page() == "EventHallPopup" && flow.focus_on(hall));
+        flow.press({Key::Accept});
+        flow.frames(60);
+        rt.settle();
+    };
+    // These jumps used to fill the menu stack partway through the fifth destination.
+    for (const char* hall : {"American", "Japanese", "Rally", "European", "Extreme", "Beginner", "American", "Rally"}) {
+        jump(hall);
+        const auto* focus = rt.focused();
+        const auto info = focus ? focus->find("event_info") : nullptr;
+        const auto* event = info ? c->by_code(rt.vm().attribute(info->value, "race_code").to_string()) : nullptr;
+        CHECK(flow.page() == "EventHallRoot" && event && event->hall == gt3r::to_lower(hall));
+        CHECK(rt.game().menu_stack.size() == 4);
+    }
+    const auto stack = rt.game().menu_stack;
+    // A locked hall, an empty hall and omitted missions all leave the return route intact.
+    for (const char* unavailable : {"Professional", "Endurance", "Mission"}) {
+        jump(unavailable);
+        CHECK(flow.page() == "ConfirmDialog" && rt.game().menu_stack == stack);
+        flow.press({Key::Accept, Key::Cancel, Key::Cancel});
+        CHECK(flow.page() == "EventHallRoot" && rt.game().menu_stack == stack);
+    }
+    flow.press({Key::Cancel});
+    CHECK(flow.page() == "TopRoot" && rt.game().menu_stack.empty());
     CHECK(flow.clean());
 }
 
@@ -1091,6 +1450,139 @@ TEST(campaign_editor_keeps_references_and_private_round_ids) {
     CHECK(draft->undo(f.why) && !host::exists(m.root + "/" + make.definition) && !host::exists(m.root + "/" + make.placement));
 }
 
+TEST(campaign_disc_template_tracks_and_format) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC");
+    CampaignDisc f(*disc, "pack_rounds");
+    const auto m = f.make("tour", Template::Disc);
+    const auto draft = std::make_shared<Draft>(m);
+    f.put(f.dir + "/mods/east/courses/east_ring.ini", "[course]\nname = East Ring\nbase = tsukuba\n");
+    f.put(f.dir + "/mods/west/courses/west_ring.ini", "[course]\nname = West Ring\nbase = mini\n");
+    const auto c = f.read(m);
+    const auto* cup = c->event("am_sunday_0000");
+    CHECK(cup);
+    if (!cup) return;
+    auto db = f.database();
+    auto edit = EventEdit::existing(draft, *cup, *c, db, false);
+    auto view = edit.opened;
+    for (const auto* name : {"east_ring", "west_ring"}) {
+        gt3r::data::ModEventRace race;
+        race.course = name;
+        edit.add_round(view, race);
+    }
+    CHECK(edit.save(view, {}, {}, f.why));
+    const auto preview = f.read(m, false);
+    const std::set<std::string> packs{"east", "west"};
+    CHECK(preview->undeclared == packs && draft->link_mods(*preview, f.why));
+    const auto installed = discover(f.vfs.mods(), disc->info());
+    CHECK(installed.size() == 1);
+    if (installed.empty()) return;
+    const auto linked = f.read(installed.front());
+    const auto* extended = linked->event(cup->id);
+    CHECK(extended && extended->rounds.size() == cup->rounds.size() + 2);
+    if (!extended || !linked->playable()) return;
+    auto game = f.database(linked);
+    db::RaceEvents rows(game, [&](const auto& path) { return f.vfs.read(path); });
+    for (size_t i = cup->rounds.size(); i < extended->rounds.size(); ++i) {
+        const auto race = rows.event(extended->rounds[i].code);
+        CHECK(race && race->course == (i == cup->rounds.size() ? "east_ring" : "west_ring"));
+    }
+    CHECK(draft->undo(f.why) && f.read(m)->event(cup->id)->uses_original_codes());
+
+    const auto series = std::find_if(c->events.begin(), c->events.end(), [](const auto& e) { return e.def.championship; });
+    CHECK(series != c->events.end());
+    if (series == c->events.end()) return;
+    auto singles = EventEdit::existing(draft, *series, *c, db, false);
+    view = singles.opened;
+    singles.set_championship(view, false);
+    CHECK(singles.save(view, {}, {}, f.why));
+    const auto converted = f.read(m);
+    const auto* ticket = converted->event(series->id);
+    CHECK(ticket && !ticket->def.championship && ticket->item.ends_with("_0000"));
+    if (!ticket || !converted->playable()) return;
+    auto single_db = f.database(converted);
+    db::RaceEvents single_rows(single_db, [&](const auto& path) { return f.vfs.read(path); });
+    CHECK(single_rows.event(ticket->rounds.front().code));
+}
+
+TEST(campaign_edit_disc_rounds) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("set GT4R_DISC");
+    CampaignDisc f(*disc, "rounds");
+    auto m = f.make("expanded", Template::Empty);
+    const auto draft = std::make_shared<Draft>(m);
+    const std::string file = "events/cup.ini";
+    f.put(m.root + "/progression.ini", "[progression]\npreset = open\nmissions = none\nlicenses = none\n");
+    f.put(m.root + "/" + file, event_reference("am_sunday_0000", "disc:am_sunday_0000", "beginner", 1) +
+          "[race:am_sunday_0002]\nprizes = 4300, 500\ntime_limit = 7\n");
+    const auto c = f.read(m);
+    if (!c->playable()) return;
+    const auto& cup = c->events.front();
+    auto db = f.database();
+    auto edit = EventEdit::existing(draft, cup, *c, db, false);
+    auto view = edit.opened;
+    CHECK(edit.can_restructure() && view.races.size() >= 2);
+    if (view.races.size() < 2) return;
+    edit.set_championship(view, true);
+    CHECK(!view.field.empty());
+    edit.set_championship(view, false);
+    CHECK(view.field.empty());
+    auto excess = view;
+    excess.prize_cars = {{"civic_sir2_92", 0}, {"a112_abarth_79", 0}};
+    CHECK(!edit.save(excess, {}, {}, f.why) && f.why.find("one prize car") != std::string::npos);
+    auto extra = view.races.front();
+    extra.course = "tsukuba", extra.laps = 3;
+    edit.add_round(view, extra);
+    const auto added = edit.rounds.back();
+    edit.move_round(view, 1, 0);
+    CHECK(view.limits.time_limit(0) == 7 && !view.limits.time_limit(1));
+    CHECK(edit.save(view, {}, {}, f.why));
+    const auto saved = draft->open(file).serialize();
+    CHECK(saved.find("opponents") == saved.npos && saved.find("title") == saved.npos);
+    const auto updated = f.read(m);
+    if (!updated->playable()) return;
+    const auto& e = updated->events.front();
+    CHECK(e.rounds.size() == cup.rounds.size() + 1 && !e.uses_original_codes());
+    CHECK(e.rounds.front().id == cup.rounds[1].id && e.rounds.back().id == added);
+    CHECK(updated->record(e.rounds.front().code) == c->record(cup.rounds[1].code));
+    CHECK(updated->record(e.rounds.back().code) != c->record(cup.rounds.front().code));
+    auto changed = f.database(updated);
+    db::RaceEvents rows(changed, [&](const auto& path) { return f.vfs.read(path); });
+    const auto timed = rows.event(e.rounds.front().code), last = rows.event(e.rounds.back().code);
+    CHECK(timed && timed->time_limit == 7 && timed->prize[0] == 43);
+    CHECK(last && last->course == "tsukuba" && last->laps == 3 && !rows.pool(*last).empty());
+    const auto original = rows.event(cup.rounds[0].original), moved = rows.event(e.rounds[1].code);
+    CHECK(original && moved && original->bytes == moved->bytes);
+    CHECK(!rows.event("am_sunday_0006"));
+    if (!test::online_test(*disc)) {
+        Flow flow(*disc, "US", "", true, "", "", [&](const auto& path) { return f.vfs.read(path); }, updated);
+        CHECK(campaign_game(flow));
+        for (size_t i = 0; i + 1 < e.rounds.size(); ++i) finish(*flow.rt, e.rounds[i].code);
+        CHECK(menu::completion_permille(*flow.rt) < 1000);
+        finish(*flow.rt, e.rounds.back().code);
+        CHECK(menu::completion_permille(*flow.rt) == 1000);
+    }
+    auto next = EventEdit::existing(draft, e, *updated, db, false);
+    view = next.opened;
+    next.remove_round(view, 0);
+    next.remove_round(view, view.races.size() - 1);
+    next.add_round(view, extra);
+    CHECK(next.rounds.back() != added);
+    next.set_championship(view, true);
+    CHECK(next.save(view, {}, {}, f.why));
+    CHECK(!draft->open(file).find("race:" + added) && !draft->open(file).find("race:am_sunday_0002"));
+    const auto series = f.read(m);
+    if (!series->playable()) return;
+    const auto& champ = series->events.front();
+    CHECK(champ.def.championship && champ.rounds.size() == cup.rounds.size());
+    auto series_db = f.database(series);
+    db::RaceEvents races(series_db, [&](const auto& path) { return f.vfs.read(path); });
+    CHECK(races.event(champ.item) && races.event(champ.rounds.back().code));
+    CHECK(draft->undo(f.why) && draft->open(file).serialize() == saved);
+    const auto installed = f.install(*updated);
+    CHECK(installed && installed->playable() && installed->events.front().rounds.back().id == added);
+}
+
 TEST(campaign_editor_gates_and_stock_inheritance) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC");
@@ -1353,6 +1845,10 @@ TEST(campaign_rejects_bad_edits_with_actionable_fields) {
     reject("requires_win = missing\n", "missing");
     reject("requires_win = start\n", "Unreachable");
     reject("optional = never\n", "optional");
+    reject("rounds = am_sunday_0001, am_sunday_0001\n", "duplicate round");
+    reject("rounds = new_track\n", "Missing course");
+    reject("rounds = \n", "1 to 99");
+    reject("championship = maybe\n", "championship");
     reject("order = 2\n", "order");
     reject("prizes = 101\n", "prizes");
     reject("prize_cars = civic_sir2_92:230\n", "prize_cars");
@@ -1406,8 +1902,8 @@ TEST(campaign_disc_presets_choose_separate_rules) {
     Disc* disc = gt4_disc();
     if (!disc) SKIP("set GT4R_DISC");
     CampaignDisc f(*disc, "presets");
-    // Reuse the disc's lists to isolate the key and preset selection from
-    // differences in the two releases' individual tickets and VM scripts.
+    // Reuse the disc's lists, placing the championship in each release's
+    // own hall. On the beta, winning it is what opens Extreme.
     auto online = std::make_shared<Catalog>(*f.catalog);
     online->disc.serial = "SCUS_974.36";
     online->disc.mod = DiscMod::None;
@@ -1415,6 +1911,10 @@ TEST(campaign_disc_presets_choose_separate_rules) {
     auto spec = std::make_shared<Catalog>(*online);
     spec->disc.mod = DiscMod::SpecII;
     spec->disc.key = "SCUS-97436-SPEC-II";
+    for (auto& e : online->events)
+        if (e.code == online->world) e.hall = "professional";
+    for (auto& e : spec->events)
+        if (e.code == spec->world) e.hall = "extreme";
     f.catalog = online;
     auto beta = f.make("beta", Template::Disc);
     const auto opt = f.read(beta);
@@ -1424,6 +1924,10 @@ TEST(campaign_disc_presets_choose_separate_rules) {
     const auto ii = f.read(patched);
     CHECK(!patched.matches(online->disc) && !beta.matches(spec->disc));
     if (!opt->playable() || !ii->playable()) return;
+    const auto* beta_world = opt->event(opt->rules.world);
+    const auto* spec_world = ii->event(ii->rules.world);
+    CHECK(beta_world && !beta_world->gate.empty());
+    CHECK(spec_world && spec_world->gate.empty());
     const auto open = [](const Resolved& c, const std::string& hall, const Progress& p) {
         const auto found = c.rules.halls.find(hall);
         return found != c.rules.halls.end() && p.allows(found->second);
@@ -1560,4 +2064,64 @@ TEST(campaign_race_settings_for_every_event) {
     const auto bad = f.read(m, false);
     const auto text = bad->error();
     CHECK(text.find("races cars") != std::string::npos);
+}
+
+// The MR Challenge with Spec II's track randomizer and 31 opponents. Both the disc's prize
+// rules and the campaign's own must leave the event's trophies on the original ticket.
+TEST(campaign_randomized_event_trophies) {
+    Disc* disc = test::spec_ii_disc();
+    if (!disc) SKIP("needs Gran Turismo 4 Spec II (GT4R_DISC)");
+    CampaignDisc f(*disc, "trophies");
+    const auto m = f.make("standard", Template::Disc);
+    for (const std::string preset : {"disc", "open"}) {
+        f.put(m.root + "/progression.ini", "[progression]\npreset = " + preset + "\n[races]\ncars = 31\n");
+        const auto c = f.read(m);
+        const auto* e = c->event("am_mr_0000");
+        CHECK(e && e->rounds.size() == 3);
+        if (!e || !c->playable()) return;
+        Flow flow(*disc, "US", "", true, "", "", [&](const auto& path) { return f.vfs.read(path); }, c);
+        CHECK(campaign_game(flow));
+        auto& rt = *flow.rt;
+        auto& vm = rt.vm();
+        auto& g = rt.game();
+        g.options["entrance_addr"] = std::string("r=2");
+        const int cars = g.garage_count();
+        for (const auto& round : e->rounds) {
+            const Value args[] = {rt.context(), Value::string(round.code), Value::integer(1)};
+            auto r = campaign_win(round.code);
+            r.course = vm.call(vm.lookup("GTmodeProject::getRandomCourse"), args).to_string();
+            CHECK(!r.course.empty());
+            while (r.order.size() < 32) {
+                auto car = r.order.back();
+                car.entry = int(r.order.size());
+                r.order.push_back(car);
+            }
+            g.race_session = {};
+            CHECK(rt.race_finished(r) > 0);
+            rt.start_project("gtmode");
+            rt.settle();
+            CHECK(vm.lookup("GTmodeProject::randomizer_flag").i == 2);
+            CHECK((g.mod_race_units.at(c->record(round.code)) & 0xFFFF) == 0x0F02);
+        }
+        CHECK(g.garage_count() == cars + 1 && entitled(rt) == 0);
+        for (int i = 0; i < 6 && flow.page() != "TopRoot"; ++i) flow.press({Key::Accept});
+        CHECK(flow.page() == "TopRoot");
+        if (flow.page() != "TopRoot") return;
+        flow.map_focus("BeginnerHall");
+        flow.press({Key::Accept});
+        for (int i = 0; i < 16 && rt.focused(); ++i) {
+            const auto info = rt.focused()->find("event_info");
+            if (info && vm.attribute(info->value, "race_code").to_string() == e->item) break;
+            flow.press({Key::Down});
+        }
+        auto records = rt.focused() ? rt.focused()->self() : nullptr;
+        for (const char* name : {"TicketStubShort", "records"}) records = records ? records->child(name) : nullptr;
+        CHECK(records && records->children.size() == 3);
+        if (!records) return;
+        for (const auto& row : records->children) {
+            const auto medal = row->child("image");
+            CHECK(medal && medal->shown() && medal->data.text("image_path").ends_with("/gold.png"));
+        }
+        CHECK(flow.clean());
+    }
 }

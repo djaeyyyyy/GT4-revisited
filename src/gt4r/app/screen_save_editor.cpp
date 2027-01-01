@@ -7,11 +7,13 @@
 // GT4R_SAVE_EDITOR="open=<path>", for scripted runs: that save opened at once (a card image, a save's folder).
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/campaign_session.h"
 #include "gt4r/app/car_icon.h"
 #include "gt4r/app/editor_popups.h"
 #include "gt4r/app/page.h"
 #include "gt4r/menu/save_editor.h"
 #include "gt4r/menu/save_editor_prologue.h"
+#include "gt4r/save/campaign_files.h"
 #include "gt4r/save/card_image.h"
 #include "gt4r/save/save_edit.h"
 #include "gt4r/save/save_library.h"
@@ -107,12 +109,12 @@ public:
             if (const std::string e = env; e.rfind("open=", 0) == 0) open_path(e.substr(5));
     }
 
-    // A memory card image or a save's game data file.
+    // A memory card image, the game data file or its campaign companion.
     bool takes_dropped_file(const std::string& path) const override {
         std::string name = std::filesystem::path(path).filename().string();
         for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
         auto ends = [&name](const char* e) { return name.size() >= std::strlen(e) && name.compare(name.size() - std::strlen(e), std::string::npos, e) == 0; };
-        return ends(".ps2") || ends(".mcd") || ends("gamedata");
+        return ends(".ps2") || ends(".mcd") || ends("gamedata") || ends("gamedata.campaign");
     }
 
     bool landscape_ui() const override { return true; }
@@ -261,7 +263,7 @@ private:
 
     // ---- The list of saves ---------------------------------------------------------------------------------------------
     struct Listed {
-        std::string label, value, card;
+        std::string label, value, card, campaign_id;
         bool readable = true;
     };
     std::vector<Listed> list_;
@@ -270,12 +272,13 @@ private:
 
     void read_list() {
         list_.clear();
-        const save::SaveLibrary library(data_dir_, product_);
         if (codes_.code || prologue_)
-            for (const save::SavedGame& g : library.games(codes_)) {
+            for (const auto& g : app_.campaigns().libraries().games(codes_)) {
                 Listed l;
                 l.card = g.card, l.readable = g.readable;
                 l.label = g.readable ? (g.name.empty() ? "(no name)" : g.name) : "(does not read)";
+                l.campaign_id = g.campaign_id;
+                if (!l.campaign_id.empty()) l.label = g.campaign_name + "   /   " + l.label;
                 if (g.current) l.label += "   (current)";
                 if (g.readable && !prologue_) l.value = credits(g.money) + ", " + times(g.cars, "car", "cars");
                 if (g.when) {
@@ -341,6 +344,7 @@ private:
     std::unique_ptr<menu::PrologueSaveEditor> prologue_editor_;
     bool edited_ = false;
     std::string title_;
+    std::shared_ptr<const campaign::Resolved> campaign_;
 
     bool editing() const { return document_.has_value(); }
     GameState& state() { return editor_->state(); }
@@ -357,7 +361,24 @@ private:
     }
     void open_place(const save::EditPlace& place, const std::string& card) {
         std::string why;
-        std::optional<save::SaveDocument> d = save::SaveDocument::open(place, codes_, product_, &why);
+        auto codes = codes_;
+        if (place.kind == save::EditPlace::Kind::Folder && !prologue_) {
+            const auto name = save::game_folder_name(product_);
+            const auto base = std::filesystem::path(place.path) / name;
+            // A managed slot must still have its own companion, even if the
+            // player picked the game file directly. Backups carry their own ID.
+            const auto slot = std::find_if(list_.begin(), list_.end(), [&](const Listed& l) {
+                return (std::filesystem::path(l.card) / name / name).lexically_normal() == base.lexically_normal();
+            });
+            const bool managed = slot != list_.end() && !slot->campaign_id.empty();
+            if (managed || save::has_campaign_files(base.string())) {
+                const auto stamp = save::campaign_stamp(base.string());
+                if (!stamp || (managed && stamp->id != slot->campaign_id)) return fail("Campaign data missing or damaged. Restore the complete slot.");
+                codes.campaign = app_.campaigns().find(stamp->id, why);
+                if (!codes.campaign) return fail(why);
+            }
+        }
+        std::optional<save::SaveDocument> d = save::SaveDocument::open(place, codes, product_, &why);
         if (!d) return fail(why);
         try {
             menu::RuntimeConfig config;
@@ -375,15 +396,18 @@ private:
                 prologue_editor_ = std::make_unique<menu::PrologueSaveEditor>(read, config);
                 prologue_editor_->start(d->state);
             } else {
-                if (!editor_) editor_ = std::make_unique<SaveEditor>(read, config);
+                config.campaign = codes.campaign;
+                if (!editor_ || config.campaign != campaign_) editor_ = std::make_unique<SaveEditor>(read, config);
                 editor_->start(d->state);
             }
         } catch (const std::exception& e) {
             editor_.reset(), prologue_editor_.reset();
             return fail(std::string("The save could not be opened with this disc: ") + e.what());
         }
+        campaign_ = codes.campaign;
         document_ = std::move(d);
         title_ = place.kind == save::EditPlace::Kind::Image ? std::filesystem::path(place.path).filename().string() : card.empty() ? place.path : "Saved game";
+        if (campaign_) title_ = campaign_->manifest.name;
         edited_ = false, message_.clear();
         tab_ = 0, stack_.clear(), open_tab(), dirty_ = true;
     }
@@ -553,7 +577,7 @@ private:
         save_button_ = {header.right() - 104, header.y, 104, ui.header_height()};
         UiRect back;
         const std::string identity = prologue_ ? title_ :
-            state().username + "    " + credits(state().money) + "    Day " + with_commas(editor_->days() + 1) +
+            (campaign_ ? campaign_->manifest.name + "   /   " : "") + state().username + "    " + credits(state().money) + "    Day " + with_commas(editor_->days() + 1) +
             "    " + times(state().garage_count(), "car", "cars");
         const std::string heading = stack_.size() > 1 ? p.title : "Save editor";
         const Row* current = fields_.selected >= 0 && fields_.selected < int(rows_.size()) ? &rows_[size_t(fields_.selected)] : nullptr;
@@ -627,8 +651,10 @@ private:
         }
         heading("Also kept in the save");
         choice("Ending movie", {"Not seen yet", "Can be watched"}, e.ending_seen(), [this](int i) { editor_->set_ending_seen(i == 1); });
-        choice("Credits from Gran Turismo 3", {"Can still be brought over", "Already brought over"}, s.withdrawn != 0, [this](int i) { state().withdrawn = i; });
-        choice("Licenses from Prologue", {"Can still be brought over", "Already brought over"}, s.withdrawn_gt4p != 0, [this](int i) { state().withdrawn_gt4p = i; });
+        if (!campaign_ || campaign_->rules.transfer) {
+            choice("Credits from Gran Turismo 3", {"Can still be brought over", "Already brought over"}, s.withdrawn != 0, [this](int i) { state().withdrawn = i; });
+            choice("Licenses from Prologue", {"Can still be brought over", "Already brought over"}, s.withdrawn_gt4p != 0, [this](int i) { state().withdrawn_gt4p = i; });
+        }
         if (const std::string c = e.championship_under_way(); !c.empty())
             link("Championship under way", c, "Give it up: it starts again from its first race.", [this, c] {
                 confirm_.open("Leave " + c + "?", {{"Cancel", {}}, {"Leave championship", [this] { editor_->abandon_championship(), changed(); }}});
@@ -647,8 +673,8 @@ private:
     }
     void build_garage() {
         GameState& s = state();
-        const int count = s.garage_count();
-        link("Add a car", times(count, "car", "cars") + " of 1,000", "Any car of the game, new, in the paint you choose. It can also be driven in Arcade mode.", [this] { pick_maker(); }).enabled = count < int(GameState::kGarageSize);
+        const int count = s.garage_slots_used();
+        link("Add a car", times(count, "slot", "slots") + " of 1,000", "Any car of the game, new, in the paint you choose. It can also be driven in Arcade mode.", [this] { pick_maker(); }).enabled = count < int(GameState::kGarageSize);
         if (s.riding_car >= 0) heading("Your car now");
         auto car_row = [&](int i) {
             const menu::GarageEntry& g = s.garage[size_t(i)];
@@ -846,6 +872,7 @@ private:
     // ---- Licenses ------------------------------------------------------------------------------------------------------
     static std::string medal_name(int m) { return m == SaveEditor::kGold ? "Gold" : m == SaveEditor::kSilver ? "Silver" : m == SaveEditor::kBronze ? "Bronze" : "No medal"; }
     void build_licenses() {
+        if (editor_->licenses().empty()) return info("No licenses", "");
         link("Every license, every test", "", "One medal for all tests.", [this] {
             picker_.open("Every test of every license", {{"Gold", ""}, {"Silver", ""}, {"Bronze", ""}, {"No medal", ""}}, 0, [this](int i) {
                 for (const SaveEditor::License& l : editor_->licenses()) set_license(l, SaveEditor::Medal(3 - i));
@@ -905,6 +932,7 @@ private:
 
     // ---- Events --------------------------------------------------------------------------------------------------------
     void build_events() {
+        if (editor_->events().empty()) return info("No events", "");
         link("Every event", "", "Win or clear all of them.", [this] {
             confirm_.open("Every race of every event", {{"Win every race", [this] { editor_->win_all(true), changed(); }},
                                                         {"Clear every result", [this] { editor_->win_all(false), changed(); }},
@@ -939,7 +967,8 @@ private:
             Row& r = link(e.name, event_state(e), e.championship ? "A championship of " + times(int(e.races.size()), "race", "races") + "." : times(int(e.races.size()), "race", "races") + ".",
                           [this, l, i] { push(editor_->events()[l].events[i].name, [this, l, i] { build_event(l, i); }); });
             r.accent = editor_->won(e);
-            if (!e.prize.empty()) r.hint += " Prize car: " + editor_->car_name(e.prize) + ".", r.car = e.prize;
+            if (e.prize_draw) r.hint += " Prize car draw in GT Mode.";
+            else if (!e.prize.empty()) r.hint += " Prize car: " + editor_->car_name(e.prize) + ".", r.car = e.prize;
         }
     }
     std::vector<std::string> place_names(int now) {
@@ -959,9 +988,11 @@ private:
             choice("The championship", {"Not won", "Won"}, p == 0, [this, l, i](int v) { editor_->set_series(editor_->events()[l].events[i], v ? 0 : SaveEditor::kNotRun); });
         }
         if (!e.prize.empty()) {
-            Row& r = choice("Prize car: " + editor_->car_name(e.prize), {"Not waiting", "Waiting"}, editor_->prize_waiting(e), [this, l, i](int v) { editor_->set_prize_waiting(editor_->events()[l].events[i], v == 1); },
-                            "A waiting prize car is given when you next go to Gran Turismo mode, or on the Prizes page here.");
-            r.enabled = editor_->won(e), r.car = e.prize;
+            Row& r = choice(e.prize_draw ? "Prize car draw" : "Prize car: " + editor_->car_name(e.prize), {"Not waiting", "Waiting"}, editor_->prize_waiting(e), [this, l, i](int v) { editor_->set_prize_waiting(editor_->events()[l].events[i], v == 1); },
+                            e.prize_draw ? "GT Mode draws the prize car on your next visit." : "A waiting prize car is given when you next go to Gran Turismo mode, or on the Prizes page here.");
+            r.enabled = editor_->prize_eligible(e);
+            if (!e.prize_draw) r.car = e.prize;
+            if (!r.enabled && editor_->won(e)) r.hint = "Meet the campaign's extra prize requirements first.";
         }
         heading(e.championship ? "Races (the best place in each)" : "Races");
         for (size_t k = 0; k < e.races.size(); ++k) {
@@ -976,7 +1007,7 @@ private:
         for (const SaveEditor::EventRace& race : e.races) score_row(race.name, race.unit);
         if (e.championship) score_row("The championship", e.unit);
     }
-    void score_row(const std::string& name, int unit) {
+    void score_row(const std::string& name, const SaveEditor::RaceUnit& unit) {
         const int now = editor_->score(unit);
         Row& r = number(name, now, 0, std::max(SaveEditor::kMaxScore, now), 10, [this, unit](s64 v) { editor_->set_score(unit, int(v)); }, "", [](s64 v) { return std::to_string(v) + " pts"; });
         r.enabled = editor_->place(unit) != SaveEditor::kNotRun;
@@ -984,6 +1015,7 @@ private:
 
     // ---- Missions ------------------------------------------------------------------------------------------------------
     void build_missions() {
+        if (editor_->missions().empty()) return info("No missions", "");
         link("Every mission", "", "First in all of them, or none run.", [this] {
             auto all = [this](int place) {
                 for (const SaveEditor::Mission& m : editor_->missions()) editor_->set_mission(m, place);
@@ -994,7 +1026,7 @@ private:
         for (size_t i = 0; i < editor_->missions().size(); ++i) {
             const SaveEditor::Mission& m = editor_->missions()[i];
             const int now = editor_->place(m.unit);
-            Row& r = choice(std::to_string(i + 1) + ". " + m.name, place_names(now), now == SaveEditor::kOther ? 7 : now + 1, [this, i](int v) {
+            Row& r = choice(std::to_string(std::atoi(m.label.c_str() + 3)) + ". " + m.name, place_names(now), now == SaveEditor::kOther ? 7 : now + 1, [this, i](int v) {
                 if (v < 7) editor_->set_mission(editor_->missions()[i], v - 1);
             }, m.course);
             r.accent = now == 0;
@@ -1021,10 +1053,10 @@ private:
         int events = 0, set = 0;
         for (const SaveEditor::EventList& l : editor_->events())
             for (const SaveEditor::Event& e : l.events)
-                if (!e.prize.empty() && editor_->won(e)) ++events, set += editor_->prize_waiting(e);
+                if (!e.prize.empty() && editor_->prize_eligible(e)) ++events, set += editor_->prize_waiting(e);
         Row& w = link("Prize cars of the events won", std::to_string(set) + " of " + std::to_string(events) + " waiting", "Have the prize car of every event won waiting again.", [this] { editor_->all_prizes_waiting(), changed(); });
         w.enabled = set < events, w.cross_hint = "choose";
-        heading("Given once each");
+        heading(campaign_ ? "Campaign rewards" : "Given once each");
         for (size_t i = 0; i < editor_->presents().size(); ++i) {
             const SaveEditor::Present& p = editor_->presents()[i];
             const bool given = editor_->present_given(p);

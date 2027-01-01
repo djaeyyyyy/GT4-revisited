@@ -606,6 +606,7 @@ void App::use_texture_packs() {
 }
 
 void App::apply_mod_effects() {
+    overlays.set_language(disc_->info().language);
     overlays.reload(vfs_.get(), config_, disc_->info().key);
     if (gpu_) gpu_->set_mod_shaders(vfs_ ? vfs_->shader_passes() : std::vector<gt3r::render::ModShaderPass>{});
 }

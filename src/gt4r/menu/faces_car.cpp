@@ -137,6 +137,7 @@ void CarMotion::transparent_ratio(float a) { cur_alpha = alpha = a; }
 void CarMotion::step() {
     cur_alpha += (alpha - cur_alpha) * alpha_speed;
     cur_alpha = std::clamp(cur_alpha + alpha_step, 0.0f, 1.0f);
+    dissolve = std::max(dissolve - dissolve_step, 0.0f);
     if (motion == 0) return;
     if (motion == 1) {
         // The turntable: a constant push against a drag, settling at 18.67 degrees a second.

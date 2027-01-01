@@ -143,6 +143,8 @@ console's card and its dialogs instead, as the original shows them: `GT4R_MENU c
   Not while a championship runs (a series not kept): the original saves on the map only, which a running championship reaches
   only by leaving it (EXIT keeps it, 0x119BD8); such a save would hold the series' page (EventCourseRoot) with no series and no
   menu stack, and load into nothing. Closed (retired or run to its end) the series is cleared.
+  Nor while a race's own menus run, but for a license test's medal (`autosave_license`, ours): the tests follow one another
+  without the map, and the app closed among them lost them all. That save names the map as where the menus stand.
   A game saved there before this rule (Gran Turismo mode, page EventCourseRoot) loads onto the map: the page is
   forgotten as the game is read.
 

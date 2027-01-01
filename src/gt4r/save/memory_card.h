@@ -27,6 +27,10 @@ bool is_earlier_japan_save(const std::string& product, ByteSpan file);
 enum class Result { Ok, DeviceError, InvalidFile, FileNotFound, DifferentMemoryCard, NoCard, NoOperation };
 const char* result_name(Result r);
 
+// Companion records shared by in-game saves and the folder editor.
+std::string mod_records(const menu::GameState& state, const Codes& codes);
+bool restore_mod_records(menu::GameState& state, const Codes& codes, const std::string& data);
+
 class GameSave {
 public:
     using Reader = std::function<std::optional<Bytes>(const std::string& path)>;

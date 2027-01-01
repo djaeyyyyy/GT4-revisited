@@ -393,6 +393,12 @@ int GameState::garage_count() const {
     return n;
 }
 
+int GameState::garage_slots_used() const {
+    int n = 0;
+    for (const GarageEntry& e : garage) n += e.occupied();
+    return n;
+}
+
 CarRecord GarageEntry::saved_record() const {
     CarRecord out = *record;
     if (!livery.empty())
@@ -410,6 +416,23 @@ void GarageEntry::refresh_livery() {
         for (int i = 0; i < 3; ++i) record->sheet(i)[0x18] = u8(paint);
 }
 
+bool GameState::exchange_car(int slot, std::string_view expected, GarageEntry replacement, s64 price) {
+    if (championship_in_progress() || slot < 0 || slot != riding_car || size_t(slot) >= garage.size() || price < 0 || money < price ||
+        replacement.car.empty() || !replacement.record) return false;
+    auto& current = garage[size_t(slot)];
+    if (!current.used || current.car != expected) return false;
+    if (auto paint = db::installed_event_paint(replacement.car, replacement.paint)) {
+        replacement.livery = std::move(paint->id);
+        replacement.finish = paint->finish;
+    }
+    replacement.used = true;
+    replacement.ride_rank = current.ride_rank;
+    current = std::move(replacement);
+    money -= price;
+    need_save = true;
+    return true;
+}
+
 int GameState::add_car(GarageEntry e) {
     if (auto p = db::installed_event_paint(e.car, e.paint)) {
         e.livery = std::move(p->id);
@@ -417,7 +440,7 @@ int GameState::add_car(GarageEntry e) {
     }
     e.used = true;
     for (size_t i = 0; i < garage.size(); ++i)
-        if (!garage[i].used) {
+        if (!garage[i].occupied()) {
             garage[i] = std::move(e);
             return int(i);
         }

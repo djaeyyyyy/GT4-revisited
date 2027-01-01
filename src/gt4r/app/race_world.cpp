@@ -28,6 +28,7 @@
 #include "gt4r/formats/model/car_model.h"
 #include "gt4r/race/car_spec.h"
 #include "gt4r/race/course_ahead.h"
+#include "gt4r/race/course_sheet.h"
 #include "gt4r/race/exhaust_flames.h"
 #include "gt4r/sim/race_rules.h"
 #include "gt4r/sim/record_image.h"
@@ -49,6 +50,7 @@
 #include "gt4r/sim/rules_drive.h"
 #include "gt4r/sim/rules_wear.h"
 #include "gt4r/sim/session.h"
+#include "overlay/car_sheet.h"
 #include "race/billboards.h"
 #include "race/lamp_glows.h"
 #include "race/sun_disc.h"
@@ -59,6 +61,7 @@
 #include "race/weather.h"
 #include "render/detail_plan.h"
 #include "render/view3d.h"
+#include "sim/exact/tick.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1822,6 +1825,21 @@ std::array<int, 3> RaceWorld::signs(size_t i) const {
     return out;
 }
 
+std::shared_ptr<const gt3r::overlay::CourseSheet> RaceWorld::course_sheet(std::span<const float> sectors, float goal) const {
+    race::CourseSheetRace r;
+    const race::StartRace& start = start_race();
+    r.way = start.way;
+    if (r.way == 2) return nullptr;
+    r.sectors.assign(sectors.begin(), sectors.end());
+    r.goal = goal;
+    if (start.section_start >= 1) r.start = start.section_start;
+    // (the drag strips and slaloms cut from a circuit keep its stop line)
+    r.pits = pits_ && pits_->available() && race::course_start(*app_.db(), setup_.course).pits;
+    if (field_) r.lines = &field_->lines();
+    if (session_) return race::course_sheet(session_->ground(), r);
+    return race::course_sheet(sim::RoadGround(course_->road()), r);
+}
+
 int RaceWorld::pit_stage(size_t car) const {
     if (!pits_ || !field_ || car >= pit_asked_.size()) return 0;
     const sim::ai::PitCar& c = pits_->car(car);
@@ -2039,6 +2057,22 @@ void RaceWorld::aid_status(size_t i, u8& asm_status, u8& tcs_status) const {
     asm_status = tcs_status = 0;
     if (!session_ || i >= car_visuals_.size()) return;
     asm_status = u8(session_->record(i).ascc_status), tcs_status = u8(session_->record(i).tcs_status);
+}
+
+std::shared_ptr<const gt3r::overlay::CarSheet> RaceWorld::car_sheet(size_t i) const {
+    namespace ex = gt3r::sim::exact;
+    if (!session_ || i >= car_visuals_.size()) return nullptr;
+    const ex::Params& p = session_->record(i).p;
+    if (!session_->gt4_rules()) // (Prologue's, whose cars keep the engine's own blocks)
+        return gt3r::overlay::car_sheet(p.e, p.d, p.mass.host(), [&](float w) {
+            const ex::F omega(w);
+            return ex::power_cap(p.e, ex::lookup_bisect(p.e.torque, omega), omega).host();
+        });
+    const sim::rules::DriveExtra& x = session_->gt4_record(i).drive;
+    return gt3r::overlay::car_sheet(x.e, x.d, p.mass.host(), [&](float w) {
+        const ex::F omega(w), t = ex::lookup_bisect(x.e.torque, omega);
+        return (x.e.power_cap_on ? sim::rules::power_capped(t, omega, x.e.power_cap, x.e.power_cap_soft) : t).host();
+    });
 }
 
 void RaceWorld::rev_marks(size_t i, float& limit, float& shift) const {
@@ -3022,6 +3056,7 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
     o.snapshot = snapshot_, o.dissolve = dissolve_, o.keep_last = keep_last_ || trail_ > 0, o.trail = trail_;
     o.cinema.wet_road = setup_.course.find("wet") != std::string::npos || setup_.course.find("rain") != std::string::npos;
     o.cinema.night_course = gt3r::race::night_course(m.lamps.count(), night_, m.sun.params().enabled, o.light_diffuse, o.light_ambient);
+    course_->apply_road_sun(o.cinema);
     if (const gt3r::race::SunParams& env = course_->env(); env.has_shadow && !o.cinema.night_course) {
         o.cinema.shadow_dir = gt3r::race::sun_from_shadow_shear(shadow_shear(env));
         o.cinema.has_shadow_dir = true;
@@ -3096,7 +3131,7 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
         o.cinema.fluid = nullptr;
     }
     // The off-screen particles on the courses whose data divides the smoke's picture (CourseScene::smoke_division over 1, Env0
-    // +0x914 / +0x91C: `ss_gion` and `tsukuba_wet`) with [video] smoke_picture smaller (automatic: on phones and tablets): a quarter
+    // +0x914 / +0x91C: `ss_gion` and `tsukuba_wet`) with Reduced smoke (chosen by the player or device benchmark): a quarter
     // of the view's width and height whenever any puff is alive (none: no off-screen pass, View3D's offscreen_far 0); the depth
     // only of what may lie in front of the farthest puff. Drawn straight into the view elsewhere, and with smoke_picture full.
     // (Ours: not in the renders a video export or a photo adds up, whose time is not the frame's: the puffs at the picture's own

@@ -268,6 +268,7 @@ private:
     struct Effect {
         std::shared_ptr<const sound::InstBank> bank;
         int program = -1;
+        float gain = 1;
         explicit operator bool() const { return bank && program >= 0; }
     };
     struct Loop {
@@ -294,6 +295,7 @@ private:
     LayerPlayer engine_, exhaust_, wind_;
     std::shared_ptr<EngineBanks> banks_;
     std::shared_ptr<EffectCache> effect_cache_;
+    float engine_gain_ = 1, exhaust_gain_ = 1, wind_gain_ = 1;
     bool wind_tried_ = false;
     int engine_level_ = 0, exhaust_level_ = 0;
     race::ExhaustFlames flames_; // the afterfire's flames: the sound's moment and what the race draws

@@ -1,3 +1,37 @@
+# GT4 Revisited 0.5.1
+
+Add a race to Sunday Cup, turn it into a championship or build a new grid from scratch. GT4 now saves passed license tests right away and restores the time limit when you resume an endurance race. Approved mods can offer permanent car swaps in GT Auto.
+
+**Before updating**, finish suspended races in the build that saved them. Career saves carry over. Join by code with other 0.5.x players. For LAN or direct connections, use the same full version.
+
+## Custom campaigns and GT Auto
+
+- Start a campaign from **Current disc** and open **Sunday Cup → Edit this event**. [Add a race](design/campaigns.md#expand-a-disc-event) on a disc or mod track, move or remove rounds, and switch between single races and a championship. The campaign records which track packs it needs. Original GT Mode stays separate. Custom campaigns use separate saves and disable achievements (#1002).
+- Open a campaign save in **Save editor** or **Saved games → Edit** without changing your active career. Campaigns that handle their own prizes now show earned single-race trophies. Custom event halls also handle longer lists and championship entry better (#980, #963, #969).
+- An approved mod can [offer a conversion in GT Auto](PLAYING.md#cars-converted-in-gt-auto) in Original GT Mode or a custom campaign. GT4 shows both cars and the price before you confirm. **The swap is permanent.** The replacement starts with stock parts and zero mileage. Removing the mod won’t return the old car or refund the credits. Thanks to @MrGarapablo (#988).
+
+## Licenses and races
+
+- Thanks to @Alejandro-Suarez-Rincon for saving a pass before you leave the license results, making **RETRY** and **EXIT** clickable, and restoring pause and save messages in Spanish, French, German and Italian (#998, #999, #1000). Thanks to @michumichifu for making **Replay** work again after a license replay reaches the end (#996).
+- Resuming a timed race restores its elapsed time and time limit. Race music continues without repeating the start signal (#1001).
+- Choose **Standing** or **Rolling** in supported Quick Race, Arcade and custom events. **Default** keeps the original start. Press Square for **Filter / Sort** in the event and campaign car pickers. Compare stock specifications and keep your filters as you fill the grid (#981, #965).
+- The car picker and save editor offer the special BLACK finishes. Home and Garage show the saved paint chip (#983, #990).
+- In fields larger than six, cars ghost once all four wheels enter the pit lane. Race Monitor can follow all 32 cars and the B-spec display toggle leaves pit controls available (#984, #960).
+
+## Mods, sound and online play
+
+- @MrGarapablo’s race display work lets approved HUDs use the player’s car data, course layout, medal targets and split times. Mods can play bundled clips, drop stale calls and stay visible briefly under the results. Each mod has its own **Play sounds** switch (#958, #968, #987, #989).
+- Mod authors can [set individual sound levels](PLAYING.md#sound-effect-volume) or expose sliders. Race previews use the active replay camera for audio levels (#997, #964).
+- When a lobby has the original GameBanana source for a missing mod, you can download the full ZIP or transfer from the player. GT4 verifies that the content matches. A matching course installed locally can save a relay download (#982, #966).
+
+## Graphics and performance
+
+- Thanks to @Alexun78 for fixing lamp glows behind wheels and other cars, identifying the cost of reduced smoke on mobile, and fixing a Windows event test (#967, #977, #979). **Automatic** tire smoke now stays at Full unless the device benchmark recommends Reduced. You can still choose either setting yourself.
+- Thanks to @ArakiW for improving fallback fonts and car names, fixing wide messages in Prologue, guarding the save editor against missing data and reducing work on animated figures and track collisions (#970–#975).
+- With Full lighting, shaded parts of the road no longer catch the same sun highlights as exposed pavement (#1006).
+
+[All changes since 0.5.0](https://github.com/matt-pulsipher/GT4-revisited/compare/v0.5.0...v0.5.1)
+
 # GT4 Revisited 0.5.0
 
 The built-in [GameBanana](https://gamebanana.com/games/26837) browser lets you find, install and update mods right in GT4. Earn RetroAchievements in Casual Mode and track your progress as you play. Online hosts can now set the starting grid for each race.

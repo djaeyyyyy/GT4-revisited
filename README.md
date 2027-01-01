@@ -3,12 +3,15 @@
 # GT4 Revisited
 
 [**Download**](https://github.com/matt-pulsipher/GT4-revisited/releases/latest) ·
-[Supported discs](#discs) · [Player guide](docs/PLAYING.md) · [How it works](#how-it-works) ·
+[Supported discs](#discs) · [Player guide](docs/PLAYING.md) · [Publish your mod](docs/MODDING.md#publish-your-mod) · [How it works](#how-it-works) ·
 [Build from source](#building) · [Discord](https://discord.gg/BaxPA5DRA7) ·
 [Discussions](https://github.com/matt-pulsipher/GT4-revisited/discussions)
 
 **Mods on GameBanana** · [GT4 Revisited](https://gamebanana.com/games/26837) ·
 [GT3 Revisited](https://gamebanana.com/games/26834) · [TT Revisited](https://gamebanana.com/games/26838)
+
+**Made a mod?** [Package it for GT4 Revisited](docs/MODDING.md#publish-your-mod) and
+[upload it to GameBanana](https://gamebanana.com/mods/add?gameid=26837) so players can find it in **Browse Mods**.
 
 GT4 Revisited is an open-source, native reimplementation of *Gran Turismo 4* for Windows,
 macOS, Linux, Android and iOS, with optional VR support for Quest and PC VR.
@@ -48,7 +51,7 @@ in the GT4R menu. You can keep multiple careers and export a save back to a card
 ## What Revisited adds
 
 - **[Built-in GameBanana browser](docs/PLAYING.md#gamebanana-mods)** — Find, install and update mods
-  in GT4 or [install them locally](docs/PLAYING.md#mods). Add cars, wheels, liveries, courses, events,
+  in GT4 or [install them locally](docs/PLAYING.md#mods). Add [cars](docs/CAR_TEXTURES.md), wheels, liveries, courses, events,
   texture packs, shaders and [your own music](docs/PLAYING.md#your-music).
 - **[RetroAchievements](docs/PLAYING.md#retroachievements)** — Earn Casual Mode achievements on US and European GT4 discs and Spec II 1.10.
 - **Display** — Widescreen, high refresh rates, a graphics benchmark and optional enhanced

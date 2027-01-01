@@ -527,8 +527,31 @@ The shared engine accepts packages of up to 128 MiB including their headers. The
 `Session::package_limit` for each course, car, wheel and livery before offering or fetching it.
 The limit is 32 MiB if the guest or the owner connects to the host through the relay. A direct
 connection established by joining with a code still gets the full 128 MiB. An optional package
-over the limit uses the usual Skip behavior. A guest who already has the matching course can
-confirm it without downloading, even over the relay.
+over the relay limit without a GameBanana source uses the usual Skip behavior. A guest who
+already has the matching course can confirm it without downloading, even over the relay.
+
+### GameBanana downloads
+
+An optional final `B` in the member record carries a byte mask. Bits 0 to 4 stand for the host's course,
+the car, its livery and the two wheel offers in order. Each set bit adds a pair of positive 32-bit
+GameBanana submission and file IDs from the active mod's browser or multiplayer receipt. Older readers stop
+before this section. It is omitted when it would push the member record past 1 KiB.
+
+The interactive lobby offers GameBanana only with the player's consent. Automatic downloads keep
+using the player connection. The game resolves the IDs with its own GameBanana client for this title,
+checks the file's scan and extracts the ZIP in temporary storage. It reuses the last staged archive
+in that lobby only when both submission and file IDs match. It rebuilds the selected package
+against the local disc and checks its size and SHA-256 before handing it to the session cache.
+The same installer validates either source. No other files in the archive are installed. A failed
+GameBanana download returns to the source decision while the guest remains in the lobby.
+
+After a successful installation from either source, the game saves the advertised IDs under
+`gamebanana/26837/multiplayer/`. Each download folder has its own record, including each individual
+livery under `downloaded_liveries`. The record identifies the received package and the SHA-256 of
+the package rebuilt locally. The latter must match the next offer to pass the IDs on. The browser
+does not use these records to update or remove a full submission. A peer's IDs are only a hint.
+The guest still checks the complete offered package, including when it needs to reproduce the
+multiplayer installer's encoding of pictures and models.
 
 ### Mod courses
 

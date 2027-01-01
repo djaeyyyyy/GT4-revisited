@@ -453,7 +453,12 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
         };
         Pool base_pool;
         if (const std::optional<Bytes> f = db.race_file(*base)) base_pool.bytes = *f;
-        const Pool field_pool = pool_of(def->field);
+        Pool field_pool = pool_of(def->field);
+        const auto* source_event = reference ? db.campaign()->catalog->event(entry->original) : nullptr;
+        // A championship converted from single races needs one shared lineup and a new title row.
+        if (source_event && def->championship && !source_event->championship && def->field.empty())
+            if (const auto first = races->id(source_event->rounds.front().code))
+                if (auto f = db.race_file(*first)) field_pool.bytes = std::move(*f);
         if (field_pool.bytes.empty() && !def->field.empty()) st.warnings.push_back("none of its [field] cars is found: the base race's opponents race");
 
         ModEventSeries s;
@@ -618,7 +623,7 @@ ModEvents ModEvents::build(SpecDb& db, std::string_view list) {
         const size_t prefix = s.championship ? count : 0;
         if (s.championship) {
             std::snprintf(code, sizeof code, "%s_%02zu00", s.series.c_str(), count);
-            if (reference) {
+            if (source_event && source_event->championship) {
                 Bytes title = original_row(entry->original);
                 // A championship has a row of its own, distinct from round one.
                 overlay_race(title, built.front(), *entry, std::nullopt);

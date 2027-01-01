@@ -97,6 +97,8 @@ std::optional<Bytes> SoundLibrary::read(const std::string& path) const {
     return vfs_.read(path);
 }
 
+float SoundLibrary::effect_gain(const std::string& name) const { return vfs_.sound_gain(name); }
+
 const sound::EffectIndex& SoundLibrary::effects() {
     std::lock_guard lock(mutex_);
     if (!effects_) {

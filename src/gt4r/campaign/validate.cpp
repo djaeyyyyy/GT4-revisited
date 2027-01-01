@@ -65,7 +65,8 @@ void Resolver::schema(const Ini& ini, const std::string& file, bool definition) 
                 if (const auto value = ini.get(section, "championship")) flag(*value, "championship");
             } else {
                 check({"title", "description", "level", "picture", "icon", "prize_car", "prize_cars", "prize_paint", "prizes",
-                       "bonus", "points", "id", "source", "hall", "order", "optional", "repeat"}, true, true);
+                       "bonus", "points", "id", "source", "hall", "order", "optional", "repeat", "rounds", "championship"}, true, true);
+                if (const auto value = ini.get(section, "championship")) flag(*value, "championship");
             }
             if (const auto list = ini.get(section, "points"))
                 for (const auto& n : values(*list)) number(n, "points", 0, db::EventDefinition::kMaxPointsValue);

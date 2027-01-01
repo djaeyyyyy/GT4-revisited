@@ -182,7 +182,10 @@ void PageRows::choose(PageRow& r, bool more) {
     more_ = more;
     if (more) {
         std::vector<std::string> options{r.other_hint.empty() ? "More" : r.other_hint};
-        if (r.clear) options.emplace_back("Clear binding");
+        if (r.keys && r.clear) {
+            options.emplace_back("Clear controller");
+            options.emplace_back("Clear keyboard");
+        } else if (r.clear) options.emplace_back("Clear binding");
         choices_.open(r.label, std::move(options));
     } else {
         choices_.open(r.label, r.options, int(r.current));
@@ -217,7 +220,10 @@ PageRows::Done PageRows::update(const MenuInput& m, std::span<const Pointer> poi
         PageRow& r = rows[size_t(selected)];
         if (!r.selectable() || r.label != choosing_label_) return done;
         if (more_ && result == 0 && r.other) r.other();
-        else if (more_ && result == 1 && r.clear) r.clear();
+        else if (more_ && r.clear && (result == 1 || (r.keys && result == 2))) {
+            if (r.keys) keyboard_column = result == 2;
+            r.clear();
+        }
         else if (!more_ && r.choose && r.change && size_t(result) < r.options.size() && size_t(result) != r.current)
             r.choose(size_t(result));
         else return done;
@@ -243,7 +249,8 @@ PageRows::Done PageRows::update(const MenuInput& m, std::span<const Pointer> poi
         follow_ = true;
     } else if (selected >= 0) {
         PageRow& r = rows[size_t(selected)];
-        if (r.change && m.horizontal()) r.change(m.horizontal()), done.changed = true;
+        if (r.keys && m.horizontal()) keyboard_column = m.horizontal() > 0, done.consumed = true;
+        else if (r.change && m.horizontal()) r.change(m.horizontal()), done.changed = true;
         else if (m.pressed(gt3r::PadButton::Cross)) press(r);
         else if (m.pressed(gt3r::PadButton::Square) && r.other) r.other(), done.changed = true;
     }
@@ -258,6 +265,9 @@ PageRows::Done PageRows::update(const MenuInput& m, std::span<const Pointer> poi
         PageRow& r = rows[size_t(hit.row)];
         if (!r.selectable()) continue;
         selected = last_ = hit.row;
+        if (r.keys && (hit.kind == K::Hover || hit.kind == K::Activate)) {
+            if (const auto* place = fields_.at(a.x, a.y, list_, pinned_)) keyboard_column = a.x >= place->value.x;
+        }
         if (hit.kind == K::Hover) continue;
         if (hit.kind == K::Options && r.other) choose(r, true), done.consumed = true;
         else if (hit.kind == K::Less && r.change) r.change(-1), done.changed = true;
@@ -319,6 +329,28 @@ void PageRows::render(Ui& ui, const UiRect& area, bool focused, int pinned, UiRe
         if (i == pinned_) continue;
         const float top = tops_[size_t(i)];
         const UiRect box{area.x, area.y + top - offset, area.w, tops_[size_t(i + 1)] - top};
+        if (r.keys) {
+            const bool heading = r.kind == PageRow::Kind::Heading;
+            const bool active = focused && i == selected;
+            const auto& p = ui.palette();
+            const float end = box.right() - (ui.touch() ? 50 : 38);
+            const float x = box.x + (end - box.x) * .41f, k = box.x + (end - box.x) * .71f;
+            const Field background{Style::Fact, {}, {}};
+            if (heading) ui.fill(box.x, box.y, box.w, box.h, p.light);
+            else if (active) ui.selection(box, i == fields_.pressed());
+            else background.draw(ui, box, false, false, i);
+            const auto ink = heading ? p.key : active ? p.ink : p.text;
+            ui.label({box.x + 10, box.y, x - box.x - 14, box.h}, r.label, 15, ink);
+            ui.label({x, box.y, k - x - 5, box.h}, heading ? "Controller" : r.value, 15, ink);
+            ui.label({k + 5, box.y, end - k - 8, box.h}, heading ? "Keyboard" : *r.keys, 15, ink);
+            if (heading) continue;
+            ui.fill(k, box.y + 5, 1, box.h - 10, p.line);
+            if (active) ui.fill(keyboard_column ? k + 5 : x, box.bottom() - 3, (keyboard_column ? end - k : k - x) - 10, 2, p.edge);
+            Field::Place place{box, {}, {}, {}, {end, box.y, box.right() - end, box.h}, {k, box.y, end - k, box.h}, i};
+            ui.label(place.more, "...", 20, ink, .5f);
+            fields_.places.push_back(place);
+            continue;
+        }
         const Style style = r.kind == PageRow::Kind::Heading ? Style::Heading :
                             r.kind == PageRow::Kind::Info ? Style::Fact :
                             r.slide ? Style::Slider : is_switch(r) ? Style::Switch :
@@ -343,6 +375,7 @@ std::string PageRows::hint() const {
     if (selected < 0 || selected >= int(rows.size())) return {};
     const PageRow& r = rows[size_t(selected)];
     std::string out;
+    if (r.keys) out = "{Left/Right} Device";
     if (r.change) out = r.slide ? "{Left/Right} Adjust" : "{Left/Right} Change";
     if (r.press && !r.press_hint.empty()) out += (out.empty() ? "" : "  ") + ("{Cross} " + r.press_hint);
     if (r.other && !r.other_hint.empty()) out += (out.empty() ? "" : "  ") + ("{Square} " + r.other_hint);

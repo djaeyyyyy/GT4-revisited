@@ -14,9 +14,11 @@
 #include "gt4r/race/gadgets.h"
 #include "race/clut_animations.h"
 #include "race/occluder.h"
+#include "race/road_shade.h"
 #include "race/scenery_fade.h"
 #include "race/sun_glare.h"
 #include "render/gpu_model.h"
+#include "render/screen_batch.h"
 #include "render/view3d.h"
 
 #include <array>
@@ -95,6 +97,9 @@ struct SoftwareOccluder {
     std::array<float, kW * kH> buf_{};
     std::array<float, kTilesX * kTilesY> tile_min_{};
 };
+
+// Direct sunlight for the extra road highlight in Full lighting.
+gt3r::race::RoadSunMap road_sun_map(const course::Runway& road);
 
 class CourseScene {
 public:
@@ -189,6 +194,7 @@ public:
     // `ss_gion` and `tsukuba_wet`, 1 elsewhere. Over 1, [video] smoke_picture smaller draws the smoke at a quarter of the view's size.
     int smoke_division() const { return smoke_division_; }
     const course::Runway& road() const { return road_; }
+    void apply_road_sun(render::CinemaOptions& cinema);
     // The cones and boards where the road file puts them (still: ❓ the program knocks them about).
     const Gadgets& gadgets() const { return gadgets_; }
     // The cones and boards where the cars have left them (null: at their places); kept by the caller.
@@ -241,6 +247,10 @@ private:
     Bytes data_;
     course::CourseFile file_;
     course::Runway road_;
+    render::GpuContext& gpu_;
+    render::SpriteTexture road_sun_;
+    bool road_sun_tried_ = false;
+    float road_sun_x_ = 0, road_sun_z_ = 0, road_sun_scale_ = 1;
     gt3r::race::SunParams env_;
     float color_scale_ = 1;
     int scenery_fix_ = 128;

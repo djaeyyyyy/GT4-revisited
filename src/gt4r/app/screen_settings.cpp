@@ -471,7 +471,7 @@ private:
         rows_.choice("Dynamic resolution", {"Never lowered", lowered}, v.dynamic_resolution, [set](size_t i) { set([&](auto& n) { n.dynamic_resolution = i == 1; }); }).enabled = app.gpu() != nullptr;
         // The tire smoke on the courses whose data divides its picture: at the view's size (Full), or a quarter of its width and
         // height (Reduced).
-        const bool smoke_smaller = app.automatic_value("smoke_picture", settings::smaller_smoke(settings::SmokePicture::Automatic, gt3r::platform::is_mobile()) ? "smaller" : "full") == "smaller";
+        const bool smoke_smaller = settings::smaller_smoke(settings::SmokePicture::Automatic, app.automatic_value("smoke_picture", ""));
         const std::string smoke_auto = smoke_smaller ? "Automatic (Reduced)" : "Automatic (Full)";
         rows_.choice("Tire smoke quality", {smoke_auto, "Full", "Reduced"}, size_t(v.smoke_picture),
                      [set](size_t i) { set([&](auto& n) { n.smoke_picture = settings::SmokePicture(i); }); })
@@ -1248,6 +1248,7 @@ private:
         if (!m.liveries.empty()) add(count_text(m.liveries.size(), "livery", "liveries"));
         if (!m.wheels.empty()) add(count_text(m.wheels.size(), "wheel", "wheels"));
         if (m.texture_count() != 0) add(count_text(m.texture_count(), "texture", "textures"));
+        if (!m.sound_gains.empty()) add(count_text(m.sound_gains.size(), "sound", "sounds"));
         if (!m.shaders.empty()) add(count_text(m.shaders.size(), "shader pass", "shader passes"));
         return out.empty() ? "No supported files found" : out;
     }

@@ -219,7 +219,8 @@ void check_progression(Resolved& c) {
         const auto* source = c.catalog ? c.catalog->event(e.original) : nullptr;
         std::set<int> licenses;
         if (source && !e.overrides("entry", "license")) {
-            for (const auto& round : source->rounds) licenses.insert(round.license);
+            for (const auto& round : e.rounds)
+                if (const auto* row = source->round(round.original)) licenses.insert(row->license);
         } else licenses.insert(e.def.license);
         constexpr const char* ids[] = {"", "b", "a", "ib", "ia", "s"};
         for (int license : licenses)

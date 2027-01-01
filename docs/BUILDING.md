@@ -164,6 +164,29 @@ desktop and touch layouts, run the local lobby test with a US retail disc and a 
 python3 engine/gt3r/tools/with_jobs.py python3 tests/online_grid.py "<US retail iso>"
 ```
 
+To check that Lua HUD mods get the player's own car and no other, run the car data test with a retail disc.
+It selects another car and the player's again in B-Spec, then races two local copies with **Player only** and
+**Full** race display mods.
+
+```bash
+python3 engine/gt3r/tools/with_jobs.py python3 tests/lua_car_data.py "<retail iso>"
+```
+
+To check the course they get, run the course data test. It reads the table on a circuit, its reverse, a course without
+pits and an open road, then sends the player's car through the pit lane in B-Spec. `--mod` and `--course` add a mod's course.
+
+```bash
+python3 engine/gt3r/tools/with_jobs.py python3 tests/lua_course_data.py "<retail iso>"
+```
+
+To check the B-spec opening cameras, the Display toggle and car selection in a 32-car Race Monitor,
+run both app tests with a retail disc and a built `gt4r`.
+
+```bash
+python3 engine/gt3r/tools/with_jobs.py python3 tests/bspec_start.py "<US retail iso>"
+python3 engine/gt3r/tools/with_jobs.py python3 tests/bspec_display.py "<US retail iso>"
+```
+
 ## Linux
 
 ### What runs where

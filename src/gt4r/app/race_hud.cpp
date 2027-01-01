@@ -337,6 +337,7 @@ struct RaceHud::Impl {
 
     void draw_top(const HudState& s);
     void draw_words(const HudState& s);
+    void draw_refuel(const HudState& s);
     void draw_targets(const HudState& s);
     void draw_tires(const HudState& s, const DisplayPlace& place);
     void draw_map(const HudState& s);
@@ -853,6 +854,31 @@ void RaceHud::draw_license_targets(Ui&, const HudState& s) {
     impl_->draw_targets(s);
 }
 
+void RaceHud::Impl::draw_refuel(const HudState& s) {
+    const float o = s.opacity;
+    // The refuel bar (RaceRefuelMeter::vf6 0x3A59D8): a 256 x 26 plate at (320, 58), both ways centered, the bar from x + 15 by the
+    // share of 155 in the meters' blue, the scale 157 x 12 over it at (x + 14, y + 7), "fuel/tank" ending at x + 241.
+    if (s.refuel && s.refuel_tank > 0) {
+        const DisplayRect at{320 - 128, 58 - 13, 256, 26};
+        draw_picture(picture("refuel_bg"), at, kNeutral, o);
+        const float share = std::clamp(s.refuel_fuel / s.refuel_tank, 0.0f, 1.0f);
+        if (share > 0) draw_picture(picture("refuel_bar"), {at.x + 15, at.y, 155 * share, 26}, kRefuelTint, o, 1, true);
+        draw_picture(picture("refuel_scale"), {at.x + 14, at.y + 7, 157, 12}, kNeutral, o);
+        char b[32];
+        std::snprintf(b, sizeof b, "%d/%d", int(s.refuel_fuel + 0.5f), int(s.refuel_tank + 0.5f));
+        draw_text(font("hn_20R"), at.x + 14 + 227, at.y + 18, kEndsAtPen, kRefuelTint, o, b);
+    }
+}
+
+void RaceHud::draw_pit_controls(const HudState& s) {
+    {
+        const EdgeScope top(-1);
+        impl_->draw_refuel(s);
+    }
+    const EdgeScope bottom(1);
+    impl_->draw_tooltip(s.tooltip, s.opacity);
+}
+
 // Position, lap count and the three times.
 void RaceHud::Impl::draw_top(const HudState& s) {
     const float o = s.opacity, place_o = o * s.position_opacity, times_o = o * s.times_opacity;
@@ -927,18 +953,7 @@ void RaceHud::Impl::draw_top(const HudState& s) {
         const EdgeScope middle(0); // (the lines in the middle stay there)
         draw_words(s);
     }
-    // The refuel bar (RaceRefuelMeter::vf6 0x3A59D8): a 256 x 26 plate at (320, 58), both ways centered, the bar from x + 15 by the
-    // share of 155 in the meters' blue, the scale 157 x 12 over it at (x + 14, y + 7), "fuel/tank" ending at x + 241.
-    if (s.refuel && s.refuel_tank > 0) {
-        const DisplayRect at{320 - 128, 58 - 13, 256, 26};
-        draw_picture(picture("refuel_bg"), at, kNeutral, o);
-        const float share = std::clamp(s.refuel_fuel / s.refuel_tank, 0.0f, 1.0f);
-        if (share > 0) draw_picture(picture("refuel_bar"), {at.x + 15, at.y, 155 * share, 26}, kRefuelTint, o, 1, true);
-        draw_picture(picture("refuel_scale"), {at.x + 14, at.y + 7, 157, 12}, kNeutral, o);
-        char b[32];
-        std::snprintf(b, sizeof b, "%d/%d", int(s.refuel_fuel + 0.5f), int(s.refuel_tank + 0.5f));
-        draw_text(font("hn_20R"), at.x + 14 + 227, at.y + 18, kEndsAtPen, kRefuelTint, o, b);
-    }
+    draw_refuel(s);
     // The status line (member 0x228C): over the driver's panel at (320, 348), over the chase views'
     // at (320, 430), in display mode 1 (B-spec, panel layout 2, 0x3A1970) at (320, 400) drawn with the panel 30 higher
     // (race::panel_lift); `hn_20R`.
@@ -1057,6 +1072,28 @@ void RaceHud::draw_monitor_tires(float x0, float y0, float opacity, const HudSta
     impl_->draw_fuel(t, {0, int(x0) + 60, int(y0) + 44, 86, 11, 0, 0});
 }
 
+void RaceHud::draw_monitor_letter(float x, float y, int grid, bool lit, float opacity) {
+    impl_->draw_text(impl_->font("hc_20", 85, 1), x, y, kCentered | kMiddleOfLine, lit ? 0x800099FFu : kTextGray,
+                     opacity, race::monitor_letter(grid), 1, kMessageShadow);
+}
+
+void RaceHud::draw_monitor_places(const race::MonitorRows& rows, std::span<const Letter> cars, size_t lit) {
+    // The original places are a single picture on the black strip to the left of the paint chips.
+    // Keep the range over the car column. The speed and clock above it move between releases.
+    const std::string range = std::to_string(rows.first + 1) + "-" + std::to_string(rows.first + rows.cars.size()) + " / " + std::to_string(rows.total);
+    impl_->draw_menu_text("hn_14", 1, 238, 165, gt3r::text::HAlign::Right, kTextGray, 1, range, 100);
+    impl_->fill({20, 173, 28, 192}, 0, 0, 0, 1);
+    for (size_t i = 0; i < rows.cars.size(); ++i) {
+        const size_t car = rows.cars[i];
+        const float y = 189 + 32 * float(i);
+        impl_->draw_menu_text("FC_26", 1, 33, y + 7, gt3r::text::HAlign::Center, kTextGray, 1,
+                              std::to_string(rows.first + i + 1), 20, 0.62f, 0.62f);
+        impl_->draw_menu_text("hc_20", 1, 247, y + 5, gt3r::text::HAlign::Center, car == lit ? 0x80000000u : kTextGray,
+                              1, race::monitor_letter(cars[car].grid), 16, 0.8f, 0.8f);
+    }
+    if (lit < cars.size()) draw_monitor_letter(34, 27, cars[lit].grid, true, 1);
+}
+
 void RaceHud::draw_map_box(float x0, float y0, float w, float h, std::span<const Letter> cars, size_t lit, float opacity) {
     Impl& m = *impl_;
     if (!m.map_texture || opacity <= 0) return;
@@ -1067,8 +1104,33 @@ void RaceHud::draw_map_box(float x0, float y0, float w, float h, std::span<const
     SDL_SetTextureAlphaMod(m.map_texture, u8(255 * std::clamp(opacity, 0.0f, 1.0f)));
     const SDL_FRect dst = to_ui(at);
     SDL_RenderTexture(m.r, m.map_texture, nullptr, &dst); // (at its place: the cars are placed on it)
-    // The letters' pictures, as the network races' map; the one followed last. Cars past the six lettered
-    // places are the target/rival dots.
+    // In a large field, reserve space for the followed car first. Use a dot when another
+    // label would overlap it or a neighbor, especially while the pack is still on the grid.
+    if (cars.size() > race::MonitorRows::kCount) {
+        struct Label { float x, y; int grid; bool lit; };
+        std::array<Label, race::MonitorRows::kCount> labels;
+        size_t count = 0;
+        const auto mark = [&](size_t car) {
+            const Letter& c = cars[car];
+            float mx, my;
+            m.map.map(c.x, c.z, mx, my);
+            const float x = at.x + mx * k, y = at.y + my * k;
+            const auto overlaps = [=](const Label& l) { return std::abs(l.x - x) < 20 && std::abs(l.y - y) < 17; };
+            if (c.grid >= 0 && count < labels.size() && std::none_of(labels.begin(), labels.begin() + count, overlaps))
+                labels[count++] = {x, y, c.grid, car == lit};
+            else {
+                const Impl::Picture& dot = m.picture("point_rival");
+                m.draw_picture(dot, {x - dot.w * k / 2, y - dot.h * k / 2, dot.w * k, dot.h * k}, kNeutral, opacity, 1, true);
+            }
+        };
+        if (lit < cars.size()) mark(lit);
+        for (size_t i = 0; i < cars.size(); ++i)
+            if (i != lit) mark(i);
+        for (size_t i = 0; i < count; ++i)
+            draw_monitor_letter(labels[i].x, labels[i].y, labels[i].grid, labels[i].lit, opacity);
+        return;
+    }
+    // The original six letters, the followed car on top.
     auto letter = [&](const Letter& c, bool lit_car, u32 tint) {
         float mx, my;
         m.map.map(c.x, c.z, mx, my);
@@ -1718,7 +1780,6 @@ void RaceHud::Impl::draw_bspec(const HudState& s, const std::string& help) {
     draw_text(font("GT4meter", 100, 1), race::place_x({0, R - 59, B - 8, 0, 0, 13, 1}, true), float(B - 8), kEndsAtPen, kMeterBlue, o, speed_text(s));
     // The help strip (member 0x2DA0: 0, 480, 640 x 42, its bottom at the bottom). Select Car's name takes the help line's place
     // while it shows (❓ the two lines' blend judged from the original's pictures: the name alone on the strip).
-    if (!s.help) return;
     if (s.strip_name_opacity <= 0) return draw_tooltip(help, o);
     fill({-game_area::side(), 438, 640 + 2 * game_area::side(), 42}, 0, 0, 0, o);
     draw_menu_text("hm_16", 1, 320, 460, gt3r::text::HAlign::Center, kTextGray, o * (1 - s.strip_name_opacity), help, 600);
