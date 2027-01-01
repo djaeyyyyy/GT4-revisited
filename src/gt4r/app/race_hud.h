@@ -30,6 +30,8 @@ struct HudState {
     bool stepless = false;            // a stepless gearbox: forward "C"
     bool driver_view = false;         // the car's own views' panel (in-car, roof, bumper), else the small one
     int place = 1;                    // 1 the leader
+    int total_cars = 0;               // field size for optional P/N display (e.g. 1/32)
+    bool show_position_total = false; // draw "/total" beside place digit
     int lap = 1, laps = 0;            // the lap being driven; the race's laps (0: no count)
     bool no_lap = false;              // no lap count at all
     s64 lap_ms = -1, best_ms = -1, last_ms = -1;
@@ -100,6 +102,7 @@ struct HudState {
     // B-spec (the player directs, the computer drives his car): display mode 1's places (the total
     // time in place of the best and last laps), the commands' bar and the help strip.
     bool bspec = false;
+    bool help = true;                 // B-Spec bottom help strip visibility
     s64 total_ms = -1;                // the race's time
     // The single race's display with the total time (race::total_time_display: 10 laps or more, a time limit): "Total Time" and
     // the race's time, "Best Lap" and the best lap in place of the best and the last laps.
@@ -190,6 +193,8 @@ public:
     };
     // For a larger field, replace the movie's fixed 1 .. 6 column and A .. F sprites.
     void draw_monitor_places(const race::MonitorRows& rows, std::span<const Letter> cars, size_t lit);
+    // Native GT4 italic position/status tag (e.g. 2..32 or red DNF) in the B-Spec / results column.
+    void draw_position_tag(float cx, float cy, const std::string& label, bool is_red, bool is_player, float alpha = 1.0f, float scale_mul = 1.0f);
     void draw_monitor_letter(float x, float y, int grid, bool lit, float opacity);
     // A paint's chip (its words' colors in bands, the gloss over them) at a place of the canvas.
     void draw_chip(float x, float y, float w, float h, const std::array<u32, 4>& words);

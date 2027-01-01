@@ -148,6 +148,34 @@ namespace gt4r {
 
 namespace {
 
+static bool rear_zone_held(App& app) {
+    const auto on = app.config().get("touch", "rear_zone_on");
+    if (!on || (*on != "1" && *on != "true")) return false;
+    const float rw = std::clamp(std::strtof(app.config().get("touch", "rear_zone_w").value_or("0.36").c_str(), nullptr), 0.12f, 0.90f);
+    const float rh = std::clamp(std::strtof(app.config().get("touch", "rear_zone_h").value_or("0.18").c_str(), nullptr), 0.08f, 0.50f);
+    const float rx = std::clamp(std::strtof(app.config().get("touch", "rear_zone_x").value_or("0.50").c_str(), nullptr), rw * 0.5f, 1.0f - rw * 0.5f);
+    const float ry = std::clamp(std::strtof(app.config().get("touch", "rear_zone_y").value_or("0.10").c_str(), nullptr), rh * 0.5f, 1.0f - rh * 0.5f);
+    int n = 0;
+    SDL_TouchID* ids = SDL_GetTouchDevices(&n);
+    if (!ids) return false;
+    bool hit = false;
+    for (int i = 0; i < n && !hit; ++i) {
+        int fc = 0;
+        SDL_Finger** fingers = SDL_GetTouchFingers(ids[i], &fc);
+        if (!fingers) continue;
+        for (int j = 0; j < fc; ++j) {
+            const float x = fingers[j]->x, y = fingers[j]->y;
+            if (x >= rx - rw * 0.5f && x <= rx + rw * 0.5f && y >= ry - rh * 0.5f && y <= ry + rh * 0.5f) {
+                hit = true;
+                break;
+            }
+        }
+        SDL_free(fingers);
+    }
+    SDL_free(ids);
+    return hit;
+}
+
 namespace render = gt3r::render;
 
 // A license test's sequence: Gran Turismo 4's "license", Prologue's "license_race".
@@ -1073,6 +1101,23 @@ public:
         ws.pace.solo = setup.solo || setup.sequence == "time_trial" || setup.sequence == "freerun" || setup.sequence == "machinetest" || (is_license(setup.sequence) && !training);
         ws.pace.random_spread = setup.conductor == race::Conductor::Other;
         ws.event_grips = is_license(setup.sequence) || setup.sequence == "mission" || setup.sequence == "practice";
+        // Apply global Gameplay AI mode & difficulty tier (offline races including B-Spec).
+        const bool ai_protected = setup.online || setup.replay > 0 || setup.demo_run || ws.pace.solo ||
+                                  ws.event_grips || setup.rail || setup.world_record || setup.qualify;
+        if (!ai_protected) {
+            const std::string g_mode = app.config().get("ai", "ai_mode").value_or("original");
+            const std::string g_tier = app.config().get("ai", "ai_tier").value_or("exact");
+            const std::string g_rb = app.config().get("ai", "ai_rubberband").value_or("1");
+            const std::string g_dnf = app.config().get("ai", "ai_dnf").value_or("off");
+            const std::string g_cls = app.config().get("ai", "tier_class_profiles").value_or("on");
+            const std::string g_saf = app.config().get("ai", "tier_safety").value_or("on");
+            ws.pace.ai_mode = (g_mode == "enhanced") ? sim::ai::AiMode::Enhanced : sim::ai::AiMode::Original;
+            ws.pace.tier = sim::ai::parse_tier(g_tier);
+            ws.pace.ai_rubberband_scale = std::clamp(float(std::atof(g_rb.c_str())), 0.0f, 1.0f);
+            ws.pace.ai_dnf = (g_dnf == "on" || g_dnf == "1");
+            ws.pace.tier_class_profiles = (g_cls != "off" && g_cls != "0");
+            ws.pace.tier_safety = (g_saf != "off" && g_saf != "0");
+        }
         if (!setup.online && !ws.pace.solo && !ws.event_grips && !setup.rail && !setup.world_record && !setup.qualify &&
             setup.conductor == race::Conductor::Other && app.db() && !app.db()->prologue()) {
             if (const auto* event = app.db()->mod_events().rules(race_code)) ws.behavior = event->behavior;
@@ -6844,7 +6889,7 @@ public:
         const bool mine = !race_->watched() && !race_->replaying();
         player_input_ = input::read_player(app.input(), 0, wheel_, !mine ? input::Mode::Watch : directions_taken ? input::Mode::DriveNoDirections : input::Mode::Drive);
         if (mine && app.touch_camera()) player_input_.views |= input::RaceInput::kPlayView; // (the on-screen CAM, on every layout)
-        if (mine && app.touch_look_back()) player_input_.views |= input::RaceInput::kBackView; // (and REAR)
+        if (mine && (app.touch_look_back() || rear_zone_held(app))) player_input_.views |= input::RaceInput::kBackView; // (REAR button or tap zone)
         touch_look_ = mine && app.touch_look();
         if (touch_look_) player_input_.stick[2] = (*app.touch_look())[0], player_input_.stick[3] = (*app.touch_look())[1]; // (and the look around)
         if (mine && app.touch_action(gt3r::TouchAction::Ghost)) player_input_.special |= input::RaceInput::kGhost;
@@ -6976,6 +7021,9 @@ public:
                 const menu::GameSettings::Display& d = settings_.display;
                 hud_state_.show_map = d.map, hud_state_.show_time = d.time, hud_state_.show_lap = d.lap;
                 hud_state_.show_position = d.position, hud_state_.show_meter = d.meter, hud_state_.show_car_name = d.car_name;
+                hud_state_.show_position_total = app.config().get("hud", "position_style").value_or("number") == "with_total";
+                hud_state_.help = !hud_state_.bspec || app.config().get("hud", "bspec_help").value_or("on") != "off";
+                hud_state_.total_cars = int(race_->car_count());
                 hud_state_.show_suggested_gear = d.suggested_gear, hud_state_.show_g_meter = d.g_meter;
                 {
                     const std::optional<float> wheel = d.steering && !hud_state_.replay ? race_->steering_wheel() : std::nullopt;
