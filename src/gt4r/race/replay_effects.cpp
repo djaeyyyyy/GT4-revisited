@@ -91,7 +91,10 @@ ReplayEffectSettings ReplayEffectSettings::load(const gt3r::IniDocument& config)
                   : rt == "standard" ? RayTracing::Standard
                   : rt == "full" ? RayTracing::Full
                                  : RayTracing::Off;
-    s.tire_spray = word("tire_spray", "original") == "volumetric" ? TireSpray::Volumetric : TireSpray::Original;
+    const std::string spray = word("tire_spray", "original");
+    s.tire_spray = spray == "volumetric" ? TireSpray::Volumetric
+                 : (spray == "original_plus" || spray == "thick") ? TireSpray::OriginalPlus
+                                                                  : TireSpray::Original;
     return s;
 }
 
@@ -110,6 +113,8 @@ std::string describe(const ReplayEffectSettings& s) {
         out += std::string(", ray_tracing ") + (s.ray_tracing == R::Shadows ? "shadows" : s.ray_tracing == R::Standard ? "standard" : "full");
     if (s.use_volumetric_spray())
         out += ", tire_spray volumetric";
+    else if (s.use_thick_original_spray())
+        out += ", tire_spray original_plus (thick)";
     return out;
 }
 
