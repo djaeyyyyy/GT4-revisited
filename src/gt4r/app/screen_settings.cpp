@@ -544,7 +544,7 @@ private:
             if (!note.empty()) rt.tag = note;
             else if (!full_ls) rt.tag = "needs Full lighting";
             config_row(app, "Tire spray & dust", "video", "tire_spray",
-                       {{"original", "Original"}, {"volumetric", "Volumetric"}}, "original");
+                       {{"original", "Original"}, {"original_plus", "Thick"}, {"volumetric", "Volumetric"}}, "original");
             PageRow& ts = rows_.rows.back();
             ts.enabled = cinema_ok;
             if (!note.empty()) ts.tag = note;

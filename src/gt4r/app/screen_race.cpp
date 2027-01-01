@@ -480,7 +480,9 @@ void apply_course_start(App& app, Setup& setup, bool start) {
 // the course's speed (the program's 80 km/h, 400 m, 20 m where the course has none).
 void apply_start_override(App& app, Setup& setup, const std::string& race_code) {
     if (db::SpecDb* sdb = app.db())
-        if (const std::optional<race::StartType> start = race::race_start_override(*sdb, race_code, setup.start_choice)) setup.start = *start;
+        // Safety: one-way / point-to-point / strip courses always keep native start even if Start type was changed.
+    const race::StartChoice safe_choice = cs.can_choose_start() ? setup.start_choice : race::StartChoice::Default;
+    if (const std::optional<race::StartType> start = race::race_start_override(*sdb, race_code, safe_choice)) setup.start = *start;
 }
 
 // The disc's region ("us", "uk", "jp"): the prefix of its license tests' and missions' labels.

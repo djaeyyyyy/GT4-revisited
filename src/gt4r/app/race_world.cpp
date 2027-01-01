@@ -809,14 +809,14 @@ void RaceWorld::build_simulation() {
                 const bool forced = tire_wear_forced(setup_.tire_wear);
                 std::vector<u8> forced_row;
                 const u8* row = setup_.event_row.data();
-                if (forced && wear_allowed) {
+                if (forced) {
                     forced_row = setup_.event_row;
                     race::force_wear_curve(forced_row);
                     row = forced_row.data();
                 }
                 sim::rules::event_wear_bytes(row, rule_block);
                 // (vf26 sets the wear's rules on a course that counts fuel alone)
-                if (!wear_allowed && !app_.db()->prologue()) std::memset(rule_block, 0, sizeof rule_block);
+                if (!wear_allowed && !forced && !app_.db()->prologue()) std::memset(rule_block, 0, sizeof rule_block);
                 session_->set_wear_rules(rule_block, !session_->loose(), program,
                                          forced ? tire_wear_multiplier(setup_.tire_wear) : 1.0f);
             }
@@ -2303,8 +2303,22 @@ void RaceWorld::present(std::span<const race::CarState> cars, const audio::Sound
                 if (surface != 0) amount = std::max(amount, std::min(0.25f, speed / 120.0f) * (w >= 2 ? 1.0f : 0.5f));
             }
             // With the volumetric spray, the puffs only where the ground throws no spray (the course's smoke kinds).
-            if (!(want_vol_spray && m.vol_spray.throws_spray(surface)))
-                m.smoke.emit(contact, surface, amount, light, (w & 1) != 0);
+            if (!(want_vol_spray && m.vol_spray.throws_spray(surface))) {
+                if (effect_settings_.use_thick_original_spray() && amount > 0.0f) {
+                    // Lightweight Original+ (Thick) smoke/spray: thicker emission + lateral puff for all surfaces
+                    // (tire smoke, water spray, sand, grass, gravel, snow) without volumetric shader cost.
+                    const float mult = (surface != 0) ? 1.85f : 1.65f;
+                    const float boosted = std::min(2.0f, amount * mult);
+                    m.smoke.emit(contact, surface, boosted, light, (w & 1) != 0);
+                    if (amount > 0.10f) {
+                        const float spread = (surface != 0) ? 0.18f : 0.14f;
+                        const RVec side_off = cright * ((w & 1) != 0 ? spread : -spread);
+                        m.smoke.emit(contact + side_off, surface, boosted * 0.88f, light, (w & 1) == 0);
+                    }
+                } else {
+                    m.smoke.emit(contact, surface, amount, light, (w & 1) != 0);
+                }
+            }
             if (want_vol_spray) {
                 const float cs = std::cos(ws.steer), sn = std::sin(ws.steer);
                 const RVec wfwd = cfwd * cs + cright * sn;
