@@ -19,6 +19,7 @@
 #include "gt4r/race/simulation.h"
 #include "gt4r/sim/ai/course_lines.h"
 #include "gt4r/sim/ai/tables.h"
+#include "gt4r/sim/ai/tier.h"
 #include "gt4r/sim/session.h"
 #include "gt4r/sim/step_rate.h"
 
@@ -76,6 +77,9 @@ struct Params {
 };
 
 // The race's own settings for its computer drivers.
+// Optional AI mode: Original preserves exact PS2 behavior and floating-point ordering.
+enum class AiMode : u8 { Original = 0, Enhanced = 1 };
+
 struct Pace {
     // The event's percents per driveline class (RACE row: throttle, braking, arcs' speeds; 0: 100).
     std::array<u8, 4> throttle{}, brake{}, corner{};
@@ -116,6 +120,16 @@ struct Pace {
     // The course's COURSE +0x12 (K +0xCBDE): 1 a course without a lap. The online public test's cars stop after a run on one
     // (Field::finish).
     u8 way = 0;
+    // Enhanced AI & Difficulty Tier options (applied to computer drivers AND B-Spec: d.control == 1 || d.control == 2).
+    // Defaults (Original + Exact) preserve bit-for-bit PS2 GT4 behavior.
+    AiMode ai_mode = AiMode::Original;
+    float ai_aggression = 0.5f;            // [0..1]: scales braking aggressiveness in Enhanced mode
+    float ai_rubberband_scale = 1.0f;      // [0..1]: 0 disables catch-up scaling; overridden when tier is Pro
+    bool ai_dnf = false;                   // Enhanced mode only: occasional mechanical retirements
+    float ai_dnf_chance_per_lap = 0.008f;  // ~0.8% per AI car per lap (disabled for B-Spec player car)
+    AiTier tier = AiTier::Exact;           // Exact: unchanged original driver
+    bool tier_safety = true;               // Traffic safety / slow-car avoidance when tier != Exact
+    bool tier_class_profiles = true;       // Adjust tier shaping by CarClass (Road / Gt / Downforce / Loose)
 };
 
 // What a driver did, for checks and tools.
@@ -445,6 +459,8 @@ public:
 
 private:
     void proximity();
+    gt3r::ee::F lateral_use(const Driver& d) const; // (tier.h) lateral share of tire grip, 0..1+
+    bool safety_on() const { return pace_.ai_mode == AiMode::Enhanced || (pace_.tier != AiTier::Exact && pace_.tier_safety); }
     void rubber_band();
     static u16 seed(const Driver& d); // (0x4639E0's draw: seeded, one step)
     void decide(Driver& d);

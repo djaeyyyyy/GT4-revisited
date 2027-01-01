@@ -1,4 +1,5 @@
 #include "gt4r/sim/ai/drivers.h"
+#include "gt4r/sim/ai/tier.h"
 
 #include "gt4r/sim/suspend_snapshot.h"
 
@@ -40,6 +41,9 @@ struct Field::Driver {
 
     size_t car = 0;
     int control = 2;        // F+0x466: 2 a computer car, 1 the player's car with a computer driver (B-spec)
+    PedalState pedals{};                   // (tier.h) last shaped pedals (unused for AiTier::Exact)
+    CarClass tier_class = CarClass::Gt;    // (tier.h) Gt is identity
+    bool enhanced_retired = false;         // Enhanced ai_dnf mechanical retirement (opponents only, never B-Spec)
     int index = 0;          // the car's grid index
     int drive_class = 0;
     Params p;
@@ -317,6 +321,11 @@ void Field::setup(Driver& d) {
     }
     apply_percents(d, thr, brk, cs);
     if (off) d.p.corner_offset = d.p.corner_offset + int_f(off) * kPerKmh;
+    // Opt-in AI difficulty tier & class profile (tier.h): applied to BOTH computer opponents (2) AND B-Spec (1).
+    if (pace_.tier != AiTier::Exact && (d.control == 1 || d.control == 2)) {
+        d.tier_class = pace_.tier_class_profiles ? classify(d.p.downforce, session_->loose()) : CarClass::Gt;
+        tune(d.p, pace_.tier, d.index, d.tier_class);
+    }
     // The pace level (0x3F1890): a computer driver's starting level, passing allowed but in a run alone.
     {
         const Tables::PaceLevel& l = tables_.pace[tables_.pace_start[1]];
@@ -757,6 +766,19 @@ bool Field::request_line(Driver& d, int line, bool at_once) {
 }
 
 // 0x463EA8: the point bookkeeping, the braking point, the status; the throttle's multiplier.
+// (tier.h) the car's lateral acceleration over the grip its tires have, as the arcs' status reads it (0 without a grip).
+F Field::lateral_use(const Driver& d) const {
+    const ex::Car& c = session_->record(d.car);
+    F grip;
+    const int count = int(d.lay_raw[1]);
+    for (int w = 0; w < count && w < 4; ++w)
+        grip = grip + tire_view(*session_, tables_.known, d.car, d.lay, w, c.w[size_t(w)].surface).grip;
+    if (count <= 0 || grip == F()) return F();
+    const F aero = (d.p.downforce * c.speed) * c.speed + kOne;
+    const F g = lat_x_[d.car] / ((grip / int_f(count)) * (aero < kOne ? kOne : aero));
+    return g < F() ? -g : g;
+}
+
 F Field::braking(Driver& d) {
     d.status = 0;
     if (d.line == CourseLines::kPitStop) return kOne;
@@ -1918,7 +1940,17 @@ void Field::decide(Driver& d) {
 void Field::rubber_band() {
     const Cars& cars = *session_;
     const size_t n = cars.size();
-    if (!band_.on || n == 0) return;
+    if (n == 0) return;
+    if (profile(pace_.tier).no_rubber_band) { // (tier.h: Pro) keep event global factor only
+        for (F& s : scale_) s = band_.on ? band_.global : kOne;
+        return;
+    }
+    const float rb_scale = (pace_.ai_mode == AiMode::Enhanced) ? std::clamp(pace_.ai_rubberband_scale, 0.0f, 1.0f) : 1.0f;
+    if (pace_.ai_mode == AiMode::Enhanced && rb_scale <= 0.0f) {
+        for (size_t i = 0; i < n; ++i) scale_[i] = kOne;
+        return;
+    }
+    if (!band_.on) return;
     std::vector<size_t> order(n);
     for (size_t i = 0; i < n; ++i) order[size_t(std::clamp(ranks_[i], 1, int(n))) - 1] = i;
     size_t ref = n;
@@ -1936,14 +1968,16 @@ void Field::rubber_band() {
                 if (gap < F()) --laps, gap = gap + lap;
             } else if (laps < 0 && F() < gap) ++laps, gap = gap - lap;
             if (laps > 0 || (laps == 0 && F() < gap)) {
-                if (band_.fast != F() && !(session_->record(car).x535 & 0x10)) {
-                    if (laps > 0 || band_.fast_full <= gap) s = band_.fast + one;
-                    else if (band_.fast_start < gap) s = band_.fast * ((gap - band_.fast_start) / (band_.fast_full - band_.fast_start)) + one;
+                const F eff_fast = band_.fast * F(rb_scale);
+                if (eff_fast != F() && !(session_->record(car).x535 & 0x10)) {
+                    if (laps > 0 || band_.fast_full <= gap) s = eff_fast + one;
+                    else if (band_.fast_start < gap) s = eff_fast * ((gap - band_.fast_start) / (band_.fast_full - band_.fast_start)) + one;
                 }
             } else if (band_.slow != F()) {
+                const F eff_slow = band_.slow * F(rb_scale);
                 const F g = -gap;
-                if (-laps > 0 || band_.slow_full <= g) s = one - band_.slow;
-                else if (band_.slow_start < g) s = one - band_.slow * ((g - band_.slow_start) / (band_.slow_full - band_.slow_start));
+                if (-laps > 0 || band_.slow_full <= g) s = one - eff_slow;
+                else if (band_.slow_start < g) s = one - eff_slow * ((g - band_.slow_start) / (band_.slow_full - band_.slow_start));
             }
         }
         s = s * prev;
@@ -2123,7 +2157,20 @@ void Field::decide_car(size_t car, race::CarInput& in) {
     }
     // The outputs into the controls (0x464F38): the throttle pedal slews to the wanted throttle by the step in the arcs.
     const ex::Car& c = session_->record(d.car);
-    const F thr = pedal(d);
+    F thr = pedal(d);
+    if (pace_.tier != AiTier::Exact && (d.control == 1 || d.control == 2) && d.kind == 0 && d.state == 0 && d.pit == 0) {
+        // (tier.h) shape brake & throttle for both AI opponents and B-Spec driver.
+        const F goal = d.v_cur > F() ? d.v_cur : c.speed;
+        const PedalInput pin{c.speed, goal, lateral_use(d), c.dt};
+        shape(profile(pace_.tier, d.tier_class), pin, d.pedals, d.brake, thr);
+    } else if (pace_.tier != AiTier::Exact) {
+        d.pedals.brake = d.brake, d.pedals.throttle = thr;
+    }
+    // Enhanced AI mechanical DNF (opponents only; never retires player's B-Spec car)
+    if (pace_.ai_mode == AiMode::Enhanced && pace_.ai_dnf && d.control == 2 && d.enhanced_retired) {
+        thr = F();
+        d.brake = c.speed > F(1.0f) ? F(0.35f) : F(0.8f);
+    }
     d.applied_throttle = thr.host();
     suggest(d);
     in = race::CarInput{};
