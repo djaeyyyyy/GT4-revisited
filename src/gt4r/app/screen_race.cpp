@@ -111,6 +111,7 @@
 #include "gt4r/sim/ai/course_lines.h"
 #include "gt4r/sim/ai/demo_driver.h"
 #include "gt4r/sim/ai/drivers.h"
+#include "gt4r/sim/ai/tier.h"
 #include "gt4r/sim/ai/entrant.h"
 #include "gt4r/sim/ai/grid.h"
 #include "gt4r/sim/rules_start.h"
@@ -147,34 +148,6 @@
 namespace gt4r {
 
 namespace {
-
-static bool rear_zone_held(App& app) {
-    const auto on = app.config().get("touch", "rear_zone_on");
-    if (!on || (*on != "1" && *on != "true")) return false;
-    const float rw = std::clamp(std::strtof(app.config().get("touch", "rear_zone_w").value_or("0.36").c_str(), nullptr), 0.12f, 0.90f);
-    const float rh = std::clamp(std::strtof(app.config().get("touch", "rear_zone_h").value_or("0.18").c_str(), nullptr), 0.08f, 0.50f);
-    const float rx = std::clamp(std::strtof(app.config().get("touch", "rear_zone_x").value_or("0.50").c_str(), nullptr), rw * 0.5f, 1.0f - rw * 0.5f);
-    const float ry = std::clamp(std::strtof(app.config().get("touch", "rear_zone_y").value_or("0.10").c_str(), nullptr), rh * 0.5f, 1.0f - rh * 0.5f);
-    int n = 0;
-    SDL_TouchID* ids = SDL_GetTouchDevices(&n);
-    if (!ids) return false;
-    bool hit = false;
-    for (int i = 0; i < n && !hit; ++i) {
-        int fc = 0;
-        SDL_Finger** fingers = SDL_GetTouchFingers(ids[i], &fc);
-        if (!fingers) continue;
-        for (int j = 0; j < fc; ++j) {
-            const float x = fingers[j]->x, y = fingers[j]->y;
-            if (x >= rx - rw * 0.5f && x <= rx + rw * 0.5f && y >= ry - rh * 0.5f && y <= ry + rh * 0.5f) {
-                hit = true;
-                break;
-            }
-        }
-        SDL_free(fingers);
-    }
-    SDL_free(ids);
-    return hit;
-}
 
 namespace render = gt3r::render;
 
@@ -279,6 +252,10 @@ struct Setup {
     std::string race;     // `race=<label>`: the event (the car database's RACE row) the sequence runs
     TireWearSetting tire_wear = TireWearSetting::Default; // Quick Race's choice, else a mod event's scale (tire_wear.h)
     FuelUsageSetting fuel_usage = FuelUsageSetting::Default; // Quick Race's choice, else a mod event's scale (fuel_usage.h)
+    int ai_mode = -1;
+    int ai_tier = -1;
+    float ai_rubberband = -1.0f;
+    int ai_dnf = -1;
     sim::ai::Pace pace;   // the computer drivers' (the event's)
     std::vector<u8> event_row; // the event's RACE row (its tire wear's curve); empty: none
     int limit_seconds = 0;     // `limit=<seconds>`: the race's time limit in place of its row's (checks of the time limit's finish)
@@ -461,7 +438,7 @@ void apply_course_start(App& app, Setup& setup, bool start) {
     setup.start_speed = cs.speed(), setup.start_back = cs.distance_m, setup.start_spacing = cs.spacing_m;
     // A forced roll on dirt or snow can otherwise put the field before a tight bend at 80 km/h
     // (Grand Canyon). Give the leader a short run-up. Fields over six extend backwards below.
-    if (setup.start_choice == race::StartChoice::Rolling && !cs.rolling && (cs.kind == 2 || cs.kind == 3)) {
+    if (setup.start_choice == race::StartChoice::Rolling && !cs.rolling && cs.can_choose_start() && (cs.kind == 2 || cs.kind == 3)) {
         setup.start_speed = std::min(setup.start_speed, 50.0f / 3.6f);
         setup.start_back = 50.0f + float(std::clamp(setup.cars - 1, 0, 5)) * setup.start_spacing;
     }
@@ -480,7 +457,6 @@ void apply_course_start(App& app, Setup& setup, bool start) {
 // the course's speed (the program's 80 km/h, 400 m, 20 m where the course has none).
 void apply_start_override(App& app, Setup& setup, const std::string& race_code) {
     if (db::SpecDb* sdb = app.db()) {
-        // Safety: one-way / point-to-point / strip courses always keep native start even if Start type was changed.
         const race::CourseStart cs = race::course_start(*sdb, setup.course);
         const race::StartChoice safe_choice = cs.can_choose_start() ? setup.start_choice : race::StartChoice::Default;
         if (const std::optional<race::StartType> start = race::race_start_override(*sdb, race_code, safe_choice)) setup.start = *start;
@@ -1028,7 +1004,18 @@ void trim_standing_grid(App& app, Setup& setup, WorldSetup& ws, std::vector<int>
     if (!data || !course::CourseFile::looks_like_course(*data)) return;
     const course::CourseFile file = course::CourseFile::parse(*data);
     const std::optional<course::Runway> road = course::course_road(file, *data);
-    if (!road || road->grid.empty() || ws.entries.size() <= road->grid.size()) return;
+    if (!road) return;
+    if (road->grid.empty()) {
+        if (!(road->length > 0.0f)) {
+            setup.start = race::StartType::Rolling;
+            setup.start_choice = race::StartChoice::Default;
+            LOG_WARN("Grid: %s has no standing grid or valid spline; falling back to Rolling start", ws.course.c_str());
+            return;
+        }
+        LOG_WARN("Grid: %s has no standing grid table; using procedural grid from track spline", ws.course.c_str());
+        return;
+    }
+    if (ws.entries.size() <= road->grid.size()) return;
     sim::RoadGround ground(*road);
     sim::GroundHit hit;
     int material = 0;
@@ -1054,6 +1041,12 @@ void trim_standing_grid(App& app, Setup& setup, WorldSetup& ws, std::vector<int>
     const sim::StartGridResult grid = sim::build_start_grid(
         {&ground, &*road, material, row ? row->way : 0, int(ws.entries.size()), car_size.half_width, car_size.length});
     const int capacity = int(grid.places.size());
+    if (capacity <= 0) {
+        setup.start = race::StartType::Rolling;
+        setup.start_choice = race::StartChoice::Default;
+        LOG_WARN("Grid: %s produced 0 safe standing slots; falling back to Rolling start", ws.course.c_str());
+        return;
+    }
     if (capacity >= int(ws.entries.size())) return;
     std::vector<int> places;
     places.reserve(ws.entries.size());
@@ -1091,6 +1084,27 @@ public:
         ws.conductor = setup.conductor, ws.section = setup.rules.section;
         ws.own_hold = setup.skip == 0 && race::start_hold_steps(setup.start, setup.start_seconds) > 0;
         ws.pace = setup.pace;
+        const bool is_solo_seq = setup.solo || setup.sequence == "time_trial" || setup.sequence == "freerun" || setup.sequence == "machinetest" || is_license(setup.sequence);
+        const bool ai_safe = !setup.online && setup.replay_file.empty() && !setup.demo_run && !setup.world_record &&
+                             setup.sequence != "replay" && setup.sequence != "mission" && !is_solo_seq;
+        if (ai_safe) {
+            const std::string g_mode = app.config().get("ai", "ai_mode").value_or("original");
+            const std::string g_tier = app.config().get("ai", "ai_tier").value_or("exact");
+            const std::string g_rb = app.config().get("ai", "ai_rubberband").value_or("1");
+            const std::string g_dnf = app.config().get("ai", "ai_dnf").value_or("off");
+            ws.pace.ai_mode = (g_mode == "enhanced") ? sim::ai::AiMode::Enhanced : sim::ai::AiMode::Original;
+            ws.pace.tier = sim::ai::parse_tier(g_tier);
+            ws.pace.ai_rubberband_scale = std::clamp(float(std::atof(g_rb.c_str())), 0.0f, 1.0f);
+            ws.pace.ai_dnf = (g_dnf == "on" || g_dnf == "1");
+            if (setup.ai_mode >= 0) ws.pace.ai_mode = setup.ai_mode == 1 ? sim::ai::AiMode::Enhanced : sim::ai::AiMode::Original;
+            if (setup.ai_tier >= 0) ws.pace.tier = sim::ai::AiTier(std::clamp(setup.ai_tier, 0, sim::ai::kAiTiers - 1));
+            if (setup.ai_rubberband >= 0.0f) ws.pace.ai_rubberband_scale = std::clamp(setup.ai_rubberband, 0.0f, 1.0f);
+            if (setup.ai_dnf >= 0) ws.pace.ai_dnf = setup.ai_dnf != 0;
+        } else {
+            ws.pace.ai_mode = sim::ai::AiMode::Original;
+            ws.pace.tier = sim::ai::AiTier::Exact;
+            ws.pace.ai_dnf = false;
+        }
         if (setup.online) ws.lan_wear = setup.online->rules.tire_wear ? 1 : 0, ws.lan_boost = setup.online->rules.boost;
         ws.bspec_book = setup.bspec_book, ws.bspec_course_marks = setup.bspec_course_marks, ws.bspec_course_known = setup.bspec_course_known;
         ws.bspec_info = setup.bspec_info;
@@ -1105,23 +1119,6 @@ public:
         ws.pace.solo = setup.solo || setup.sequence == "time_trial" || setup.sequence == "freerun" || setup.sequence == "machinetest" || (is_license(setup.sequence) && !training);
         ws.pace.random_spread = setup.conductor == race::Conductor::Other;
         ws.event_grips = is_license(setup.sequence) || setup.sequence == "mission" || setup.sequence == "practice";
-        // Apply global Gameplay AI mode & difficulty tier (offline races including B-Spec).
-        const bool ai_protected = setup.online || setup.replay > 0 || setup.demo_run || ws.pace.solo ||
-                                  ws.event_grips || setup.rail || setup.world_record || setup.qualify;
-        if (!ai_protected) {
-            const std::string g_mode = app.config().get("ai", "ai_mode").value_or("original");
-            const std::string g_tier = app.config().get("ai", "ai_tier").value_or("exact");
-            const std::string g_rb = app.config().get("ai", "ai_rubberband").value_or("1");
-            const std::string g_dnf = app.config().get("ai", "ai_dnf").value_or("off");
-            const std::string g_cls = app.config().get("ai", "tier_class_profiles").value_or("on");
-            const std::string g_saf = app.config().get("ai", "tier_safety").value_or("on");
-            ws.pace.ai_mode = (g_mode == "enhanced") ? sim::ai::AiMode::Enhanced : sim::ai::AiMode::Original;
-            ws.pace.tier = sim::ai::parse_tier(g_tier);
-            ws.pace.ai_rubberband_scale = std::clamp(float(std::atof(g_rb.c_str())), 0.0f, 1.0f);
-            ws.pace.ai_dnf = (g_dnf == "on" || g_dnf == "1");
-            ws.pace.tier_class_profiles = (g_cls != "off" && g_cls != "0");
-            ws.pace.tier_safety = (g_saf != "off" && g_saf != "0");
-        }
         if (!setup.online && !ws.pace.solo && !ws.event_grips && !setup.rail && !setup.world_record && !setup.qualify &&
             setup.conductor == race::Conductor::Other && app.db() && !app.db()->prologue()) {
             if (const auto* event = app.db()->mod_events().rules(race_code)) ws.behavior = event->behavior;
@@ -1399,7 +1396,7 @@ public:
         ran_ = true;
         if (!demo) run_id_.clear(); // (a new run: its own id at its first capture; a resume sets the saved one after)
         // B-spec: the pace "Steady", the course's cameras (the camera manager's mode 1), the display shown.
-        bspec_pace_ = 3, overtake_steps_ = 0, bspec_display_ = true, focus_ = 0, name_steps_ = -1;
+        bspec_pace_ = 3, overtake_steps_ = 0, bspec_display_ = true, bspec_help_ = true, focus_ = 0, name_steps_ = -1;
         monitor_bests_.clear();
         mail_ = {}, records_.clear();
         shifter_.reset(); // (a gate held from the last run is taken afresh)
@@ -4075,9 +4072,10 @@ public:
         }
         const race::RaceFlow& flow = shown_flow();
         h.place = flow.place(target);
+        h.total_cars = int(cars.size());
         // The best lap's ghost while its lap runs: counted in Position, and its mark on the map (✔ 25-sound-cars: Position 2 and
         // the ghost's mark beside the player's).
-        if (target == 0 && !replaying_ && ghost_car()) h.place = place_with_ghost(h.place), h.cars.push_back({ghost_car()->position.x, ghost_car()->position.z});
+        if (target == 0 && !replaying_ && ghost_car()) h.place = place_with_ghost(h.place), h.total_cars += 1, h.cars.push_back({ghost_car()->position.x, ghost_car()->position.z});
         h.lap = flow.lap_shown(target), h.laps = setup_.laps;
         // (no lap count on a road section and on a course without a lap, 0x34C470 and COURSE +0x12, nor in a test that counts cones;
         // a license test's section does not count: ✔ B-1, on a section 100 m short of the line, shows "1/1" on retail and Spec II,
@@ -4104,6 +4102,7 @@ public:
         h.bspec = watched_ && !replaying_ && !menu_scene_;
         h.total_ms = flow.time_ms();
         h.total_display = setup_.conductor == race::Conductor::Other && race::total_time_display(setup_.laps, flow_.setup().limit_ms);
+        h.help = bspec_help_;
         // Select Car's name on the strip (0x39CFD8: the car's name on the strip's timed line for 5 s, fades of 0.2 s, as the
         // display is set up for another car), over the help line.
         h.strip_name.clear(), h.strip_name_opacity = 0;
@@ -4337,6 +4336,7 @@ public:
     void pit_choose(u8 front, u8 rear, bool fuel) { mail_.pit = {1, front, rear, u8(fuel)}; }
     void stop_refuel() { mail_.pit = {2, 0xFF, 0xFF, 0}; }
     void toggle_bspec_display() { bspec_display_ = !bspec_display_; }
+    void bspec_display() { bspec_help_ = !bspec_help_; }
     bool bspec_display_hidden() const { return watched_ && !replaying_ && !menu_scene_ && !bspec_display_; }
 
     // The next view: the car's three (Spec II's: those its switches have on), or with ours.
@@ -5548,6 +5548,7 @@ private:
     bool demo_logged_ = false;
     int bspec_pace_ = 3, overtake_steps_ = 0;
     bool bspec_display_ = true;
+    bool bspec_help_ = true;
     struct MonitorBest { s64 ms = -1; bool improved = false; };
     std::vector<MonitorBest> monitor_bests_;
     float lateral_g_ = 0;
@@ -6893,7 +6894,7 @@ public:
         const bool mine = !race_->watched() && !race_->replaying();
         player_input_ = input::read_player(app.input(), 0, wheel_, !mine ? input::Mode::Watch : directions_taken ? input::Mode::DriveNoDirections : input::Mode::Drive);
         if (mine && app.touch_camera()) player_input_.views |= input::RaceInput::kPlayView; // (the on-screen CAM, on every layout)
-        if (mine && (app.touch_look_back() || rear_zone_held(app))) player_input_.views |= input::RaceInput::kBackView; // (REAR button or tap zone)
+        if (mine && (app.touch_look_back() || rear_zone_held(app))) player_input_.views |= input::RaceInput::kBackView; // (REAR button or adjustable touch zone)
         touch_look_ = mine && app.touch_look();
         if (touch_look_) player_input_.stick[2] = (*app.touch_look())[0], player_input_.stick[3] = (*app.touch_look())[1]; // (and the look around)
         if (mine && app.touch_action(gt3r::TouchAction::Ghost)) player_input_.special |= input::RaceInput::kGhost;
@@ -7026,8 +7027,6 @@ public:
                 hud_state_.show_map = d.map, hud_state_.show_time = d.time, hud_state_.show_lap = d.lap;
                 hud_state_.show_position = d.position, hud_state_.show_meter = d.meter, hud_state_.show_car_name = d.car_name;
                 hud_state_.show_position_total = app.config().get("hud", "position_style").value_or("number") == "with_total";
-                hud_state_.help = !hud_state_.bspec || app.config().get("hud", "bspec_help").value_or("on") != "off";
-                hud_state_.total_cars = int(race_->car_count());
                 hud_state_.show_suggested_gear = d.suggested_gear, hud_state_.show_g_meter = d.g_meter;
                 {
                     const std::optional<float> wheel = d.steering && !hud_state_.replay ? race_->steering_wheel() : std::nullopt;
@@ -7579,6 +7578,35 @@ private:
         std::array<int, 2> tire{};             // +0xF0 / +0xF4
         int feed = 1, bspec = 0;               // +0xF8, +0xFC
     };
+
+    static bool rear_zone_held(App& app) {
+        const auto on = app.config().get("touch", "rear_zone_on");
+        if (!on || (*on != "1" && *on != "on" && *on != "true")) return false;
+        const float rw = std::clamp(std::strtof(app.config().get("touch", "rear_zone_w").value_or("0.36").c_str(), nullptr), 0.10f, 1.00f);
+        const float rh = std::clamp(std::strtof(app.config().get("touch", "rear_zone_h").value_or("0.18").c_str(), nullptr), 0.06f, 0.60f);
+        const float rx = std::clamp(std::strtof(app.config().get("touch", "rear_zone_x").value_or("0.50").c_str(), nullptr), rw * 0.5f, 1.0f - rw * 0.5f);
+        const float ry = std::clamp(std::strtof(app.config().get("touch", "rear_zone_y").value_or("0.10").c_str(), nullptr), rh * 0.5f, 1.0f - rh * 0.5f);
+        const float x0 = rx - rw * 0.5f, x1 = rx + rw * 0.5f;
+        const float y0 = ry - rh * 0.5f, y1 = ry + rh * 0.5f;
+        int n_dev = 0;
+        if (SDL_TouchID* devs = SDL_GetTouchDevices(&n_dev)) {
+            bool hit = false;
+            for (int d = 0; d < n_dev && !hit; ++d) {
+                int n_f = 0;
+                if (SDL_Finger** fingers = SDL_GetTouchFingers(devs[d], &n_f)) {
+                    for (int f = 0; f < n_f; ++f) {
+                        if (fingers[f] && fingers[f]->x >= x0 && fingers[f]->x <= x1 && fingers[f]->y >= y0 && fingers[f]->y <= y1) {
+                            hit = true; break;
+                        }
+                    }
+                    SDL_free(fingers);
+                }
+            }
+            SDL_free(devs);
+            if (hit) return true;
+        }
+        return false;
+    }
 
     bool update_pit_menu(App& app, const MenuInput& m, double dt) {
         // (No menu while a replay or a recorded race plays: a replay's race has no pit menu object, RaceArcade::vf38 0x3870E8 in
