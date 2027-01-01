@@ -15,8 +15,23 @@ on:
       - 'android/**'
   workflow_dispatch:
     inputs:
+      runner:
+        description: "Pilih macOS runner (macos-15-intel dijadikan default)"
+        default: 'macos-15-intel'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-14
+          - macos-latest
+          - macos-26
+          - custom
+      custom_runner:
+        description: "Label runner manual (hanya dipakai jika runner = custom, mis. macos-15-large atau gt3r-macos)"
+        default: ''
+        type: string
       generator:
-        description: "CMake generator (ninja lebih cepat + pakai ccache; xcode mengikuti build lokal)"
+        description: "CMake generator (ninja lebih cepat + ccache; xcode mengikuti build lokal)"
         default: ninja
         type: choice
         options: [ninja, xcode]
@@ -34,7 +49,8 @@ on:
         type: boolean
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.number && format('refs/pull/{0}/merge', github.event.number) || github.run_id }}
+  # Menggunakan github.ref agar trigger ulang pada branch yang sama membatalkan run lama yang masih antre
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.number && format('refs/pull/{0}/merge', github.event.number) || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -43,9 +59,10 @@ permissions:
 jobs:
   ios:
     if: github.event.action != 'closed' && !(github.event_name == 'pull_request' && !github.event.repository.private)
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && ((inputs.runner == 'custom' && inputs.custom_runner) || (inputs.runner != 'custom' && inputs.runner)) || vars.IOS_RUNNER || 'macos-15-intel' }}
+    timeout-minutes: 90
     env:
+      SELECTED_RUNNER: ${{ github.event_name == 'workflow_dispatch' && ((inputs.runner == 'custom' && inputs.custom_runner) || (inputs.runner != 'custom' && inputs.runner)) || vars.IOS_RUNNER || 'macos-15-intel' }}
       GENERATOR: ${{ inputs.generator || 'ninja' }}
       IOS_TARGET: ${{ inputs.deployment_target || '16.0' }}
       ADHOC_SIGN: ${{ inputs.adhoc_sign == true && 'true' || 'false' }}
@@ -55,6 +72,15 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 1G
     steps:
+      - name: Runner diagnostics
+        run: |
+          echo "Selected runner : $SELECTED_RUNNER"
+          echo "Runner OS/Arch  : ${{ runner.os }} / ${{ runner.arch }}"
+          sw_vers
+          sysctl -n hw.ncpu machdep.cpu.brand_string 2>/dev/null || true
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -69,8 +95,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-ios-${{ github.sha }}
-          restore-keys: ccache-ios-
+          key: ccache-ios-${{ runner.arch }}-${{ env.SELECTED_RUNNER }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ios-${{ runner.arch }}-${{ env.SELECTED_RUNNER }}-
+            ccache-ios-${{ runner.arch }}-
 
       - name: Configure (Ninja)
         if: env.GENERATOR == 'ninja'
@@ -132,6 +160,17 @@ jobs:
           fi
           echo "Ditemukan: $APP_PATH"
 
+          # Pastikan hasil cross-compile di host Intel tetap menghasilkan binary iOS arm64
+          BIN_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_PATH/Info.plist" 2>/dev/null || echo "gt4r")
+          if [ -f "$APP_PATH/$BIN_NAME" ]; then
+            ARCHS=$(lipo -archs "$APP_PATH/$BIN_NAME")
+            echo "Binary: $BIN_NAME | Arch: $ARCHS"
+            if ! echo "$ARCHS" | grep -qw "arm64"; then
+              echo "::error::Binary $BIN_NAME tidak mengandung arm64 (terdeteksi: $ARCHS)"
+              exit 1
+            fi
+          fi
+
           rm -rf ipa-staging gt4r-ios.ipa
           mkdir -p ipa-staging/Payload
           ditto "$APP_PATH" ipa-staging/Payload/gt4r.app
@@ -147,7 +186,7 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.package_ipa == true
         uses: actions/upload-artifact@v4
         with:
-          name: gt4r-ios-${{ env.GENERATOR }}
+          name: gt4r-ios-${{ env.SELECTED_RUNNER }}-${{ env.GENERATOR }}
           path: gt4r-ios.ipa
           retention-days: 14
           if-no-files-found: error
