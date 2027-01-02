@@ -106,7 +106,8 @@ private:
     std::vector<WallSeg> walls_;
     float cell_ = 16.0f;
     int nx_ = 0, nz_ = 0;
-    std::vector<std::vector<u32>> wall_cells_;
+    std::vector<u32> wall_cell_offsets_;
+    std::vector<u32> wall_cell_indices_;
 };
 
 } // namespace gt4r::sim
