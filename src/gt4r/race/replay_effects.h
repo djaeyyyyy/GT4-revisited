@@ -27,14 +27,14 @@ namespace gt4r::race {
 //   depth_of_field = off | standard | high (default high); with Full lighting drawn as a bokeh depth of field
 //   lighting_shading = original | hdr | full (default original)
 //   ray_tracing = off | shadows | standard | full (default off; requires lighting_shading = full)
-//   tire_spray = original | volumetric (default original)
+//   tire_spray = original | original_plus | volumetric (default original)
 struct ReplayEffectSettings {
     bool haze = false, vignette = true;
     enum class MotionBlur { Off, Trail, Shutter } motion_blur = MotionBlur::Shutter;
     enum class DepthOfField { Off, Standard, High } depth_of_field = DepthOfField::High;
     enum class LightingShading { Original, Hdr, Full } lighting_shading = LightingShading::Original;
     enum class RayTracing { Off, Shadows, Standard, Full } ray_tracing = RayTracing::Off;
-    enum class TireSpray { Original, Volumetric } tire_spray = TireSpray::Original;
+    enum class TireSpray { Original, OriginalPlus, Volumetric } tire_spray = TireSpray::Original;
     bool operator==(const ReplayEffectSettings&) const = default;
     static ReplayEffectSettings load(const gt3r::IniDocument& config);
 
@@ -43,6 +43,7 @@ struct ReplayEffectSettings {
     // The ray tracing tier the passes draw (0 off .. 3 full): the setting's, with Full lighting only. The models loaded
     // for a race keep the triangles to trace when it is above 0 (GpuContext::set_ray_tracing).
     int rt_mode() const { return use_full_lighting() ? int(ray_tracing) : 0; }
+    bool use_thick_original_spray() const { return tire_spray == TireSpray::OriginalPlus; }
     bool use_volumetric_spray() const { return tire_spray == TireSpray::Volumetric; }
     bool use_ps2_trail() const {
         return motion_blur == MotionBlur::Trail || (motion_blur == MotionBlur::Shutter && !use_full_lighting());

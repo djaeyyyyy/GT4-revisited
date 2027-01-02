@@ -19,6 +19,7 @@
 #include "gt4r/race/simulation.h"
 #include "gt4r/sim/ai/course_lines.h"
 #include "gt4r/sim/ai/tables.h"
+#include "gt4r/sim/ai/tier.h"
 #include "gt4r/sim/session.h"
 #include "gt4r/sim/step_rate.h"
 
@@ -75,6 +76,9 @@ struct Params {
     gt3r::sim::exact::Aids aids;                      // +0x24 .. the driving aids (rules::driver_block)
 };
 
+// Optional AI mode: Original preserves exact PS2 behavior and floating-point ordering.
+enum class AiMode : u8 { Original = 0, Enhanced = 1 };
+
 // The race's own settings for its computer drivers.
 struct Pace {
     // The event's percents per driveline class (RACE row: throttle, braking, arcs' speeds; 0: 100).
@@ -116,6 +120,15 @@ struct Pace {
     // The course's COURSE +0x12 (K +0xCBDE): 1 a course without a lap. The online public test's cars stop after a run on one
     // (Field::finish).
     u8 way = 0;
+    // Enhanced AI options (default Original keeps PS2 parity untouched).
+    AiMode ai_mode = AiMode::Original;
+    float ai_aggression = 0.5f;
+    float ai_rubberband_scale = 1.0f;
+    bool ai_dnf = false;
+    float ai_dnf_chance_per_lap = 0.008f;
+    AiTier tier = AiTier::Exact;
+    bool tier_safety = true;
+    bool tier_class_profiles = true;
 };
 
 // What a driver did, for checks and tools.
@@ -318,6 +331,8 @@ public:
     // passes its configuration's +0xCBDE when that is 1 and no mode is asked.)
     // The driver's kind after it (8: stopped) is the session's to hold the car by (its clutch open).
     void finish(size_t car, int mode, bool player_car = false);
+    bool is_dnf_retired(size_t car) const;
+    bool is_dnf_hidden(size_t car) const;
     // The same with the car's mark of it (F +0x4B2, 0x343D78), as the races' finish (the conductor's virtual 21) and a test's end do;
     // and the computer's cars sent to cruise as a test's player has ended it (0x3F88E8).
     void finish_run(Session& session, size_t car, int mode = 3);
@@ -358,6 +373,7 @@ public:
     const Params& params(size_t car) const;
     const Incidents& incidents(size_t car) const;
     int line(size_t car) const;        // the line driven
+    int recovery(size_t car) const;    // 0 racing, 1 backing out, 2 turning round
     // A driver's plan and outputs this step, for checks and tools.
     struct Snapshot {
         int line = -1, next = 0, mode = 0, status = 0, state = 0, follow = -1;
@@ -453,6 +469,7 @@ private:
     void replan(Driver& d);
     gt3r::ee::F corner_speed(const Driver& d, int i);
     gt3r::ee::F ai_grip(const Driver& d, int surface) const;
+    gt3r::ee::F lateral_use(const Driver& d) const;
     void speed_control(Driver& d, gt3r::ee::F target, gt3r::ee::F gain);
     void steer_to(Driver& d, gt3r::ee::F target);
     void bspec_experience(Driver& d, int table, gt3r::ee::F v);
@@ -466,6 +483,12 @@ private:
     void stop_over(Driver& d);
     gt3r::ee::F hold_speed(const Driver& d, gt3r::ee::F target) const;
     void traffic(Driver& d);
+    bool alongside(const Driver& d, float side) const;
+    bool safety_on() const { return pace_.ai_mode == AiMode::Enhanced || (pace_.tier != AiTier::Exact && pace_.tier_safety); }
+    bool held_up(const Driver& d) const;
+    float line_offset(const Driver& d, int line, size_t other) const;
+    bool leave_racing_line(Driver& d);
+    void retire(Driver& d);
     bool request_line(Driver& d, int line, bool at_once);
     // 0x464868: the aim on a line `look` metres on, at least 5 m from the car, relative to it; the look ahead used.
     gt3r::ee::F target(Driver& d, int line, gt3r::ee::F look, gt3r::ee::F& dx, gt3r::ee::F& dy) const;
@@ -501,6 +524,7 @@ private:
     Pace pace_;
     std::vector<ValuePtr<Driver>> drivers_; // by car index (null: not driven)
     std::vector<int> ranks_;
+    std::vector<size_t> order_;
     u64 steps_ = 0;
     std::vector<std::array<bool, 2>> marks_; // per car: on the pit lane, a tire out
     bool first_step_ = true;

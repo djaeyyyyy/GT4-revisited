@@ -605,7 +605,7 @@ private:
             if (e.grid > 1)
                 r.choice("Opponents", {"The event's " + std::to_string(e.grid - 1), "None"}, alone_ ? 1 : 0, [this](size_t i) { alone_ = i == 1, keep(); });
         }
-        if (can_choose_start(e))
+        if (e.kind == Kind::Event || e.kind == Kind::Arcade)
             r.choice("Start type", {"Default", "Standing", "Rolling"}, size_t(start_), [this](size_t i) { start_ = race::StartChoice(i), keep(); });
         if (!prologue_ && (e.kind == Kind::Event || e.kind == Kind::Arcade)) {
             const auto tw = scale_choices(kTireWearChoices, wear_, tire_wear_label);
@@ -715,9 +715,8 @@ private:
             for (int n = 1; n <= kMaxLaps; ++n) laps.push_back(std::to_string(n));
             r.choice("Laps", laps, size_t(std::clamp(custom_.laps, 1, kMaxLaps) - 1), [this](size_t i) { custom_.laps = int(i) + 1, keep_custom(); });
         }
-        if (can_choose_start(custom_.course))
-            r.choice("Start type", {"Default", "Standing", "Rolling"}, size_t(custom_.start),
-                     [this](size_t i) { custom_.start = race::StartChoice(i), keep_custom(); });
+        r.choice("Start type", {"Default", "Standing", "Rolling"}, size_t(custom_.start),
+                 [this](size_t i) { custom_.start = race::StartChoice(i), keep_custom(); });
         r.action("Your car", cars_->name(custom_.car.label) + ", " + paint_name(custom_.car), "choose another", [this] {
             go_ = [this] { pick(-1); };
         });
@@ -854,7 +853,7 @@ private:
             s.menus = rt.get(), s.sequence = "single_race";
             custom_.place = std::min(custom_.place, n);
             s.grid_slots = custom_.grid_slots();
-            if (can_choose_start(custom_.course)) s.start_choice = custom_.start;
+            s.start_choice = can_choose_start(custom_.course) ? custom_.start : race::StartChoice::Default;
             s.tire_wear = custom_.tire_wear;
             s.fuel_usage = custom_.fuel_usage;
             s.quick_race = true;
@@ -1068,7 +1067,7 @@ private:
             RaceStart s;
             s.course = q.course, s.car = q.car, s.paint = q.paint, s.cars = std::max(1, q.max_entry), s.laps = q.laps > 0 ? q.laps : 3;
             s.menus = rt.get(), s.sequence = sequence;
-            if (can_choose_start(e)) s.start_choice = start_;
+            s.start_choice = can_choose_start(e) ? start_ : race::StartChoice::Default;
             s.tire_wear = (e.kind == Kind::Event || e.kind == Kind::Arcade) && !prologue_ ? wear_ : TireWearSetting::Default;
             s.fuel_usage = (e.kind == Kind::Event || e.kind == Kind::Arcade) && !prologue_ ? fuel_usage_ : FuelUsageSetting::Default;
             s.quick_race = true;

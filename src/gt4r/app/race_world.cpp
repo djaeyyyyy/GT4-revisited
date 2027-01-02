@@ -339,7 +339,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
     course_ = std::move(kept.course);
     if (course_) course_->begin_again();
     // The course the menus had read and built ahead, or still are; else read and built here.
-    const std::unique_ptr<race::CourseJob> ahead = course_ ? nullptr : app.course_ahead().take(app.vfs(), setup.course, setup.section);
+    std::unique_ptr<race::CourseJob> ahead = course_ ? nullptr : app.course_ahead().take(app.vfs(), setup.course, setup.section);
     std::shared_ptr<const Bytes> course = ahead ? ahead->file() : nullptr;
     if (!course && !course_)
         if (std::optional<Bytes> file = app.vfs()->read("crs/" + setup.course)) course = std::make_shared<const Bytes>(std::move(*file));
@@ -523,6 +523,9 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
         course_ = ahead->scene();
     }
     if (!course_) course_ = std::make_unique<race::CourseScene>(gpu, *course, setup.course, setup.section);
+    // Release raw course file buffer & CourseJob immediately before cars/simulation/audio allocate (prevents iOS Jetsam OOM).
+    ahead.reset();
+    course.reset();
     // The course's glow filter (Env0 +0x1750); Prologue's program reads none of it.
     if (!(app.db() && app.db()->prologue())) glow_ = race::GlowFilter::from_env(course_->section(course::kSlotEnv));
     if (glow_) LOG_INFO("Course: glow filter a %.2f, radius %.4f of the diagonal, %d x %d points, sum %.3f, gain %.3f", glow_->threshold, glow_->radius, glow_->samples, glow_->samples, glow_->sum, glow_->gain);
@@ -625,7 +628,8 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
         m.sound = std::make_unique<audio::RaceSound>(vfs, engine.voices(), sound->driver(), sound->library_ptr(), tables, music);
         for (const WorldEntry& e : setup.entries)
             if (!m.sound->add_car(*app.db(), e.label, e.equipment ? &*e.equipment : nullptr)) LOG_WARN("Drive: no engine sound for %s", e.label.c_str());
-        m.sound->set_course(course_->section(course::kSlotSound), std::make_shared<const course::Runway>(course_->road()));
+        if (!session_road_) session_road_ = std::make_shared<const course::Runway>(course_->road());
+        m.sound->set_course(course_->section(course::kSlotSound), session_road_);
         // The volumes and output of the game's options, and the player's play list of racing music.
         m.sound->set_options(audio::race_sound_options(setup.options));
         if (setup.playlist) m.sound->set_playlist(setup.playlist);
@@ -809,14 +813,14 @@ void RaceWorld::build_simulation() {
                 const bool forced = tire_wear_forced(setup_.tire_wear);
                 std::vector<u8> forced_row;
                 const u8* row = setup_.event_row.data();
-                if (forced && wear_allowed) {
+                if (forced) {
                     forced_row = setup_.event_row;
                     race::force_wear_curve(forced_row);
                     row = forced_row.data();
                 }
                 sim::rules::event_wear_bytes(row, rule_block);
                 // (vf26 sets the wear's rules on a course that counts fuel alone)
-                if (!wear_allowed && !app_.db()->prologue()) std::memset(rule_block, 0, sizeof rule_block);
+                if (!wear_allowed && !forced && !app_.db()->prologue()) std::memset(rule_block, 0, sizeof rule_block);
                 session_->set_wear_rules(rule_block, !session_->loose(), program,
                                          forced ? tire_wear_multiplier(setup_.tire_wear) : 1.0f);
             }
@@ -2303,8 +2307,22 @@ void RaceWorld::present(std::span<const race::CarState> cars, const audio::Sound
                 if (surface != 0) amount = std::max(amount, std::min(0.25f, speed / 120.0f) * (w >= 2 ? 1.0f : 0.5f));
             }
             // With the volumetric spray, the puffs only where the ground throws no spray (the course's smoke kinds).
-            if (!(want_vol_spray && m.vol_spray.throws_spray(surface)))
-                m.smoke.emit(contact, surface, amount, light, (w & 1) != 0);
+            if (!(want_vol_spray && m.vol_spray.throws_spray(surface))) {
+                if (effect_settings_.use_thick_original_spray() && amount > 0.0f) {
+                    // Lightweight Original+ (Thick) smoke/spray: thicker emission + lateral puff for all surfaces
+                    // (tire smoke, water spray, sand, grass, gravel, snow) without volumetric shader cost.
+                    const float mult = (surface != 0) ? 1.85f : 1.65f;
+                    const float boosted = std::min(2.0f, amount * mult);
+                    m.smoke.emit(contact, surface, boosted, light, (w & 1) != 0);
+                    if (amount > 0.10f) {
+                        const float spread = (surface != 0) ? 0.18f : 0.14f;
+                        const RVec side_off = cright * ((w & 1) != 0 ? spread : -spread);
+                        m.smoke.emit(contact + side_off, surface, boosted * 0.88f, light, (w & 1) == 0);
+                    }
+                } else {
+                    m.smoke.emit(contact, surface, amount, light, (w & 1) != 0);
+                }
+            }
             if (want_vol_spray) {
                 const float cs = std::cos(ws.steer), sn = std::sin(ws.steer);
                 const RVec wfwd = cfwd * cs + cright * sn;

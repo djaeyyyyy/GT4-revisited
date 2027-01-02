@@ -885,20 +885,36 @@ void RaceHud::Impl::draw_top(const HudState& s) {
     if (const DisplayPlace* p = cur->find(element::kPositionWord); p && s.show_position && !s.license) draw_at("JP/position", *p, kNeutral, place_o);
     if (const DisplayPlace* p = cur->find(element::kPosition); p && s.show_position && !s.license) {
         const DisplayRect at = draw_at("position_base", *p, kNeutral, place_o);
-        const std::string text = race::place_text(s.place);
-        const FontSpec f = font("FC_26");
-        // Two digits are squeezed into the base's width less a 5-unit margin a side, as the lap count is into its element.
-        float squeeze = 1;
-        if (text.size() > 1) {
-            const float width = text_width(f, text), room = at.w - 10;
-            if (width > room && room > 0) squeeze = room / width;
-        }
-        if (text.size() <= 1) {
-            const int digit = std::clamp(s.place, 0, 9);
-            draw_text(f, at.x + at.w / 2 - 1 + (digit == 1 ? 4.0f : 0.0f), at.y + at.h - 19, kCentered | kMiddleOfLine, kTextGray, place_o,
-                      std::string(1, char('0' + digit)));
+        const int place = std::clamp(s.place, 0, 99);
+        const std::string text = race::place_text(place);
+        const float cx = at.x + at.w * 0.5f - (place < 10 ? 1.0f : 0.0f);
+        const float cy = at.y + at.h - 19;
+        if (s.show_position_total && s.total_cars > 0) {
+            const FontSpec f_big = font("FC_26", place >= 10 ? 74.0f : 92.0f);
+            const FontSpec f_sub = font("FC_26", 44.0f);
+            const std::string total_str = "/" + std::to_string(std::clamp(s.total_cars, 1, 99));
+            const float raw_big = text_width(f_big, text);
+            const float raw_sub = text_width(f_sub, total_str);
+            const float raw_total = raw_big + raw_sub + 1.0f;
+            const float squeeze = (at.w > 8.0f && raw_total > at.w - 6.0f) ? (at.w - 6.0f) / raw_total : 1.0f;
+            const float w_big = layout_line(f_big, text, squeeze).width;
+            const float start_x = cx - (w_big + layout_line(f_sub, total_str, squeeze).width + 1.0f * squeeze) * 0.5f;
+            draw_text(f_big, start_x, cy, kMiddleOfLine, kTextGray, place_o, text, squeeze);
+            draw_text(f_sub, start_x + w_big + 1.0f * squeeze, cy + 4.0f, kMiddleOfLine, kTextGray, place_o * 0.85f, total_str, squeeze);
         } else {
-            draw_text(f, at.x + at.w / 2, at.y + at.h - 19, kCentered | kMiddleOfLine, kTextGray, place_o, text, squeeze);
+            const FontSpec f = font("FC_26");
+            float squeeze = 1;
+            if (text.size() > 1) {
+                const float width = text_width(f, text), room = at.w - 10;
+                if (width > room && room > 0) squeeze = room / width;
+            }
+            if (text.size() <= 1) {
+                const int digit = std::clamp(place, 0, 9);
+                draw_text(f, at.x + at.w / 2 - 1 + (digit == 1 ? 4.0f : 0.0f), cy, kCentered | kMiddleOfLine, kTextGray, place_o,
+                          std::string(1, char('0' + digit)));
+            } else {
+                draw_text(f, at.x + at.w / 2, cy, kCentered | kMiddleOfLine, kTextGray, place_o, text, squeeze);
+            }
         }
     }
     // A license test that counts cones (RaceLicenseDisplay: set up 0x3BD974 .. 0x3BD9D8, shown by vf2 0x3BCE70 while the test's
@@ -1092,6 +1108,47 @@ void RaceHud::draw_monitor_places(const race::MonitorRows& rows, std::span<const
                               1, race::monitor_letter(cars[car].grid), 16, 0.8f, 0.8f);
     }
     if (lit < cars.size()) draw_monitor_letter(34, 27, cars[lit].grid, true, 1);
+}
+
+void RaceHud::draw_position_tag(float cx, float cy, const std::string& label, bool is_red, bool is_player, float alpha, float scale_mul) {
+    Impl& m = *impl_;
+    const auto f = m.font("hb_24", 100, 0);
+    if (!f.font) return;
+    SDL_Texture*& atlas = m.atlases[{f.font, f.variant}];
+    if (!atlas) atlas = m.make_texture(menu::shown_atlas(*f.font, f.variant));
+    if (!atlas) return;
+    float aw = 1.0f, ah = 1.0f;
+    SDL_GetTextureSize(atlas, &aw, &ah);
+    menu::TextStyle st;
+    st.font = f.font;
+    if (const auto it = m.spacing.find(f.font->name); it != m.spacing.end()) st.spacing = it->second;
+    st.scale_x = (is_red ? 0.66f : 0.92f) * scale_mul;
+    st.scale_y = (is_red ? 0.80f : 0.98f) * scale_mul;
+    const float box_w = std::max(38.0f, float(label.size()) * 14.0f * scale_mul), box_h = std::max(24.0f, 26.0f * scale_mul);
+    const menu::TextLayout lay = menu::layout_menu_text_in(label, st, cx - box_w * 0.5f, cy - box_h * 0.5f, box_w, box_h, 2);
+    const SDL_FColor col{
+        is_red ? 0.96f : (is_player ? 1.0f : 0.94f),
+        is_red ? 0.22f : (is_player ? 0.77f : 0.94f),
+        is_red ? 0.22f : (is_player ? 0.21f : 0.94f),
+        std::clamp(alpha, 0.0f, 1.0f)
+    };
+    SDL_SetTextureColorMod(atlas, 255, 255, 255);
+    SDL_SetTextureAlphaMod(atlas, 255);
+    for (const menu::PlacedGlyph& g : lay.glyphs) {
+        if (!g.sw || !g.sh || !g.font) continue;
+        const float u0 = float(g.sx) / aw, v0 = float(g.sy) / ah;
+        const float u1 = float(g.sx + g.sw) / aw, v1 = float(g.sy + g.sh) / ah;
+        const float shear = g.h * 0.22f;
+        const SDL_FPoint p0 = to_ui(g.x + shear, g.y);
+        const SDL_FPoint p1 = to_ui(g.x + g.w + shear, g.y);
+        const SDL_FPoint p2 = to_ui(g.x + g.w - shear * 0.35f, g.y + g.h);
+        const SDL_FPoint p3 = to_ui(g.x - shear * 0.35f, g.y + g.h);
+        const SDL_Vertex verts[6] = {
+            {p0, col, {u0, v0}}, {p1, col, {u1, v0}}, {p2, col, {u1, v1}},
+            {p0, col, {u0, v0}}, {p2, col, {u1, v1}}, {p3, col, {u0, v1}},
+        };
+        SDL_RenderGeometry(m.r, atlas, verts, 6, nullptr, 0);
+    }
 }
 
 void RaceHud::draw_map_box(float x0, float y0, float w, float h, std::span<const Letter> cars, size_t lit, float opacity) {
@@ -1780,6 +1837,7 @@ void RaceHud::Impl::draw_bspec(const HudState& s, const std::string& help) {
     draw_text(font("GT4meter", 100, 1), race::place_x({0, R - 59, B - 8, 0, 0, 13, 1}, true), float(B - 8), kEndsAtPen, kMeterBlue, o, speed_text(s));
     // The help strip (member 0x2DA0: 0, 480, 640 x 42, its bottom at the bottom). Select Car's name takes the help line's place
     // while it shows (❓ the two lines' blend judged from the original's pictures: the name alone on the strip).
+    if (!s.help) return;
     if (s.strip_name_opacity <= 0) return draw_tooltip(help, o);
     fill({-game_area::side(), 438, 640 + 2 * game_area::side(), 42}, 0, 0, 0, o);
     draw_menu_text("hm_16", 1, 320, 460, gt3r::text::HAlign::Center, kTextGray, o * (1 - s.strip_name_opacity), help, 600);

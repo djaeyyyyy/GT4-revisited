@@ -106,7 +106,7 @@ class SettingsScreen : public Screen {
     gt3r::FrameRateMenu frame_rates_;
 
 public:
-    enum Page { kDisplay, kAudio, kControls, kViews, kDisc, kMods, kTouch, kPages };
+    enum Page { kDisplay, kAudio, kControls, kViews, kDisc, kMods, kTouch, kGameplay, kPages };
     static_assert(int(kDisplay) == kDisplayPage && int(kMods) == kModsPage && int(kDisc) == kDiscPage);
 
     SettingsScreen(App& app, int page, std::string install) : scripted_(app.scripted()), page_(std::clamp(page, 0, int(kPages) - 1)), install_(std::move(install)) {}
@@ -221,7 +221,7 @@ public:
                     sub ? kNames[page_] : "Back");
         UiRect area = gt3r::menu_body(ui);
         if (!sub) {
-            const size_t count = app.touch_ui() ? kPages : kTouch;
+            const size_t count = app.touch_ui() ? kPages : (kPages - 1);
             const char* names[kPages];
             for (size_t i = 0; i < count; ++i) names[i] = kNames[page_at(app, int(i))];
             area = sections_.draw(ui, area, {names, count}, section(app));
@@ -245,15 +245,20 @@ public:
     }
 
 private:
-    static constexpr const char* kNames[kPages] = {"Display", "Audio", "Controls", "Views & replays", "Disc & saves", "Mods", "Touch"};
+    static constexpr const char* kNames[kPages] = {"Display", "Audio", "Controls", "Views & replays", "Disc & saves", "Mods", "Touch", "Gameplay"};
 
     // Keep the public page numbers stable for launch shortcuts.
-    static constexpr Page kTouchOrder[] = {kDisplay, kAudio, kControls, kTouch, kViews, kDisc, kMods};
+    static constexpr Page kTouchOrder[] = {kDisplay, kAudio, kControls, kGameplay, kTouch, kViews, kDisc, kMods};
+    static constexpr Page kDesktopOrder[] = {kDisplay, kAudio, kControls, kGameplay, kViews, kDisc, kMods};
     int section(App& app) const {
-        if (app.touch_ui())
+        if (app.touch_ui()) {
             for (int i = 0; i < kPages; ++i)
                 if (kTouchOrder[i] == page_) return i;
-        return page_;
+        } else {
+            for (int i = 0; i < kPages - 1; ++i)
+                if (kDesktopOrder[i] == page_) return i;
+        }
+        return 0;
     }
 
     // A sub-page (a camera's, the song list, the benchmark's results, a mod's): its own page under its tab, back one step to it.
@@ -262,9 +267,9 @@ private:
                (page_ == kMods && (editing_sound_ || !mod_.empty()));
     }
 
-    static int page_at(App& app, int index) { return app.touch_ui() ? int(kTouchOrder[index]) : index; }
+    static int page_at(App& app, int index) { return app.touch_ui() ? int(kTouchOrder[index]) : int(kDesktopOrder[index]); }
     void turn_by(App& app, int delta, bool keep_tabs) {
-        const int count = app.touch_ui() ? kPages : kTouch;
+        const int count = app.touch_ui() ? kPages : (kPages - 1);
         turn_to(app, page_at(app, (section(app) + delta + count) % count), keep_tabs);
     }
     void turn_to(App& app, int page, bool keep_tabs = false) {
@@ -344,6 +349,7 @@ private:
             return display(app), vr_display_rows(app, rows_); // (a headset's build: its rows first)
         case kAudio: return song_list_ ? song_list(app) : audio(app);
         case kControls: return controls(app);
+        case kGameplay: return gameplay(app);
         case kTouch: return touch(app);
         case kViews: return views(app);
         case kDisc: return disc(app);
@@ -538,7 +544,7 @@ private:
             if (!note.empty()) rt.tag = note;
             else if (!full_ls) rt.tag = "needs Full lighting";
             config_row(app, "Tire spray & dust", "video", "tire_spray",
-                       {{"original", "Original"}, {"volumetric", "Volumetric"}}, "original");
+                       {{"original", "Original"}, {"original_plus", "Thick"}, {"volumetric", "Volumetric"}}, "original");
             PageRow& ts = rows_.rows.back();
             ts.enabled = cinema_ok;
             if (!note.empty()) ts.tag = note;
@@ -846,6 +852,32 @@ private:
             a->prepare_rendering_passes();
             a->log_display(); // (the replays' passes are among its settings)
         });
+    }
+
+    // --- Gameplay (global AI mode/tier & HUD settings, including B-Spec support) ---
+
+    void gameplay(App& app) {
+        rows_.heading("Computer drivers & B-Spec (offline races)");
+        config_row(app, "AI mode", "ai", "ai_mode",
+                   {{"original", "Original"}, {"enhanced", "Enhanced"}}, "original");
+        config_row(app, "AI difficulty", "ai", "ai_tier",
+                   {{"exact", "Exact"}, {"normal", "Normal"}, {"hard", "Hard"}, {"aggressive", "Aggressive"}, {"pro", "Pro"}}, "exact");
+        config_row(app, "AI rubber-band", "ai", "ai_rubberband",
+                   {{"0", "Off"}, {"0.5", "50%"}, {"1", "Full"}}, "1");
+        config_row(app, "AI mechanical DNF", "ai", "ai_dnf",
+                   {{"off", "Off"}, {"on", "On"}}, "off");
+        config_row(app, "AI class profiles", "ai", "tier_class_profiles",
+                   {{"on", "On"}, {"off", "Off"}}, "on");
+        config_row(app, "AI traffic safety", "ai", "tier_safety",
+                   {{"on", "On"}, {"off", "Off"}}, "on");
+        rows_.heading("Race HUD & B-Spec display");
+        config_row(app, "Position HUD", "hud", "position_style",
+                   {{"number", "Number only"}, {"with_total", "With grid total (1/32)"}}, "number");
+        config_row(app, "B-Spec help strip", "hud", "bspec_help",
+                   {{"on", "Shown"}, {"off", "Hidden"}}, "on");
+        rows_.heading("Protected modes");
+        rows_.info("Online / Replay / Demo", "Always Original + Exact");
+        rows_.info("License / Mission / Solo", "Always Original + Exact");
     }
 
     void views(App& app) {

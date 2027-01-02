@@ -58,20 +58,43 @@ RoadGround::RoadGround(const course::Runway& road) : road_(&road), sift_(road) {
     const auto segs = road.wall_segments();
     walls_.reserve(segs.size());
     for (const auto& [a, b] : segs) walls_.push_back({road.wall_vertices[a].pos, road.wall_vertices[b].pos});
-    nx_ = std::max(1, int((road.max.x - road.min.x) / cell_) + 1);
-    nz_ = std::max(1, int((road.max.z - road.min.z) / cell_) + 1);
-    if (u64(nx_) * u64(nz_) > 4'000'000) nx_ = nz_ = 1, cell_ = 1e9f;
-    wall_cells_.assign(size_t(nx_) * size_t(nz_), {});
+    constexpr u64 kMaxWallCells = 250'000;
+    auto recompute_grid = [&] {
+        nx_ = std::max(1, int((road.max.x - road.min.x) / cell_) + 1);
+        nz_ = std::max(1, int((road.max.z - road.min.z) / cell_) + 1);
+    };
+    recompute_grid();
+    while (u64(nx_) * u64(nz_) > kMaxWallCells && cell_ < 1024.0f) {
+        cell_ *= 2.0f;
+        recompute_grid();
+    }
+    if (u64(nx_) * u64(nz_) > kMaxWallCells) nx_ = nz_ = 1, cell_ = 1e9f;
+    const size_t total_cells = size_t(nx_) * size_t(nz_);
+    wall_cell_offsets_.assign(total_cells + 1, 0u);
     auto cell = [&](float x, float z, int& cx, int& cz) {
         cx = std::clamp(int((x - road.min.x) / cell_), 0, nx_ - 1);
         cz = std::clamp(int((z - road.min.z) / cell_), 0, nz_ - 1);
     };
+    // Two-pass flat CSR build: avoids nested std::vector<std::vector<u32>> heap fragmentation on iOS.
     for (u32 i = 0; i < walls_.size(); ++i) {
         int x0, z0, x1, z1;
         cell(std::min(walls_[i].a.x, walls_[i].b.x), std::min(walls_[i].a.z, walls_[i].b.z), x0, z0);
         cell(std::max(walls_[i].a.x, walls_[i].b.x), std::max(walls_[i].a.z, walls_[i].b.z), x1, z1);
         for (int z = z0; z <= z1; ++z)
-            for (int x = x0; x <= x1; ++x) wall_cells_[size_t(z) * size_t(nx_) + size_t(x)].push_back(i);
+            for (int x = x0; x <= x1; ++x) ++wall_cell_offsets_[size_t(z) * size_t(nx_) + size_t(x) + 1];
+    }
+    for (size_t c = 0; c < total_cells; ++c) wall_cell_offsets_[c + 1] += wall_cell_offsets_[c];
+    wall_cell_indices_.resize(wall_cell_offsets_[total_cells]);
+    std::vector<u32> cursor(wall_cell_offsets_.begin(), wall_cell_offsets_.begin() + ptrdiff_t(total_cells));
+    for (u32 i = 0; i < walls_.size(); ++i) {
+        int x0, z0, x1, z1;
+        cell(std::min(walls_[i].a.x, walls_[i].b.x), std::min(walls_[i].a.z, walls_[i].b.z), x0, z0);
+        cell(std::max(walls_[i].a.x, walls_[i].b.x), std::max(walls_[i].a.z, walls_[i].b.z), x1, z1);
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x) {
+                const size_t cidx = size_t(z) * size_t(nx_) + size_t(x);
+                wall_cell_indices_[cursor[cidx]++] = i;
+            }
     }
 }
 
@@ -452,14 +475,17 @@ bool RoadGround::middle_run(float v, int road, const Vec3& near, Vec3& middle, f
 
 bool RoadGround::nearest_wall(const Vec3& p, float reach, WallHit& out) const {
     const course::Runway& r = *road_;
-    if (walls_.empty()) return false;
+    if (walls_.empty() || wall_cell_offsets_.empty()) return false;
     const int x0 = std::clamp(int((p.x - reach - r.min.x) / cell_), 0, nx_ - 1), x1 = std::clamp(int((p.x + reach - r.min.x) / cell_), 0, nx_ - 1);
     const int z0 = std::clamp(int((p.z - reach - r.min.z) / cell_), 0, nz_ - 1), z1 = std::clamp(int((p.z + reach - r.min.z) / cell_), 0, nz_ - 1);
     float best = reach;
     bool found = false;
     for (int z = z0; z <= z1; ++z)
-        for (int x = x0; x <= x1; ++x)
-            for (u32 i : wall_cells_[size_t(z) * size_t(nx_) + size_t(x)]) {
+        for (int x = x0; x <= x1; ++x) {
+            const size_t cidx = size_t(z) * size_t(nx_) + size_t(x);
+            const u32 begin = wall_cell_offsets_[cidx], end = wall_cell_offsets_[cidx + 1];
+            for (u32 idx = begin; idx < end; ++idx) {
+                const u32 i = wall_cell_indices_[idx];
                 const WallSeg& w = walls_[i];
                 const float dx = w.b.x - w.a.x, dz = w.b.z - w.a.z;
                 const float len2 = dx * dx + dz * dz;
@@ -473,6 +499,7 @@ bool RoadGround::nearest_wall(const Vec3& p, float reach, WallHit& out) const {
                 out.point = {qx, qy, qz}, out.distance = d;
                 out.normal = d > 1e-6f ? Vec3{ex / d, 0, ez / d} : Vec3{-dz, 0, dx};
             }
+        }
     return found;
 }
 
