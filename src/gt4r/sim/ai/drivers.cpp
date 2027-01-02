@@ -123,6 +123,10 @@ struct Field::Driver {
     s16 enhanced_stall_ticks = 0;
     float enhanced_stall_v = 0.0f;
     CarClass tier_class = CarClass::Gt;
+    F tier_base_brake{1.0f}, tier_base_corner{1.0f};
+    F tier_max_brake{1.0f}, tier_max_corner{1.0f};
+    int tier_last_lap = -999;
+    bool tier_cold_active = false;
 };
 
 struct Field::PrologueDrivers {
@@ -355,7 +359,10 @@ void Field::setup(Driver& d) {
     apply_percents(d, thr, brk, cs);
     if (off) d.p.corner_offset = d.p.corner_offset + int_f(off) * kPerKmh;
     d.tier_class = pace_.tier != AiTier::Exact && pace_.tier_class_profiles ? classify(d.p.downforce, session_->loose()) : CarClass::Gt;
+    d.tier_max_brake = d.p.brake, d.tier_max_corner = d.p.corner_scale;
     if (pace_.tier != AiTier::Exact && (d.control == 1 || d.control == 2)) tune(d.p, pace_.tier, d.index, d.tier_class);
+    d.tier_base_brake = d.p.brake, d.tier_base_corner = d.p.corner_scale;
+    d.tier_last_lap = -999, d.tier_cold_active = false;
     // The pace level (0x3F1890): a computer driver's starting level, passing allowed but in a run alone.
     {
         const Tables::PaceLevel& l = tables_.pace[tables_.pace_start[1]];
@@ -2623,6 +2630,28 @@ void Field::begin_step(bool near_pass) {
     if (u32 ck; cars.clock(ck)) clock_ = ck;
     for (auto& d : drivers_)
         if (d) d->s = place_of(cars, d->car, prologue_ || !tables_.known, lines_);
+    // Phase 2 Dynamic Consistency: deterministic per-lap rhythm & opening-lap cold-tire caution (AI & B-Spec).
+    if (pace_.tier != AiTier::Exact && !prologue_) {
+        const bool early_clock = clock_ / 3u < 35000u;
+        for (auto& dp : drivers_) {
+            if (!dp) continue;
+            Driver& d = *dp;
+            if (d.control != 1 && d.control != 2) continue;
+            const int lap = session_->state(d.car).lap;
+            const bool cold = (lap <= 1) && early_clock;
+            if (lap != d.tier_last_lap || cold != d.tier_cold_active) {
+                const LapRhythm r = lap_rhythm(pace_.tier, d.index, lap, cold);
+                F b = d.tier_base_brake * r.brake;
+                if (d.tier_max_brake < b) b = d.tier_max_brake;
+                F c = d.tier_base_corner * r.corner;
+                if (d.tier_max_corner < c) c = d.tier_max_corner;
+                d.p.brake = b;
+                d.p.corner_scale = c;
+                d.tier_last_lap = lap;
+                d.tier_cold_active = cold;
+            }
+        }
+    }
     rubber_band();
     // (Prologue's: the session's phase 14 leaves them in the records)
     if (near_pass && !prologue_) proximity();

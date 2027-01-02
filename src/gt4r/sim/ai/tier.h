@@ -57,7 +57,9 @@ struct ClassProfile {
     F brake_scale;   // x TierProfile::brake_scale
     F corner_scale;  // x TierProfile::corner_scale
     F attack_scale;  // x TierProfile::brake_attack
+    F release_scale; // x TierProfile::brake_release (trail-brake fade per class)
     F rise_scale;    // x TierProfile::throttle_rise
+    F grip_scale;    // x TierProfile::grip_use (lateral confidence per class)
     F gap_scale;     // x the distance at which a driver moves round a slow car
     F hazard_decel;  // m/s^2 planned when slowing for a slow car
 };
@@ -71,6 +73,13 @@ TierProfile profile(AiTier t, CarClass c);
 // A driver's Params for the tier and class, once at set-up. Per-driver spread by grid index (the same race every time);
 // brake and corner never above the program's own value (factor 1).
 void tune(Params& p, AiTier t, int grid_index, CarClass c = CarClass::Gt);
+
+// Phase 2: deterministic per-lap rhythm & opening-lap cold-tire caution (EE arithmetic, zero allocation).
+struct LapRhythm {
+    gt3r::ee::F brake;
+    gt3r::ee::F corner;
+};
+LapRhythm lap_rhythm(AiTier t, int grid_index, int lap, bool cold_tires);
 
 // The speed (m/s) from which `decel` reaches a car at `hazard_v` 10 m short of it, `gap` m ahead.
 gt3r::ee::F hazard_speed(gt3r::ee::F hazard_v, gt3r::ee::F gap, gt3r::ee::F decel);

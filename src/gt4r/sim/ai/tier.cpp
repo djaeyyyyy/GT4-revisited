@@ -100,12 +100,12 @@ CarClass classify(F downforce, bool loose_course) {
 }
 
 const ClassProfile& class_profile(CarClass c) {
-    //                  brake    corner   attack   rise     gap      decel
+    //                  brake    corner   attack   release  rise     grip     gap      decel
     static const ClassProfile table[4] = {
-        {F(0.97f), F(0.98f), F(0.85f), F(0.85f), F(1.00f), F(7.0f)},  // Road
-        {F(1.00f), F(1.00f), F(1.00f), F(1.00f), F(1.00f), F(8.0f)},  // Gt
-        {F(1.00f), F(0.99f), F(1.30f), F(1.15f), F(1.30f), F(10.0f)}, // Downforce
-        {F(0.95f), F(0.97f), F(0.80f), F(0.75f), F(1.15f), F(5.0f)},  // Loose
+        {F(0.97f), F(0.98f), F(0.85f), F(0.90f), F(0.85f), F(0.97f), F(1.00f), F(7.0f)},  // Road
+        {F(1.00f), F(1.00f), F(1.00f), F(1.00f), F(1.00f), F(1.00f), F(1.00f), F(8.0f)},  // Gt
+        {F(1.00f), F(0.99f), F(1.30f), F(1.15f), F(1.15f), F(1.02f), F(1.30f), F(10.0f)}, // Downforce
+        {F(0.95f), F(0.97f), F(0.80f), F(0.78f), F(0.75f), F(0.94f), F(1.15f), F(5.0f)},  // Loose
     };
     const int i = int(c);
     return table[i >= 0 && i < 4 ? i : 1];
@@ -118,7 +118,12 @@ TierProfile profile(AiTier t, CarClass c) {
     out.brake_scale = out.brake_scale * k.brake_scale;
     out.corner_scale = out.corner_scale * k.corner_scale;
     out.brake_attack = out.brake_attack * k.attack_scale;
+    out.brake_release = out.brake_release * k.release_scale;
     out.throttle_rise = out.throttle_rise * k.rise_scale;
+    F g = out.grip_use * k.grip_scale;
+    const F g_max(0.98f);
+    if (g_max < g) g = g_max;
+    out.grip_use = g;
     return out;
 }
 
@@ -127,6 +132,27 @@ void tune(Params& p, AiTier t, int grid_index, CarClass c) {
     const TierProfile pr = profile(t, c);
     p.brake = p.brake * spread_factor(pr.brake_scale, pr.brake_spread, spread_unit(grid_index, 0x9E37u));
     p.corner_scale = p.corner_scale * spread_factor(pr.corner_scale, pr.corner_spread, spread_unit(grid_index, 0x85EBu));
+}
+
+LapRhythm lap_rhythm(AiTier t, int grid_index, int lap, bool cold_tires) {
+    const F one(1.0f);
+    if (t == AiTier::Exact) return {one, one};
+    // Per-tier deterministic lap-to-lap pace jitter amplitude & cold-tire opening-lap caution.
+    //                               Exact     Normal     Hard       Aggressive Pro
+    static const F kJitter[kAiTiers] = {F(0.0f), F(0.020f), F(0.012f), F(0.015f), F(0.005f)};
+    static const F kColdBrk[kAiTiers] = {F(1.0f), F(0.950f), F(0.965f), F(0.975f), F(0.980f)};
+    static const F kColdCrn[kAiTiers] = {F(1.0f), F(0.965f), F(0.975f), F(0.982f), F(0.988f)};
+    const int ti = int(t) >= 0 && int(t) < kAiTiers ? int(t) : 0;
+    const int key = grid_index * 31 + (lap > 0 ? lap : 0) * 131;
+    const F jb = spread_unit(key, 0x51F1u) * kJitter[ti];
+    const F jc = spread_unit(key, 0xC2B2u) * kJitter[ti];
+    F b = one + jb;
+    F c = one + jc;
+    if (cold_tires) {
+        b = b * kColdBrk[ti];
+        c = c * kColdCrn[ti];
+    }
+    return {b, c};
 }
 
 F hazard_speed(F hazard_v, F gap, F decel) {
