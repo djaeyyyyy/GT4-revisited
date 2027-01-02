@@ -339,7 +339,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
     course_ = std::move(kept.course);
     if (course_) course_->begin_again();
     // The course the menus had read and built ahead, or still are; else read and built here.
-    const std::unique_ptr<race::CourseJob> ahead = course_ ? nullptr : app.course_ahead().take(app.vfs(), setup.course, setup.section);
+    std::unique_ptr<race::CourseJob> ahead = course_ ? nullptr : app.course_ahead().take(app.vfs(), setup.course, setup.section);
     std::shared_ptr<const Bytes> course = ahead ? ahead->file() : nullptr;
     if (!course && !course_)
         if (std::optional<Bytes> file = app.vfs()->read("crs/" + setup.course)) course = std::make_shared<const Bytes>(std::move(*file));
@@ -523,6 +523,9 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
         course_ = ahead->scene();
     }
     if (!course_) course_ = std::make_unique<race::CourseScene>(gpu, *course, setup.course, setup.section);
+    // Release raw course file buffer & CourseJob immediately before cars/simulation/audio allocate (prevents iOS Jetsam OOM).
+    ahead.reset();
+    course.reset();
     // The course's glow filter (Env0 +0x1750); Prologue's program reads none of it.
     if (!(app.db() && app.db()->prologue())) glow_ = race::GlowFilter::from_env(course_->section(course::kSlotEnv));
     if (glow_) LOG_INFO("Course: glow filter a %.2f, radius %.4f of the diagonal, %d x %d points, sum %.3f, gain %.3f", glow_->threshold, glow_->radius, glow_->samples, glow_->samples, glow_->sum, glow_->gain);
@@ -625,7 +628,8 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
         m.sound = std::make_unique<audio::RaceSound>(vfs, engine.voices(), sound->driver(), sound->library_ptr(), tables, music);
         for (const WorldEntry& e : setup.entries)
             if (!m.sound->add_car(*app.db(), e.label, e.equipment ? &*e.equipment : nullptr)) LOG_WARN("Drive: no engine sound for %s", e.label.c_str());
-        m.sound->set_course(course_->section(course::kSlotSound), std::make_shared<const course::Runway>(course_->road()));
+        if (!session_road_) session_road_ = std::make_shared<const course::Runway>(course_->road());
+        m.sound->set_course(course_->section(course::kSlotSound), session_road_);
         // The volumes and output of the game's options, and the player's play list of racing music.
         m.sound->set_options(audio::race_sound_options(setup.options));
         if (setup.playlist) m.sound->set_playlist(setup.playlist);

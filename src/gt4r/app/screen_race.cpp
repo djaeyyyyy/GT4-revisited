@@ -991,7 +991,7 @@ FuelUsageSetting race_fuel_usage(App& app, const Setup& setup, const std::string
 
 // A local standing start longer than the course's safe grid capacity drops rear opponents before the world is built
 // (sim/start_grid.h); the player always keeps a place.
-void trim_standing_grid(App& app, Setup& setup, WorldSetup& ws, std::vector<int>& entrants) {
+void trim_standing_grid(App& app, Setup& setup, WorldSetup& ws, std::vector<int>& entrants, const race::CourseScene* kept_course = nullptr) {
     if (setup.start == race::StartType::Rolling || setup.start == race::StartType::Moving || setup.online || setup.world_record || setup.rail) return;
     if (ws.entries.empty()) return;
     for (const WorldEntry& e : ws.entries)
@@ -1000,11 +1000,18 @@ void trim_standing_grid(App& app, Setup& setup, WorldSetup& ws, std::vector<int>
     db::SpecDb* sdb = app.db();
     Disc* disc = app.disc();
     if (!vfs || !sdb || !disc) return;
-    const std::optional<Bytes> data = vfs->read("crs/" + ws.course);
-    if (!data || !course::CourseFile::looks_like_course(*data)) return;
-    const course::CourseFile file = course::CourseFile::parse(*data);
-    const std::optional<course::Runway> road = course::course_road(file, *data);
-    if (!road) return;
+    // Reuse already-built course runway when available to avoid a duplicate full-file read (Jetsam OOM on iOS).
+    std::optional<course::Runway> owned_road;
+    const course::Runway* road = kept_course ? &kept_course->road() : nullptr;
+    if (!road) {
+        // Scope raw course bytes tightly so they are freed BEFORE constructing RoadGround.
+        const std::optional<Bytes> data = vfs->read("crs/" + ws.course);
+        if (!data || !course::CourseFile::looks_like_course(*data)) return;
+        const course::CourseFile file = course::CourseFile::parse(*data);
+        owned_road = course::course_road(file, *data);
+        if (!owned_road) return;
+        road = &*owned_road;
+    }
     if (road->grid.empty()) {
         if (!(road->length > 0.0f)) {
             setup.start = race::StartType::Rolling;
@@ -1195,7 +1202,7 @@ public:
                 field_.push_back({car.label, int(car.paint), enemy ? setup.opponent_enemies[i - 1] : std::string()});
             }
         }
-        trim_standing_grid(app, setup_, ws, entrants_);
+        trim_standing_grid(app, setup_, ws, entrants_, kept.course.get());
         world_ = std::make_unique<RaceWorld>(app, ws, std::move(kept));
         world_->check_steps(setup.check_replay);
         world_->set_player(setup.player);
